@@ -1258,3 +1258,4 @@ speech-fragment-voicing = Voicing the phrase…
 speech-fragment-no-words = The take has no word times to place the phrase by: check it by ear first, then voice the phrase again.
 speech-fragment-empty = The phrase is empty.
 speech-fragment-bad-range = Select a phrase in the block's text.
+render-higgs-model-custom-missing = The Higgs model chosen in Settings -> Models -> Voicing is not usable ({ $path }): the folder needs one .gguf, config.json and tokenizer.json, or choose none to go back to the downloaded quants.

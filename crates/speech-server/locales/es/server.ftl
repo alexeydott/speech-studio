@@ -1252,3 +1252,4 @@ speech-fragment-voicing = Locutando la frase…
 speech-fragment-no-words = La toma no tiene tiempos de palabra para colocar la frase: revísala de oído primero y vuelve a locutar la frase.
 speech-fragment-empty = La frase está vacía.
 speech-fragment-bad-range = Selecciona una frase en el texto del bloque.
+render-higgs-model-custom-missing = El modelo Higgs elegido en Ajustes -> Modelos -> Voz no sirve ({ $path }): la carpeta necesita un .gguf, config.json y tokenizer.json, o none para volver a los cuantos descargados.

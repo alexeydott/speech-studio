@@ -1051,3 +1051,4 @@ speech-fragment-voicing = 正在为短语配音…
 speech-fragment-no-words = 该配音没有词的时间，无法定位短语：请先听辨检查该配音，再重新为短语配音。
 speech-fragment-empty = 短语为空。
 speech-fragment-bad-range = 请在块文本中选中一个短语。
+render-higgs-model-custom-missing = 在「设置 → 模型 → 配音」中选择的 Higgs 模型不可用（{ $path }）：文件夹需要一个 .gguf、config.json 和 tokenizer.json，或设为 none 以使用下载的量化版本。
