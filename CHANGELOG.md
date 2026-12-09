@@ -28,6 +28,8 @@ release notes on GitHub are taken from the release's section.
 
 ### Fixed
 
+- **A block being voiced stops from its own button**: while a block was voiced its «Переозвучить» button turned into a spinner and could not be pressed (the run stopped only from the toolbar); the button is the stop button now and stops the run — the abort asked for in #36.
+
 - **The export dialog scrolls**: its content — what holds the export back, the format and quality, parts and the finished files — is taller than a window on a laptop, and the bottom with the files could not be reached; the dialog scrolls now.
 
 - **A voice whose name has brackets can be deleted**: every operation on a voice ran its name through the cleanup used for new names, so the pack voice `RU_MALE_Zadornov(koncert)` became `RU_MALE_Zadornovkoncert` and the server answered «no voice named …» — the name the library shows is the name every operation takes now (the reported pack voice that could not be deleted).
