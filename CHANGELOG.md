@@ -8,6 +8,8 @@ release notes on GitHub are taken from the release's section.
 
 ### Added
 
+- **The player runs the whole project as one**: «Непрерывное воспроизведение» plays the blocks one after another with the project's pauses (a block's own pause after it wins) and puts the whole book on one scale — a position and a length, and a seek that starts the block holding that moment; off, the bar stays the block's own (#36).
+
 - **A project's text is replaced or cleared whole**: «Текст проекта» pastes a new text with the same split modes as creation, or clears the project keeping its name, settings and cast - the «clear the project and paste the text again» of #36; the takes of the removed blocks stay on disk.
 
 - **The voicing model can be kept in memory while a book is voiced**: «Держать модель озвучки в памяти» in Settings → quality stops recognition, separation and the director from unloading it to make room, so blocks do not pay for its weights again between them (the ask of #47 and the busy VRAM of #37); off by default, where a small card still gives the room away.
