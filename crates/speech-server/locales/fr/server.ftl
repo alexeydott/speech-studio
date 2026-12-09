@@ -1252,3 +1252,4 @@ speech-fragment-voicing = Doublage de la phrase…
 speech-fragment-no-words = La prise n''a pas de temps de mots pour y placer la phrase : vérifiez-la à l''oreille, puis doublez la phrase.
 speech-fragment-empty = La phrase est vide.
 speech-fragment-bad-range = Sélectionnez une phrase dans le texte du bloc.
+render-higgs-model-custom-missing = Le modèle Higgs choisi dans Paramètres -> Modèles -> Voix n’est pas utilisable ({ $path }) : le dossier doit contenir un seul .gguf, config.json et tokenizer.json, ou none pour revenir aux quantifications téléchargées.

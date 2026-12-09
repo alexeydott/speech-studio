@@ -1279,3 +1279,4 @@ speech-fragment-voicing = Озвучиваю фразу…
 speech-fragment-no-words = В дубле нет времён слов, чтобы поставить по ним фразу: сначала проверьте дубль на слух, потом озвучьте фразу.
 speech-fragment-empty = Фраза пуста.
 speech-fragment-bad-range = Выделите фразу в тексте блока.
+render-higgs-model-custom-missing = Своя модель Higgs из «Настройки → Модели → Озвучка» не годится ({ $path }): нужна папка с одним .gguf, config.json и tokenizer.json, или «none» — вернуться к скачанным квантам.

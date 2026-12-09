@@ -137,6 +137,9 @@ pub fn crisperwhisper_installed(models_root: &Path) -> bool {
 
 /// The Higgs GGUF of the quantization the settings pick.
 pub fn higgs_gguf(models_root: &Path) -> PathBuf {
+    if let Some(custom) = crate::engines::models::higgs_custom(models_root) {
+        return custom;
+    }
     let (dir, quant) = crate::engines::models::resolve_tts(models_root, &crate::engines::models::load_selection(models_root));
     dir.join(format!("{quant}.gguf"))
 }

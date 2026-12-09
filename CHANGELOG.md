@@ -8,6 +8,8 @@ release notes on GitHub are taken from the release's section.
 
 ### Added
 
+- **A Higgs with a LoRA merged offline**: Settings → Models → Voicing takes a folder of one's own Higgs model (one `.gguf` with the adapter already merged in, `config.json` and `tokenizer.json` beside it) and voices with it instead of the downloaded quantisation; an unusable folder is named, never silently replaced by the download, and «back to the download» clears it. Higgs cannot merge an adapter at run time — this and the VoxCPM2 LoRA are what #25 gets in the fork.
+
 - **Chapters can be marked in the text**: the new «by chapter marks» split opens a chapter at a line starting with `#` (the rest of the line is its title) or at a line of `---`; an export by chapters gives a file per chapter, with the chapter titles in the names, so one big text becomes the audio files of a book (#55).
 
 - **A chapter speaks with its own voice**: the heading of each chapter of a multi-chapter book has a voice picker that sets that voice on all the blocks of the chapter at once (or back to the cast's), so chapters can have different narrators without recreating the project; a single block can still be given its own voice (#55).
