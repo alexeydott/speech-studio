@@ -261,6 +261,8 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
   const blocks = useMemo(() => (project ? blockList(project) : []), [project]);
   // id -> flat index, so the block list does not do blocks.indexOf(b) per row (O(n^2) on 5000+ block books)
   const blockIndex = useMemo(() => new Map(blocks.map((b, i) => [b.id, i])), [blocks]);
+  // dnd-kit keeps its sortable items by the identity of the array: one walk per project, not per every list render.
+  const chapterItemIds = useMemo(() => new Map((project?.chapters ?? []).map((c) => [c.id, c.blocks.map((b) => b.id)])), [project]);
   const speakers = useMemo(() => [...new Set(blocks.map((b) => b.speaker).filter(Boolean))], [blocks]);
   const tintOf = (s: string) => SPEAKER_TINTS[Math.max(0, speakers.indexOf(s)) % SPEAKER_TINTS.length];
   const stateOf = (b: Block): BlockState => project?.status?.[b.id]?.state ?? "pending";
@@ -283,6 +285,16 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     const next = (matchAt + step + shownBlocks.length) % shownBlocks.length;
     setMatchAt(next);
     showBlockRow(shownBlocks[next].id, { smooth: true });
+  };
+  /** Brings a block into view even when the filter hides it: the filter goes first, the jump is then seen. */
+  const revealBlock = (id: string, how: { smooth?: boolean; focus?: boolean } = {}) => {
+    if (!shownIds.has(id) && (shownState !== "all" || filterQuery.trim() !== "")) {
+      setShownState("all");
+      setFilterQuery("");
+      window.requestAnimationFrame(() => showBlockRow(id, how));
+      return;
+    }
+    showBlockRow(id, how);
   };
   const dirty = (counts.pending ?? 0) + (counts.stale ?? 0) + (counts.failed ?? 0);
   const paid = project && (project.settings.engine === "fal" || project.settings.engine === "runware") && project.settings.cloud_model ? project.settings.engine : null;
@@ -842,7 +854,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
       </div>
       {simple && (
         <StepBar steps={[
-          { id: "text", done: blocks.some((b) => b.text.trim()), run: () => { const first = blocks[0]; if (first) showBlockRow(first.id, { focus: true }); } },
+          { id: "text", done: blocks.some((b) => b.text.trim()), run: () => { const first = blocks[0]; if (first) revealBlock(first.id, { focus: true }); } },
           { id: "voices", done: blocks.length > 0 && blocks.every((b) => voiceOf(project, b) !== null || engines?.find((e) => e.id === engineOf(project, b))?.needs_voice === false), run: () => { setCastOpen(true); document.getElementById("speech-cast")?.scrollIntoView({ block: "nearest" }); } },
           { id: "voice", done: (counts.ready ?? 0) > 0 && (counts.ready ?? 0) >= blocks.length - (counts.skipped ?? 0), run: () => { if (!job) void runSynth({}); } },
           { id: "export", done: exported, run: () => setExporting(true) },
@@ -871,7 +883,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
       {musicOpen && <MusicDialog pid={pid} tracks={(project.tracks ?? []).map((tr) => ({ id: tr.id, name: tr.name }))} flush={flush} onClose={() => setMusicOpen(false)} onDone={() => { setMusicOpen(false); reload(); }} />}
       {searching && (
         <SearchReplace blocks={blocks} onClose={() => { setSearching(false); setFound({ re: null, current: null }); }} onFound={onFound}
-          onJump={(id) => showBlockRow(id, { smooth: true })}
+          onJump={(id) => revealBlock(id, { smooth: true })}
           onReplace={(changes) => edit((p) => { for (const b of blockList(p)) if (changes[b.id] !== undefined) b.text = changes[b.id]; return p; })} />
       )}
       <div className="relative flex-1 min-h-0 flex">
@@ -975,7 +987,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
             const shown = c.blocks.filter((b) => shownIds.has(b.id));
             if (!shown.length) return null;
             return (
-            <SortableContext key={c.id} items={c.blocks.map((b) => b.id)} strategy={verticalListSortingStrategy}>
+            <SortableContext key={c.id} items={chapterItemIds.get(c.id) ?? c.blocks.map((b) => b.id)} strategy={verticalListSortingStrategy}>
             <section className="max-w-4xl mx-auto">
               {project.chapters.length > 1 && <h2 className="mt-4 mb-2 text-[13px] font-semibold text-[var(--color-muted)]">{c.title || t("speech.chapter")}</h2>}
               <ol className="space-y-0.5">
@@ -1053,7 +1065,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
             }
             return p;
           })}
-          onJump={(id) => showBlockRow(id, { smooth: true })}
+          onJump={(id) => revealBlock(id, { smooth: true })}
           onChoose={(id, previous, choice: OverlapChoice) => edit((p) => {
             const at = locate(p, id);
             const before = locate(p, previous);
@@ -1087,8 +1099,8 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
         <EngineAB pid={pid} project={project} block={blockList(project).find((b) => b.id === comparing)!} onClose={() => setComparing(null)} onReload={reload}
           onPick={(change) => edit((p) => { const at = locate(p, comparing); if (at) Object.assign(p.chapters[at[0]].blocks[at[1]], change); return p; })} />
       )}
-      {quality && <QualityReport pid={pid} blocks={blocks} onClose={() => setQuality(false)} onChanged={reload} onJump={(id) => { setSelected([id]); showBlockRow(id, { smooth: true }); }} />}
-      {linting && <LintDialog pid={pid} blocks={blocks} onClose={() => setLinting(false)} onJump={(id) => { setSelected([id]); showBlockRow(id, { smooth: true }); }} />}
+      {quality && <QualityReport pid={pid} blocks={blocks} onClose={() => setQuality(false)} onChanged={reload} onJump={(id) => { setSelected([id]); revealBlock(id, { smooth: true }); }} />}
+      {linting && <LintDialog pid={pid} blocks={blocks} onClose={() => setLinting(false)} onJump={(id) => { setSelected([id]); revealBlock(id, { smooth: true }); }} />}
       {exporting && <ExportDialog pid={pid} project={project} onChange={edit} flush={flush} onClose={() => setExporting(false)} onVoiceMissing={(ids) => { setExporting(false); void runSynth({ ids, force: true }); }} onDone={(file) => { setExported(true); pushActivity(t("speech.exported", { file }), "done"); }} />}
       {menu && (
         <>
