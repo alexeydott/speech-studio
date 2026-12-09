@@ -13,6 +13,8 @@ release notes on GitHub are taken from the release's section.
 
 ### Fixed
 
+- **An engine downloaded in Settings is offered at once**: a project's engine picker read the engines when the window opened, so an engine downloaded while the window was open stayed missing from the dropdown until the window was reloaded — the report of «Не работает выбор Движка». Pickers that are open now read the list again when a download or a removal of a component settles.
+
 - **A pause written in the text reaches the exported file**: the export tidied every take, and the tidy shortened any silence longer than 1.2 s to 0.6 s as if it were an engine slip — so `[pause 2s]` played as written inside the window but came out of the exported file as half a second. A block whose text sets its own pauses (`[pause …]`, `sil<[…]>`) is now only trimmed at the edges, and the window's hint for «Ровные паузы» says so.
 
 - **A big pronunciation dictionary no longer freezes the window**: the dictionary was compiled into regular expressions on every block and every recount of a project's keys, so an imported word list of a hundred thousand entries — a Wikipedia names file, for one — took minutes of processor time inside the request that asked for it, and the window stopped answering while the process stayed alive. The expressions are now compiled once per dictionary and only for the entries whose word is actually in the text; the same hundred-thousand-entry list is read in about a quarter of a second instead of six minutes, and a project with it opens and voices again.
