@@ -442,6 +442,22 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
       const job_id = r.job_id;
       setJob({ id: job_id, ids: scope.ids ?? null });
       await followJob(job_id, "synth");
+      // The project can ask for the result to sound once the run ends: the block it voiced, or the whole book from the
+      // first block that got a take. Nothing is started when nothing was voiced.
+      const p = latestProject.current;
+      if (p?.settings.autoplay) {
+        const order = blockList(p).map((b) => b.id);
+        if (scope.ids?.length === 1) {
+          const b = blockList(p).find((x) => x.id === scope.ids![0]);
+          if (b && activeTake(b)) playBlock(b, []);
+        } else {
+          const first = order.find((id) => p.status?.[id]?.state === "ready");
+          if (first) {
+            stopAudio();
+            setQueue(order.slice(order.indexOf(first)));
+          }
+        }
+      }
     } catch (e) {
       setJobError(errorText(e));
       if (e instanceof ApiError && e.code === "no_voice") {
@@ -756,6 +772,9 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
       </main>
     );
   }
+  const menuTarget = menu ? blocks.find((b) => b.id === menu.id) ?? null : null;
+  const menuIdList = menuIds();
+  const menuItem = "w-full inline-flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-[var(--color-surface-2)] text-left";
   const bar = "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--color-border)] text-[12px] font-medium hover:border-[var(--color-accent)] disabled:opacity-40 transition-colors";
   return (
     <main className="flex-1 min-h-0 flex flex-col" data-mcp-page={`Speech: ${project.name}`}>
@@ -1071,50 +1090,45 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
       {quality && <QualityReport pid={pid} blocks={blocks} onClose={() => setQuality(false)} onChanged={reload} onJump={(id) => { setSelected([id]); showBlockRow(id, { smooth: true }); }} />}
       {linting && <LintDialog pid={pid} blocks={blocks} onClose={() => setLinting(false)} onJump={(id) => { setSelected([id]); showBlockRow(id, { smooth: true }); }} />}
       {exporting && <ExportDialog pid={pid} project={project} onChange={edit} flush={flush} onClose={() => setExporting(false)} onVoiceMissing={(ids) => { setExporting(false); void runSynth({ ids, force: true }); }} onDone={(file) => { setExported(true); pushActivity(t("speech.exported", { file }), "done"); }} />}
-      {menu && (() => {
-        const ids = menuIds();
-        const target = blocks.find((b) => b.id === menu.id);
-        const item = "w-full inline-flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-[var(--color-surface-2)] text-left";
-        return (
-          <>
-            <div className="fixed inset-0 z-[75]" onMouseDown={() => setMenu(null)}
-              onContextMenu={(e) => { e.preventDefault(); setMenu(null); }} />
-            <div role="menu" aria-label={t("speech.blockMenu")}
-              style={{ left: Math.min(menu.x, Math.max(0, window.innerWidth - 240)), top: Math.min(menu.y, Math.max(0, window.innerHeight - 320)) }}
-              className="fixed z-[76] w-56 rounded-lg glass-panel border border-[var(--color-border)] p-1 space-y-0.5 text-[12px] shadow-xl">
-              {target && (
-                <button role="menuitem" className={item} onClick={() => { setMenu(null); actions(target).play(); }}>
-                  <Play size={13} />{playing === target.id ? t("voices.stop") : t("voice.preview")}
-                </button>
-              )}
-              <button role="menuitem" className={item} disabled={!target} onClick={() => { setMenu(null); void runSynth({ ids, force: true }); }}>
-                <Sparkles size={13} />{t("speech.voiceBlock")}
+      {menu && (
+        <>
+          <div className="fixed inset-0 z-[75]" onMouseDown={() => setMenu(null)}
+            onContextMenu={(e) => { e.preventDefault(); setMenu(null); }} />
+          <div role="menu" aria-label={t("speech.blockMenu")}
+            style={{ left: Math.min(menu.x, Math.max(0, window.innerWidth - 240)), top: Math.min(menu.y, Math.max(0, window.innerHeight - 320)) }}
+            className="fixed z-[76] w-56 rounded-lg glass-panel border border-[var(--color-border)] p-1 space-y-0.5 text-[12px] shadow-xl">
+            {menuTarget && (
+              <button role="menuitem" className={menuItem} onClick={() => { setMenu(null); actions(menuTarget).play(); }}>
+                <Play size={13} />{playing === menuTarget.id ? t("voices.stop") : t("voice.preview")}
               </button>
-              <div className="my-1 border-t border-[var(--color-border)]" />
-              <button role="menuitem" className={item} onClick={() => { setMenu(null); cloneChosen(ids); }}>
-                <CopyPlus size={13} />{t("speech.cloneBlock")}
-              </button>
-              <button role="menuitem" className={item} onClick={() => { setMenu(null); addNear(menu.id, "above"); }}>
-                <ArrowLeft size={13} className="rotate-90" />{t("speech.addAbove")}
-              </button>
-              <button role="menuitem" className={item} onClick={() => { setMenu(null); addNear(menu.id, "below"); }}>
-                <ArrowLeft size={13} className="-rotate-90" />{t("speech.insertAfter")}
-              </button>
-              <div className="my-1 border-t border-[var(--color-border)]" />
-              <button role="menuitem" className={item} onClick={() => { setMenu(null); markReview(ids, "approved"); }}>
-                <Check size={13} />{t("review.approveSelected")}
-              </button>
-              <button role="menuitem" className={item} onClick={() => { setMenu(null); markReview(ids, "fix"); }}>
-                <Wrench size={13} />{t("speech.menuFix")}
-              </button>
-              <button role="menuitem" className={`${item} text-[var(--color-warn)]`} disabled={blocks.length <= ids.length}
-                onClick={() => { setMenu(null); deleteChosen(ids); }}>
-                <Trash2 size={13} />{t("speech.deleteChosen", { n: ids.length })}
-              </button>
-            </div>
-          </>
-        );
-      })()}
+            )}
+            <button role="menuitem" className={menuItem} disabled={!menuTarget} onClick={() => { setMenu(null); void runSynth({ ids: menuIdList, force: true }); }}>
+              <Sparkles size={13} />{t("speech.voiceBlock")}
+            </button>
+            <div className="my-1 border-t border-[var(--color-border)]" />
+            <button role="menuitem" className={menuItem} onClick={() => { setMenu(null); cloneChosen(menuIdList); }}>
+              <CopyPlus size={13} />{t("speech.cloneBlock")}
+            </button>
+            <button role="menuitem" className={menuItem} onClick={() => { setMenu(null); addNear(menu.id, "above"); }}>
+              <ArrowLeft size={13} className="rotate-90" />{t("speech.addAbove")}
+            </button>
+            <button role="menuitem" className={menuItem} onClick={() => { setMenu(null); addNear(menu.id, "below"); }}>
+              <ArrowLeft size={13} className="-rotate-90" />{t("speech.insertAfter")}
+            </button>
+            <div className="my-1 border-t border-[var(--color-border)]" />
+            <button role="menuitem" className={menuItem} onClick={() => { setMenu(null); markReview(menuIdList, "approved"); }}>
+              <Check size={13} />{t("review.approveSelected")}
+            </button>
+            <button role="menuitem" className={menuItem} onClick={() => { setMenu(null); markReview(menuIdList, "fix"); }}>
+              <Wrench size={13} />{t("speech.menuFix")}
+            </button>
+            <button role="menuitem" className={`${menuItem} text-[var(--color-warn)]`} disabled={blocks.length <= menuIdList.length}
+              onClick={() => { setMenu(null); deleteChosen(menuIdList); }}>
+              <Trash2 size={13} />{t("speech.deleteChosen", { n: menuIdList.length })}
+            </button>
+          </div>
+        </>
+      )}
     </main>
   );
 }
