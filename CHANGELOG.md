@@ -8,6 +8,8 @@ release notes on GitHub are taken from the release's section.
 
 ### Added
 
+- **A long book is filtered by block status and searched**: from twenty blocks a project shows a filter — all blocks, the ones that need work (not voiced, out of date, failed), one state, or a search over the text and the speaker — with the number of matches and arrows that bring the next match into view; a 4500-block book is where finding the last few defective blocks hurt (#47, #37).
+
 - **The agent panel shows the steps of connecting an agent**: it listed the address, the `claude mcp add` command and the client config block, but not what to do with them — «не могу подключить агента» (#51). The panel now names the three steps: copy, paste into the client (Claude Code command, or `%APPDATA%\Claude\claude_desktop_config.json` for Claude Desktop) and write in the agent's own window.
 - **A user guide tells how a book is voiced**: `docs/USER-GUIDE.md` walks from a text file to the exported parts, with the split modes, the speed and memory a long voicing really takes, and the way an agent is connected (#44, #51); the export dialog's own hints already follow it.
 
