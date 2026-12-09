@@ -180,9 +180,10 @@ pub fn timing_issues(words: &[crate::voices::ref_pick::Word], speech_end: f64, p
     if words.iter().filter(|w| !w.word.chars().any(|c| c.is_ascii_digit())).any(|w| {
         let letters = w.word.chars().filter(|c| c.is_alphabetic()).count().max(1) as f64;
         let d = w.end - w.start;
-        // a phrase the text ends with a pause ("Ну...") or a pause written between phrases ([pause 3s]) lets a word
-        // beside it sound longer: recognition gives the pause to the word before it, so the word may carry it whole
-        d > STRETCH_SECS + pause_secs.min(3.0) && d > letters * STRETCH_PER_LETTER
+        // a phrase the text ends with a pause ("Ну...") or a pause written between phrases ([pause 5s]) lets a word
+        // beside it sound longer: recognition gives the pause to the word before it, so the word may carry it whole —
+        // the allowance is the whole written pause (it is capped at 10 s where the markup is read)
+        d > STRETCH_SECS + pause_secs && d > letters * STRETCH_PER_LETTER
     }) {
         issues.push("stretched".to_string());
     }
@@ -246,10 +247,10 @@ mod tests {
     #[test]
     fn a_pause_written_between_phrases_is_no_stretched_word() {
         let word = |w: &str, a: f64, z: f64| crate::voices::ref_pick::Word { word: w.to_string(), start: a, end: z };
-        // recognition heard the 3 s pause after «конца.» as the tail of that word
-        let words = vec![word("Он", 0.0, 0.3), word("конца", 0.5, 3.8), word("В", 3.8, 4.1)];
-        assert!(!timing_issues(&words, 4.1, 3.0).contains(&"stretched".to_string()), "the written pause explains the length");
-        assert!(timing_issues(&words, 4.1, 0.0).contains(&"stretched".to_string()), "without the pause the word is stretched");
+        // recognition heard the 5 s pause after «ночи.» as the tail of that word
+        let words = vec![word("Спокойной", 0.0, 0.8), word("ночи", 0.8, 5.84)];
+        assert!(!timing_issues(&words, 5.84, 5.0).contains(&"stretched".to_string()), "the written pause explains the length");
+        assert!(timing_issues(&words, 5.84, 0.0).contains(&"stretched".to_string()), "without the pause the word is stretched");
     }
 
     #[test]
