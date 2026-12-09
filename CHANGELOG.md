@@ -9,6 +9,7 @@ release notes on GitHub are taken from the release's section.
 ### Fixed
 
 - **A big pronunciation dictionary no longer freezes the window**: the dictionary was compiled into regular expressions on every block and every recount of a project's keys, so an imported word list of a hundred thousand entries — a Wikipedia names file, for one — took minutes of processor time inside the request that asked for it, and the window stopped answering while the process stayed alive. The expressions are now compiled once per dictionary and only for the entries whose word is actually in the text; the same hundred-thousand-entry list is read in about a quarter of a second instead of six minutes, and a project with it opens and voices again.
+- **«Подготовка текста» answers for the engine the block actually uses**: the panel always adapted the text for the project's default engine, so with a cloned voice — Higgs by default — every engine showed the same answer, and a hand-placed stress came back stripped and reported as dropped even for Supertonic 3 and Qwen3-TTS (Russian stress), which read the acute. It now takes the engine it is asked about, then the block's, and shows either the marked text the engine will receive or the honest «ударения отброшены». The same panel also judged the block's language by the project's, so a Russian block in an English project reported no stress at all while synthesis placed it; the block's own language decides now.
 
 ## 0.5.0 — 2026-11-10
 
