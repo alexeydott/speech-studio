@@ -741,6 +741,20 @@ pub fn from_text(name: &str, text: &str, narrator: &str) -> SpeechProject {
     }
 }
 
+/// The chapters a text is split into for a project whose text is replaced whole: one chapter, named by the caller, cut
+/// by the asked split (`paragraphs`, `blank` or `lines`); an empty text leaves no chapter at all.
+pub fn chapters_from_text(text: &str, split: &str, narrator: &str, title: &str) -> Vec<Chapter> {
+    if text.trim().is_empty() {
+        return Vec::new();
+    }
+    let project = match split {
+        "lines" => from_lines("", text, narrator),
+        "blank" => from_blank_lines("", text, narrator),
+        _ => from_text("", text, narrator),
+    };
+    project.chapters.into_iter().map(|mut chapter| { chapter.title = title.to_string(); chapter }).collect()
+}
+
 /// Пакет: каждый абзац между пустыми строками — один блок целиком, без нарезки длинного абзаца по предложениям.
 pub fn from_blank_lines(name: &str, text: &str, narrator: &str) -> SpeechProject {
     let text = lf(text);
@@ -1170,6 +1184,16 @@ mod tests {
         next.chapters[0].blocks[0].takes[0].cut = Some([0.1, 0.9]);
         reset_moved_checks(&mut next, &p);
         assert!(next.chapters[0].blocks[0].takes[0].qc.is_none(), "a moved cut drops the verdict about the old edges");
+    }
+
+    #[test]
+    fn a_replaced_text_is_split_by_the_asked_mode() {
+        let text = "Первый абзац.\n\nВторой абзац.";
+        assert_eq!(chapters_from_text(text, "paragraphs", "Н", "").first().map_or(0, |c| c.blocks.len()), 2);
+        assert_eq!(chapters_from_text(text, "blank", "Н", "").first().map_or(0, |c| c.blocks.len()), 2);
+        assert_eq!(chapters_from_text("Один\nДва", "lines", "Н", "").first().map_or(0, |c| c.blocks.len()), 2);
+        assert!(chapters_from_text("   ", "paragraphs", "Н", "").is_empty(), "an empty text clears the project");
+        assert_eq!(chapters_from_text(text, "paragraphs", "Н", "").len(), 1, "one chapter, as the replacing text gives");
     }
 
     #[test]

@@ -8,6 +8,8 @@ release notes on GitHub are taken from the release's section.
 
 ### Added
 
+- **A project's text is replaced or cleared whole**: «Текст проекта» pastes a new text with the same split modes as creation, or clears the project keeping its name, settings and cast - the «clear the project and paste the text again» of #36; the takes of the removed blocks stay on disk.
+
 - **The voicing model can be kept in memory while a book is voiced**: «Держать модель озвучки в памяти» in Settings → quality stops recognition, separation and the director from unloading it to make room, so blocks do not pay for its weights again between them (the ask of #47 and the busy VRAM of #37); off by default, where a small card still gives the room away.
 
 - **A finished voicing plays by itself when the project asks for it**: «Включать прослушивание после озвучки» in the project settings plays the voiced block once its run ends, or the whole project from the first voiced block - the autoplay of #47 and #36.
