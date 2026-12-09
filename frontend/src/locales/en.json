@@ -1249,6 +1249,8 @@
     "fragmentRevoiceRun": "Voice the phrase",
     "splitParagraphs": "By paragraphs",
     "splitBlank": "One block per paragraph",
+    "splitMarkers": "By chapter marks",
+    "splitMarkersHint": "A line starting with # opens a chapter named by the rest of the line; a line of --- opens an unnamed chapter. An export by chapters gives a file per chapter.",
     "splitLines": "Each line is a clip",
     "textReplace": "Project text",
     "textReplaceHint": "Replace every block of this project with a pasted text (split as at creation), or clear the project: its name, settings and cast stay, and the takes of the removed blocks stay on disk.",

@@ -795,6 +795,38 @@ fn blocks_by_split(text: &str, split: &str, narrator: &str) -> Vec<Block> {
     project.chapters.into_iter().flat_map(|c| c.blocks).collect()
 }
 
+/// A project from a text whose chapters are marked: a line starting with `#` opens a chapter named by the rest of the
+/// line, a line of `---` opens an unnamed one; the text between markers is cut into blocks as a plain text is. A text
+/// with no marker is one chapter, as `from_text` makes it.
+pub fn from_marked_text(name: &str, text: &str, narrator: &str) -> SpeechProject {
+    let mut chapters: Vec<Chapter> = Vec::new();
+    let mut title = String::new();
+    let mut body = String::new();
+    let mut close = |title: &mut String, body: &mut String| {
+        if body.trim().is_empty() {
+            return;
+        }
+        let blocks = blocks_by_split(body, "paragraphs", narrator);
+        chapters.push(Chapter { id: new_id(), title: std::mem::take(title), blocks });
+        body.clear();
+    };
+    for line in text.lines() {
+        let trimmed = line.trim();
+        let heading = trimmed.starts_with('#').then(|| trimmed.trim_start_matches('#').trim().to_string());
+        if heading.is_some() || trimmed == "---" {
+            close(&mut title, &mut body);
+            title = heading.unwrap_or_default();
+        } else {
+            body.push_str(line);
+            body.push('\n');
+        }
+    }
+    close(&mut title, &mut body);
+    if chapters.is_empty() {
+        chapters.push(Chapter { id: new_id(), title: String::new(), blocks: blocks_by_split(text, "paragraphs", narrator) });
+    }
+    SpeechProject { name: name.to_string(), created: now(), chapters, ..Default::default() }
+}
 /// A project from files: each file is a chapter of its own (named by the file, its extension dropped), its text cut by
 /// `split` into blocks. An export by chapters then gives a file per source file.
 pub fn from_files_split(name: &str, files: &[(String, String)], narrator: &str, split: &str) -> SpeechProject {
@@ -1210,6 +1242,21 @@ mod tests {
         assert!(next.chapters[0].blocks[0].takes[0].qc.is_none(), "a moved cut drops the verdict about the old edges");
     }
 
+    #[test]
+    fn a_marked_text_opens_a_chapter_at_each_mark() {
+        let text = "# Глава первая\nПервый абзац.\n\nВторой абзац.\n# Глава вторая\nТретий абзац.\n---\nЧетвёртый абзац.";
+        let project = from_marked_text("Книга", text, "Рассказчик");
+        assert_eq!(project.chapters.len(), 3, "a chapter per mark");
+        assert_eq!(project.chapters[0].title, "Глава первая");
+        assert_eq!(project.chapters[0].blocks.len(), 2);
+        assert_eq!(project.chapters[1].title, "Глава вторая");
+        assert_eq!(project.chapters[1].blocks.len(), 1);
+        assert_eq!(project.chapters[2].title, "");
+        assert_eq!(project.chapters[2].blocks.len(), 1);
+        let one = from_marked_text("Книга", "Просто текст без марок.", "Рассказчик");
+        assert_eq!(one.chapters.len(), 1, "no mark, one chapter");
+        assert_eq!(one.chapters[0].blocks.len(), 1);
+    }
     #[test]
     fn each_imported_file_is_a_chapter_cut_by_the_split() {
         let files = vec![

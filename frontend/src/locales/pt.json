@@ -1249,6 +1249,8 @@
     "fragmentRevoiceRun": "Narrar a frase",
     "splitParagraphs": "Por parágrafos",
     "splitBlank": "Um bloco por parágrafo",
+    "splitMarkers": "Por marcas de capítulo",
+    "splitMarkersHint": "Uma linha que começa com # abre um capítulo com o resto da linha como título; uma linha --- abre um capítulo sem título. A exportação por capítulos dá um arquivo por capítulo.",
     "splitLines": "Cada linha é um clipe",
     "textReplace": "Texto do projeto",
     "textReplaceHint": "Substituir todos os blocos do projeto por um texto colado (mesma divisão da criação) ou limpar o projeto: o nome, as configurações e o elenco ficam, e as tomadas dos blocos removidos ficam no disco.",
