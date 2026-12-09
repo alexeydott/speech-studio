@@ -1249,6 +1249,8 @@
     "fragmentRevoiceRun": "为短语配音",
     "splitParagraphs": "按段落",
     "splitBlank": "每段一个块",
+    "splitMarkers": "按章节标记",
+    "splitMarkersHint": "以 # 开头的行开启一个以该行其余内容为标题的章节；单独一行 --- 开启无标题章节。按章节导出时每个章节得到一个文件。",
     "splitLines": "每行一个片段",
     "textReplace": "项目文本",
     "textReplaceHint": "用粘贴的文本替换项目的所有块（分块方式与创建时相同），或清空项目：项目名称、设置和角色保留，被移除块的配音文件仍留在磁盘上。",

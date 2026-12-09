@@ -1249,6 +1249,8 @@
     "fragmentRevoiceRun": "Doubler la phrase",
     "splitParagraphs": "Par paragraphes",
     "splitBlank": "Un bloc par paragraphe",
+    "splitMarkers": "Par marques de chapitre",
+    "splitMarkersHint": "Une ligne commençant par # ouvre un chapitre nommé par le reste de la ligne ; une ligne --- ouvre un chapitre sans nom. L'export par chapitres donne un fichier par chapitre.",
     "splitLines": "Chaque ligne est un clip",
     "textReplace": "Texte du projet",
     "textReplaceHint": "Remplacer tous les blocs du projet par un texte collé (même découpage qu'à la création) ou vider le projet : son nom, ses réglages et sa distribution restent, et les prises des blocs retirés restent sur le disque.",
