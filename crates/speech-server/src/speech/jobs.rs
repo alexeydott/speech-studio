@@ -980,11 +980,12 @@ fn sound_flags(take: &Take, spoken: &str, lang: &str, pace: f64, file: &Path, wa
     };
     let on = |k: &str| want.iter().any(|w| w == k);
     let features = crate::audio::flags::measure(&samples, SR, on("whistle"), on("audio_repeat"));
-    let mut raised = crate::audio::flags::flags(&features, want, spoken, norm);
+    // a written pause ([pause 5s]) is silence the take is meant to carry: it is neither little speech, nor a pause to
+    // mend, nor length to measure the words by, nor a runaway or cutoff of the model
+    let pause = stx::written_pause(&take.text);
+    let mut raised = crate::audio::flags::flags(&features, want, spoken, norm, pause);
     if on("defect") {
         let chars = stx::visible(spoken).chars().filter(|c| c.is_alphanumeric()).count();
-        // a written pause ([pause 5s]) is silence the take is meant to carry: it is neither a runaway nor a cutoff
-        let pause = stx::written_pause(&take.text);
         if let Some(d) = tts_host::defect(&samples, SR as i32, chars, lang, pace, pause) {
             raised.insert(0, d.to_string());
         }
