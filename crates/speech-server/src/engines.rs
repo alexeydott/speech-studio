@@ -420,6 +420,9 @@ pub fn for_window(models_root: &std::path::Path) -> Vec<Engine> {
             e.unavailable = Some(t!("render-audio8-missing"));
         } else if e.id == crate::engines::voxcpm::ENGINE && !crate::engines::voxcpm::installed(models_root) {
             e.unavailable = Some(t!("render-voxcpm-missing"));
+        } else if e.id == crate::engines::voxcpm::ENGINE && crate::engines::models::voxcpm_lora_chosen(models_root).is_some() && crate::engines::models::voxcpm_lora(models_root).is_none() {
+            let path = crate::engines::models::voxcpm_lora_chosen(models_root).unwrap_or_default();
+            e.unavailable = Some(t!("render-voxcpm-lora-missing", path = path));
         } else if e.id == crate::engines::qwen_tts::ENGINE && !crate::engines::qwen_tts::installed(models_root, &crate::engines::models::qwen_quant(models_root), false, false) {
             e.unavailable = Some(t!("render-qwen-missing"));
         } else if e.id == crate::engines::qwen_tts::ENGINE_STRESS && !crate::engines::qwen_tts::installed(models_root, &crate::engines::models::qwen_quant(models_root), true, true) {

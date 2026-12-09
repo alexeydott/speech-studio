@@ -8,6 +8,8 @@ release notes on GitHub are taken from the release's section.
 
 ### Added
 
+- **A LoRA adapter for VoxCPM2**: the folder with `lora_weights.safetensors` and `lora_config.json` (and its strength) is chosen in Settings → Models → Voicing; the audio.cpp session merges it when the model loads, so the cloned voice carries the timbre the adapter was trained for. An unusable adapter is named, not skipped; Higgs has no LoRA in the engine it runs on (#25).
+
 - **VoxCPM2 is a voicing engine**: a tokenizer-free multilingual voice (30 languages, 48 kHz) that clones from a short reference and its transcript, through the audio.cpp build the app already carries; the model is a 2.9 GB Q8_0 download offered in Models like Audio8, with the GPU memory it needs (about 5.4 GB) counted in the fit (#38).
 
 - **The player runs the whole project as one**: «Непрерывное воспроизведение» plays the blocks one after another with the project's pauses (a block's own pause after it wins) and puts the whole book on one scale — a position and a length, and a seek that starts the block holding that moment; off, the bar stays the block's own (#36).

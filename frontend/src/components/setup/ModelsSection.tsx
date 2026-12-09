@@ -346,6 +346,9 @@ export default function ModelsSection({ part = "models" }: { part?: "models" | "
             </>}
             {rowOf("supertonic3")}
             {rowOf("audio8")}
+            {rowOf("voxcpm2")}
+            <VoxcpmLora key={selv("voxcpm_lora") || "none"} path={selv("voxcpm_lora")} scale={selv("voxcpm_lora_scale")}
+              onSave={(value) => setSel("voxcpm_lora", value)} onClear={() => setSel("voxcpm_lora", "none")} onScale={(value) => setSel("voxcpm_lora_scale", value)} />
             {variantPicker("Qwen3-TTS 1.7B", ["qwen3-tts", "qwen3-tts-q8_0"])}
             {rowOf("qwen3-tts-engine")}
             {(() => {
@@ -453,6 +456,39 @@ export default function ModelsSection({ part = "models" }: { part?: "models" | "
           );
         })}
       </>)}
+    </div>
+  );
+}
+/** The LoRA adapter VoxCPM2 merges when it loads: its folder and strength, applied to the engine selection. */
+function VoxcpmLora({ path, scale, onSave, onClear, onScale }: {
+  path: string;
+  scale: string;
+  onSave: (path: string) => void;
+  onClear: () => void;
+  onScale: (scale: string) => void;
+}) {
+  const { t } = useTranslation();
+  const chosen = path && path !== "none" ? path : "";
+  const [draft, setDraft] = useState(chosen);
+  const apply = () => { if (draft.trim()) onSave(draft.trim()); };
+  return (
+    <div className="px-2.5 py-2 rounded-lg bg-[var(--color-surface-2)] border border-[var(--color-border)] space-y-1.5">
+      <div className="text-[12px] font-medium truncate">{t("settings.voxcpmLora")} <Hint text={t("settings.voxcpmLoraHint")} /></div>
+      <div className="flex items-center gap-1.5">
+        <input value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") apply(); }}
+          placeholder={t("settings.voxcpmLoraPlaceholder")} spellCheck={false}
+          className="min-w-0 flex-1 bg-[var(--color-surface)] border border-[var(--color-border)] rounded-md px-2 py-1 text-[11px] mono focus:border-[var(--color-accent)] focus:outline-none" />
+        <button onClick={apply} disabled={!draft.trim()}
+          className="shrink-0 px-2 py-1 rounded-md border border-[var(--color-border)] text-[11px] hover:border-[var(--color-accent)] disabled:opacity-40">{t("settings.voxcpmLoraApply")}</button>
+        {chosen && <button onClick={onClear} className="shrink-0 px-2 py-1 rounded-md border border-[var(--color-border)] text-[11px] hover:border-[var(--color-accent)]">{t("settings.voxcpmLoraClear")}</button>}
+      </div>
+      <label className="flex items-center gap-2 text-[11px] text-[var(--color-muted)]">
+        <span>{t("settings.voxcpmLoraScale")}</span>
+        <select value={scale || "1"} onChange={(e) => onScale(e.target.value)}
+          className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-md px-1.5 py-0.5 text-[11px] focus:border-[var(--color-accent)] focus:outline-none">
+          {["0.5", "0.75", "1", "1.25", "1.5"].map((s) => <option key={s} value={s}>{s}</option>)}
+        </select>
+      </label>
     </div>
   );
 }

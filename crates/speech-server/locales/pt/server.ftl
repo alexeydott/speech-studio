@@ -1244,3 +1244,4 @@ render-voxcpm-load-failed = O VoxCPM2 não carregou: { $error }
 render-voxcpm-model-missing = VoxCPM2 não foi baixado ({ $path }): baixe-o em Ajustes → Modelos → Voz.
 render-voxcpm-needs-voice = O VoxCPM2 clona uma voz: dê uma voz ao papel (um clone) ou escolha outro motor de vozagem.
 setup-comp-voxcpm-purpose = Voz multilíngue sem tokenizador (30 idiomas) com clonagem a partir de uma referência curta, saída em 48 kHz; um motor de narração alternativo.
+render-voxcpm-lora-missing = O adaptador LoRA escolhido para o VoxCPM2 não serve ({ $path }): indique em Ajustes -> Modelos -> Voz uma pasta com lora_weights.safetensors e lora_config.json, ou coloque none.

@@ -1250,3 +1250,4 @@ render-voxcpm-load-failed = VoxCPM2 did not load: { $error }
 render-voxcpm-model-missing = VoxCPM2 is not downloaded ({ $path }): download it in Settings → Models → Voicing.
 render-voxcpm-needs-voice = VoxCPM2 clones a voice: give the role a voice (a clone) or choose another voicing engine.
 setup-comp-voxcpm-purpose = Tokenizer-free multilingual voice (30 languages) cloning from a short reference, 48 kHz output; an alternative voicing engine.
+render-voxcpm-lora-missing = The LoRA adapter chosen for VoxCPM2 is not usable ({ $path }): point Settings -> Models -> Voicing at a folder with lora_weights.safetensors and lora_config.json, or set it to none.
