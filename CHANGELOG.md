@@ -6,6 +6,10 @@ release notes on GitHub are taken from the release's section.
 
 ## Unreleased
 
+### Fixed
+
+- **A phrase is no longer lost when the engine drops its stream**: the audio.cpp server serves one request at a time and answers a second one arriving beside it by tearing the first connection down, which reached the window as «audiocpp_server stream: request or response body error» and lost the block. Every call into that server — voicing, recognition, a task, an unloading of weights — now passes one gate, so nothing runs beside a phrase, and a phrase it dropped anyway is asked again (up to three times) instead of failing the block.
+
 ## 0.5.0 — 2026-11-10
 
 ### Added
