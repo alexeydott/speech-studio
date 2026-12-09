@@ -1244,3 +1244,9 @@ role-bad-id = «{ $id }» cannot be a role's id: up to 40 lowercase Latin letter
 role-unknown = There is no role «{ $id }» in the roles folder.
 role-none = No role is in play: take one in Live first.
 role-review-no-lines = Nothing was heard from the person under this role yet: hold the conversation first, then ask for its review.
+
+render-voxcpm-missing = VoxCPM2 is chosen but not downloaded: download it in Models (voicing) or choose another engine.
+render-voxcpm-load-failed = VoxCPM2 did not load: { $error }
+render-voxcpm-model-missing = VoxCPM2 is not downloaded ({ $path }): download it in Settings → Models → Voicing.
+render-voxcpm-needs-voice = VoxCPM2 clones a voice: give the role a voice (a clone) or choose another voicing engine.
+setup-comp-voxcpm-purpose = Tokenizer-free multilingual voice (30 languages) cloning from a short reference, 48 kHz output; an alternative voicing engine.

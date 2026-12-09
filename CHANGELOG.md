@@ -8,6 +8,8 @@ release notes on GitHub are taken from the release's section.
 
 ### Added
 
+- **VoxCPM2 is a voicing engine**: a tokenizer-free multilingual voice (30 languages, 48 kHz) that clones from a short reference and its transcript, through the audio.cpp build the app already carries; the model is a 2.9 GB Q8_0 download offered in Models like Audio8, with the GPU memory it needs (about 5.4 GB) counted in the fit (#38).
+
 - **The player runs the whole project as one**: «Непрерывное воспроизведение» plays the blocks one after another with the project's pauses (a block's own pause after it wins) and puts the whole book on one scale — a position and a length, and a seek that starts the block holding that moment; off, the bar stays the block's own (#36).
 
 - **A project's text is replaced or cleared whole**: «Текст проекта» pastes a new text with the same split modes as creation, or clears the project keeping its name, settings and cast - the «clear the project and paste the text again» of #36; the takes of the removed blocks stay on disk.

@@ -1238,3 +1238,9 @@ role-bad-id = «{ $id }» no puede ser el identificador de un rol: hasta 40 letr
 role-unknown = No hay ningún rol «{ $id }» en la carpeta de roles.
 role-none = No hay ningún rol elegido: elija uno primero en Live.
 role-review-no-lines = Con este rol aún no se ha oído nada de la persona: mantenga primero la conversación y pida después su análisis.
+
+render-voxcpm-missing = VoxCPM2 está elegido pero no descargado: descárgalo en Modelos (locución) o elige otro motor.
+render-voxcpm-load-failed = VoxCPM2 no se cargó: { $error }
+render-voxcpm-model-missing = VoxCPM2 no está descargado ({ $path }): descárgalo en Ajustes → Modelos → Voz.
+render-voxcpm-needs-voice = VoxCPM2 clona una voz: asigna una voz al papel (un clon) o elige otro motor de voz.
+setup-comp-voxcpm-purpose = Voz multilingüe sin tokenizador (30 idiomas) con clonación a partir de una referencia corta, salida a 48 kHz; un motor de locución alternativo.

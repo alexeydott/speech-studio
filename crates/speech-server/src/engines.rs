@@ -5,6 +5,7 @@
 pub(crate) mod acpp;
 pub(crate) mod asr;
 pub(crate) mod audio8;
+pub(crate) mod voxcpm;
 pub(crate) mod denoise;
 pub(crate) mod hw;
 pub(crate) mod models;
@@ -134,6 +135,39 @@ pub fn higgs() -> Engine {
 
 /// Языки файнтюна Audio8 Realistic-Air (карточка Edge0/Audio8-TTS-Realistic-Air: 23 языка, русский есть); прочее — авто.
 const AUDIO8_LANGS: &[&str] = &["ru", "en", "zh", "ja", "ko", "de", "fr", "es", "it", "pt", "pl", "nl", "ar", "fi", "hi", "id", "ms", "no", "sv", "th", "tr", "vi", "yue"];
+
+/// Языки VoxCPM2 (карточка openbmb/VoxCPM2: 30 языков, русский и английский есть; диалекты китайского — без кода).
+const VOXCPM_LANGS: &[&str] = &["ar", "my", "zh", "da", "nl", "en", "fi", "fr", "de", "el", "he", "hi", "id", "it", "ja", "km", "ko", "lo", "ms", "no", "pl", "pt", "ru", "es", "sw", "sv", "tl", "th", "tr", "vi"];
+
+/// VoxCPM2 (OpenBMB): tokenizer-free flow-matching voice, 30 languages, clone from a short reference; 48 kHz.
+pub fn voxcpm() -> Engine {
+    Engine {
+        id: crate::engines::voxcpm::ENGINE,
+        name: "VoxCPM2",
+        languages: VOXCPM_LANGS,
+        params: vec![
+            ParamSpec { key: "max_tokens", kind: "int", min: 0.0, max: MAX_TOKENS_LIMIT as f64, step: 64.0, default: 0.0 },
+        ],
+        seed_modes: &["random", "fixed", "inc", "dec"],
+        tag_format: "",
+        tags: Vec::new(),
+        sentence_tags: &[],
+        glued_tags: &[],
+        clone: "ref_text",
+        continuation: false,
+        streaming: false,
+        deterministic_seed: true,
+        max_chars: 200,
+        reads: Reads { stress: false, yo: true, phonemes: false, accent: false },
+        direction: false,
+        direction_presets_only: false,
+        presets: Vec::new(),
+        needs_voice: true,
+        ref_text_required: false,
+        ref_max_secs: None,
+        unavailable: None,
+    }
+}
 
 /// Audio8 TTS: компактный мультиязычный голос с zero-shot клоном по рефу и его тексту; без рефа говорит своим.
 /// Теги экспрессии не читает; параметры выборки — по карточке Realistic-Air (temperature 0.8, top_k 50, top_p 0.95).
@@ -368,7 +402,7 @@ pub fn tag_texts(engine: &Engine) -> Vec<String> {
 }
 
 pub fn all() -> Vec<Engine> {
-    vec![higgs(), audio8(), drama(), supertonic(), qwen(), qwen_stress(), openrouter(), catalog("google", "Google Gemini"), catalog("fal", "fal.ai"), catalog("runware", "Runware")]
+    vec![higgs(), audio8(), voxcpm(), drama(), supertonic(), qwen(), qwen_stress(), openrouter(), catalog("google", "Google Gemini"), catalog("fal", "fal.ai"), catalog("runware", "Runware")]
 }
 
 /// Движки для окна: у Higgs, Drama 3, Supertonic, Audio8 и Qwen3-TTS — почему они здесь не пойдут (видеокарта или
@@ -384,6 +418,8 @@ pub fn for_window(models_root: &std::path::Path) -> Vec<Engine> {
             e.unavailable = Some(t!("render-supertonic-missing"));
         } else if e.id == crate::engines::audio8::ENGINE && !crate::engines::audio8::installed(models_root) {
             e.unavailable = Some(t!("render-audio8-missing"));
+        } else if e.id == crate::engines::voxcpm::ENGINE && !crate::engines::voxcpm::installed(models_root) {
+            e.unavailable = Some(t!("render-voxcpm-missing"));
         } else if e.id == crate::engines::qwen_tts::ENGINE && !crate::engines::qwen_tts::installed(models_root, &crate::engines::models::qwen_quant(models_root), false, false) {
             e.unavailable = Some(t!("render-qwen-missing"));
         } else if e.id == crate::engines::qwen_tts::ENGINE_STRESS && !crate::engines::qwen_tts::installed(models_root, &crate::engines::models::qwen_quant(models_root), true, true) {

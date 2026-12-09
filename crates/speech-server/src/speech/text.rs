@@ -14,6 +14,7 @@ pub(super) fn adapter(engine: &str) -> Adapter {
         crate::engines::qwen_tts::ENGINE_STRESS => Adapter::Plain { acute: true, own: &[] },
         crate::engines::qwen_tts::ENGINE => Adapter::Plain { acute: false, own: &[] },
         crate::engines::audio8::ENGINE => Adapter::Plain { acute: false, own: &[] },
+        crate::engines::voxcpm::ENGINE => Adapter::Plain { acute: false, own: &[] },
         _ => Adapter::Higgs,
     }
 }

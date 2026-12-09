@@ -1037,3 +1037,9 @@ role-bad-id = “{ $id }”不能作为角色的标识：最多 40 个小写拉�
 role-unknown = 角色文件夹里没有角色“{ $id }”。
 role-none = 还没有选择角色：请先在 Live 中选择一个。
 role-review-no-lines = 在这个角色下还没有听到对方说的话：请先进行对话，再请求复盘。
+
+render-voxcpm-missing = 已选择 VoxCPM2 但尚未下载：请在「模型」（配音）中下载，或选择其他引擎。
+render-voxcpm-load-failed = VoxCPM2 加载失败：{ $error }
+render-voxcpm-model-missing = VoxCPM2 尚未下载（{ $path }）：请在"设置 → 模型 → 配音"中下载。
+render-voxcpm-needs-voice = VoxCPM2 需要克隆声音：请为该角色选择一个声音（克隆），或改用其他配音引擎。
+setup-comp-voxcpm-purpose = 无需分词的 30 语种语音，可通过短参考克隆，48 kHz 输出；可选的配音引擎。

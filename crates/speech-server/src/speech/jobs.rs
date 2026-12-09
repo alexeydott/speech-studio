@@ -57,6 +57,8 @@ fn load(p: &SpeechPaths, engine: &str, voice: Option<&str>, lang: &str) -> Resul
         tts_host::qwen(&p.models_root, clones, engine == crate::engines::qwen_tts::ENGINE_STRESS)?;
     } else if engine == crate::engines::audio8::ENGINE {
         tts_host::audio8(&p.repo_root, &p.models_root)?;
+    } else if engine == crate::engines::voxcpm::ENGINE {
+        tts_host::voxcpm(&p.repo_root, &p.models_root)?;
     } else if engine == "higgs" {
         tts_host::higgs(&p.repo_root, &p.models_root)?;
     }

@@ -19,6 +19,8 @@ pub const NEMOTRON: &str = "nemotron";
 pub const PARAKEET: &str = "parakeet-v3";
 pub const SUPERTONIC: &str = "supertonic";
 pub const AUDIO8: &str = "audio8";
+/// VoxCPM2 on the same server (the audio.cpp GGUF collection), 48 kHz.
+pub const VOXCPM2: &str = "voxcpm2";
 
 /// The models of transcribe.cpp's catalogue the server runs, reading their GGUF in place: Parakeet TDT v3 and Nemotron
 /// 3.5. Parakeet Ultra stays on transcribe.cpp: audio.cpp does not read its built-in VAD head.
@@ -182,6 +184,21 @@ fn models(models_root: &Path) -> Vec<ModelEntry> {
     }
     if crate::engines::audio8::installed(models_root) {
         out.push(ModelEntry::audio8_tts(AUDIO8, &crate::engines::audio8::gguf(models_root)));
+    }
+    if crate::engines::voxcpm::installed(models_root) {
+        // The crate carries no constructor for this family yet: the entry is the one its own spec names, task tts only.
+        out.push(ModelEntry {
+            id: VOXCPM2.to_string(),
+            family: "voxcpm2".into(),
+            path: crate::engines::voxcpm::gguf(models_root),
+            task: "tts".into(),
+            mode: acpp_server::Mode::Offline,
+            load_options: Map::new(),
+            session_options: Map::new(),
+            default_request_options: Map::new(),
+            busy_timeout_ms: None,
+            output_rate: Some(48_000),
+        });
     }
     let turn = smart_turn_gguf(models_root);
     if turn.is_file() {
