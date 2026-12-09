@@ -840,14 +840,6 @@ pub fn from_files_split(name: &str, files: &[(String, String)], narrator: &str, 
         .collect();
     SpeechProject { name: name.to_string(), created: now(), chapters, ..Default::default() }
 }
-pub fn from_files(name: &str, files: &[(String, String)], narrator: &str) -> SpeechProject {
-    let blocks = files
-        .iter()
-        .filter(|(_, t)| !t.trim().is_empty())
-        .map(|(file, t)| Block { id: new_id(), speaker: narrator.to_string(), text: t.trim().to_string(), note: file.clone(), ..Default::default() })
-        .collect();
-    SpeechProject { name: name.to_string(), created: now(), chapters: vec![Chapter { id: new_id(), title: String::new(), blocks }], ..Default::default() }
-}
 
 /// Блок, чей дубль служит рефом продолжения: ближайший видимый выше с тем же голосом и выбранным дублем.
 pub fn continuation_source<'a>(project: &'a SpeechProject, b: &Block) -> Option<(&'a Block, &'a Take)> {
