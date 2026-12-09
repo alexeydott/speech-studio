@@ -8,6 +8,8 @@ release notes on GitHub are taken from the release's section.
 
 ### Added
 
+- **A block is ticked by its empty space and has a context menu**: a click on the row's free area selects it (Ctrl, Cmd or Shift adds another), a right-click gives play, voice, duplicate, add above, add below, approve, mark to fix and delete, and Delete removes the selection — the block management of #36.
+
 - **A long book is filtered by block status and searched**: from twenty blocks a project shows a filter — all blocks, the ones that need work (not voiced, out of date, failed), one state, or a search over the text and the speaker — with the number of matches and arrows that bring the next match into view; a 4500-block book is where finding the last few defective blocks hurt (#47, #37).
 
 - **The agent panel shows the steps of connecting an agent**: it listed the address, the `claude mcp add` command and the client config block, but not what to do with them — «не могу подключить агента» (#51). The panel now names the three steps: copy, paste into the client (Claude Code command, or `%APPDATA%\Claude\claude_desktop_config.json` for Claude Desktop) and write in the agent's own window.
