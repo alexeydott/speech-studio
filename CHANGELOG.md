@@ -8,6 +8,8 @@ release notes on GitHub are taken from the release's section.
 
 ### Added
 
+- **Several voices are deleted at once**: the library takes a selection of voices and deletes it after one confirmation — the same for one voice or fifty, which closes the request of #52 and #53.
+
 - **A text can be split so that each paragraph between blank lines is one block**: the split choice offered «By paragraphs» (a long paragraph is cut at sentences) and «Each line is a clip»; a third one keeps a paragraph whole, which is how a text whose paragraphs are items reads best.
 
 ### Changed
@@ -16,6 +18,8 @@ release notes on GitHub are taken from the release's section.
 - **A project with a huge pronunciation dictionary opens at once**: the dictionary lived inside `project.json`, so an imported list of a hundred thousand entries made the file 41 MB and every opening and every window read carried it — such a project took 16 to 23 seconds to open. The dictionary is now `workspace/<pid>/dictionary.json`, the window asks for it separately when the dictionary panel is opened, and the project payload stays tiny; the same project opens in about a fifth of a second, and the dictionary itself arrives in half a second. Packages and older projects still carry it inside `project.json`, and saving moves it out.
 
 ### Fixed
+
+- **A voice whose name has brackets can be deleted**: every operation on a voice ran its name through the cleanup used for new names, so the pack voice `RU_MALE_Zadornov(koncert)` became `RU_MALE_Zadornovkoncert` and the server answered «no voice named …» — the name the library shows is the name every operation takes now (the reported pack voice that could not be deleted).
 
 - **An engine downloaded in Settings is offered at once**: a project's engine picker read the engines when the window opened, so an engine downloaded while the window was open stayed missing from the dropdown until the window was reloaded — the report of «Не работает выбор Движка». Pickers that are open now read the list again when a download or a removal of a component settles.
 
