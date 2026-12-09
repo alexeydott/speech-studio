@@ -27,10 +27,13 @@ release notes on GitHub are taken from the release's section.
 
 ### Changed
 
+
 - **An agent changes a project's pronunciation rules with its own tools**: the window no longer carries a project's dictionary with the project, so `project_dictionary_get` and `project_dictionary_set` read and save the rules of one project (the global dictionary keeps `dictionary_get` and `dictionary_set`); `dictionary_set` no longer claims a project's entries come with `project_update`.
 - **A project with a huge pronunciation dictionary opens at once**: the dictionary lived inside `project.json`, so an imported list of a hundred thousand entries made the file 41 MB and every opening and every window read carried it — such a project took 16 to 23 seconds to open. The dictionary is now `workspace/<pid>/dictionary.json`, the window asks for it separately when the dictionary panel is opened, and the project payload stays tiny; the same project opens in about a fifth of a second, and the dictionary itself arrives in half a second. Packages and older projects still carry it inside `project.json`, and saving moves it out.
 
 ### Fixed
+
+- **A book pasted with Windows line endings splits correctly**: the blank-line split and the paragraph split looked for `\n\n`, so a text copied from a Windows file (CRLF) became one block; the text is normalised before splitting (#47).
 
 - **A take whose edges moved is checked again**: the quality verdict stayed on a take after its `cut` changed, so a false defect could travel into the report with the new edges; moving the edges now drops the old verdict and the take is checked anew (#37).
 

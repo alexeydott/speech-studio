@@ -668,8 +668,18 @@ pub fn split_text(text: &str, narrator: &str) -> Vec<(String, String)> {
 
 /// `split_text`, and with `lines` the direct speech of each narrator paragraph (`direct_speech`) goes to that speaker,
 /// the author's words staying the narrator's.
+/// Text with one kind of line ending: a book pasted on Windows (CRLF) must split like one written with LF.
+fn lf(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.contains('\r') {
+        std::borrow::Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    }
+}
+
 pub fn split_text_lines(text: &str, narrator: &str, lines: Option<&str>) -> Vec<(String, String)> {
-    if let Some(tags) = dialog_tags(text) {
+    let text = lf(text);
+    if let Some(tags) = dialog_tags(&text) {
         let mut out: Vec<(String, String)> = Vec::new();
         let mut after_break = true;
         for raw in text.lines() {
@@ -733,6 +743,7 @@ pub fn from_text(name: &str, text: &str, narrator: &str) -> SpeechProject {
 
 /// Пакет: каждый абзац между пустыми строками — один блок целиком, без нарезки длинного абзаца по предложениям.
 pub fn from_blank_lines(name: &str, text: &str, narrator: &str) -> SpeechProject {
+    let text = lf(text);
     let blocks = text
         .split("\n\n")
         .map(|p| p.split_whitespace().collect::<Vec<_>>().join(" "))
@@ -835,7 +846,8 @@ pub fn reset_moved_checks(project: &mut SpeechProject, was: &SpeechProject) {
     }
 }
 
-pub fn status(b: &Block, key: &str) -> &'static str {    if says_nothing(&b.text) || b.hidden {
+pub fn status(b: &Block, key: &str) -> &'static str {
+    if says_nothing(&b.text) || b.hidden {
         return "skipped";
     }
     let active = b.active.and_then(|n| b.takes.iter().find(|t| t.n == n));
@@ -1165,5 +1177,16 @@ mod tests {
         let json = r#"{"kind":"speech","version":1,"name":"Book","created":0,"settings":{},"chapters":[]}"#;
         let project: SpeechProject = serde_json::from_str(json).unwrap();
         assert!(!project.settings.autoplay, "a project saved before the setting existed does not start playing");
+    }
+
+    #[test]
+    fn a_book_pasted_with_windows_line_endings_splits_the_same() {
+        let crlf = "Первый абзац.\r\n\r\nВторой абзац.";
+        assert_eq!(from_blank_lines("b", crlf, "Н").blocks().count(), 2, "two paragraphs with CRLF stay two blocks");
+        assert_eq!(from_text("b", crlf, "Н").blocks().count(), 2, "the paragraph split reads CRLF too");
+        assert_eq!(
+            split_text(crlf, "Н"),
+            vec![("Н".to_string(), "Первый абзац.".to_string()), ("Н".to_string(), "Второй абзац.".to_string())]
+        );
     }
 }
