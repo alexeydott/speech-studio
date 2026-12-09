@@ -6,6 +6,10 @@ release notes on GitHub are taken from the release's section.
 
 ## Unreleased
 
+### Added
+
+- **A text can be split so that each paragraph between blank lines is one block**: the split choice offered «By paragraphs» (a long paragraph is cut at sentences) and «Each line is a clip»; a third one keeps a paragraph whole, which is how a text whose paragraphs are items reads best.
+
 ### Changed
 
 - **An agent changes a project's pronunciation rules with its own tools**: the window no longer carries a project's dictionary with the project, so `project_dictionary_get` and `project_dictionary_set` read and save the rules of one project (the global dictionary keeps `dictionary_get` and `dictionary_set`); `dictionary_set` no longer claims a project's entries come with `project_update`.
@@ -29,7 +33,6 @@ release notes on GitHub are taken from the release's section.
 
 ### Added
 
-- **A text can be split so that each paragraph between blank lines is one block**: the split choice offered «By paragraphs» (a long paragraph is cut at sentences) and «Each line is a clip»; a third one keeps a paragraph whole, which is how a text whose paragraphs are items reads best.
 
 - **Audio8 TTS Realistic-Air — a compact multilingual voice with zero-shot cloning** (Settings → Models → Voicing): a new voicing engine beside Higgs and Supertonic — the Audio8 Realistic-Air 0.6B model (Q8_0, 1.5 GB) on the audio.cpp server. It speaks 23 languages, Russian among them, with its own stress, clones a voice from a reference clip and its exact transcript, and answers a phrase at a time at 44.1 kHz. Download it in Models; Higgs stays the default.
 - **Roles in Live: a trainer for any conversation** — pick who the agent plays (Live → Role): an interviewer, an investor, a client after a discount, a sceptic, a boss who refuses a raise, a difficult colleague, an audience with a question, a language partner, a debate opponent. A role is a ready idea, not a frame: the agent may change it, and you two can make up your own just by talking — a hard conversation, a diction or language drill, an improvisation, a scene of a play — and keep it for next time (`live_role_list`, `live_role_set`). Every role is a file in the studio's `roles` folder that you can edit or add to. After the conversation the agent's review (`live_role_review`) gives your pace, pauses, filler words and how soon you answered, three of your phrases, three things to change and one goal, compared with your last time in the same role.
