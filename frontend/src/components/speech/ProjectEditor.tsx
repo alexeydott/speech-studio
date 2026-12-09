@@ -44,7 +44,7 @@ const NOT_READY_SETTINGS: Record<string, string> = { no_key: "cloud:key", model_
 import { LAZY_FROM, showBlockRow } from "./blockRows";
 import { timelineOf, seekProject } from "../../lib/transportTimeline";
 import { STATUS_FILTERS, visibleBlocks, type ReviewFilter, type StatusFilter } from "../../lib/blockFilter";
-import { duplicateBlocks, insertBlock, removeBlocks } from "../../lib/blockEdits";
+import { chapterVoiceOf, duplicateBlocks, insertBlock, removeBlocks, setChapterVoice } from "../../lib/blockEdits";
 import VoicePicker from "./VoicePicker";
 import ProjectSettings from "./ProjectSettings";
 import ProjectTextDialog from "./ProjectTextDialog";
@@ -1037,7 +1037,16 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
             return (
             <SortableContext key={c.id} items={chapterItemIds.get(c.id) ?? c.blocks.map((b) => b.id)} strategy={verticalListSortingStrategy}>
             <section className="max-w-4xl mx-auto">
-              {project.chapters.length > 1 && <h2 className="mt-4 mb-2 text-[13px] font-semibold text-[var(--color-muted)]">{c.title || t("speech.chapter")}</h2>}
+              {project.chapters.length > 1 && (
+                <div className="mt-4 mb-2 flex flex-wrap items-center gap-2">
+                  <h2 className="text-[13px] font-semibold text-[var(--color-muted)]">{c.title || t("speech.chapter")}</h2>
+                  <span className="text-[11px] text-[var(--color-muted)]">{t("speech.chapterVoice")} <Hint text={t("speech.chapterVoiceHint")} /></span>
+                  <VoicePicker engine={engineOf(project, c.blocks[0] ?? blocks[0])} value={chapterVoiceOf(c)}
+                    onChange={(v) => edit((p) => { const chapter = p.chapters.find((x) => x.id === c.id); if (chapter) setChapterVoice(chapter, v); return p; })}
+                    inherit={t("speech.voiceAsCast")} label={t("speech.chapterVoice")}
+                    className="w-52 bg-[var(--color-surface-2)] border border-[var(--color-border)] rounded-lg px-2 py-1 text-[11px]" />
+                </div>
+              )}
               <ol className="space-y-0.5">
                 {shown.map((b) => {
                   const index = blockIndex.get(b.id) ?? 0;

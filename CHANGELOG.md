@@ -8,6 +8,8 @@ release notes on GitHub are taken from the release's section.
 
 ### Added
 
+- **A chapter speaks with its own voice**: the heading of each chapter of a multi-chapter book has a voice picker that sets that voice on all the blocks of the chapter at once (or back to the cast's), so chapters can have different narrators without recreating the project; a single block can still be given its own voice (#55).
+
 - **Each imported file is a chapter**: a project made from files keeps one chapter per file (named by the file), its text cut by the chosen split mode; an export by chapters now gives a file per source file, so a book imported from separate chapters exports as separate audio files (#55).
 
 - **An own recording becomes a block and its text can be corrected**: importing a clip as a block's own reference now can keep the clip as the block's take ("keep the recording as the block's take"): its recognised text is the block's text, and a phrase voiced again replaces those words in the recording, the rest of the recording staying (#36.4.5).

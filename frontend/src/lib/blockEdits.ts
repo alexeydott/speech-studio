@@ -1,4 +1,4 @@
-import type { Block, SpeechProject } from "./speech";
+import type { Block, Chapter, SpeechProject } from "./speech";
 
 /** A shallow copy deep enough for an edit: a project of thousands of blocks is copied on every keystroke, so a full
  * structuredClone is too heavy — the chapters, the blocks and their takes are copied, the settings go by reference and
@@ -16,6 +16,23 @@ export function cloneProject(project: SpeechProject): SpeechProject {
   };
 }
 
+/** The voice every block of a chapter speaks with, or null when they differ (or inherit from the cast): what the chapter
+ * picker shows. */
+export function chapterVoiceOf(chapter: Chapter): string | null {
+  const first = chapter.blocks[0]?.voice ?? null;
+  return chapter.blocks.every((b) => (b.voice ?? null) === first) ? first : null;
+}
+
+/** Sets the voice of every block of a chapter at once (null — back to the cast's voice): a whole chapter of the book
+ * spoken by another narrator, without a block-by-block edit. */
+export function setChapterVoice(chapter: Chapter, voice: string | null): number {
+  let changed = 0;
+  for (const block of chapter.blocks) {
+    if ((block.voice ?? null) !== voice) changed++;
+    block.voice = voice;
+  }
+  return changed;
+}
 /** A block with nothing voiced yet: what a new empty block starts as. */
 export function emptyBlock(id: string, speaker: string, text = ""): Block {
   return { id, speaker, voice: null, text, direction: "", pause_ms: null, hidden: false, takes: [], active: null, pinned: null, error: null, note: "", marker: "", start: null, end: null };
