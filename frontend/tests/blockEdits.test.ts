@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cloneProject, duplicateBlocks, emptyBlock, insertBlock, removeBlocks } from "../src/lib/blockEdits";
+import { chapterVoiceOf, cloneProject, duplicateBlocks, emptyBlock, insertBlock, removeBlocks, setChapterVoice } from "../src/lib/blockEdits";
 import type { Block, SpeechProject } from "../src/lib/speech";
 
 const project = (blocks: Block[]): SpeechProject => ({
@@ -32,6 +32,19 @@ describe("editing the blocks of a project", () => {
     expect(copy.chapters).not.toBe(p.chapters);
     expect(copy.chapters[0]).not.toBe(p.chapters[0]);
     expect(copy.chapters[0].blocks[0]).not.toBe(p.chapters[0].blocks[0]);
+  });
+
+  it("sets a voice on a whole chapter, and back to the cast's", () => {
+    const p = project([emptyBlock("a", "Анна", "Раз"), emptyBlock("b", "Анна", "Два")]);
+    const chapter = p.chapters[0];
+    expect(chapterVoiceOf(chapter)).toBeNull();
+    expect(setChapterVoice(chapter, "Пётр")).toBe(2);
+    expect(chapter.blocks.map((b) => b.voice)).toEqual(["Пётр", "Пётр"]);
+    expect(chapterVoiceOf(chapter)).toBe("Пётр");
+    chapter.blocks[1].voice = "Анна";
+    expect(chapterVoiceOf(chapter)).toBeNull();
+    expect(setChapterVoice(chapter, null)).toBe(2);
+    expect(chapter.blocks.map((b) => b.voice)).toEqual([null, null]);
   });
 
   it("duplicates a block after its original without its takes or review", () => {
