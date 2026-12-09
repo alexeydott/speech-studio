@@ -27,6 +27,8 @@ release notes on GitHub are taken from the release's section.
 
 ### Changed
 
+- **A book of thousands of blocks edits without a pause**: every keystroke deep-copied the whole project for undo — on 4500 blocks that was the lag; the working copy is a light copy now and a typing burst is one undo step, while a filter no longer hides the block a search or a check jumps to (#47).
+
 
 - **An agent changes a project's pronunciation rules with its own tools**: the window no longer carries a project's dictionary with the project, so `project_dictionary_get` and `project_dictionary_set` read and save the rules of one project (the global dictionary keeps `dictionary_get` and `dictionary_set`); `dictionary_set` no longer claims a project's entries come with `project_update`.
 - **A project with a huge pronunciation dictionary opens at once**: the dictionary lived inside `project.json`, so an imported list of a hundred thousand entries made the file 41 MB and every opening and every window read carried it — such a project took 16 to 23 seconds to open. The dictionary is now `workspace/<pid>/dictionary.json`, the window asks for it separately when the dictionary panel is opened, and the project payload stays tiny; the same project opens in about a fifth of a second, and the dictionary itself arrives in half a second. Packages and older projects still carry it inside `project.json`, and saving moves it out.
