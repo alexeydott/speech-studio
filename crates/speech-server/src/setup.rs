@@ -1013,6 +1013,21 @@ pub fn manifest() -> Vec<Component> {
             external_url: None,
         },
         Component {
+            id: "voxcpm2",
+            name: "VoxCPM2 (Q8_0, 48 kHz)".into(),
+            purpose: t!("setup-comp-voxcpm-purpose"),
+            requirement: Requirement::Optional,
+            delivery: Delivery::Download,
+            size: 2_955_007_488,
+            files: &[
+                FileSpec { url: "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/445cb2157d72040b54cff1809424bd072fa9707b/VoxCPM2-GGUF/voxcpm2-q8_0.gguf", dest_rel: "models/voxcpm2/voxcpm2-q8_0.gguf", size: 2_955_007_488, sha256: "8df1faf274e1bdeedef1fd9ddd6aba6632536f66f2e080991d2352af35ceef72", extract: Extract::None },
+            ],
+            markers: &[
+                Marker { rel: "models/voxcpm2/voxcpm2-q8_0.gguf", expect: 2_955_007_488 },
+            ],
+            external_url: None,
+        },
+        Component {
             id: "higgs-engine",
             name: t!("setup-comp-higgs-engine-name"),
             purpose: t!("setup-comp-higgs-engine-purpose"),
@@ -1803,7 +1818,7 @@ pub fn windows_downloads() -> Vec<Download> {
 }
 
 /// The components only audiocpp_server runs: its program and the models no other engine of the studio reads.
-const SERVER_ONLY: &[&str] = &["higgs-engine", "higgs", "higgs-q6_k", "higgs-q4_k_m", "supertonic3", "audio8", "crisperwhisper-turbo"];
+const SERVER_ONLY: &[&str] = &["higgs-engine", "higgs", "higgs-q6_k", "higgs-q4_k_m", "supertonic3", "audio8", "voxcpm2", "crisperwhisper-turbo"];
 
 // ── Статус одного компонента ────────────────────────────────────────────────
 
@@ -1900,6 +1915,7 @@ fn vram_estimate(id: &str) -> u64 {
         "asr-gguf-nemotron" => gb(1.5),
         "supertonic3" => gb(0.6),
         "audio8" => gb(2.0),
+        "voxcpm2" => gb(5.4),
         "qwen3-tts" => gb(2.8),
         "qwen3-tts-q8_0" => gb(3.7),
         "qwen3-tts-ru-stress" => gb(0.1),
