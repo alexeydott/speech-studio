@@ -59,6 +59,8 @@ release notes on GitHub are taken from the release's section.
 
 ### Fixed
 
+- **A word that carries a written pause is not stretched**: a 5 s pause written after «Спокойной ночи.» made recognition give «ночи.» 5.8 s, and the stretch allowance covered only three seconds of a written pause, so the block stayed failed as «затянутое слово»; the allowance now covers the whole written pause (up to the 10 s the markup allows).
+
 - **A written pause is no runaway of the model**: a take carries the silence the text asks for (`[pause 5s]`), but the take-level defect check compared the whole file length with the words alone — a right take of «Спокойной ночи.» with a 5 s pause was flagged «модель не остановилась» (and a short phrase as «каша»). The defect check now measures the words only, leaving the written pause out of the runaway and cutoff limits.
 
 - **A word beside a written pause is not stretched**: recognition hands the pause written in the text (`[pause 3s]`) to the word before it, so «конца.» measured 3.3 s and the take failed as a stretched word although the speech was right; the stretch allowance now covers the written pause (up to 3 s), as the gap allowance already did, and a long pause no longer fails a correct take.
