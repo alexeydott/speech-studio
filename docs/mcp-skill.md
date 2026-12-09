@@ -201,7 +201,8 @@ connected and the address to paste.
   `dictionary_import` (Balabolka .dic, .rex, .bxd), `dictionary_try` + `dictionary_try_file` (hear a rule before saving
   it), `project_dictionary_get` / `project_dictionary_set` (the rules of one project: a project is read without them, so
   change them with these, not with `project_update`), `project_dictionary_counts` (how often each rule fires in a
-  project), `project_unknown_words` (the words no dictionary knows), `project_text_replace` (replace a project's whole
+  project), `project_unknown_words` (the words no dictionary knows), `project_block_fragment` (voice again only the
+  selected words of one block and put them in place of those in its take), `project_text_replace` (replace a project's whole
   text by the same split modes `project_create` takes, or clear the project with an empty text: its name, settings and
   cast stay).
 - **Director model**: `podcast_write` (topic and speakers with their manner -> a new project), inside a project

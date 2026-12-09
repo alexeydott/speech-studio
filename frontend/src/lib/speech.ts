@@ -203,6 +203,8 @@ export const speechApi = {
   },
   /** Replaces all the text of a project (or clears it with an empty text); the project's name, settings and cast stay. */
   replaceText: (pid: string, body: { text: string; split?: "paragraphs" | "lines" | "blank" }) => postCoded<SpeechProject>(`/projects/${pid}/text`, body),
+  /** Voices again only the words of the char range `from..to` of a block and puts them in place of those of its take. */
+  fragmentVoice: (pid: string, bid: string, body: { from: number; to: number; text: string }) => postCoded<{ job_id: string }>(`/projects/${pid}/blocks/${bid}/fragment`, body),
   remove: (pid: string) => sendCoded<{ deleted: string }>("DELETE", `/projects/${pid}`),
   /** Takes back from the recycle bin the project deleted last under this id. */
   restore: (pid: string) => postCoded<{ restored: string }>(`/projects/${pid}/restore`, {}),

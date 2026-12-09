@@ -1272,3 +1272,10 @@ render-voxcpm-model-missing = VoxCPM2 не скачан ({ $path }): скача�
 render-voxcpm-needs-voice = VoxCPM2 клонирует голос: выберите голос роли (клон) или другой движок озвучки.
 setup-comp-voxcpm-purpose = Мультиязычный голос без токенизатора (30 языков) с клонированием по короткому образцу, 48 кГц; альтернативный движок озвучки.
 render-voxcpm-lora-missing = LoRA-адаптер VoxCPM2 не годится ({ $path }): укажите в «Настройки → Модели → Озвучка» папку с lora_weights.safetensors и lora_config.json или поставьте «none».
+
+speech-fragment-no-take = У блока нет дубля, куда вставить фразу: сначала озвучьте блок.
+speech-fragment-checking = Проверяю дубль на слух, чтобы найти слова…
+speech-fragment-voicing = Озвучиваю фразу…
+speech-fragment-no-words = В дубле нет времён слов, чтобы поставить по ним фразу: сначала проверьте дубль на слух, потом озвучьте фразу.
+speech-fragment-empty = Фраза пуста.
+speech-fragment-bad-range = Выделите фразу в тексте блока.

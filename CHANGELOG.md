@@ -8,6 +8,8 @@ release notes on GitHub are taken from the release's section.
 
 ### Added
 
+- **A phrase is voiced again where it sounds**: select a word or a phrase in a block, correct it right there, and «Переозвучить фразу» voices only those words in the block's voice and direction and puts them in place of the old ones by the word times the recognition check heard, so the rest of the take is kept; a take without those times is checked first (#36).
+
 - **Work goes on while the project is voiced**: edits made during a voicing run are no longer thrown away with «the project was changed elsewhere» - the window saves its copy on top of the job's answer: what it changed (texts, speakers, takes it chose, settings, the dictionary) wins, the job's takes and statuses come from the server, and the save is retried on a fresh answer instead of failing (#37).
 
 - **A LoRA adapter for VoxCPM2**: the folder with `lora_weights.safetensors` and `lora_config.json` (and its strength) is chosen in Settings → Models → Voicing; the audio.cpp session merges it when the model loads, so the cloned voice carries the timbre the adapter was trained for. An unusable adapter is named, not skipped; Higgs has no LoRA in the engine it runs on (#25).
