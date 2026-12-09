@@ -8,6 +8,9 @@ release notes on GitHub are taken from the release's section.
 
 ### Added
 
+- **The agent panel shows the steps of connecting an agent**: it listed the address, the `claude mcp add` command and the client config block, but not what to do with them — «не могу подключить агента» (#51). The panel now names the three steps: copy, paste into the client (Claude Code command, or `%APPDATA%\Claude\claude_desktop_config.json` for Claude Desktop) and write in the agent's own window.
+- **A user guide tells how a book is voiced**: `docs/USER-GUIDE.md` walks from a text file to the exported parts, with the split modes, the speed and memory a long voicing really takes, and the way an agent is connected (#44, #51); the export dialog's own hints already follow it.
+
 - **Every file of an export goes to a folder at once**: «Сохранить все файлы в папку» appears for the parts of a long voicing, their subtitles and timings, chapters, stems and the rest — not only for the clips of «Каждый блок — клип».
 
 - **Several voices are deleted at once**: the library takes a selection of voices and deletes it after one confirmation — the same for one voice or fifty, which closes the request of #52 and #53.
