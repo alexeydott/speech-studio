@@ -8,6 +8,8 @@ release notes on GitHub are taken from the release's section.
 
 ### Added
 
+- **Work goes on while the project is voiced**: edits made during a voicing run are no longer thrown away with «the project was changed elsewhere» - the window saves its copy on top of the job's answer: what it changed (texts, speakers, takes it chose, settings, the dictionary) wins, the job's takes and statuses come from the server, and the save is retried on a fresh answer instead of failing (#37).
+
 - **A LoRA adapter for VoxCPM2**: the folder with `lora_weights.safetensors` and `lora_config.json` (and its strength) is chosen in Settings → Models → Voicing; the audio.cpp session merges it when the model loads, so the cloned voice carries the timbre the adapter was trained for. An unusable adapter is named, not skipped; Higgs has no LoRA in the engine it runs on (#25).
 
 - **VoxCPM2 is a voicing engine**: a tokenizer-free multilingual voice (30 languages, 48 kHz) that clones from a short reference and its transcript, through the audio.cpp build the app already carries; the model is a 2.9 GB Q8_0 download offered in Models like Audio8, with the GPU memory it needs (about 5.4 GB) counted in the fit (#38).
