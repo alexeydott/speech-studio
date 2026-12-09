@@ -1,8 +1,8 @@
-# Dub Studio guidelines
+# Speech Studio guidelines
 
-This is a native Windows desktop app for AI video dubbing: a Tauri 2 shell, a Rust/axum service
-(`crates/dub-server`) and native C++/CUDA and ONNX engines, with a React 19 + Vite + Tailwind
-single-page UI (`frontend/`).
+This is a native Windows desktop app for AI voicing of text (and for AI video dubbing of the first era): a Tauri 2
+shell, a Rust/axum service (`crates/speech-server`) and native C++/CUDA and ONNX engines, with a React 19 + Vite +
+Tailwind single-page UI (`frontend/`).
 
 ## Stack
 
@@ -30,7 +30,9 @@ single-page UI (`frontend/`).
 - Comments say only what the code cannot: a non-obvious invariant. No change history, no
   restating the code, no comments in CSS.
 - The REST and SSE map is `docs/PORT-CONTRACT.md`; the router is `build_router` in
-  `crates/dub-server/src/lib.rs`. Change the document with the route.
+  `crates/speech-server/src/app/router.rs` (re-exported from `crates/speech-server/src/lib.rs`), which merges the
+  routers of `app/text_api.rs`, `app/dict_api.rs`, `app/hub.rs` and `app/tools/window.rs`. Change the document with
+  the route.
 - Every external file the app downloads is one entry of `manifest()` in
   `crates/speech-server/src/setup.rs` with its URL, size and markers, or a pin of the Dub crates it
   names. The README download table is checked against them (see below); after a change run
@@ -56,10 +58,11 @@ npm test                         # where the script exists
 cargo run -p speech-server --example readme-downloads   # README download tables against setup.rs (Windows)
 ```
 
-- Stop a running `dub-server.exe` before rebuilding it: Windows keeps the `.exe` locked, the
-  link fails with `os error 5` and cargo still prints `Finished` with the old binary. Check the
-  modification time of the new `dub-server.exe`.
-- Run the server for a manual check with `DUB_STUDIO_ROOT=<folder>` and `DUB_STUDIO_PORT=<port>`.
+- Stop a running `Speech-Studio.exe` (and its `speech-server.exe`) before rebuilding: Windows keeps the `.exe`
+  locked, the link fails with `os error 5` and cargo still prints `Finished` with the old binary. Check the
+  modification time of the new `.exe`.
+- Run the server for a manual check with `SPEECH_STUDIO_ROOT=<folder>` and `SPEECH_STUDIO_PORT=<port>`. The desktop
+  shell passes its own root the same way; the models live under `SPEECH_STUDIO_MODELS_ROOT` when it is set.
 - Both `Cargo.lock` files (the root and `desktop/src-tauri/`) and `frontend/package-lock.json`
   are committed. Change them only together with the dependency change.
 - The desktop shell is built on its own (`desktop/src-tauri`, `npx tauri build`); see
