@@ -1044,3 +1044,10 @@ render-voxcpm-model-missing = VoxCPM2 尚未下载（{ $path }）：请在"设�
 render-voxcpm-needs-voice = VoxCPM2 需要克隆声音：请为该角色选择一个声音（克隆），或改用其他配音引擎。
 setup-comp-voxcpm-purpose = 无需分词的 30 语种语音，可通过短参考克隆，48 kHz 输出；可选的配音引擎。
 render-voxcpm-lora-missing = 为 VoxCPM2 选择的 LoRA 适配器不可用（{ $path }）：请在「设置 → 模型 → 配音」中指定包含 lora_weights.safetensors 和 lora_config.json 的文件夹，或设为 none。
+
+speech-fragment-no-take = 该块还没有配音，无法插入短语：请先为该块配音。
+speech-fragment-checking = 正在听辨该配音以找出词的时间…
+speech-fragment-voicing = 正在为短语配音…
+speech-fragment-no-words = 该配音没有词的时间，无法定位短语：请先听辨检查该配音，再重新为短语配音。
+speech-fragment-empty = 短语为空。
+speech-fragment-bad-range = 请在块文本中选中一个短语。

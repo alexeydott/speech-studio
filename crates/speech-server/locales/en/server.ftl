@@ -1251,3 +1251,10 @@ render-voxcpm-model-missing = VoxCPM2 is not downloaded ({ $path }): download it
 render-voxcpm-needs-voice = VoxCPM2 clones a voice: give the role a voice (a clone) or choose another voicing engine.
 setup-comp-voxcpm-purpose = Tokenizer-free multilingual voice (30 languages) cloning from a short reference, 48 kHz output; an alternative voicing engine.
 render-voxcpm-lora-missing = The LoRA adapter chosen for VoxCPM2 is not usable ({ $path }): point Settings -> Models -> Voicing at a folder with lora_weights.safetensors and lora_config.json, or set it to none.
+
+speech-fragment-no-take = The block has no take to put the phrase into: voice the block first.
+speech-fragment-checking = Checking the take by ear to find its words…
+speech-fragment-voicing = Voicing the phrase…
+speech-fragment-no-words = The take has no word times to place the phrase by: check it by ear first, then voice the phrase again.
+speech-fragment-empty = The phrase is empty.
+speech-fragment-bad-range = Select a phrase in the block's text.

@@ -134,6 +134,12 @@ pub(super) fn tools() -> Vec<Tool> {
             call: |args| post(project_path(args, "/text")?, body_without(args, &["pid"])),
         },
         Tool {
+            name: "project_block_fragment",
+            description: "Voice again only the words of a char range of one block (the selected phrase, corrected or not): the fragment is voiced in the block's voice and direction and put in place of those words of its active take, whose word times come from the recognition check (a take not checked is checked first). The result is a new take in the block.",
+            schema: || object(json!({ "pid": pid(), "bid": { "type": "string", "description": "block id (project_get)" }, "from": { "type": "integer", "minimum": 0 }, "to": { "type": "integer", "minimum": 1 }, "text": { "type": "string" } }), &["pid", "bid", "from", "to", "text"]),
+            call: |args| post(project_path(args, &format!("/blocks/{}/fragment", segment(&text(args, "bid")?)))?, body_without(args, &["pid", "bid"])),
+        },
+        Tool {
             name: "project_dictionary_get",
             description: "The pronunciation dictionary of one project: its own entries in the order they apply, before the studio's global dictionary (dictionary_get). Each entry has find, say, kind (word, regex or phonemes), whole_word, case_sensitive, lang, voice, engine, enabled and review.",
             schema: project_only,

@@ -213,6 +213,7 @@ so the window must read it again before saving.
 | GET | /projects/{pid}/auto-cast | router.rs |
 | POST | /projects/{pid}/blocks/{bid}/ab | router.rs |
 | POST | /projects/{pid}/blocks/{bid}/fix | router.rs |
+| POST | /projects/{pid}/blocks/{bid}/fragment | router.rs |
 | POST | /projects/{pid}/blocks/{bid}/ref | router.rs |
 | POST | /projects/{pid}/cast | router.rs |
 | POST | /projects/{pid}/check | router.rs |

@@ -48,6 +48,7 @@ import { duplicateBlocks, insertBlock, removeBlocks } from "../../lib/blockEdits
 import VoicePicker from "./VoicePicker";
 import ProjectSettings from "./ProjectSettings";
 import ProjectTextDialog from "./ProjectTextDialog";
+import FragmentRevoice from "./FragmentRevoice";
 import ExportDialog from "./ExportDialog";
 import DictionaryDialog from "./DictionaryDialog";
 import SearchReplace from "./SearchReplace";
@@ -184,6 +185,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
   const [anchor, setAnchor] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; id: string } | null>(null);
   const [textDialog, setTextDialog] = useState(false);
+  const [fragment, setFragment] = useState<string | null>(null);
   // The player runs the book as one when asked: blocks with the project pauses between them, on one scale.
   const [continuous, setContinuous] = useState(() => { try { return window.localStorage.getItem("speech.continuous") === "1"; } catch { return false; } });
   const lastPlayed = useRef<Block | null>(null);
@@ -766,6 +768,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     focus: () => { if (wide && panel && panel !== b.id) setPanel(b.id); },
     ownRef: async (file, whole) => { await flush(); await speechApi.setOwnRef(pid, b.id, file, whole).catch((e: unknown) => { throw new Error(errorText(e)); }); reload(); },
     setText: (text) => edit((p) => { const at = locate(p, b.id); if (at) p.chapters[at[0]].blocks[at[1]].text = text; return p; }),
+    fragment: () => setFragment(b.id),
     patch: (change) => edit((p) => { const at = locate(p, b.id); if (at) Object.assign(p.chapters[at[0]].blocks[at[1]], change); return p; }),
     compare: () => void flush().then(() => setComparing(b.id)),
     split: (pos) => edit((p) => {
@@ -1141,7 +1144,11 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
           onClose={() => setRecast(null)} />
       )}
       {settings && <ProjectSettings project={project} onChange={edit} onClose={() => setSettings(false)} />}
-      {textDialog && <ProjectTextDialog pid={pid} hasBlocks={blocks.length > 0} onClose={() => setTextDialog(false)}
+      {(() => {
+        const target = fragment ? blocks.find((b) => b.id === fragment) : null;
+        return target ? <FragmentRevoice pid={pid} block={target} follow={(jobId) => followJob(jobId, "synth")}
+          onClose={() => setFragment(null)} onDone={() => { setFragment(null); reload(); }} /> : null;
+      })()}      {textDialog && <ProjectTextDialog pid={pid} hasBlocks={blocks.length > 0} onClose={() => setTextDialog(false)}
         onReplaced={() => { setTextDialog(false); setSelected([]); setShownState("all"); setFilterQuery(""); reload(); }} />}
       {comparing && blockList(project).some((b) => b.id === comparing) && (
         <EngineAB pid={pid} project={project} block={blockList(project).find((b) => b.id === comparing)!} onClose={() => setComparing(null)} onReload={reload}
