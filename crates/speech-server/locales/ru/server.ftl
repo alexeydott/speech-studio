@@ -1271,3 +1271,4 @@ render-voxcpm-load-failed = VoxCPM2 не загрузился: { $error }
 render-voxcpm-model-missing = VoxCPM2 не скачан ({ $path }): скачайте его в «Настройки → Модели → Озвучка».
 render-voxcpm-needs-voice = VoxCPM2 клонирует голос: выберите голос роли (клон) или другой движок озвучки.
 setup-comp-voxcpm-purpose = Мультиязычный голос без токенизатора (30 языков) с клонированием по короткому образцу, 48 кГц; альтернативный движок озвучки.
+render-voxcpm-lora-missing = LoRA-адаптер VoxCPM2 не годится ({ $path }): укажите в «Настройки → Модели → Озвучка» папку с lora_weights.safetensors и lora_config.json или поставьте «none».

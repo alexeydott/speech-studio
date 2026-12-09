@@ -1043,3 +1043,4 @@ render-voxcpm-load-failed = VoxCPM2 加载失败：{ $error }
 render-voxcpm-model-missing = VoxCPM2 尚未下载（{ $path }）：请在"设置 → 模型 → 配音"中下载。
 render-voxcpm-needs-voice = VoxCPM2 需要克隆声音：请为该角色选择一个声音（克隆），或改用其他配音引擎。
 setup-comp-voxcpm-purpose = 无需分词的 30 语种语音，可通过短参考克隆，48 kHz 输出；可选的配音引擎。
+render-voxcpm-lora-missing = 为 VoxCPM2 选择的 LoRA 适配器不可用（{ $path }）：请在「设置 → 模型 → 配音」中指定包含 lora_weights.safetensors 和 lora_config.json 的文件夹，或设为 none。

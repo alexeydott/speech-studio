@@ -268,7 +268,7 @@ pub fn audio8(repo_root: &Path, models_root: &Path) -> Result<Tts, String> {
 /// VoxCPM2 на сервере audio.cpp, на сборке устройства озвучки (`tts_backend`); другая модель озвучки выгружается.
 pub fn voxcpm(repo_root: &Path, models_root: &Path) -> Result<Tts, String> {
     let build = crate::engines::acpp::build_for(crate::engines::models::server_choice(models_root, "tts_backend"))?;
-    let key = format!("{}:{}", crate::engines::voxcpm::ENGINE, crate::engines::models::build_name(build));
+    let key = format!("{}:{}:{}", crate::engines::voxcpm::ENGINE, crate::engines::models::build_name(build), crate::engines::models::voxcpm_lora_sig(models_root));
     let mut slot = host();
     if let Some((k, Tts::VoxCpm(e))) = slot.as_ref() {
         if *k == key {

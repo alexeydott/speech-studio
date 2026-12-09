@@ -187,6 +187,11 @@ fn models(models_root: &Path) -> Vec<ModelEntry> {
     }
     if crate::engines::voxcpm::installed(models_root) {
         // The crate carries no constructor for this family yet: the entry is the one its own spec names, task tts only.
+        let mut session = Map::new();
+        if let Some((lora, scale)) = crate::engines::models::voxcpm_lora(models_root) {
+            session.insert("voxcpm2.lora".into(), serde_json::json!(lora.display().to_string()));
+            session.insert("voxcpm2.lora_scale".into(), serde_json::json!(scale));
+        }
         out.push(ModelEntry {
             id: VOXCPM2.to_string(),
             family: "voxcpm2".into(),
@@ -194,7 +199,7 @@ fn models(models_root: &Path) -> Vec<ModelEntry> {
             task: "tts".into(),
             mode: acpp_server::Mode::Offline,
             load_options: Map::new(),
-            session_options: Map::new(),
+            session_options: session,
             default_request_options: Map::new(),
             busy_timeout_ms: None,
             output_rate: Some(48_000),
@@ -564,6 +569,24 @@ mod tests {
     /// How long one Smart Turn decision takes on the server of the voicing build (`SMART_ROOT` вЂ” a studio root with the
     /// server and `models/smart-turn`, its active.json choosing `tts_backend`), over 8 s windows of `SMART_WAV` every 4 s:
     /// the median and the slowest, after the first call that loads the model.
+    #[test]
+    fn a_voxcpm_adapter_goes_into_the_server_session() {
+        let folder = tempfile::tempdir().unwrap();
+        let models_root = folder.path();
+        std::fs::create_dir_all(models_root.join("voxcpm2")).unwrap();
+        std::fs::write(models_root.join("voxcpm2/voxcpm2-q8_0.gguf"), b"x").unwrap();
+        let adapters = models_root.join("adapter");
+        std::fs::create_dir_all(&adapters).unwrap();
+        std::fs::write(adapters.join("lora_weights.safetensors"), b"x").unwrap();
+        std::fs::write(adapters.join("lora_config.json"), b"{}").unwrap();
+        crate::engines::models::set_selection(models_root, "voxcpm_lora", &adapters.display().to_string()).unwrap();
+        crate::engines::models::set_selection(models_root, "voxcpm_lora_scale", "0.75").unwrap();
+        let entry = crate::engines::acpp::models(models_root).into_iter().find(|m| m.id == crate::engines::acpp::VOXCPM2).expect("the voxcpm2 entry");
+        assert_eq!(entry.family, "voxcpm2");
+        assert_eq!(entry.output_rate, Some(48_000));
+        assert_eq!(entry.session_options.get("voxcpm2.lora"), Some(&serde_json::json!(adapters.display().to_string())));
+        assert_eq!(entry.session_options.get("voxcpm2.lora_scale"), Some(&serde_json::json!(0.75)));
+    }
     #[test]
     #[ignore = "needs the audio.cpp server and Smart Turn"]
     fn smart_turn_decision_time() {
