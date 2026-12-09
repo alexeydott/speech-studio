@@ -32,6 +32,8 @@ release notes on GitHub are taken from the release's section.
 
 ### Fixed
 
+- **A take whose edges moved is checked again**: the quality verdict stayed on a take after its `cut` changed, so a false defect could travel into the report with the new edges; moving the edges now drops the old verdict and the take is checked anew (#37).
+
 - **A remark in brackets reaches Drama 3 as none**: the engine ignored it or fell into the reference clip; the Drama preparation now takes a remark like «(с усмешкой)» off the phrase (a bracketed number stays speech) and «Подготовка текста» shows it as removed, while the other engines keep it (#37).
 
 - **A take that ends with silence is not a defect**: the check measured the tail by the file's length, so the engine's padding and a pause the text asked for were reported as «звук после последнего слова», and a phrase with an ellipsis as a stretched word; the tail is now measured where the sound ends, within the part of the take the project uses, and a pause the text asks for (an ellipsis means 0.8 s) is allowed by the check (#37).

@@ -256,6 +256,8 @@ pub async fn put(State(st): State<AppState>, AxPath(pid): AxPath<String>, Json(b
         let was = crate::speech::load(&p.workspace, &pid)?;
         // Окно присылает проект без словаря (он сохраняется отдельным маршрутом): пустой словарь в теле не трогает
         // сохранённый. Непустой — запись старой версии, ей и следуем.
+        // A take whose edges moved is checked anew: the old verdict was about another part of its sound.
+        sp::reset_moved_checks(&mut project, &was);
         if project.dictionary.is_empty() {
             project.dictionary = was.dictionary;
         }
