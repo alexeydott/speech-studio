@@ -59,6 +59,8 @@ release notes on GitHub are taken from the release's section.
 
 ### Fixed
 
+- **A take is checked against the words that are said, not the notes beside them**: direction in square brackets and timestamps or author labels pasted from a chat are not spoken by the engine, but the recognition check counted them as missed words — a right take showed WER 53% and «пропущено 25» and the block was marked failed after a text edit. The verdict is now built from the text the engine is given (adapter-cleaned, stress marks the engine adds are not letters), and a take voiced from a text that has changed since is left stale instead of failed: voicing the block anew is what mends it.
+
 - **A book pasted with Windows line endings splits correctly**: the blank-line split and the paragraph split looked for `\n\n`, so a text copied from a Windows file (CRLF) became one block; the text is normalised before splitting (#47).
 
 - **A take whose edges moved is checked again**: the quality verdict stayed on a take after its `cut` changed, so a false defect could travel into the report with the new edges; moving the edges now drops the old verdict and the take is checked anew (#37).
