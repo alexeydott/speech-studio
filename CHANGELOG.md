@@ -6,9 +6,20 @@ release notes on GitHub are taken from the release's section.
 
 ## Unreleased
 
+### Changed
+
+- **An agent changes a project's pronunciation rules with its own tools**: the window no longer carries a project's dictionary with the project, so `project_dictionary_get` and `project_dictionary_set` read and save the rules of one project (the global dictionary keeps `dictionary_get` and `dictionary_set`); `dictionary_set` no longer claims a project's entries come with `project_update`.
+- **A project with a huge pronunciation dictionary opens at once**: the dictionary lived inside `project.json`, so an imported list of a hundred thousand entries made the file 41 MB and every opening and every window read carried it — such a project took 16 to 23 seconds to open. The dictionary is now `workspace/<pid>/dictionary.json`, the window asks for it separately when the dictionary panel is opened, and the project payload stays tiny; the same project opens in about a fifth of a second, and the dictionary itself arrives in half a second. Packages and older projects still carry it inside `project.json`, and saving moves it out.
+
 ### Fixed
 
+- **A big pronunciation dictionary no longer freezes the window**: the dictionary was compiled into regular expressions on every block and every recount of a project's keys, so an imported word list of a hundred thousand entries — a Wikipedia names file, for one — took minutes of processor time inside the request that asked for it, and the window stopped answering while the process stayed alive. The expressions are now compiled once per dictionary and only for the entries whose word is actually in the text; the same hundred-thousand-entry list is read in about a quarter of a second instead of six minutes, and a project with it opens and voices again.
+- **«Подготовка текста» answers for the engine the block actually uses**: the panel always adapted the text for the project's default engine, so with a cloned voice — Higgs by default — every engine showed the same answer, and a hand-placed stress came back stripped and reported as dropped even for Supertonic 3 and Qwen3-TTS (Russian stress), which read the acute. It now takes the engine it is asked about, then the block's, and shows either the marked text the engine will receive or the honest «ударения отброшены». The same panel also judged the block's language by the project's, so a Russian block in an English project reported no stress at all while synthesis placed it; the block's own language decides now.
+- **A phrase is no longer lost when the engine drops its stream**: the audio.cpp server serves one request at a time and answers a second one arriving beside it by tearing the first connection down, which reached the window as «audiocpp_server stream: request or response body error» and lost the block. Every call into that server — voicing, recognition, a task, an unloading of weights — now passes one gate, so nothing runs beside a phrase, and a phrase it dropped anyway is asked again (up to three times) instead of failing the block.
 - **The first phrase of an engine is no longer taken for a hung one**: the weights are read into memory inside that phrase, which the guard could not tell from slow speech; it now waits longer for the first phrase of an engine in a process, so a cold start of Higgs or Audio8 no longer ends with «синтез не отменяется» and a broken render.
+- **A take check no longer fails on the recognition that loads the model**: the batch is recognised file by file, and a request the server dropped on its way to loading weights is asked once more, instead of the whole render failing with «transcription: error sending request».
+- **Audio8 TTS asks for a voice instead of failing at the render**: this package cannot speak in its own voice — the engine drops the stream before its first piece every time — so the engine now says it needs one of the library voices, a project made with it gets one by itself, the reference is prepared as the WAV the engine reads (an MP3 from the library was enough to drop the stream), and the engine's own reason reaches the window instead of a bare «request or response body error».
+- **The voice pack downloads again**: the catalog asked Hugging Face for a revision by a commit hash it does not accept («Invalid rev id») — the dataset's history had been rewritten — which left the cloud library empty; it is pinned to the dataset's current commit again, so the list and the files are of one revision.
 
 ## 0.5.0 — 2026-11-10
 
@@ -30,9 +41,6 @@ release notes on GitHub are taken from the release's section.
 - **Higgs on a slow card is no longer cut off as hung**: a phrase waits for the engine as long as that engine takes on this computer, the server is started again once when it ends before a phrase's first sound, and a clone from a short reference or one at 44.1/48 kHz is no longer refused by the codec.
 - **An update of a component is shown as an update** — when a new version replaces an engine you already have, the start screen says «Components update» and names what is updated and why, instead of «First start».
 - **In Live the agent decides when you speak over it** — the studio turns its voice down and the agent stops or goes on (`voice_floor`, `say_continue`); with no word from it within 1.2 s the studio stops by itself. The setting "When you speak over the agent" in Live's voice tab chooses the agent, an immediate stop or none. A phrase cut off while it played is shown as interrupted.
-
-### Fixed
-
 - **A block you approved by ear is exported** ([#35](https://github.com/timoncool/speech-studio/issues/35)): a take the check turned down kept its block out of the export even after you listened to it and marked it «approved» — the export said hundreds of voiced blocks were errors. Your approval now outranks the check: the block counts as voiced, passes in the quality light and is exported as it is; the export window says so. The «Export without the unvoiced» checkbox shows its number again.
 - **A Russian take is checked in Russian**: in a project with the language «Auto» the check guessed the language from the sound, and a Russian phrase in a voice with an accent was heard as Ukrainian and failed («сборки → збурки»). The check now hears a take in the language its text is read in. A new project on «Auto» also gets a library voice of its text's language instead of the first by name.
 - **Downloads through a proxy whose password has special characters** (`/ ? # :`, a space, non-Latin letters) now work instead of being refused; the libraries the studio is built on are updated.
@@ -64,9 +72,6 @@ release notes on GitHub are taken from the release's section.
 - **A volume control on the player** ([#22](https://github.com/timoncool/speech-studio/issues/22)): mute and set the level of what is voiced, kept in sync with Settings.
 - **Export can skip the blocks that are not voiced** ([#24](https://github.com/timoncool/speech-studio/issues/24)): a project with empty blocks still exports the rest.
 - **Make library voices from a recording's speakers, and a Logs folder** ([#20](https://github.com/timoncool/speech-studio/issues/20)).
-
-### Fixed
-
 - **A cough, a laugh or a short noise no longer interrupts the agent in Live**: only real, continuing speech takes the floor (semantic barge-in, as voice agents do it), and the agent's speech is stopped at once when it does.
 - **A block that comes back empty is voiced again on the engine's own recommended settings** ([#18](https://github.com/timoncool/speech-studio/issues/18)), instead of staying unvoiced.
 - **A transient «LoadLibraryExW failed» on the third re-voicing or recognition is retried** ([#21](https://github.com/timoncool/speech-studio/issues/21)) instead of failing the take.
@@ -84,9 +89,6 @@ release notes on GitHub are taken from the release's section.
 - **The library finds voices as the catalogue does**: the same search over names, descriptions and tags, filters by gender, age, language, source, length and favourites, sorting by name, length or age, a count of what is shown and «Reset filters»; a project's voice field finds a voice by its name or description.
 - **A voice without its reference text is heard when it is voiced**: the reference's text is recognised once, before voicing, for every engine that clones, so a catalogue voice without a transcript (about half of them) or an imported one needs no «Recognise» first; Drama 3 no longer refuses such a voice.
 - **The API takes the engine's settings** ([#17](https://github.com/timoncool/speech-studio/issues/17)): `POST /v1/audio/speech` and the MCP tool `speak_text` accept, beyond OpenAI's fields, the project settings of the local engines — `seed`, `temperature`, `top_k`, `top_p`, `max_tokens`, `steps` (Supertonic) and `loudness` (off, video, podcast, acx) — each over the engine's default, as Project settings set them in the window.
-
-### Fixed
-
 - **Every engine runs on any x86-64 processor, with or without AVX2, FMA or BMI2**: Drama 3 starts again as it did before 0.3.0, which refused it with «Drama 3 needs a processor with AVX2…», and the audio.cpp engine (Higgs, Supertonic, CrisperWhisper, Parakeet), Qwen3-TTS, the voice separator and recognition (transcribe.cpp) now come with a processor build for every instruction level and load the one this processor runs best, instead of the AVX2 build alone. The new builds are downloaded once after the update.
 - **A voice reference in a language the recogniser does not know is heard anyway**: under Auto, a Chinese (or other) reference recognised by the default Parakeet, which does not know it, came back empty and was refused as «no speech was recognised»; now the reference's language is heard by VoxLingua107 and a recogniser that knows it (CrisperWhisper) is used, so its transcript, its cleaning and its voicing with Drama 3 go through.
 - **Auto only guesses a language a recogniser can read**: the language id (VoxLingua107) names a few languages CrisperWhisper has no token for (Esperanto, Guarani, Interlingua) and a recording guessed as one of them was refused; Auto now takes the likeliest language a recogniser here can read instead.
@@ -112,9 +114,6 @@ release notes on GitHub are taken from the release's section.
 - **Voicing names every block that has no voice before any model loads**, when the engine of those blocks speaks only with a library voice, instead of failing block by block.
 - **An engine that only clones gets a voice to start with**: Drama 3 or Qwen3-TTS with Russian stress chosen for a project, speaker or block that has no voice takes a library voice of its language (a favourite first, then one of the pack; for Drama 3 one with its reference text), and Project settings say so with a link to the voice library when the library has none.
 - **Recognition runs on Vulkan** on an AMD or Intel card and on an NVIDIA card CUDA 13 does not run on (Auto), and Vulkan can be chosen by hand in Settings → Models → Recognition; before, such a computer recognised on the processor.
-
-### Fixed
-
 - **Supertonic 3 and speaker diarization run in the audio.cpp engine of this release** (server-6d6cb6a5 on Windows and Linux), which reads Supertonic's int8 model and Nemotron 3 Diarization in ONNX.
 - **An engine taken from another program counts as installed**: the record of the build it replaced stayed, so First run asked for the same engine again after taking it.
 - **Recognition engines of transcribe.cpp 0.1.4 on every platform**, the Mac with Metal included (it had 0.1.1): the studio takes their pins from the shared recognition crate, as Dub Studio does.
@@ -178,9 +177,6 @@ release notes on GitHub are taken from the release's section.
 
 - **The time of every step for agents** (`studio_timings`): how long each phrase took to recognise and how soon after the end of your speech its text came, how soon after the agent's text its first sound played, and how long a voice's engine took to load, so the agent can compare recognisers and voices with you.
 - **The recogniser that hears is named**: the top bar shows it next to Microphone on, and an agent asked to change it switches it at once, without restarting the microphone, while the Live window shows the new one.
-
-### Fixed
-
 - **Sounds no longer cut the agent off.** A cough, a laugh or a sigh from Drama 3's tags, or a short "uh-huh" reaching the microphone from the speakers, was taken for you interrupting the agent; a phrase of at least two words now interrupts, as in Pipecat and LiveKit.
 - **The cross cuts speech off**: ending the conversation also stops what the agent is saying.
 - **The voice an agent chose shows in the window**: the Agent's voice panel follows the voice the agent set at your request.
@@ -204,9 +200,6 @@ release notes on GitHub are taken from the release's section.
 
 - **Live says the voice is loading.** While the engine of a newly chosen voice loads, the window reads "Loading the voice…"; the engine loads at once on the change, not at the next phrase.
 - **Live warns about Parakeet and a chosen language.** When a language is chosen and Parakeet recognises, the window says Parakeet detects the language itself and may write some words in another one, and suggests Nemotron 3.5, which keeps to the chosen language.
-
-### Fixed
-
 - **No strange pauses in Live.** A long phrase of the agent is said whole up to 300 characters instead of being cut at a comma after 120, which gave Qwen3-TTS pauses and a new intonation mid-sentence; a pause an engine leaves inside a phrase lasts at most 0.6 s, as in an export with Even pauses.
 - **The aura has no square edge**, and the wave follows the loudness smoothly instead of in steps.
 
@@ -219,9 +212,6 @@ release notes on GitHub are taken from the release's section.
 - **A new voice in a conversation loads its engine at once**, not at the next phrase.
 - **Parakeet leaves video memory** after a Listening job and a take check; in Live it stays while Live is on.
 - **Turning the microphone off answers the agent briefly**: the recording's number and how many phrases were heard.
-
-### Fixed
-
 - **The agent's phrase is said once**: a defective take is no longer voiced again aloud, and no check after the phrase voices it a second time.
 - **An agent turning the microphone on while it is already on in the window joins it** instead of getting "Already recording"; the microphone test in the window gives the microphone up to the conversation.
 - **Two studio windows no longer take every connection**: the main window and the widget each hold one event stream, so buttons no longer hang.
