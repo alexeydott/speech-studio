@@ -32,6 +32,29 @@ describe("editing the blocks of a project", () => {
     expect(copy.chapters).not.toBe(p.chapters);
     expect(copy.chapters[0]).not.toBe(p.chapters[0]);
     expect(copy.chapters[0].blocks[0]).not.toBe(p.chapters[0].blocks[0]);
+  });
+
+  it("copies the nested containers a settings or track edit changes in place", () => {
+    // The merge base is the last saved answer: an edit that changes these in place must not reach it.
+    const p = project([emptyBlock("a", "Анна", "Раз")]);
+    p.settings.params.temperature = 0.5;
+    p.settings.qc.takes = 3;
+    p.tracks = [{ id: "t", name: "Music", gain_db: 0, muted: false, clips: [{ id: "x", file: "a.mp3", label: "a", start: 0, duration: 4, cut: null }] }];
+    const copy = cloneProject(p);
+    copy.settings.params.temperature = 0.7;
+    copy.settings.qc.takes = 5;
+    copy.tracks![0].clips[0].start = 2;
+    expect(p.settings.params.temperature).toBe(0.5);
+    expect(p.settings.qc.takes).toBe(3);
+    expect(p.tracks[0].clips[0].start).toBe(0);
+    expect(copy.settings.params).not.toBe(p.settings.params);
+    expect(copy.settings.qc).not.toBe(p.settings.qc);
+    expect(copy.tracks![0].clips[0]).not.toBe(p.tracks[0].clips[0]);
+  });
+
+  it("keeps a director approval with the copied block", () => {
+    const p = project([{ ...emptyBlock("a", "Анна", "Раз"), approved_take: 4 }]);
+    const copy = cloneProject(p);
     expect(copy.chapters[0].blocks[0].approved_take).toBe(4);
   });
 

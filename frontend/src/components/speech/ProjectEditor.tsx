@@ -407,8 +407,6 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
   const blocks = useMemo(() => (project ? blockList(project) : []), [project]);
   // id -> flat index, so the block list does not do blocks.indexOf(b) per row (O(n^2) on 5000+ block books)
   const blockIndex = useMemo(() => new Map(blocks.map((b, i) => [b.id, i])), [blocks]);
-  // dnd-kit keeps its sortable items by the identity of the array: one walk per project, not per every list render.
-  const chapterItemIds = useMemo(() => new Map((project?.chapters ?? []).map((c) => [c.id, c.blocks.map((b) => b.id)])), [project]);
   const speakers = useMemo(() => [...new Set(blocks.map((b) => b.speaker).filter(Boolean))], [blocks]);
   const tintOf = (s: string) => SPEAKER_TINTS[Math.max(0, speakers.indexOf(s)) % SPEAKER_TINTS.length];
   const stateOf = (b: Block): BlockState => project?.status?.[b.id]?.state ?? "pending";
@@ -448,6 +446,12 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     () => timelineOf(transportBlocks, { pause_same_ms: playbackProject?.settings.pause_same_ms ?? 300, pause_switch_ms: playbackProject?.settings.pause_switch_ms ?? 600 }, continuous),
     [transportBlocks, playbackProject?.settings.pause_same_ms, playbackProject?.settings.pause_switch_ms, continuous],
   );
+  // The take actually sounding: an A/B audition can make it different from the block's active take, and the player's clock
+  // and the project slider then follow that recording, not the one the scale was built from.
+  const soundingTake = playing ? playbackBlocks.find((b) => b.id === playing)?.takes.find((tk) => tk.n === playingTake) ?? null : null;
+  const sounding = soundingTake
+    ? { from: soundingTake.cut ? soundingTake.cut[0] : 0, span: soundingTake.cut ? Math.max(0, soundingTake.cut[1] - soundingTake.cut[0]) : soundingTake.duration }
+    : null;
   const toggleContinuous = () => {
     pauseLeft.current = null;
     const next = !continuous;
@@ -595,6 +599,11 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     revealWant.current = null;
     showBlockRow(want.id, { smooth: true, focus: want.focus });
   }, [revealNonce, shownIds]);
+  // dnd-kit keeps its sortable items by the identity of the array: one walk per project or filter, not per list render.
+  const chapterItemIds = useMemo(
+    () => new Map((project?.chapters ?? []).map((c) => [c.id, c.blocks.filter((b) => shownIds.has(b.id)).map((b) => b.id)])),
+    [project, shownIds],
+  );
   const countOf = (f: StatusFilter) => f === "all" ? blocks.length
     : f === "problem" ? (counts.pending ?? 0) + (counts.stale ?? 0) + (counts.failed ?? 0)
     : counts[f] ?? 0;
@@ -953,7 +962,9 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
       const runOrder = latestProject.current ? blockList(latestProject.current).map((b) => b.id) : [];
       const fromAt = scope.ids === undefined && scope.from !== undefined ? runOrder.indexOf(scope.from) : -1;
       setJob({ id: job_id, ids: scope.ids ?? null, suffix: fromAt >= 0 ? runOrder.slice(fromAt) : null, forced: !!scope.force });
-      await followJob(job_id, "synth");
+      // The result says how many blocks the run actually voiced: a run over approved blocks returns none, and it must
+      // not restart the listen below.
+      const result = (await followJob(job_id, "synth")) as { done?: number } | null;
       // The project can ask for the result to sound once the run ends: the block it voiced, or the whole book from the
       // first block that got a take. Nothing is started when nothing was voiced, and a run started to voice what a
       // listen already plays does not restart that listen: its queue goes on instead of jumping back to the first take.
@@ -969,7 +980,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
       const p = fresh ?? local;
       // The reader may have turned autoplay off while the read was in flight: the choice is the local project's now, not
       // the snapshot the read answered with.
-      if (p && latestProject.current?.settings.autoplay && scope.from === undefined && mounted.current && !coveringLayerOpen()) {
+      if (p && (result?.done ?? 0) > 0 && latestProject.current?.settings.autoplay && scope.from === undefined && mounted.current && !coveringLayerOpen()) {
         // The live preview may still have chunks queued: the saved take must not sound over it.
         stopLivePlayback();
         if (scope.ids?.length === 1) {
@@ -1382,7 +1393,9 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
         setPanel(b.id);
       }
     },
-    release: () => releaseRow(b.id),
+    // The row is released when the reader leaves it, unless its side panel is open: the panel is a window of its own and
+    // keeps the row drawn while it is open, whatever filter the block then falls out of.
+    release: () => { if (panel !== b.id) releaseRow(b.id); },
     ownRef: async (file, whole, keep) => { await flush(); await speechApi.setOwnRef(pid, b.id, file, whole, keep).catch((e: unknown) => { throw new Error(errorText(e)); }); reload(); },
     setText: (text) => edit((p) => { const at = locate(p, b.id); if (at) p.chapters[at[0]].blocks[at[1]].text = text; return p; }),
     fragment: () => setFragment(b.id),
@@ -1677,7 +1690,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
             if (c.blocks.length && !shown.length) return null;
             const chapterVoice = chapterVoiceEngine(project, c);
             return (
-            <SortableContext key={c.id} items={chapterItemIds.get(c.id) ?? c.blocks.map((b) => b.id)} strategy={verticalListSortingStrategy}>
+            <SortableContext key={c.id} items={chapterItemIds.get(c.id) ?? []} strategy={verticalListSortingStrategy}>
             <section className="max-w-4xl mx-auto">
               {project.chapters.length > 1 && (
                 <div className="mt-4 mb-2 flex flex-wrap items-center gap-2">
@@ -1780,7 +1793,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
             return p;
           })} />
       )}
-      <Transport blocks={transportBlocks} audio={audio} playing={playing} paused={paused} waiting={waiting} waitAt={waitAt} rate={speed} start={selected[0] ?? blocks[0]?.id ?? null} tint={tintOf}
+      <Transport blocks={transportBlocks} audio={audio} playing={playing} paused={paused} waiting={waiting} waitAt={waitAt} sounding={sounding} rate={speed} start={selected[0] ?? blocks[0]?.id ?? null} tint={tintOf}
         continuous={continuous} audition={auditioning} onContinuous={toggleContinuous} timeline={timeline.entries} duration={timeline.total} onSeekProject={seekToProject}
         onPlay={listenFrom} onPause={pauseAudio} onResume={resumeAudio} onStop={stopAudio} onSkip={skip} onRate={changeRate} onShow={showBlock} onEdit={editSpoken} />
       {asking && <DirectorAsk mode={asking.mode} count={selected.length} busy={enriching} error={asking.error} onRun={(text, minutes) => void direct(text, minutes)} onClose={() => setAsking(null)} />}
