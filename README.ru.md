@@ -212,6 +212,8 @@ Live — голосовой разговор с ИИ-агентом: что вы
 
 ## Быстрый старт
 
+Вкладка **Actions → Windows release** собирает для форка подписанный установщик, портативный ZIP и `speech-studio.exe`. Первая версия — `0.5.2-preview`. Флажок **publish** публикует релиз на GitHub и обновляет указатель для Windows-сборок. [Workflow](.github/workflows/release-windows.yml) · [Инструкция по сборке](desktop/src-tauri/STAGING.md#сборка-в-github-actions)
+
 1. [Соберите этот форк для Windows](desktop/src-tauri/STAGING.md).
 2. Запустите `speech-studio.exe` из корня репозитория.
 3. На панели **Первый запуск** нажмите **Скачать отмеченное** — программа один раз скачает модели, движки и библиотеки.

@@ -19,7 +19,7 @@ try {
     & npm.cmd --prefix desktop run build -- --target $target -- --locked
     if ($LASTEXITCODE -ne 0) { throw "Tauri build failed (exit $LASTEXITCODE)." }
 
-    $binaryName = (Get-Content -LiteralPath 'desktop/src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json).mainBinaryName
+    $binaryName = (Get-Content -LiteralPath 'desktop/src-tauri/tauri.windows.conf.json' -Raw | ConvertFrom-Json).mainBinaryName
     $builtExe = Join-Path $targetDir "$target/release/$binaryName.exe"
     Copy-Item -LiteralPath $builtExe -Destination $output -Force
     New-Item -ItemType File -Path (Join-Path $repoRoot 'portable.flag') -Force | Out-Null

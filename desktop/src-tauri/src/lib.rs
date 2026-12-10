@@ -156,6 +156,9 @@ fn setup_server_env(repo_root: &PathBuf) {
 /// копия из NSIS-установщика; портатив (нельзя перезаписать запущенный ~489-МБ каталог), MSI
 /// (msiexec не принимает /D=, а Program Files без повышения прав недоступен) и сборка без типа
 /// бандла получают предложение открыть страницу релиза.
+#[cfg(windows)]
+const RELEASES_URL: &str = "https://github.com/alexeydott/speech-studio/releases";
+#[cfg(not(windows))]
 const RELEASES_URL: &str = "https://github.com/timoncool/speech-studio/releases/latest";
 fn spawn_update_check(app: tauri::AppHandle, portable: bool) {
     use tauri::utils::config::BundleType;

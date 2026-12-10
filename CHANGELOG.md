@@ -6,7 +6,11 @@ release notes on GitHub are taken from the release's section.
 
 ## Unreleased
 
+## 0.5.2-preview — 2026-12-10
+
 ### Added
+
+- **Windows preview builds** are available through GitHub Actions as `speech-studio.exe`, a portable ZIP and a signed NSIS installer. Windows uses the fork’s update feed.
 
 - **Reference clip selection with Jev** finds timed clips in the original recording, checks them for a clear single voice when Jev is installed, and saves the chosen clip with its transcript as a new voice variant.
 

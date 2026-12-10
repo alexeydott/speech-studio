@@ -1,5 +1,26 @@
 [
   {
+    "id": "speech-studio-0-5-2-preview",
+    "date": "2026-12-10",
+    "release": "https://github.com/alexeydott/speech-studio/releases",
+    "title": {
+      "en": "Speech Studio 0.5.2 preview for Windows",
+      "ru": "Предварительная сборка Speech Studio 0.5.2 для Windows",
+      "zh": "Speech Studio 0.5.2 Windows 预览版",
+      "es": "Vista previa de Speech Studio 0.5.2 para Windows",
+      "fr": "Aperçu de Speech Studio 0.5.2 pour Windows",
+      "pt": "Prévia do Speech Studio 0.5.2 para Windows"
+    },
+    "body": {
+      "en": "Director review adds a tempo map, join and pronunciation checks with Qwen-Audio-Jev Tiny and A/B comparison of takes. The voice library can shortlist clips for cloning. Windows builds check for signed updates published by the fork.",
+      "ru": "В режиссёрском контроле появились карта темпа, проверка стыков и произношения через Qwen-Audio-Jev Tiny и A/B дублей. Библиотека голосов подбирает фрагменты для клонирования. Windows-сборки проверяют подписанные обновления из форка.",
+      "zh": "导演审核新增语速图、Qwen-Audio-Jev Tiny 接缝和发音检查，以及录音版本 A/B 对比。声音库可筛选用于克隆的片段。Windows 版本检查此分支发布的签名更新。",
+      "es": "La revisión de dirección añade el mapa de ritmo, la evaluación de transiciones y pronunciación con Qwen-Audio-Jev Tiny y la comparación A/B de tomas. La biblioteca selecciona fragmentos para clonar voces. Las versiones de Windows comprueban las actualizaciones firmadas del fork.",
+      "fr": "Le contrôle de réalisation ajoute la carte des débits, l’évaluation des raccords et de la prononciation avec Qwen-Audio-Jev Tiny et la comparaison A/B des prises. La bibliothèque sélectionne des extraits pour le clonage. Les versions Windows vérifient les mises à jour signées du fork.",
+      "pt": "A revisão de direção inclui o mapa de ritmo, a avaliação de transições e pronúncia com Qwen-Audio-Jev Tiny e a comparação A/B das tomadas. A biblioteca seleciona trechos para clonagem. As versões do Windows verificam as atualizações assinadas do fork."
+    }
+  },
+  {
     "id": "speech-studio-0-5-0",
     "date": "2026-11-10",
     "release": "https://github.com/timoncool/speech-studio/releases/tag/v0.5.0",

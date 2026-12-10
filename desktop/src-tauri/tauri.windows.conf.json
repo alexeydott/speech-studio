@@ -1,0 +1,11 @@
+{
+  "mainBinaryName": "speech-studio",
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDdCOEZGNEM1NUIyMUU0QjcKUldTMzVDRmJ4ZlNQZS80ZURrdFFyZjRUS2JqVnRkM1VEREVJR2VyL1hZMVFCa3ZhUnRxeXBHKy8K",
+      "endpoints": [
+        "https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json"
+      ]
+    }
+  }
+}

@@ -1,0 +1,101 @@
+name: Windows release
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the build to GitHub Releases and advance the Windows update feed
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'alexeydott/speech-studio'
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      CMAKE_GENERATOR: Visual Studio 17 2022
+    outputs:
+      version: ${{ steps.metadata.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read the checked-out version
+        id: metadata
+        shell: pwsh
+        env:
+          PUBLISH_RELEASE: ${{ inputs.publish }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if ($env:PUBLISH_RELEASE -eq 'true' -and $env:GITHUB_REF -ne "refs/heads/$env:DEFAULT_BRANCH") {
+            throw 'Publish a Windows release from the default branch.'
+          }
+          $version = (Get-Content -Raw -LiteralPath desktop/src-tauri/tauri.conf.json | ConvertFrom-Json).version
+          if ($version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$') { throw 'Invalid Windows release version.' }
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            desktop/src-tauri -> target
+          key: windows-release
+      - name: Install pinned FFmpeg for tests
+        shell: pwsh
+        run: ./scripts/ci-ffmpeg.ps1
+      - name: Test and build the signed Windows packages
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ steps.metadata.outputs.version }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          $changelog = Get-Content -Raw -Encoding UTF8 -LiteralPath CHANGELOG.md
+          $heading = [regex]::Escape($env:RELEASE_VERSION)
+          $notes = [regex]::Match($changelog, "(?ms)^## $heading(?: — [^\r\n]+)?\r?\n(.*?)(?=^## |\z)").Groups[1].Value.Trim()
+          if (!$notes) { throw "CHANGELOG.md has no notes for $env:RELEASE_VERSION." }
+          ./scripts/build-release.ps1 -ReleaseNotes $notes
+      - name: Upload Windows release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Speech-Studio-${{ steps.metadata.outputs.version }}-windows-x64
+          path: release/${{ steps.metadata.outputs.version }}/*
+          if-no-files-found: error
+
+  publish:
+    if: inputs.publish
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: Speech-Studio-${{ needs.build.outputs.version }}-windows-x64
+          path: windows-release
+      - name: Publish release and update feed
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/publish-windows-release.ps1 -Directory windows-release

@@ -24,10 +24,27 @@ npm.cmd --prefix desktop ci
 $env:CMAKE_GENERATOR = 'Visual Studio 17 2022'
 ```
 
-## Сборка пакетов для публикации
+## Сборка в GitHub Actions
 
-Релиз собирает один скрипт: `scripts/build-release.ps1` (PowerShell 5.1, файл в UTF-8 с BOM). Версия берётся из
-`desktop/src-tauri/tauri.conf.json` и обязана совпадать с `version` в `desktop/src-tauri/Cargo.toml`.
+В форке `alexeydott/speech-studio` откройте **Actions → Windows release → Run workflow**. Версия
+берётся из выбранной ветки. По умолчанию сборка остаётся в **Artifacts** запуска. Для публикации
+запустите workflow на `main` с флажком **publish**. Версия с суффиксом, например `0.5.2-preview`,
+выходит как GitHub prerelease.
+
+Workflow публикует файлы под тегом `v<версия>`. После проверки опубликованных SHA‑256 он
+записывает `latest.json` в ветку `windows-updates`. Windows-сборки читают эту ветку
+`alexeydott/speech-studio`, поэтому видят и предварительные релизы. Версия в канале обновлений
+движется вперёд по SemVer.
+
+Для подписи обновлений Actions использует секреты `TAURI_SIGNING_PRIVATE_KEY` и
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Публичная часть хранится в `tauri.windows.conf.json`.
+Резервная копия ключа и пароля лежит в `%USERPROFILE%\.tauri` под именем
+`speech-studio-fork-updater.key` и с суффиксом `.password`.
+
+## Локальная сборка пакетов
+
+Windows-релиз собирает `scripts/build-release.ps1`. Версия берётся из
+`desktop/src-tauri/tauri.conf.json` и совпадает с версиями Rust в двух `Cargo.toml`.
 
 `tauri.conf.json` держит `bundle.active` = false (обычный `tauri build` даёт только exe), а его
 `beforeBundleCommand` падает с подсказкой для `tauri build --bundles …` и `tauri bundle`: установщик без
@@ -38,9 +55,8 @@ $env:CMAKE_GENERATOR = 'Visual Studio 17 2022'
 scripts\build-release.ps1 -DryRun -ModelsSource "F:\AI\Speech Studio"
 # тесты + фронт + staging, без tauri build
 scripts\build-release.ps1 -StopAfterStaging -ModelsSource "F:\AI\Speech Studio"
-# полный релиз (ключ и пароль — в окружении или в %USERPROFILE%\.tauri)
-$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = "..."
-scripts\build-release.ps1 -ReleaseNotes "..." -ModelsSource "F:\AI\Speech Studio"
+# полная сборка с ключом форка из %USERPROFILE%\.tauri
+scripts\build-release.ps1 -ReleaseNotes "Изменения в этой версии"
 ```
 
 Что делает полный прогон:
@@ -51,21 +67,20 @@ scripts\build-release.ps1 -ReleaseNotes "..." -ModelsSource "F:\AI\Speech Studio
 2. Staging в `desktop/src-tauri/staging/` (каталог генерируется, в git не попадает): `frontend/dist` и
    `models/higgs-engine` (только VC++-рантайм). Сервер встроен в
    exe оболочки, отдельный `speech-server.exe` в бандл не кладётся.
-3. `tauri build --config tauri.bundle.conf.json` (он добавляет `bundle.resources` на staging, то же: `npm run bundle`
-   в `desktop/`): NSIS и MSI с подписью
-   обновлений из `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Обычная сборка и `tauri dev`
-   идут по `tauri.conf.json` и staging не требуют.
-4. `release/<версия>/`: `Speech.Studio_<версия>_x64-setup.exe` и `.sig`, MSI и `.sig`, портативный zip и
-   `latest.json` (UTF-8 без BOM, `url` с точками вместо пробелов): платформы `windows-x86_64` (NSIS, запасная),
-   `windows-x86_64-nsis` и `windows-x86_64-msi` с подписью своего установщика.
+3. `npm run bundle -- --target x86_64-pc-windows-msvc -- --locked` в `desktop/` собирает
+   NSIS-установщик и создаёт подпись обновления.
+4. В `release/<версия>/` появляются `speech-studio.exe`, установщик с `.sig`, портативный ZIP,
+   `latest.json` и `SHA256SUMS.txt`. Для запуска с нуля используйте установщик или ZIP.
+   Отдельный EXE можно положить в рабочую папку Speech Studio с готовыми ресурсами.
 
-`models/higgs-engine` в git не лежит (gitignore): источник задаётся `-ModelsSource` (по умолчанию
-корень репозитория). Модели, движки, CUDA и ffmpeg в бандл не входят, их качает «Первый запуск»
+`-ModelsSource` позволяет взять DLL из существующей установки. По умолчанию скрипт использует
+`models/higgs-engine` репозитория, если там есть весь комплект, или берёт x64 DLL из Visual Studio
+через `vswhere`. Модели, движки, CUDA и ffmpeg загружает «Первый запуск»
 (`crates/speech-server/src/setup.rs`, `delivery: Download`).
 
 ## Раскладка и данные
 
-Установщик и портативный zip кладут ресурсы рядом с `Speech-Studio.exe`. Оболочка
+Установщик и портативный zip кладут ресурсы рядом с `speech-studio.exe`. Оболочка
 (`desktop/src-tauri/src/layout.rs`) выбирает каталог данных (`models`, `workspace`, `voices`,
 `tools`, профиль WebView2, `temp`):
 
