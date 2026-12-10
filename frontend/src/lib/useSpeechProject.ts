@@ -35,9 +35,11 @@ const LISTEN: Doc<ListenProject> = { get: listenApi.get, put: listenApi.put, kee
 /**
  * One speech project in the window: read, edited locally, saved after a short pause (a PUT with the revision the
  * window knows), undone and redone, and read again whenever a job, an agent or another window saved it.
+ * `onLocalChange` sees the local project before and after every edit and Undo/Redo: a local change is what a run may
+ * have to ride along, while a job's reload never passes through here.
  */
-export function useSpeechProject(pid: string) {
-  return useEditedProject(pid, SPEECH);
+export function useSpeechProject(pid: string, onLocalChange?: (before: SpeechProject, after: SpeechProject) => void) {
+  return useEditedProject(pid, SPEECH, onLocalChange);
 }
 
 /** Saves the window's copy on top of the answer the server holds now: a job that voiced a block meanwhile is not lost
@@ -62,7 +64,7 @@ export function useListenProject(pid: string) {
   return useEditedProject(pid, LISTEN);
 }
 
-function useEditedProject<T>(pid: string, doc: Doc<T>) {
+function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: T, after: T) => void) {
   const [project, setProject] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -76,9 +78,11 @@ function useEditedProject<T>(pid: string, doc: Doc<T>) {
   const [history, setHistory] = useState({ undo: 0, redo: 0 });
   const counted = () => setHistory({ undo: past.current.length, redo: future.current.length });
 
-  const load = useCallback(() => {
-    doc.get(pid).then((p) => { latest.current = p; lastSaved.current = p; setProject(p); setError(null); }, (e: unknown) => setError(errorText(e)));
-  }, [pid, doc]);
+  // Answers the project it read: a caller that needs it after an awaited job can wait for the read.
+  const load = useCallback(() => doc.get(pid).then(
+    (p) => { latest.current = p; lastSaved.current = p; setProject(p); setError(null); return p; },
+    (e: unknown) => { setError(errorText(e)); },
+  ), [pid, doc]);
   useEffect(() => { past.current = []; future.current = []; load(); }, [load]);
   useEffect(() => () => { past.current = []; future.current = []; }, []);
 
@@ -134,9 +138,10 @@ function useEditedProject<T>(pid: string, doc: Doc<T>) {
     const next = change(doc.clone ? doc.clone(cur) : structuredClone(cur));
     latest.current = next;
     setProject(next);
+    onLocalChange?.(cur, next);
     counted();
     schedule();
-  }, [schedule, doc]);
+  }, [schedule, doc, onLocalChange]);
 
   const step = useCallback((from: React.MutableRefObject<T[]>, to: React.MutableRefObject<T[]>) => {
     const cur = latest.current;
@@ -146,9 +151,10 @@ function useEditedProject<T>(pid: string, doc: Doc<T>) {
     to.current = [...to.current, structuredClone(cur)].slice(-HISTORY);
     latest.current = target;
     setProject(target);
+    onLocalChange?.(cur, target);
     counted();
     void save();
-  }, [save]);
+  }, [save, onLocalChange]);
   const undo = useCallback(() => step(past, future), [step]);
   const redo = useCallback(() => step(future, past), [step]);
 
@@ -168,5 +174,5 @@ function useEditedProject<T>(pid: string, doc: Doc<T>) {
     load();
   });
 
-  return { project, error, saving, edit, undo, redo, canUndo: history.undo > 0, canRedo: history.redo > 0, reload: load, flush: save };
+  return { project, error, saving, edit, undo, redo, canUndo: history.undo > 0, canRedo: history.redo > 0, reload: load, flush: save, pending: () => timer.current !== null };
 }

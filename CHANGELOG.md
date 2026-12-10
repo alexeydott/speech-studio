@@ -10,6 +10,8 @@ release notes on GitHub are taken from the release's section.
 
 - **Editing under a block filter** keeps the focused field mounted when a save changes its status. Keyboard navigation and the block menu preserve the current selection and return focus when the menu closes.
 
+- **Autoplay after voicing** uses fresh takes for untouched blocks and respects edits made during the run. The transport tracks pauses and cuts on the continuous scale, and previewing another take uses its own time scale.
+
 ## 0.5.2-preview.1 — 2026-12-10
 
 ### Fixed
@@ -151,6 +153,11 @@ release notes on GitHub are taken from the release's section.
 - **Audio8 TTS asks for a voice instead of failing at the render**: this package cannot speak in its own voice — the engine drops the stream before its first piece every time — so the engine now says it needs one of the library voices, a project made with it gets one by itself, the reference is prepared as the WAV the engine reads (an MP3 from the library was enough to drop the stream), and the engine's own reason reaches the window instead of a bare «request or response body error».
 - **The voice pack downloads again**: the catalog asked Hugging Face for a revision by a commit hash it does not accept («Invalid rev id») — the dataset's history had been rewritten — which left the cloud library empty; it is pinned to the dataset's current commit again, so the list and the files are of one revision.
 - **The cloud voice catalog reads the current revision of the dataset**: its author force-pushes the history, so the commit the catalog was pinned to disappears and Hugging Face answers that list with 404 while the downloaded pack keeps working — the window showed «Не удалось загрузить список голосов» with that URL. The revision is now asked for when the catalog is first read and used for both the list and the files, and the last known commit stays the fallback when Hugging Face does not answer; a downloaded voice is checked against the same list.
+
+### Fixed
+
+- **An approved block exports its take even after its text changes**: approval outranked a failed check but not «out of date», so a reader who cut the half of a block that came out well lost the take they had approved and could not export it (the report of [#37](https://github.com/timoncool/speech-studio/issues/37)); the approval now outranks every state of the block.
+- **A block being voiced stops from its own button**: while a block was voiced its «Переозвучить» button turned into a spinner and could not be pressed (the run stopped only from the toolbar); the button is the stop button now and stops the run — the abort asked for in [#36](https://github.com/timoncool/speech-studio/issues/36).
 
 ## 0.5.0 — 2026-11-10
 
