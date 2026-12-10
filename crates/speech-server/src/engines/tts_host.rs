@@ -86,6 +86,53 @@ fn touch() {
     *LAST_USE.lock().unwrap_or_else(|p| p.into_inner()) = Some(Instant::now());
 }
 
+/// One voicing model is replaced at a time: the old model is taken out of the host, the memory its unload frees is
+/// waited for outside the host lock, and only then are the new weights read.
+static LOADING: Mutex<()> = Mutex::new(());
+
+fn loading() -> std::sync::MutexGuard<'static, ()> {
+    LOADING.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// The memory a voicing engine takes: the card's for a GPU build, the processor's for a CPU one. An unknown build is
+/// taken as the card, where waiting is never harmful and allocating beside resident weights is.
+fn voice_memory(models_root: &Path) -> crate::engines::acpp::UnloadClass {
+    match crate::engines::acpp::build_for(crate::engines::models::server_choice(models_root, "tts_backend")) {
+        Ok(build) => crate::engines::acpp::unload_class(build.backend()),
+        Err(_) => crate::engines::acpp::UnloadClass::Gpu,
+    }
+}
+
+/// The model the host already carries for `wanted`.
+fn cached_host(wanted: &str) -> Option<Tts> {
+    let slot = host();
+    slot.as_ref().filter(|(key, _)| key == wanted).map(|(_, model)| model.clone())
+}
+
+/// Empties the host of the model that is not the one wanted, dropping it without holding the host lock: the model let
+/// go enqueues its deferred unload before this thread waits for the memory, while other host users are not held up.
+fn take_host() {
+    let old = host().take();
+    drop(old);
+}
+
+/// Replaces the host's voicing model with the one `load` makes and returns it: the cached model at once, else the old
+/// one is let go, the memory its unload frees is waited for (a cancelled job stops waiting), and only then does `load`
+/// allocate. Errors of `load` leave the host empty, as the old model was already let go.
+fn load_model(wanted: String, memory: impl FnOnce() -> crate::engines::acpp::UnloadClass, load: impl FnOnce() -> Result<Tts, String>) -> Result<Tts, String> {
+    let _loading = loading();
+    if let Some(cached) = cached_host(&wanted) {
+        touch();
+        return Ok(cached);
+    }
+    take_host();
+    crate::engines::acpp::wait_pending_unloads(memory())?;
+    let model = load()?;
+    *host() = Some((wanted, model.clone()));
+    touch();
+    Ok(model)
+}
+
 /// Whether the voicing model stays while another stage (recognition, separation, the director) asks for its room: the
 /// setting `tts_keep_loaded`. Off by default — a card under `SHARED_VRAM` gives the room away.
 pub fn keep_loaded(models_root: &Path) -> bool {
@@ -138,76 +185,58 @@ pub fn watch_idle(models_root: PathBuf) {
 
 /// Higgs на сервере audio.cpp в выбранном кванте; другой квант или другая модель озвучки выгружаются.
 pub fn higgs(repo_root: &Path, models_root: &Path) -> Result<Tts, String> {
-    crate::engines::acpp::wait_pending_unloads();
     let key = format!("{}:{}", crate::engines::acpp::HIGGS, crate::engines::acpp::higgs_gguf(models_root).display());
-    let mut slot = host();
-    if let Some((k, Tts::Higgs(e))) = slot.as_ref() {
-        if *k == key {
-            touch();
-            return Ok(Tts::Higgs(e.clone()));
+    load_model(key, || voice_memory(models_root), || {
+        let gpu = crate::engines::hw::gpu_report();
+        if gpu.nvidia && gpu.cuda_build.is_none() {
+            let card = gpu.summary().unwrap_or_else(|| "-".to_string());
+            return Err(match gpu.reason {
+                Some("gpu_old") => t!("render-higgs-gpu-old", card = card, min = gpu.min_compute.clone()),
+                Some("driver_old") => t!("render-higgs-driver-old", card = card, min = gpu.min_driver),
+                _ => t!("render-higgs-no-gpu", card = card),
+            });
         }
-    }
-    *slot = None;
-    let gpu = crate::engines::hw::gpu_report();
-    if gpu.nvidia && gpu.cuda_build.is_none() {
-        let card = gpu.summary().unwrap_or_else(|| "-".to_string());
-        return Err(match gpu.reason {
-            Some("gpu_old") => t!("render-higgs-gpu-old", card = card, min = gpu.min_compute.clone()),
-            Some("driver_old") => t!("render-higgs-driver-old", card = card, min = gpu.min_driver),
-            _ => t!("render-higgs-no-gpu", card = card),
-        });
-    }
-    let e = Arc::new(crate::engines::acpp::Higgs::load(repo_root, models_root)?);
-    tracing::info!("voicing: Higgs Audio v3 {} on audiocpp_server {:?}", crate::engines::acpp::higgs_gguf(models_root).display(), e.backend());
-    *slot = Some((key, Tts::Higgs(e.clone())));
-    touch();
-    Ok(Tts::Higgs(e))
+        let e = Arc::new(crate::engines::acpp::Higgs::load(repo_root, models_root)?);
+        tracing::info!("voicing: Higgs Audio v3 {} on audiocpp_server {:?}", crate::engines::acpp::higgs_gguf(models_root).display(), e.backend());
+        Ok(Tts::Higgs(e))
+    })
 }
 
 /// Строк промпта Drama 3 на одну фразу: реф (~22 кадра на секунду) + текст + сгенерированное.
 const DRAMA_MAX_LEN: u32 = 2048;
 
 pub fn drama(models_root: &Path) -> Result<Tts, String> {
-    crate::engines::acpp::wait_pending_unloads();
     let limit = crate::engines::models::drama_vram_limit_mb(models_root);
-    let want = format!("{}:{limit}", crate::engines::models::DRAMA_TTS);
-    let mut slot = host();
-    if let Some((key, Tts::Drama(e))) = slot.as_ref() {
-        if *key == want {
-            touch();
-            return Ok(Tts::Drama(e.clone()));
+    let wanted = format!("{}:{limit}", crate::engines::models::DRAMA_TTS);
+    load_model(wanted, || crate::engines::acpp::UnloadClass::Gpu, || {
+        if let Some(why) = crate::engines::models::drama_unavailable(models_root) {
+            return Err(why);
         }
-    }
-    *slot = None;
-    if let Some(why) = crate::engines::models::drama_unavailable(models_root) {
-        return Err(why);
-    }
-    if !crate::engines::models::drama_installed(models_root) {
-        return Err(t!("render-drama-missing"));
-    }
-    let dll = crate::engines::models::drama_dll(models_root);
-    let tts = models_root.join(crate::engines::models::DRAMA_TTS);
-    // Loading drama_engine.dll the instant the disk or device is busy can fail transiently (LoadLibraryExW returns
-    // nothing with no error of its own); a couple of backed-off retries recover it (#21).
-    let mut attempt = drama::DramaEngine::load_limited(&dll, &[], &tts, DRAMA_MAX_LEN, limit);
-    let mut wait = std::time::Duration::from_millis(250);
-    for _ in 0..2 {
-        match &attempt {
-            Err(e) if e.to_string().contains("LoadLibraryExW failed") => {
-                tracing::warn!("drama 3: library load failed, retrying in {} ms: {e}", wait.as_millis());
-                std::thread::sleep(wait);
-                wait *= 2;
-                attempt = drama::DramaEngine::load_limited(&dll, &[], &tts, DRAMA_MAX_LEN, limit);
+        if !crate::engines::models::drama_installed(models_root) {
+            return Err(t!("render-drama-missing"));
+        }
+        let dll = crate::engines::models::drama_dll(models_root);
+        let tts = models_root.join(crate::engines::models::DRAMA_TTS);
+        // Loading drama_engine.dll the instant the disk or device is busy can fail transiently (LoadLibraryExW returns
+        // nothing with no error of its own); a couple of backed-off retries recover it (#21).
+        let mut attempt = drama::DramaEngine::load_limited(&dll, &[], &tts, DRAMA_MAX_LEN, limit);
+        let mut wait = std::time::Duration::from_millis(250);
+        for _ in 0..2 {
+            match &attempt {
+                Err(e) if e.to_string().contains("LoadLibraryExW failed") => {
+                    tracing::warn!("drama 3: library load failed, retrying in {} ms: {e}", wait.as_millis());
+                    std::thread::sleep(wait);
+                    wait *= 2;
+                    attempt = drama::DramaEngine::load_limited(&dll, &[], &tts, DRAMA_MAX_LEN, limit);
+                }
+                _ => break,
             }
-            _ => break,
         }
-    }
-    let e = attempt.map_err(|e| drama_load_error(&e.to_string(), limit))?;
-    let e = Arc::new(e);
-    tracing::info!("voicing: Drama 3 on CUDA, VRAM limit {limit} MB (0: auto)");
-    *slot = Some((want, Tts::Drama(e.clone())));
-    touch();
-    Ok(Tts::Drama(e))
+        let e = attempt.map_err(|e| drama_load_error(&e.to_string(), limit))?;
+        let e = Arc::new(e);
+        tracing::info!("voicing: Drama 3 on CUDA, VRAM limit {limit} MB (0: auto)");
+        Ok(Tts::Drama(e))
+    })
 }
 
 /// The expert cache gets what the limit leaves after Drama's own weights: a hand limit at or under them, or a card other
@@ -225,49 +254,31 @@ fn drama_load_error(error: &str, limit_mb: u32) -> String {
 
 /// Supertonic 3 на сервере audio.cpp, на сборке устройства озвучки (`tts_backend`); другое устройство — перезагрузка.
 pub fn supertonic(repo_root: &Path, models_root: &Path) -> Result<Tts, String> {
-    crate::engines::acpp::wait_pending_unloads();
     let build = crate::engines::acpp::build_for(crate::engines::models::server_choice(models_root, "tts_backend"))?;
     let key = format!("{}:{}", crate::engines::supertonic::ENGINE, crate::engines::models::build_name(build));
-    let mut slot = host();
-    if let Some((k, Tts::Supertonic(e))) = slot.as_ref() {
-        if *k == key {
-            touch();
-            return Ok(Tts::Supertonic(e.clone()));
+    load_model(key, || crate::engines::acpp::unload_class(build.backend()), || {
+        if !crate::engines::supertonic::installed(models_root) {
+            return Err(t!("render-supertonic-missing"));
         }
-    }
-    *slot = None;
-    if !crate::engines::supertonic::installed(models_root) {
-        return Err(t!("render-supertonic-missing"));
-    }
-    let e = Arc::new(crate::engines::supertonic::Model::load(repo_root, models_root).map_err(|e| t!("render-supertonic-load-failed", error = e))?);
-    tracing::info!("voicing: Supertonic 3 on audiocpp_server {:?}", e.backend());
-    *slot = Some((key, Tts::Supertonic(e.clone())));
-    touch();
-    Ok(Tts::Supertonic(e))
+        let e = Arc::new(crate::engines::supertonic::Model::load(repo_root, models_root).map_err(|e| t!("render-supertonic-load-failed", error = e))?);
+        tracing::info!("voicing: Supertonic 3 on audiocpp_server {:?}", e.backend());
+        Ok(Tts::Supertonic(e))
+    })
 }
 
 
 /// Audio8 TTS на сервере audio.cpp, на сборке устройства озвучки (`tts_backend`); другая модель озвучки выгружается.
 pub fn audio8(repo_root: &Path, models_root: &Path) -> Result<Tts, String> {
-    crate::engines::acpp::wait_pending_unloads();
     let build = crate::engines::acpp::build_for(crate::engines::models::server_choice(models_root, "tts_backend"))?;
     let key = format!("{}:{}", crate::engines::audio8::ENGINE, crate::engines::models::build_name(build));
-    let mut slot = host();
-    if let Some((k, Tts::Audio8(e))) = slot.as_ref() {
-        if *k == key {
-            touch();
-            return Ok(Tts::Audio8(e.clone()));
+    load_model(key, || crate::engines::acpp::unload_class(build.backend()), || {
+        if !crate::engines::audio8::installed(models_root) {
+            return Err(t!("render-audio8-missing"));
         }
-    }
-    *slot = None;
-    if !crate::engines::audio8::installed(models_root) {
-        return Err(t!("render-audio8-missing"));
-    }
-    let e = Arc::new(crate::engines::audio8::Model::load(repo_root, models_root).map_err(|e| t!("render-audio8-load-failed", error = e))?);
-    tracing::info!("voicing: Audio8 TTS on audiocpp_server {:?}", e.backend());
-    *slot = Some((key, Tts::Audio8(e.clone())));
-    touch();
-    Ok(Tts::Audio8(e))
+        let e = Arc::new(crate::engines::audio8::Model::load(repo_root, models_root).map_err(|e| t!("render-audio8-load-failed", error = e))?);
+        tracing::info!("voicing: Audio8 TTS on audiocpp_server {:?}", e.backend());
+        Ok(Tts::Audio8(e))
+    })
 }
 
 /// VoxCPM2 на сервере audio.cpp, на сборке устройства озвучки (`tts_backend`); другая модель озвучки выгружается.
@@ -297,7 +308,6 @@ pub fn voxcpm(repo_root: &Path, models_root: &Path) -> Result<Tts, String> {
 /// адаптером русских ударений (`stress`); другой квант, другой чекпоинт или другой движок выгружаются. На сборке
 /// устройства озвучки; другое устройство — после перезапуска, с причиной.
 pub fn qwen(models_root: &Path, clone: bool, stress: bool) -> Result<Tts, String> {
-    crate::engines::acpp::wait_pending_unloads();
     let quant = crate::engines::models::qwen_quant(models_root);
     let talker = match (clone, stress) {
         (_, true) => "base+ru-stress",
@@ -306,27 +316,19 @@ pub fn qwen(models_root: &Path, clone: bool, stress: bool) -> Result<Tts, String
     };
     let device = crate::engines::qwen_tts::build(models_root)?;
     let key = format!("{}:{talker}:{quant}:{device:?}", crate::engines::qwen_tts::ENGINE);
-    let mut slot = host();
-    if let Some((k, Tts::Qwen(e))) = slot.as_ref() {
-        if *k == key {
-            touch();
-            return Ok(Tts::Qwen(e.clone()));
+    load_model(key, || voice_memory(models_root), || {
+        if !crate::engines::qwen_tts::installed(models_root, &quant, clone || stress, stress) {
+            return Err(match (clone, stress) {
+                (_, true) => t!("render-qwen-stress-missing"),
+                (true, false) => t!("render-qwen-clone-missing"),
+                (false, false) => t!("render-qwen-missing"),
+            });
         }
-    }
-    *slot = None;
-    if !crate::engines::qwen_tts::installed(models_root, &quant, clone || stress, stress) {
-        return Err(match (clone, stress) {
-            (_, true) => t!("render-qwen-stress-missing"),
-            (true, false) => t!("render-qwen-clone-missing"),
-            (false, false) => t!("render-qwen-missing"),
-        });
-    }
-    let build = qwen_build(models_root)?;
-    let e = Arc::new(crate::engines::qwen_tts::Engine::load(models_root, build, &quant, clone || stress, stress).map_err(|e| t!("render-qwen-load-failed", error = e))?);
-    tracing::info!("voicing: Qwen3-TTS {talker} {quant} on {} ({})", crate::engines::qwen_tts::device(build), e.version());
-    *slot = Some((key, Tts::Qwen(e.clone())));
-    touch();
-    Ok(Tts::Qwen(e))
+        let build = qwen_build(models_root)?;
+        let e = Arc::new(crate::engines::qwen_tts::Engine::load(models_root, build, &quant, clone || stress, stress).map_err(|e| t!("render-qwen-load-failed", error = e))?);
+        tracing::info!("voicing: Qwen3-TTS {talker} {quant} on {} ({})", crate::engines::qwen_tts::device(build), e.version());
+        Ok(Tts::Qwen(e))
+    })
 }
 
 /// The build of Qwen for the voicing device, once the computer can run it: the processor's floor, and the CUDA 13 card
@@ -354,27 +356,18 @@ fn cuda13_ready() -> Result<(), String> {
 
 /// Qwen3-TTS VoiceDesign: голос по описанию, одна модель на процесс вместо прочих.
 pub fn qwen_design(models_root: &Path) -> Result<Tts, String> {
-    crate::engines::acpp::wait_pending_unloads();
     let quant = crate::engines::models::qwen_quant(models_root);
     let device = crate::engines::qwen_tts::build(models_root)?;
     let key = format!("{}:design:{quant}:{device:?}", crate::engines::qwen_tts::ENGINE);
-    let mut slot = host();
-    if let Some((k, Tts::Qwen(e))) = slot.as_ref() {
-        if *k == key {
-            touch();
-            return Ok(Tts::Qwen(e.clone()));
+    load_model(key, || voice_memory(models_root), || {
+        if !crate::engines::qwen_tts::design_installed(models_root, &quant) {
+            return Err(t!("voice-design-missing"));
         }
-    }
-    *slot = None;
-    if !crate::engines::qwen_tts::design_installed(models_root, &quant) {
-        return Err(t!("voice-design-missing"));
-    }
-    let build = qwen_build(models_root)?;
-    let e = Arc::new(crate::engines::qwen_tts::Engine::load_design(models_root, build, &quant).map_err(|e| t!("render-qwen-load-failed", error = e))?);
-    tracing::info!("voicing: Qwen3-TTS voice design {quant} on {}", crate::engines::qwen_tts::device(build));
-    *slot = Some((key, Tts::Qwen(e.clone())));
-    touch();
-    Ok(Tts::Qwen(e))
+        let build = qwen_build(models_root)?;
+        let e = Arc::new(crate::engines::qwen_tts::Engine::load_design(models_root, build, &quant).map_err(|e| t!("render-qwen-load-failed", error = e))?);
+        tracing::info!("voicing: Qwen3-TTS voice design {quant} on {}", crate::engines::qwen_tts::device(build));
+        Ok(Tts::Qwen(e))
+    })
 }
 
 /// Выгрузить модель озвучки и освободить видеопамять.
@@ -676,7 +669,13 @@ struct Call {
     seed: u64,
 }
 
-fn run_guarded(engine: &Tts, call: Call, timeout: Duration, live: Option<Arc<crate::speech::stream::Phrase>>) -> Result<(Vec<f32>, i32), String> {
+/// Whether a block's pieces are played aloud as they come (an agent speaking) rather than only rendered into the
+/// project: a project render passes its phrase too, so `live` being there says nothing of how the block is heard.
+fn played_aloud(live: &Option<Arc<crate::speech::stream::Phrase>>) -> bool {
+    live.as_ref().is_some_and(|phrase| phrase.is_aloud())
+}
+
+fn run_guarded(engine: &Tts, call: Call, timeout: Duration, live: Option<Arc<crate::speech::stream::Phrase>>, mark: Option<crate::speech::stream::Mark>) -> Result<(Vec<f32>, i32), String> {
     let (tx, rx) = mpsc::channel();
     let eng = engine.clone();
     std::thread::spawn(move || {
@@ -692,7 +691,11 @@ fn run_guarded(engine: &Tts, call: Call, timeout: Duration, live: Option<Arc<cra
                         if let Some(phrase) = &live {
                             phrase.chunk(piece, sr);
                         }
-                    }, live.is_some())
+                    }, played_aloud(&live), &|| {
+                        if let (Some(phrase), Some(mark)) = (&live, mark) {
+                            phrase.rewind(mark);
+                        }
+                    })
                     .map(|samples| (samples, sr as i32))
                 })
             }
@@ -878,10 +881,13 @@ pub fn synth(engine: &Tts, req: &Request) -> Result<Synth, String> {
     let chars = req.text.chars().filter(|c| c.is_alphanumeric()).count();
     let cap = if req.params.max_tokens > 0 { req.params.max_tokens as usize } else { token_cap(chars, pace_lang(req.text, req.lang)) as usize };
     let fixed = req.params.seed_mode != "random";
-    let aloud = req.live.as_ref().is_some_and(|l| l.is_aloud());
+    let aloud = played_aloud(&req.live);
     let tries = if fixed || aloud { 1 } else { 3 };
     let mut defects = Vec::new();
     let mut kept: Option<(u8, Synth)> = None;
+    // where this phrase starts: a dropped attempt is taken back to it, not the whole block's phrase, which may have the
+    // sentences before this one already playing
+    let mark = req.live.as_ref().map(|phrase| phrase.mark());
     for attempt in 0..tries {
         let seed = if fixed { req.params.seed } else { req.fresh_seed.wrapping_add(attempt as u64 * 7919) } % SEED_RANGE;
         // the first attempt keeps the asked sampling; a retry falls back to the engine's recommended sampling (#18).
@@ -911,8 +917,8 @@ pub fn synth(engine: &Tts, req: &Request) -> Result<Synth, String> {
             seed,
         };
         if attempt > 0 {
-            if let Some(live) = &req.live {
-                live.restart();
+            if let (Some(live), Some(mark)) = (&req.live, mark) {
+                live.rewind(mark);
             }
         }
         // The first phrase of an engine in this process pays for its weights: the guard waits longer for that one, as a
@@ -920,7 +926,7 @@ pub fn synth(engine: &Tts, req: &Request) -> Result<Synth, String> {
         let first_phrase = PACE.lock().unwrap_or_else(|p| p.into_inner()).iter().all(|(e, _)| e != engine.name());
         let timeout = guard_timeout(engine.name(), expected) + if first_phrase { Duration::from_secs(WEIGHTS_LOAD_SECS) } else { Duration::ZERO };
         let started = Instant::now();
-        let ran = run_guarded(engine, call, timeout, req.live.clone());
+        let ran = run_guarded(engine, call, timeout, req.live.clone(), mark);
         if ran.is_ok() || started.elapsed() >= timeout {
             note_pace(engine.name(), expected, started.elapsed(), ran.is_ok());
         }
@@ -1100,6 +1106,20 @@ mod tests {
         let sr = 24_000;
         let hum: Vec<f32> = (0..sr as usize * 3).map(|i| 0.2 * ((i as f32) * 0.03).sin()).collect();
         assert_eq!(defect(&hum, sr, 30, "ru", 1.0, 0.0), Some("hum"));
+    }
+
+    /// A project render passes its phrase as the stream consumer, but that is no live player: the Higgs retry after a
+    /// dropped stream must stay on for it. Only a block an agent says aloud is heard as it comes.
+    #[test]
+    fn a_project_render_s_phrase_is_not_played_aloud() {
+        assert!(!played_aloud(&None), "nothing hears it");
+        let project = "fix56: a project only rendered";
+        let phrase = Some(Arc::new(crate::speech::stream::Phrase::begin(project, "block")));
+        assert!(!played_aloud(&phrase), "the render's own consumer is not the live player");
+        let said = crate::speech::stream::said_aloud_for_test(project);
+        assert!(played_aloud(&phrase), "a block an agent says aloud is heard as it comes");
+        drop(said);
+        assert!(!played_aloud(&phrase), "it is no longer heard once the say ends");
     }
 
     #[test]

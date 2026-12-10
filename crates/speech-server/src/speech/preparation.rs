@@ -79,7 +79,11 @@ fn prepare_with(text: &str, o: &Opts, annotate: impl FnOnce(&str) -> Result<stre
 pub(super) fn fingerprint(text: &str, o: &Opts) -> String {
     let model = (prep::block_lang(text, o.lang) == "ru" && o.stress && crate::engines::get(o.engine).is_some_and(|e| e.reads.stress))
         .then(|| stress_engine::omograph_model(o.models_root));
-    let fingerprint = prep::fingerprint(text, &o.rules(), model.as_deref());
+    prep::fingerprint(text, &o.rules(), model.as_deref())
+}
+
+pub(super) fn synthesis_fingerprint(text: &str, o: &Opts) -> String {
+    let fingerprint = fingerprint(text, o);
     let adapter = adapter_revision(o.engine);
     if adapter.is_empty() { fingerprint } else { format!("{fingerprint}|{adapter}") }
 }

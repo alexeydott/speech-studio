@@ -12,6 +12,10 @@ release notes on GitHub are taken from the release's section.
 
 - **Join playback** starts when the preview is ready. Empty or invalid Jev decisions appear as errors in the review instead of as completed assessments.
 
+- **Drama 3 directions** stay out of spoken-text checks and continuation transcripts. The timeline and director review skip blocks made only of directions.
+
+- **Engine lifecycle** waits for model unloads, preserves streamed audio outside a retried phrase, and recognizes a block’s own reference when checking whether it is ready to voice.
+
 ## 0.5.2-preview — 2026-12-10
 
 ### Added

@@ -110,7 +110,7 @@ pub(super) fn keys_with_voice_tag(
                     None => voice_tag(&p.voices_dir, voice.as_deref()),
                 })
                 .clone();
-            let prep = preparation::fingerprint(&b.text, &prep_opts(p, project, project.lang_of(b), own, voice.as_deref(), &entries, project.settings.auto_stress));
+            let prep = preparation::synthesis_fingerprint(&b.text, &prep_opts(p, project, project.lang_of(b), own, voice.as_deref(), &entries, project.settings.auto_stress));
             (b.id.clone(), sp::synth_key(project, b, &tag, &engine, limit, &prep))
         })
         .collect()
@@ -169,7 +169,7 @@ pub fn keys_cached(p: &SpeechPaths, project: &SpeechProject) -> BTreeMap<String,
         let key = match known.get(&b.id) {
             Some((before, key)) if *before == inputs => key.clone(),
             _ => {
-                let prep = preparation::fingerprint(&b.text, &prep_opts(p, project, project.lang_of(b), own, voice.as_deref(), &entries, project.settings.auto_stress));
+                let prep = preparation::synthesis_fingerprint(&b.text, &prep_opts(p, project, project.lang_of(b), own, voice.as_deref(), &entries, project.settings.auto_stress));
                 sp::synth_key(project, b, &tag, &engine, limit, &prep)
             }
         };
@@ -444,11 +444,9 @@ fn synth_block_with(p: &SpeechPaths, pid: &str, project: &SpeechProject, b: &Blo
     let manifest = crate::engines::get(own);
     let presets: Vec<&str> = manifest.as_ref().map(|m| m.presets.iter().map(|p| p.id).collect()).unwrap_or_default();
     let voice = project.voice_of(b);
-    if drama && voice.is_none() {
-        return Err(t!("drama-needs-voice"));
-    }
-    if own == crate::engines::qwen_tts::ENGINE_STRESS && voice.is_none() {
-        return Err(t!("render-qwen-stress-needs-voice"));
+    let own_ref_file = b.own_ref.as_ref().filter(|r| !r.file.is_empty());
+    if lacks_a_voice(own, voice.as_deref(), own_ref_file.is_some()) {
+        return Err(if own == crate::engines::models::DRAMA_TTS { t!("drama-needs-voice") } else { t!("render-qwen-stress-needs-voice") });
     }
     // an engine with its own voices speaks one of them; a library voice there is cloned when the engine clones,
     // otherwise named, not quietly swapped
@@ -463,7 +461,7 @@ fn synth_block_with(p: &SpeechPaths, pid: &str, project: &SpeechProject, b: &Blo
     let limit = if own == crate::engines::qwen_tts::ENGINE_STRESS { ref_limit(&p.models_root).min(crate::engines::qwen_tts::STRESS_REF_SECS) } else { ref_limit(&p.models_root) };
     let clones = preset.is_none();
     let continues = manifest.as_ref().is_some_and(|m| m.continuation);
-    let own_ref = b.own_ref.as_ref().filter(|r| clones && !r.file.is_empty());
+    let own_ref = own_ref_file.filter(|_| clones);
     let continued = sp::continuation_source(project, b).filter(|(_, t)| own_ref.is_none() && clones && continues && t.duration > 0.5 && t.duration <= limit + 0.5);
     if let (None, None, Some(v)) = (own_ref, &continued, voice.as_deref().filter(|_| clones)) {
         let vp = crate::voices::VoicePaths { repo_root: p.repo_root.clone(), models_root: p.models_root.clone(), voices_dir: p.voices_dir.clone() };
@@ -1370,6 +1368,21 @@ pub(crate) fn wanted(project: &SpeechProject, scope: &Scope) -> Vec<String> {
     order[start..].iter().filter(|id| scope.ids.as_ref().is_none_or(|ids| ids.contains(id))).cloned().collect()
 }
 
+/// Whether an engine that cannot speak without a voice leaves the block unvoiceable: Drama 3 and the Russian-stress
+/// Qwen clone take the block's own reference before any library voice, so that reference is a voice for them too.
+fn lacks_a_voice(engine: &str, voice: Option<&str>, own_ref: bool) -> bool {
+    let by_reference_only = engine == crate::engines::models::DRAMA_TTS || engine == crate::engines::qwen_tts::ENGINE_STRESS;
+    by_reference_only && voice.is_none() && !own_ref
+}
+
+/// Whether the block is voiced by its own block-local reference — the sound and its text uploaded for the block, which
+/// `synth_block_with` takes before any library voice — rather than by a library voice. An engine that picks one of its
+/// own presets when the block has no library voice would not use the reference, so only a preset-less clone counts.
+fn speaks_own_ref(project: &SpeechProject, b: &Block) -> bool {
+    b.own_ref.as_ref().is_some_and(|r| !r.file.is_empty())
+        && crate::engines::get(project.engine_of(b)).is_some_and(|e| e.clone != "none" && e.presets.is_empty())
+}
+
 /// Why the `wanted` blocks cannot be voiced for want of a voice: those whose engine speaks only a library voice and
 /// who have none, by number and text; and what to do when the library has no voice to give them. None when every one
 /// has a voice.
@@ -1377,7 +1390,7 @@ pub(crate) fn no_voice(p: &SpeechPaths, project: &SpeechProject, wanted: &[Strin
     let silent: Vec<String> = project
         .blocks()
         .enumerate()
-        .filter(|(_, b)| wanted.contains(&b.id) && !b.hidden && !sp::says_nothing_in(project, b) && project.voice_of(b).is_none())
+        .filter(|(_, b)| wanted.contains(&b.id) && !b.hidden && !sp::says_nothing_in(project, b) && project.voice_of(b).is_none() && !speaks_own_ref(project, b))
         .filter(|(_, b)| crate::engines::get(project.engine_of(b)).is_some_and(|e| e.needs_voice))
         .map(|(n, b)| format!("{} «{}»", n + 1, sp::visible_snippet(&b.text)))
         .collect();
@@ -2291,7 +2304,7 @@ pub fn lint(p: &SpeechPaths, project: &SpeechProject) -> Vec<Value> {
         let voice = project.voice_of(b);
         let preset = voice.as_deref().is_some_and(|v| engine.presets.iter().any(|x| x.id == v));
         match voice.as_deref().filter(|_| !preset) {
-            None if engine.needs_voice => issue(&b.id, "error", "no_voice", json!({ "engine": engine.name })),
+            None if engine.needs_voice && !speaks_own_ref(project, b) => issue(&b.id, "error", "no_voice", json!({ "engine": engine.name })),
             Some(v) if engine.clone != "none" => match library.iter().find(|x| x.name == v) {
                 None => issue(&b.id, "error", "voice_missing", json!({ "voice": v })),
                 Some(x) if engine.ref_text_required && x.transcript.as_deref().is_none_or(|t| t.trim().is_empty()) => issue(&b.id, "error", "ref_text", json!({ "engine": engine.name, "voice": v })),
@@ -3107,6 +3120,49 @@ mod tests {
         assert_ne!(some, empty, "with a voice in the library the step is to choose it, not to add one");
         project.settings.voice = Some("Vera".into());
         assert_eq!(no_voice(&p, &project, &all), None);
+    }
+
+    /// A block's own uploaded reference is a voice for an engine that speaks only by reference: the readiness check must
+    /// not stop the Audio8 synthesis `synth_block_with` can do, while a reference-free block is still named.
+    #[test]
+    fn a_block_local_reference_is_a_voice_the_readiness_check_accepts() {
+        let work = tempfile::tempdir().unwrap();
+        let p = SpeechPaths { repo_root: work.path().into(), workspace: work.path().join("ws"), voices_dir: work.path().join("voices"), models_root: work.path().join("models") };
+        std::fs::create_dir_all(&p.voices_dir).unwrap();
+        let mut project = sp::from_text("Книга", "Первая фраза.", "n");
+        project.settings.engine = crate::engines::audio8::ENGINE.into();
+        let all = wanted(&project, &Scope::default());
+        assert!(no_voice(&p, &project, &all).is_some(), "Audio8 with no reference and no library voice cannot speak");
+        project.chapters[0].blocks[0].own_ref = Some(sp::OwnRef { file: "ref.wav".into(), text: "Первая фраза.".into(), whole: true });
+        assert_eq!(no_voice(&p, &project, &all), None, "the block's own reference is the cloning input");
+        project.chapters[0].blocks[0].own_ref = Some(sp::OwnRef::default());
+        assert!(no_voice(&p, &project, &all).is_some(), "an empty reference is no voice");
+        assert!(lint(&p, &project).iter().any(|i| i["kind"] == "no_voice"), "and the same block is told it before voicing");
+    }
+
+    /// Drama 3 and the Russian-stress Qwen clone used to stop a block with no library voice before looking at its own
+    /// reference, while the readiness check had just called it ready: both must accept the reference the same way.
+    #[test]
+    fn an_own_reference_is_a_voice_for_the_engines_that_speak_by_reference() {
+        let drama = crate::engines::models::DRAMA_TTS;
+        let stressed = crate::engines::qwen_tts::ENGINE_STRESS;
+        for engine in [drama, stressed] {
+            assert!(lacks_a_voice(engine, None, false), "{engine}: no voice and no reference cannot speak");
+            assert!(!lacks_a_voice(engine, None, true), "{engine}: its own reference is the voice");
+            assert!(!lacks_a_voice(engine, Some("Vera"), false), "{engine}: a library voice is the reference");
+        }
+        let work = tempfile::tempdir().unwrap();
+        let p = SpeechPaths { repo_root: work.path().into(), workspace: work.path().join("ws"), voices_dir: work.path().join("voices"), models_root: work.path().join("models") };
+        std::fs::create_dir_all(&p.voices_dir).unwrap();
+        for engine in [drama, stressed, crate::engines::audio8::ENGINE] {
+            let mut project = sp::from_text("Книга", "Первая фраза.", "n");
+            project.settings.engine = engine.into();
+            let all = wanted(&project, &Scope::default());
+            project.chapters[0].blocks[0].own_ref = Some(sp::OwnRef { file: "ref.wav".into(), text: "Первая фраза.".into(), whole: false });
+            assert_eq!(no_voice(&p, &project, &all), None, "{engine}: the readiness check takes the block's own reference");
+            assert!(!lint(&p, &project).iter().any(|i| i["kind"] == "no_voice"), "{engine}: nor does the lint");
+            assert!(!lacks_a_voice(engine, None, true), "{engine}: the synthesis guard takes it too");
+        }
     }
 
     /// An engine not downloaded is told before voicing starts, as the window greys it; a block of pauses alone is
