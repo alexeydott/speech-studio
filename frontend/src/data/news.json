@@ -1,5 +1,26 @@
 [
   {
+    "id": "speech-studio-0-5-2-preview-1",
+    "date": "2026-12-10",
+    "release": "https://github.com/alexeydott/speech-studio/releases/tag/v0.5.2-preview.1",
+    "title": {
+      "en": "Speech Studio 0.5.2-preview.1 for Windows",
+      "ru": "Speech Studio 0.5.2-preview.1 для Windows",
+      "zh": "Speech Studio 0.5.2-preview.1 Windows 版",
+      "es": "Speech Studio 0.5.2-preview.1 para Windows",
+      "fr": "Speech Studio 0.5.2-preview.1 pour Windows",
+      "pt": "Speech Studio 0.5.2-preview.1 para Windows"
+    },
+    "body": {
+      "en": "Director review plays joins as soon as the preview is ready. Compare saved takes at the same point and scrub through both sides. This build also improves Drama 3 directions, chapter controls and model memory management.",
+      "ru": "Режиссёрский контроль воспроизводит стыки сразу после подготовки. Сохранённые дубли можно перематывать и сравнивать с одной позиции. Улучшена обработка ремарок Drama 3, настройка глав и управление памятью моделей.",
+      "zh": "导演审听会在预览就绪后立即播放衔接片段。可以拖动进度条，在同一位置比较已保存的配音版本。本版还改进了 Drama 3 的提示指令处理、章节设置和模型内存管理。",
+      "es": "La revisión de dirección reproduce las transiciones en cuanto prepara la vista previa. Puedes desplazarte por las tomas guardadas y compararlas desde el mismo punto. También mejoran las indicaciones de Drama 3, los controles por capítulo y la gestión de memoria de los modelos.",
+      "fr": "La révision de réalisation lit les raccords dès que l’aperçu est prêt. Parcourez les prises enregistrées et comparez-les au même point. Les indications pour Drama 3, les commandes de chapitre et la gestion de la mémoire des modèles ont aussi été améliorées.",
+      "pt": "A revisão de direção toca as transições assim que a prévia fica pronta. Navegue pelas tomadas salvas e compare as duas a partir da mesma posição. A versão também melhora as indicações do Drama 3, os controles por capítulo e o gerenciamento da memória dos modelos."
+    }
+  },
+  {
     "id": "speech-studio-0-5-2-preview",
     "date": "2026-12-10",
     "release": "https://github.com/alexeydott/speech-studio/releases",

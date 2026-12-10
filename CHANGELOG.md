@@ -6,6 +6,8 @@ release notes on GitHub are taken from the release's section.
 
 ## Unreleased
 
+## 0.5.2-preview.1 — 2026-12-10
+
 ### Fixed
 
 - **Director A/B** lists any saved alternate take, opens chapter comparisons with the current take selected, and lets listeners scrub both sides on a shared time scale. Changing takes or playback mode discards the old comparison.

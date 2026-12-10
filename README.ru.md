@@ -212,7 +212,7 @@ Live — голосовой разговор с ИИ-агентом: что вы
 
 ## Быстрый старт
 
-Вкладка **Actions → Windows release** собирает для форка подписанный установщик, портативный ZIP и `speech-studio.exe`. Первая версия — `0.5.2-preview`. Пуш тега версии публикует релиз на GitHub и обновляет канал Windows. [Workflow](.github/workflows/release-windows.yml) · [Инструкция по сборке](desktop/src-tauri/STAGING.md#сборка-в-github-actions)
+Вкладка **Actions → Windows release** собирает для форка подписанный установщик, портативный ZIP и `speech-studio.exe`. Текущая предварительная версия — [`0.5.2-preview.1`](https://github.com/alexeydott/speech-studio/releases/tag/v0.5.2-preview.1). Пуш тега версии публикует релиз на GitHub и обновляет канал Windows. [Workflow](.github/workflows/release-windows.yml) · [Инструкция по сборке](desktop/src-tauri/STAGING.md#сборка-в-github-actions)
 
 1. [Соберите этот форк для Windows](desktop/src-tauri/STAGING.md).
 2. Запустите `speech-studio.exe` из корня репозитория.
