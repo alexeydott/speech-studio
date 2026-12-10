@@ -66,7 +66,7 @@ function chaptersFrom(text: string, split: string): Chapter[] {
   const blocks = parts
     .map((part) => part.split(/\s+/).filter(Boolean).join(" "))
     .filter(Boolean)
-    .map((part, at): Block => ({ id: `new${at}`, speaker: "Anna", voice: null, text: part, direction: "", pause_ms: null, hidden: false, takes: [], active: null, pinned: null, error: null, note: "", marker: "", start: null, end: null }));
+    .map((part, at): Block => ({ id: `new${at}`, speaker: "Narrator", voice: null, text: part, direction: "", pause_ms: null, hidden: false, takes: [], active: null, pinned: null, error: null, note: "", marker: "", start: null, end: null }));
   return [{ id: "nchapter", title: "", blocks }];
 }
 
@@ -159,9 +159,16 @@ export class FakeStudio {
       if (request.base !== undefined && !onlyBySince(stored, actor, request.base)) {
         return json({ error: "project_changed", detail: `the project is at revision ${stored.rev}` }, 409);
       }
-      // The body of a speech PUT has no `status` (the server derives it); the fake keeps the state its jobs last wrote.
+      if (stored.kind === "listen") {
+        const body = request.body as { recognition?: number };
+        const was = stored.project.recognition as number | undefined;
+        if ((body.recognition ?? 0) !== (was ?? 0)) {
+          return json({ error: "project_changed", detail: "the recording was recognised again" }, 409);
+        }
+      }
       const status = stored.project.status;
-      stored.project = { ...(request.body as Record<string, unknown>), ...(status === undefined ? {} : { status }) };
+      stored.project = { ...(request.body as Record<string, unknown>) };
+      if (stored.kind === "speech" && status !== undefined) stored.project.status = status;
       const rev = record(stored, actor);
       announce(request.pid!, rev, actor, false);
       return json(stored.project, 200, rev);

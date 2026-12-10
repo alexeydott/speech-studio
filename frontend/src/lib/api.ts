@@ -66,7 +66,7 @@ function fetch(input: string, init: RequestInit = {}): Promise<Response> {
       if (current === undefined || revision >= current) dictionaryRevisions.set(pid, revision);
       // the dictionary save writes the whole project too: a project copy that was at the save's base is at this revision
       if (known !== undefined && revisions.get(pid) === known) revisions.set(pid, revision);
-    } else if (path === `/projects/${pid}` || path === `/listen/${pid}`) {
+    } else if (path === `/projects/${pid}` || path === `/listen/${pid}` || path === `/projects/${pid}/text`) {
       revisions.set(pid, revision);
       // only a project save preserves the dictionary under the new revision: a read leaves the dictionary's own revision
       if (mutation && known !== undefined && dictionaryRevisions.get(pid) === known) dictionaryRevisions.set(pid, revision);

@@ -122,7 +122,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
   // job's reload never passes through the local edit path.
   const localChange = useRef<((before: SpeechProject, after: SpeechProject) => void) | null>(null);
   const onLocalChange = useCallback((before: SpeechProject, after: SpeechProject) => { localChange.current?.(before, after); }, []);
-  const { project, error, saving, edit, undo, redo, canUndo, canRedo, flush, reload, refresh } = useSpeechProject(pid, onLocalChange);
+  const { project, error, saving, edit, undo, redo, canUndo, canRedo, flush, flushStrict, reload, refresh, replace } = useSpeechProject(pid, onLocalChange);
   const [job, setJob] = useState<{ id: string; ids: string[] | null; suffix?: string[] | null; forced?: boolean } | null>(null);
   const latestProject = useRef(project);
   const latestJob = useRef(job);
@@ -272,6 +272,9 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
         const { job_id } = await speechApi.extend(pid, minutes, text);
         const { lines } = (await followJob(job_id, "write")) as { lines: { speaker: string; text: string; direction: string }[] };
         edit((p) => {
+          // a whole-text replacement by another window may have cleared every chapter while this job ran: the lines the
+          // director wrote still belong in the project, in a chapter of their own
+          if (!p.chapters.length) p.chapters.push({ id: newId(), title: "", blocks: [] });
           const last = p.chapters[p.chapters.length - 1];
           for (const l of lines) last.blocks.push({ id: newId(), speaker: l.speaker, voice: null, text: l.text, direction: l.direction, pause_ms: null, hidden: false, takes: [], active: null, pinned: null, error: null, note: "", marker: "", start: null, end: null });
           return p;
@@ -280,7 +283,11 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
       setAsking(null);
     } catch (e) { setAsking({ mode, error: errorText(e) }); } finally { setEnriching(false); }
   };
-  const [selected, setSelected] = useState<string[]>([]);
+  // The selected blocks that still exist: a whole-text replacement made by another window or an agent reloads the
+  // chapters under this one, and the removed ids must not stay and act on the new list.
+  const [selectedIds, setSelected] = useState<string[]>([]);
+  const liveBlockIds = new Set((project?.chapters ?? []).flatMap((c) => c.blocks.map((b) => b.id)));
+  const selected = selectedIds.filter((id) => liveBlockIds.has(id));
   const [recast, setRecast] = useState<{ speaker: string; to: string | null } | null>(null);
   const [anchor, setAnchor] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ left: number; top: number; id: string } | null>(null);
@@ -1528,7 +1535,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
         </div>
         <EditorMore className="ml-auto md:ml-0" items={[
           { icon: Settings2, label: t("speech.projectSettings"), act: () => setSettings(true), narrowOnly: true },
-          { icon: FileText, label: t("speech.textReplace"), act: () => setTextDialog(true) },
+          { icon: FileText, label: t("speech.textReplace"), act: () => void flushStrict().then(() => setTextDialog(true), (e: unknown) => setJobError(errorText(e))) },
           { icon: Search, label: t("search.open"), act: () => { setMenu(null); setSearching((v) => !v); }, narrowOnly: true },
           { icon: ChartGantt, label: t("timeline.open"), act: () => setTimelineOpen((v) => !v), narrowOnly: !simple },
           { icon: Scale, label: t("directorReview.title"), hint: t("hint.directorOpen"), act: () => { setDirectorOpen(true); setTimelineOpen(true); }, narrowOnly: !simple },
@@ -1579,7 +1586,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
           <button title={t("hint.voiceSelected")} onClick={() => void runSynth({ ids: selected, force: true })} disabled={!!job} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[var(--color-accent)] text-[var(--color-on-accent)] text-[12px] font-medium disabled:opacity-40"><Sparkles size={12} />{t("speech.voiceSelected")}</button>
           <button title={t("hint.stressSelected")} onClick={() => void stressBlocks(selected)} className="px-2.5 py-1 rounded-md border border-[var(--color-border)] text-[12px] hover:border-[var(--color-accent)]">{t("speech.stressBlock")}</button>
           <button title={t("hint.hideSelected")} onClick={() => edit((p) => { const all = blockList(p).filter((b) => selected.includes(b.id)); const hide = all.some((b) => !b.hidden); all.forEach((b) => { b.hidden = hide; }); return p; })} className="px-2.5 py-1 rounded-md border border-[var(--color-border)] text-[12px] hover:border-[var(--color-accent)]">{t("speech.hideShow")}</button>
-          <button title={t("hint.deleteSelected")} onClick={() => { edit((p) => { for (const c of p.chapters) c.blocks = c.blocks.filter((b) => !selected.includes(b.id)); if (!blockList(p).length) p.chapters[0].blocks.push({ id: newId(), speaker: t("speech.narrator"), voice: null, text: "", direction: "", pause_ms: null, hidden: false, takes: [], active: null, pinned: null, error: null, note: "", marker: "", start: null, end: null }); return p; }); setSelected([]); }} className="px-2.5 py-1 rounded-md border border-[var(--color-border)] text-[12px] hover:border-[var(--color-warn)] hover:text-[var(--color-warn)]">{t("speech.deleteSelected")}</button>
+          <button title={t("hint.deleteSelected")} onClick={() => { edit((p) => { for (const c of p.chapters) c.blocks = c.blocks.filter((b) => !selected.includes(b.id)); if (!blockList(p).length) { if (!p.chapters.length) p.chapters.push({ id: newId(), title: "", blocks: [] }); p.chapters[0].blocks.push({ id: newId(), speaker: t("speech.narrator"), voice: null, text: "", direction: "", pause_ms: null, hidden: false, takes: [], active: null, pinned: null, error: null, note: "", marker: "", start: null, end: null }); } return p; }); setSelected([]); }} className="px-2.5 py-1 rounded-md border border-[var(--color-border)] text-[12px] hover:border-[var(--color-warn)] hover:text-[var(--color-warn)]">{t("speech.deleteSelected")}</button>
           <button title={t("hint.selectAllBlocks")} onClick={() => setSelected(blocks.map((b) => b.id))} className="px-2.5 py-1 rounded-md text-[12px] text-[var(--color-muted)] hover:text-[var(--color-text)]">{t("speech.selectAll")}</button>
           <button onClick={() => setSelected([])} className="ml-auto p-1 rounded text-[var(--color-muted)] hover:text-[var(--color-text)]" {...named(t("speech.selectNone"))}><X size={14} /></button>
         </div>
@@ -1820,8 +1827,9 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
         const target = fragment ? blocks.find((b) => b.id === fragment) : null;
         return target ? <FragmentRevoice pid={pid} block={target} follow={(jobId) => followJob(jobId, "synth")}
           onClose={() => setFragment(null)} onDone={() => { setFragment(null); reload(); }} /> : null;
-      })()}      {textDialog && <ProjectTextDialog pid={pid} hasBlocks={blocks.length > 0} onClose={() => setTextDialog(false)}
-        onReplaced={() => { setTextDialog(false); setSelected([]); setShownState("all"); setFilterQuery(""); reload(); }} />}
+      })()}
+      {textDialog && <ProjectTextDialog hasBlocks={blocks.length > 0} onClose={() => setTextDialog(false)}
+        onReplace={async (body) => { await replace(() => speechApi.replaceText(pid, body)); setTextDialog(false); setSelected([]); setShownState("all"); setShownReview("all"); setFilterQuery(""); }} />}
       {comparing && blockList(project).some((b) => b.id === comparing) && (
         <EngineAB pid={pid} project={project} block={blockList(project).find((b) => b.id === comparing)!} onClose={() => setComparing(null)} onReload={() => void reload()}
           onPick={(change) => { edit((p) => { const at = locate(p, comparing); if (at) Object.assign(p.chapters[at[0]].blocks[at[1]], change); return p; }); }} />

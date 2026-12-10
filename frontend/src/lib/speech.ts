@@ -1,4 +1,5 @@
 import { BASE, coded, postCoded, sendCoded, sendCodedWithRev, getCoded, getCodedPeek, getCodedWithRev, getCodedPolled, type VoiceAge, type VoiceGender } from "./api";
+import { mergeRead } from "./mergeRead";
 
 export type Take = {
   n: number; file: string; duration: number; seed: number; temperature: number; key: string; created: number;
@@ -373,4 +374,25 @@ export function cueTime(t: number): string {
   const m = Math.floor((t % 3600) / 60);
   const sec = (t % 60).toFixed(1).padStart(4, "0");
   return h ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
+}
+
+/** A read merged into the edited project, with references and approvals reconciled to the merged takes: a take the server
+ * removed cannot stay selected, and an approval stays with the audio of the take it was given to. */
+export function mergeSpeechRead(before: SpeechProject, cur: SpeechProject, read: SpeechProject): SpeechProject {
+  const merged = mergeRead(before, cur, read);
+  const blocks = (project: SpeechProject) => new Map<Block["id"], Block>(project.chapters.flatMap((c) => c.blocks.map((b) => [b.id, b] as const)));
+  const was = blocks(before), now = blocks(cur), served = blocks(read);
+  const activeFile = (block: Block | undefined) => block?.takes.find((t) => t.n === block.active)?.file;
+  for (const chapter of merged.chapters) {
+    for (const block of chapter.blocks) {
+      if (block.active !== null && !block.takes.some((t) => t.n === block.active)) block.active = null;
+      if (block.pinned !== null && !block.takes.some((t) => t.n === block.pinned)) block.pinned = null;
+      // an approval belongs to the file the person heard: compare it with the snapshot that actually supplied the review
+      if (block.review !== "approved") continue;
+      const supplier = now.get(block.id)?.review === "approved" ? now.get(block.id) : served.get(block.id)?.review === "approved" ? served.get(block.id) : was.get(block.id);
+      const heard = activeFile(supplier);
+      if (heard !== undefined && heard !== activeFile(block)) block.review = "";
+    }
+  }
+  return merged;
 }

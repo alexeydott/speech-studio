@@ -278,6 +278,7 @@ Tempo is measured from complete words with ASR timings after trim and voice mont
 | POST | /projects/{pid}/synth | router.rs |
 | GET | /projects/{pid}/takes/{file} | router.rs |
 | GET | /projects/{pid}/takes/{file}/peaks | router.rs |
+| POST | /projects/{pid}/text | router.rs |
 | GET | /projects/{pid}/timeline | router.rs |
 | POST | /projects/{pid}/tracks/import | router.rs |
 | POST | /projects/{pid}/tracks/music | router.rs |
@@ -288,6 +289,12 @@ Tempo is measured from complete words with ASR timings after trim and voice mont
 | POST | /projects/from-book | router.rs |
 | POST | /projects/from-subtitles | router.rs |
 | POST | /projects/podcast | router.rs |
+
+`POST /projects/{pid}/text` replaces the whole text of the project: the blocks of the old text go away (an empty
+`text` clears the project), while the name, settings, cast, characters and book metadata stay; the takes of the
+removed blocks stay on disk. `split` is `paragraphs` (the default), `blank` (one block per paragraph between blank
+lines) or `lines` (one block per line, a `Name:` line being that speaker's part). `narrator` names the speaker of
+the unlabelled prose and defaults to the studio's narrator, never to the first dialogue speaker.
 
 ### record
 

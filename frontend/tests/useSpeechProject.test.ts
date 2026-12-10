@@ -132,7 +132,7 @@ describe("saves of the window", () => {
     await tick();
     expect(api!.error).toBeTruthy();
     expect(firstText(api!.project!)).toBe("two");
-    expect(firstTakeNumbers(api!.project!)).toEqual([1]);
+    expect(firstTakeNumbers(api!.project!)).toEqual([1, 2]);
     // The next save must read the server again and merge onto it: the takes it saved meanwhile stay, the window's text
     // wins, and no stale copy is PUT as a plain save in between.
     speech.get.mockClear();
@@ -210,6 +210,7 @@ describe("saves of the window", () => {
     await act(async () => { api!.edit((p) => ({ ...p, chapters: [{ id: "c", title: "", blocks: [block("a", "three", [take(1)])] }] })); });
     expect(merged).not.toBeNull();
     await act(async () => { mergedSave.resolve(merged!); await flushing; });
+    await act(async () => { await api!.flush(); });
     await tick();
     expect(api!.error).toBeTruthy();
     // The kept copy holds the typing and the take the merge had just saved: the next attempt must not read the take

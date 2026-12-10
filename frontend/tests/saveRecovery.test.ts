@@ -54,12 +54,6 @@ async function answer(flushing: Promise<void>, work: () => void): Promise<void> 
   await settle();
 }
 
-/** Answers an exchange whose request is followed by another one the save will wait on; does not wait for the save. */
-async function release(work: () => void): Promise<void> {
-  await act_(async () => { work(); });
-  await settle();
-}
-
 const blockWithTakes = (id: string, text: string, takes = [take(1)], over: Record<string, unknown> = {}) =>
   block(id, { text, takes, active: takes.length ? takes[takes.length - 1].n : null, ...over });
 
@@ -82,7 +76,7 @@ describe("#69 the window's edits and a job's save of the same project", () => {
       p.status = { a: { state: "ready", key: "key2" } };
     });
     await settle(500);
-    expect(studio.requests.filter((r) => r.method === "PUT").map((r) => r.base)).toEqual([0, 1]);
+    expect(studio.requests.filter((r) => r.method === "PUT").map((r) => r.base)).toEqual([1]);
     expect(saved(pid).chapters[0].blocks[0].text).toBe("two");
     expect(saved(pid).chapters[0].blocks[0].takes.map((t) => t.n)).toEqual([1, 2]);
     expect(saved(pid).chapters[0].blocks[0].active).toBe(2);
@@ -177,11 +171,8 @@ describe("#69 the window's edits and a job's save of the same project", () => {
       p.status = { a: { state: "ready", key: "key2" } };
     });
     studio.hold({ method: "PUT" });
-    studio.hold({ method: "PUT" });
     const { wait: flushing } = await startFlush(editor);
-    // The first PUT meets the job's revision and is refused; the merge's own PUT reaches the studio and the answer is
-    // lost: the studio holds the merged copy but the window saw a network failure.
-    await release(() => studio.next({ method: "PUT" }).respond());
+    // The job notice rebases the edit before the PUT. The merged copy commits, but the response is lost.
     await answer(flushing, () => studio.next({ method: "PUT" }).commitThenFail());
     expect(editor.get().error).toBe(`${i18n.t("speech.changedElsewhere")}: Failed to fetch`);
     expect(saved(pid).chapters[0].blocks[0].takes.map((t) => t.n)).toEqual([1, 2]);
@@ -210,11 +201,8 @@ describe("#69 the window's edits and a job's save of the same project", () => {
       p.status = { a: { state: "ready", key: "key2" } };
     });
     studio.hold({ method: "PUT" });
-    studio.hold({ method: "PUT" });
     const { wait: flushing } = await startFlush(editor);
-    // The first PUT meets the job's revision and is refused; the merge's own PUT loses its answer on the way, so the
-    // window keeps its unsaved text and the recovery flag.
-    await release(() => studio.next({ method: "PUT" }).respond());
+    // The rebased PUT fails and the editor keeps its unsaved text.
     await answer(flushing, () => studio.next({ method: "PUT" }).failNetwork());
     expect(editor.get().error).not.toBeNull();
     const getsBefore = studio.requests.filter((r) => r.method === "GET").length;
@@ -483,10 +471,10 @@ describe("#69 chapters, dictionary and deletions after a server change", () => {
 });
 
 describe("#69 a Listening conflict", () => {
-  it("takes the studio's transcript, keeps no silent local copy and says what happened", async () => {
+  it("keeps the edit until the listener explicitly takes the studio's transcript", async () => {
     const pid = nextPid();
     const base = listenProject({
-      lines: [line("l1", "hello", [word("hello", 0, 0.4)])],
+      lines: [line("l1", "hello", [word("hello", 0, 0.4)])], recognition: 1,
     });
     studio.install(pid, base, "listen");
     const editor = await mountListen(pid);
@@ -494,18 +482,17 @@ describe("#69 a Listening conflict", () => {
     await editor.edit((p) => { p.lines[0].text = "hello there"; });
     studio.foreignSave(pid, (project) => {
       const p = listening(project);
+      p.recognition = 2;
       p.lines[0].text = "hello again";
       p.lines[0].words = [{ text: "hello", start: 0, end: 0.4, cut: false }, { text: "again", start: 0.4, end: 0.8, cut: false }];
     });
-    // A Listening save carries no revision precondition of its own; the studio is the one that can refuse it as conflicted.
-    studio.hold({ method: "PUT" });
-    const { wait: flushing } = await startFlush(editor);
-    await answer(flushing, () => studio.next({ method: "PUT" }).refuse("the recording was changed elsewhere"));
+    await act_(async () => { await editor.get().flush(); });
     await settle();
-    // The save met the other author's revision and there is no merge for a Listening project: the studio's copy is
-    // installed and the failure is shown instead of the local edit being written over it.
+    expect(editor.get().project!.lines[0].text).toBe("hello there");
+    expect(editor.get().conflict).not.toBeNull();
+    await act_(async () => { await editor.get().resolveConflict("server"); });
     expect(editor.get().project!.lines[0].text).toBe("hello again");
-    expect(editor.get().error).toBe(i18n.t("speech.changedElsewhere"));
+    expect(editor.get().error).toBeNull();
     expect(studio.project<ListenProject>(pid).lines[0].text).toBe("hello again");
     expect(studio.rev(pid)).toBe(1);
   });

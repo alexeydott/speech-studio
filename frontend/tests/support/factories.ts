@@ -24,7 +24,8 @@ export function take(n: number, over: Partial<Take> = {}): Take {
   };
 }
 
-export function block(id: string, over: Partial<Block> = {}): Block {
+export function block(id: string, input: Partial<Block> | string = {}, extra: Partial<Block> = {}): Block {
+  const over = typeof input === "string" ? { text: input, ...extra } : input;
   return {
     id, speaker: "Anna", voice: null, text: id, direction: "", pause_ms: null, hidden: false, takes: [],
     active: null, pinned: null, error: null, note: "", marker: "", start: null, end: null, ...over,
@@ -35,7 +36,8 @@ export function chapter(id: string, blocks: Block[], title = ""): Chapter {
   return { id, title, blocks };
 }
 
-export function speechProject(over: Partial<SpeechProject> = {}): SpeechProject {
+export function speechProject(input: Partial<SpeechProject> | string = {}, chapters: Chapter[] = [], extra: Partial<SpeechProject> = {}): SpeechProject {
+  const over = typeof input === "string" ? { name: `Project ${input}`, chapters, ...extra } : input;
   return {
     kind: "speech", version: 1, name: "Book", created: 0, settings: speechSettings(), cast: {},
     chapters: [chapter("c1", [])], dictionary: [], ...over,
@@ -58,7 +60,8 @@ export function line(id: string, text: string, words: ListenWord[], over: Partia
   };
 }
 
-export function listenProject(over: Partial<ListenProject> = {}): ListenProject {
+export function listenProject(input: Partial<ListenProject> | string = {}, lines: ListenLine[] = [], extra: Partial<ListenProject> = {}): ListenProject {
+  const over = typeof input === "string" ? { name: `Recording ${input}`, lines, recognition: 1, ...extra } : input;
   return {
     kind: "listening", version: 1, name: "Recording", created: 0, source: "source.wav", origin: "", duration: 10,
     settings: LISTEN_SETTINGS, speakers: { "0": "Speaker 1" }, lines: [], fixes: [], reference: "", made: null, ...over,

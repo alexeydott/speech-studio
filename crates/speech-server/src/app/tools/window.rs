@@ -242,7 +242,7 @@ pub(crate) async fn track(request: Request<Body>, next: Next) -> Response {
     let pid = project_of(&path);
     let depth = path.trim_matches('/').split('/').count();
     // the answers that are the project itself: read, edited, replaced
-    let whole_project = pid.is_some() && depth == 2;
+    let whole_project = pid.is_some() && (depth == 2 || (method == Method::POST && depth == 3 && path.starts_with("/projects/") && path.trim_end_matches('/').ends_with("/text")));
     // the project's dictionary is read and replaced whole too: its answers name the revision they were read at
     let dictionary = pid.is_some() && depth == 3 && path.trim_end_matches('/').ends_with("/dictionary");
     // the revision an answer is asked to be based on: the header a window sends, or the `rev` of a paged read
@@ -667,7 +667,7 @@ mod tests {
                 Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, error).into_response(),
             }
         };
-        let (put_save, patch_save, dictionary_save) = (save.clone(), save.clone(), save);
+        let (put_save, patch_save, dictionary_save, text_save) = (save.clone(), save.clone(), save.clone(), save);
         Router::new()
             .route(
                 "/projects/{pid}",
@@ -679,6 +679,7 @@ mod tests {
                 "/projects/{pid}/dictionary",
                 get(|| async { Json(json!({ "entries": [] })) }).put(move |Segment(pid): Segment<String>| std::future::ready(dictionary_save(pid))),
             )
+            .route("/projects/{pid}/text", post(move |Segment(pid): Segment<String>| std::future::ready(text_save(pid))))
             .route("/projects/{pid}/synth", post(|| async { Json(json!({ "job_id": "j9" })) }))
             .route("/projects/{pid}/files", get(|| async { Json(json!({ "dir": "x" })) }))
             .route("/voices/rename", post(|| async { Json(json!({ "voices": [] })) }))
@@ -749,6 +750,15 @@ mod tests {
         let current = send(&router, Method::GET, "/projects/revtest5/dictionary?rev=2", &[]).await;
         assert_eq!(current.status(), StatusCode::OK);
         assert_eq!(current.headers()[REV_HEADER], "2", "the page names the revision its next page and its save are based on");
+    }
+
+    #[tokio::test]
+    async fn a_whole_text_replacement_answers_with_the_revision_it_saved() {
+        let folder = tempfile::tempdir().unwrap();
+        let router = tracked(folder.path().to_path_buf());
+        let replaced = send(&router, Method::POST, "/projects/revtest3/text", &[(WINDOW_HEADER, "tab-1")]).await;
+        assert_eq!(replaced.status(), StatusCode::OK);
+        assert_eq!(replaced.headers()[REV_HEADER], "1", "the answer is the project: the window's next save carries this revision");
     }
 
     #[tokio::test]
