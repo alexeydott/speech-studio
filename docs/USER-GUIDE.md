@@ -6,26 +6,35 @@ a voice, export the result.
 
 ## An audiobook from a text file
 
-1. **Home → «Новый проект» / New project → «Из текста» / From text.** Choose the file, give the
-   project a name and pick how the text is split:
+1. **Home → «Новый проект» / New project → «Из текста» / From text.** Paste the text into the field,
+   give the project a name and pick how it is split:
    - «По абзацам» (by paragraphs) — a long paragraph is cut at sentences into blocks of about
      400 characters;
    - «Абзац — один блок» (one block per paragraph) — a paragraph between blank lines stays whole,
      which is what a book whose paragraphs are scenes wants;
-   - «Каждая строка — клип» (each line is a clip) — one block per non-empty line.
+   - «Каждая строка — клип» (each line is a clip) — one block per non-empty line;
+   - «По маркерам глав» (by chapter marks) — a line starting with `#` opens a chapter named by the
+     rest of the line, a line of `---` an unnamed one.
 
-   A text with `Глава 1` on its own line and a blank line after it becomes a chapter when the file
-   is imported as a book; otherwise use «Разбить на главы» in the project menu.
-2. **Give the project a voice.** In «Настройки проекта» / Project settings choose the engine and a
-   library voice (or clone your own in the voice library). With a cloning engine the reference
-   transcript matters: transcribe it once («Распознать текст рефа») — the clone then reads the
-   words of the book, not a guess at them.
+   To start from files instead, the **Files** tab takes one or several text files (each file becomes
+   a chapter; several files also voice as separate projects), and the **Book** tab opens a book —
+   EPUB, FB2, PDF, DOCX, HTML, Markdown or TXT — and shows its chapters before import: choose the
+   chapters to voice, correct their titles and give the book one narrator voice.
+
+   A text pasted here becomes one chapter unless «По маркерам глав» opens several; in the **Book**
+   tab the chapters come from the book's own headings (a line such as `Глава 1`).
+2. **Give the project a voice.** Choose the engine in «Настройки проекта» / Project settings. The
+   narrator voice is set in **Cast → Voice of the project** (the Cast panel of the open project; a
+   new project can also take a default voice when it is created), and **Project settings → Voices by
+   language** sets a voice for one language of a multilingual book; a voice of your own is cloned in
+   the voice library. With a cloning engine the reference transcript matters: transcribe it once
+   («Распознать текст рефа») — the clone then reads the words of the book, not a guess at them.
 3. **Listen to a block before voicing the book.** Open a block, press «Синтез» and check the engine,
    voice, pauses and rate. «Подготовка текста» shows what the engine will actually read, including
    the stress the app places and the pauses written in the text (`[pause 2s]`, `sil<[300]>`).
 4. **Voice the whole project** with «Озвучить» / Voice. Every block gets a take; a take that fails
-   or is out of date is shown on the block. A long book can be voiced in parts: «Разбить на части»
-   makes a project per chapter or per N hours, and each part exports on its own.
+   or is out of date is shown on the block. If one project becomes too heavy to edit, make several
+   projects up front, one per part, and voice each on its own.
 5. **Export.** «Экспорт» → format (wav/mp3/flac), quality, and «Частями» for a long voicing:
    a part per chapter or per 1–10 hours. The dialog shows every finished file — and «Сохранить все
    файлы в папку» saves them together, with subtitles when they were asked for.
@@ -50,10 +59,13 @@ What makes a long voicing slower than that:
 
 RAM and VRAM: a voicing keeps the project, the takes and the audio buffers in memory, and a 450 MB
 WAV is what four hours of 24 kHz mono audio weighs; 48 GB of RAM filling up is not expected for that
-alone — if it happens, close other apps, keep one engine at a time and send the window's log (the
-gear in the corner → «Журнал» / Journal) with the report. The GPU falling from 6 GB to 1 GB of use
-means the engine handed the work to the CPU (a too-large model, a driver reset, or a thermal limit);
-the engine line under the block names the device it really used.
+alone — if it happens, close other apps, keep one engine at a time, and attach the diagnostics with
+the report: Settings → Quality → Diagnostics has the report pack («Отчёт») and opens the log folder
+(«Логи»), and the status button in the title bar opens the journal. A drop in VRAM alone does not
+mean the engine fell back to the CPU: a quality check unloads the voicing model on purpose when it
+needs the memory, and the model is loaded again for the next phrase. The device the engine really
+ran on is named by the engine line under the block and in the engine log; a model that does not fit,
+a driver reset or a thermal limit show there.
 
 ### Where the files are
 
@@ -70,10 +82,11 @@ window's «Агент (MCP)» panel shows.
 1. Open «Агент (MCP)» (in Settings, or the agent button beside the Assistant) and **copy what fits
    your client**:
    - **Claude Code** — the `claude mcp add …` command; run it in a terminal once.
-   - **Claude Desktop, Cursor and other clients** — the JSON block. For Claude Desktop on Windows,
-     open `%APPDATA%\Claude\claude_desktop_config.json` (create the file if it is not there), put
-     the block inside it and restart Claude Desktop. Other clients have their own MCP config file;
-     the shape is the same: the address above as a `streamable-http` server.
+   - **Cursor and other clients that speak streamable HTTP** — the JSON block; put it in the client's
+     MCP settings (the address above as a `streamable-http` server).
+   - **Claude Desktop** — its configuration takes stdio servers, not this block: add a command server
+     that runs `npx -y mcp-remote` with the address the panel shows (by default
+     `http://127.0.0.1:8797/mcp`; Node.js is needed for the bridge), then restart Desktop.
 2. **Check the connection**: the panel's first dot turns on and the agent's last call is named after
    the agent has called a tool once. The second dot says whether the studio window is connected to
    the agent (it becomes the agent's target when it opens a window through the tools).
@@ -81,7 +94,8 @@ window's «Агент (MCP)» panel shows.
    проект «Книга», голос Анна, экспорт в mp3 частями по главам». The agent calls the studio's
    tools; the studio does the work and the window shows it.
 
-The server is local only: it answers `localhost`/`127.0.0.1` hosts and refuses a foreign `Origin`,
-so nothing outside this machine can use it unless the `SPEECH_STUDIO_API_TOKEN` environment
-variable is set. `docs/mcp-skill.md` is the same skill text the server serves as the `studio://skill`
-resource — give it to an agent that does not read resources.
+The server is local only: it binds `localhost`/`127.0.0.1`, answers only that host name and refuses
+a foreign `Origin`, so MCP stays on this machine. `SPEECH_STUDIO_API_TOKEN` is not an MCP setting: it
+authorises the OpenAI-compatible API (`/v1/...`) and does not open MCP to another machine.
+`docs/mcp-skill.md` is the same skill text the server serves as the `studio://skill` resource — give
+it to an agent that does not read resources.
