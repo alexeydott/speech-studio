@@ -212,7 +212,7 @@ Live——与 AI 智能体语音对话：你说了什么、它回答了什么，
 
 ## 快速开始
 
-**Windows release** 工作流会为此分支构建已签名的安装程序、便携 ZIP 和 `speech-studio.exe`。首个版本是 `0.5.2-preview`。勾选 **publish** 即可在 GitHub 发布该版本，并更新 Windows 更新源。 [工作流](.github/workflows/release-windows.yml) · [构建说明](desktop/src-tauri/STAGING.md#сборка-в-github-actions)
+**Windows release** 工作流会为此分支构建已签名的安装程序、便携 ZIP 和 `speech-studio.exe`。首个版本是 `0.5.2-preview`。推送版本标签会在 GitHub 发布该版本，并更新 Windows 更新源。 [工作流](.github/workflows/release-windows.yml) · [构建说明](desktop/src-tauri/STAGING.md#сборка-в-github-actions)
 
 1. [构建此分支的 Windows 版本](desktop/src-tauri/STAGING.md)。
 2. 在仓库根目录运行 `speech-studio.exe`。

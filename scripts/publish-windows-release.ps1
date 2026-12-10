@@ -4,8 +4,9 @@ param([Parameter(Mandatory)][string]$Directory)
 $ErrorActionPreference = 'Stop'
 $repo = $env:GITHUB_REPOSITORY
 if ($repo -ne 'alexeydott/speech-studio') { throw 'Run this publisher in alexeydott/speech-studio.' }
-$commit = $env:GITHUB_SHA
-if ($commit -notmatch '^[a-f0-9]{40}$' -or (git rev-parse HEAD) -ne $commit) { throw 'The checkout does not match the build commit.' }
+if ($env:GITHUB_SHA -notmatch '^[a-f0-9]{40}$') { throw 'The build revision is missing or invalid.' }
+$commit = git rev-parse "${env:GITHUB_SHA}^{commit}"
+if ($LASTEXITCODE -ne 0 -or (git rev-parse HEAD) -ne $commit) { throw 'The checkout does not match the build commit.' }
 
 function Invoke-GitHub {
     $output = & gh @args
@@ -19,6 +20,7 @@ $version = [System.Management.Automation.SemanticVersion]::new($manifest.version
 $config = Get-Content -Raw -Encoding UTF8 -LiteralPath desktop/src-tauri/tauri.conf.json | ConvertFrom-Json
 if ($manifest.version -ne $config.version) { throw 'The artifact version does not match the checkout.' }
 $tag = "v$version"
+if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF -cne "refs/tags/$tag") { throw 'The build revision is tagged with a different version.' }
 $installer = $manifest.platforms.'windows-x86_64-nsis'
 $fallback = $manifest.platforms.'windows-x86_64'
 $name = [IO.Path]::GetFileName(([uri]$installer.url).AbsolutePath)

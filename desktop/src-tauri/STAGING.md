@@ -26,10 +26,13 @@ $env:CMAKE_GENERATOR = 'Visual Studio 17 2022'
 
 ## Сборка в GitHub Actions
 
-В форке `alexeydott/speech-studio` откройте **Actions → Windows release → Run workflow**. Версия
-берётся из выбранной ветки. По умолчанию сборка остаётся в **Artifacts** запуска. Для публикации
-запустите workflow на `main` с флажком **publish**. Версия с суффиксом, например `0.5.2-preview`,
-выходит как GitHub prerelease.
+Пуш тега `v<версия>` в `alexeydott/speech-studio` запускает **Windows release**. Тег должен
+указывать на коммит из `main`, а его версия должна совпадать с `tauri.conf.json`. Версия с
+суффиксом, например `0.5.2-preview`, публикуется как GitHub prerelease.
+
+Для проверочной сборки без публикации откройте **Actions → Windows release → Run workflow**.
+Она берёт версию из выбранной ветки и сохраняет файлы в **Artifacts**. Флажок **publish**
+позволяет вручную выпустить текущую версию из `main`.
 
 Workflow публикует файлы под тегом `v<версия>`. После проверки опубликованных SHA‑256 он
 записывает `latest.json` в ветку `windows-updates`. Windows-сборки читают эту ветку

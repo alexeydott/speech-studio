@@ -1,6 +1,9 @@
 name: Windows release
 
 on:
+  push:
+    tags:
+      - 'v*'
   workflow_dispatch:
     inputs:
       publish:
@@ -27,6 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: Read the checked-out version
         id: metadata
@@ -35,11 +39,15 @@ jobs:
           PUBLISH_RELEASE: ${{ inputs.publish }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          if ($env:PUBLISH_RELEASE -eq 'true' -and $env:GITHUB_REF -ne "refs/heads/$env:DEFAULT_BRANCH") {
-            throw 'Publish a Windows release from the default branch.'
-          }
           $version = (Get-Content -Raw -LiteralPath desktop/src-tauri/tauri.conf.json | ConvertFrom-Json).version
           if ($version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$') { throw 'Invalid Windows release version.' }
+          if ($env:GITHUB_EVENT_NAME -eq 'push') {
+            if ($env:GITHUB_REF -cne "refs/tags/v$version") { throw "The release tag must be v$version." }
+            git merge-base --is-ancestor HEAD "refs/remotes/origin/$env:DEFAULT_BRANCH"
+            if ($LASTEXITCODE -ne 0) { throw 'The tagged commit must be reachable from the default branch.' }
+          } elseif ($env:PUBLISH_RELEASE -eq 'true' -and $env:GITHUB_REF -ne "refs/heads/$env:DEFAULT_BRANCH") {
+            throw 'Publish a Windows release from the default branch.'
+          }
           "version=$version" >> $env:GITHUB_OUTPUT
       - uses: actions/setup-node@v4
         with:
@@ -80,7 +88,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: inputs.publish
+    if: github.event_name == 'push' || inputs.publish
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -89,6 +97,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
