@@ -8,9 +8,9 @@
 
 [![License](https://img.shields.io/github/license/timoncool/speech-studio?style=flat-square)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/timoncool/speech-studio?style=flat-square)](https://github.com/timoncool/speech-studio/stargazers)
-[![Latest release](https://img.shields.io/github/v/release/timoncool/speech-studio?include_prereleases&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
-[![Downloads](https://img.shields.io/github/downloads/timoncool/speech-studio/total?style=flat-square)](https://github.com/timoncool/speech-studio/releases)
-[![Last commit](https://img.shields.io/github/last-commit/timoncool/speech-studio?style=flat-square)](https://github.com/timoncool/speech-studio/commits)
+[![Upstream release](https://img.shields.io/github/v/release/timoncool/speech-studio?include_prereleases&label=upstream%20release&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
+[![Upstream downloads](https://img.shields.io/github/downloads/timoncool/speech-studio/total?label=upstream%20downloads&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
+[![Last commit](https://img.shields.io/github/last-commit/alexeydott/speech-studio?style=flat-square)](https://github.com/alexeydott/speech-studio/commits)
 
 [English](README.md) · [Русский](README.ru.md) · [中文](README.zh.md) · **Español** · [Português](README.pt.md) · [Français](README.fr.md)
 
@@ -30,7 +30,7 @@ Es una **aplicación totalmente nativa**: sin Python embebido, sin torch, sin wh
 
 Mientras Speech Studio está abierto, sirve MCP en `http://127.0.0.1:8797/mcp`: un agente como Claude Code, Claude Desktop, Cursor o Codex hace todo lo que hace la ventana con el mismo código: pone voz a un texto en un archivo con una sola llamada, crea y edita proyectos bloque a bloque, asigna voces a personajes, diseña una voz a partir de una descripción, transcribe y comprueba grabaciones y exporta audiolibros con capítulos y subtítulos. En Ajustes, **Agente (MCP)** muestra si hay un agente conectado y qué pegar en el cliente. Lo único que un agente no puede hacer es encender el micrófono: Live, una grabación y la prueba del micrófono solo empiezan con tu propio clic o tecla.
 
-1. Instala el estudio desde la [última versión](https://github.com/timoncool/speech-studio/releases/latest) y ábrelo.
+1. [Compila este fork desde el código fuente](desktop/src-tauri/STAGING.md) y abre la aplicación.
 2. Conéctate a su servidor MCP:
    ```bash
    claude mcp add --transport http speech-studio http://127.0.0.1:8797/mcp
@@ -39,6 +39,32 @@ Mientras Speech Studio está abierto, sirve MCP en `http://127.0.0.1:8797/mcp`: 
 3. Lee la habilidad que sirve el servidor (recurso `studio://skill`), el mismo texto que [docs/mcp-skill.md](docs/mcp-skill.md), y empieza por la herramienta `studio_status`.
 
 En el mismo puerto el estudio habla la API de audio de OpenAI —`POST /v1/audio/speech`, `POST /v1/audio/transcriptions`, `GET /v1/models`—, así que las herramientas hechas para OpenAI locutan y transcriben a través de él, con el nombre de una voz de la biblioteca como `voice`. [llms.txt](llms.txt) dice lo mismo para las herramientas que lo buscan. Solo pueden conectarse los programas de este equipo.
+
+### Revisión de la locución y clonación de voz
+
+Abre **Revisión de dirección** en un proyecto de locución para ver el mapa de ritmo, escuchar las transiciones y comparar las tomas guardadas. En la biblioteca de voces, **Buscar los mejores fragmentos** permite preparar una referencia de clonación a partir de la grabación original.
+
+Para activar la evaluación auditiva, instala **Qwen-Audio-Jev Tiny (GGUF Q8_0)** en **Ajustes → Modelos → Herramientas de audio**. Allí también puedes configurar el motor de ejecución y el tamaño del contexto. Desde MCP, llama a `models_download` con `{"ids":["qwen-audio-jev"]}`, espera con `studio_wait` y `{"until":"download"}` y comprueba `models_status`. Las mediciones de ritmo y la comparación A/B manual funcionan sin el modelo opcional.
+
+Indica en cada variante el idioma de su grabación. El editor muestra primero las variantes del idioma del bloque o del proyecto y permite probar referencias de otros idiomas en A/B.
+
+| Herramientas MCP | Función |
+| --- | --- |
+| `voice_ref_select`, `voice_ref_keep` | Seleccionan fragmentos y guardan el elegido como referencia independiente con su transcripción y los tiempos de cada palabra. Si está activado, Jev evalúa la claridad de una sola voz. |
+| `project_director_analyze`, `project_director_report` | Muestran el ritmo de cada bloque y los cambios entre bloques consecutivos, y preparan las transiciones para escucharlas. Usa `jev:true` para que Jev evalúe las transiciones aptas. |
+| `project_director_tempo_mark_set`, `project_director_tempo_mark_delete` | Fijan o eliminan el ritmo objetivo de un tramo de bloques. |
+| `project_director_issue_set` | Registra una decisión de escucha y una nota en la cola de revisión. |
+| `block_director_pronunciation` | Muestra el texto reconocido junto a las valoraciones de acento percibido y claridad de Jev. Jev evalúa hasta los primeros 24 segundos. |
+| `block_director_candidate`, `block_director_compare`, `block_director_accept` | Generan una toma alternativa con otra voz de referencia u otro ritmo inicial, la comparan con la aprobada o activa y permiten aprobarla tras la revisión. |
+| `project_director_baseline_get`, `project_director_baseline_set` | Guardan una versión de referencia del capítulo y comparan con ella las ediciones posteriores. |
+
+La instrucción MCP `select_cloned_take_with_jev` pide a Jev que recomiende una toma por su acento o claridad. Puede aplicar el resultado si se solicita expresamente y la evaluación cumple los criterios de selección.
+
+Por ejemplo, llama a `voice_ref_select` con `{"name":"Narrator","source":"auto","jev":true}` para preseleccionar fragmentos y espera con `studio_wait`. Para evaluar a oído las tomas guardadas, pasa `{"pid":"project","bid":"b10","takes":"2,3","goal":"accent"}` a la instrucción MCP.
+
+[Llamadas y ejemplos](docs/mcp-skill.md#director-review) · [Selección de tomas con Jev](docs/mcp-skill.md#let-jev-select-a-cloned-take)
+
+El panel **Herramientas de audio** también ofrece **Fish Audio S2 Pro**, que procesa lotes nativos de hasta cuatro textos en CUDA. Puedes conservar los códigos de referencia en disco entre sesiones y reducir el uso de memoria con la decodificación por ventanas. En Windows, la aplicación descarga el servidor de [este fork de audio.cpp](https://github.com/alexeydott/audio.cpp).
 
 ## Qué puedes hacer con él
 
@@ -68,7 +94,7 @@ Ejemplos de todos los motores y voces, con los acentos rusos antes y después, e
 - **Motor por personaje y por bloque** sobre el del proyecto; un motor que no puede hablar con la voz elegida dice qué voz propia usará.
 - **Biblioteca de voces**: un paquete de voces con un clic, 743 voces rusas del catálogo en la nube, grabación con micrófono, importación de archivos y ZIP, foto, género, edad, idioma, etiquetas y consentimiento; la transcripción de la referencia se reconoce una vez y se guarda.
 - **Limpieza de referencias**: Mel-Band Roformer separa la voz de la música y **DPDFNet** quita el ruido con un control de intensidad para que la voz siga viva; el original se conserva.
-- **El mejor fragmento de la referencia**: ventanas en las pausas entre palabras reconocidas, cada una con su duración, relación señal/ruido, saturación y pausa más larga.
+- **Selección de referencias** — elige fragmentos por los límites de las palabras y por sus métricas acústicas, escúchalos y guarda una referencia nueva. Si Jev está instalado, también puede valorar la claridad de una sola voz.
 - **Voz por descripción**: Qwen3-TTS VoiceDesign crea una voz a partir de «una anciana con voz suave y algo ronca…»: escucha varios candidatos y guarda uno en la biblioteca.
 
 - **Voces en la nube** — OpenRouter, Google Gemini (peticiones en paralelo o Batch a mitad de precio), fal.ai y Runware, cada una con su clave y una confirmación antes de la primera llamada.
@@ -186,8 +212,8 @@ En un equipo con NVIDIA solo instalas a mano un **[controlador NVIDIA](https://w
 
 ## Inicio rápido
 
-1. **Descarga** de la [última versión](https://github.com/timoncool/speech-studio/releases/latest): para Windows la portátil `Speech-Studio-<versión>-portable-windows-x64.zip` (descomprímela donde quieras) o el instalador `Speech.Studio_<versión>_x64-setup.exe`; para macOS `Speech-Studio-<versión>-macos-arm64.dmg`; para Linux `Speech-Studio-<versión>-linux-x86_64-experimental.AppImage` o `Speech-Studio-<versión>-linux-amd64-experimental.deb`.
-2. **Ejecuta** `Speech Studio.exe` (Windows), Speech Studio desde Aplicaciones (macOS) o el AppImage (Linux).
+1. [Compila este fork para Windows](desktop/src-tauri/STAGING.md).
+2. Ejecuta `speech-studio.exe` desde la raíz del repositorio.
 3. En el panel **Primer inicio** pulsa **Descargar lo marcado**: la aplicación descarga una vez los modelos, motores y bibliotecas.
 4. **Pega un texto** y pulsa **Crear**, o cambia a **Listening** y suelta una grabación.
 
@@ -303,16 +329,16 @@ Cada etapa tiene su propio dispositivo en Ajustes → Modelos: Auto, GPU (CUDA),
 
 ### Compilar desde el código
 
-```bash
-git clone https://github.com/timoncool/speech-studio.git
+```powershell
+git clone https://github.com/alexeydott/speech-studio.git
 cd speech-studio
 
-cd frontend && npm install && npm run build && cd ..   # 1) SPA
-cargo build --release -p speech-server                  # 2) servidor nativo (axum)
-cd desktop && npm install && npx tauri build            # 3) shell de escritorio (Tauri)
+npm.cmd --prefix frontend ci
+npm.cmd --prefix desktop ci
+.\scripts\build-windows.ps1
 ```
 
-Necesitas Node 20+, Rust (toolchain MSVC) y WebView2. Los motores no hace falta recompilarlos: la aplicación descarga binarios ya compilados. Los paquetes de la versión salen de `scripts/build-release.ps1` (Windows), `scripts/build-linux-docker.sh` (Linux, en un contenedor Ubuntu 22.04) y `scripts/build-release-macos.sh` (macOS, en un Mac con Apple silicon).
+Necesitas Node.js 24, Rust (toolchain MSVC) y WebView2. Los motores no hace falta recompilarlos: la aplicación descarga binarios ya compilados. Los paquetes de la versión salen de `scripts/build-release.ps1` (Windows), `scripts/build-linux-docker.sh` (Linux, en un contenedor Ubuntu 22.04) y `scripts/build-release-macos.sh` (macOS, en un Mac con Apple silicon).
 
 ### Linux (experimental)
 

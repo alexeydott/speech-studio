@@ -8,9 +8,9 @@
 
 [![License](https://img.shields.io/github/license/timoncool/speech-studio?style=flat-square)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/timoncool/speech-studio?style=flat-square)](https://github.com/timoncool/speech-studio/stargazers)
-[![Latest release](https://img.shields.io/github/v/release/timoncool/speech-studio?include_prereleases&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
-[![Downloads](https://img.shields.io/github/downloads/timoncool/speech-studio/total?style=flat-square)](https://github.com/timoncool/speech-studio/releases)
-[![Last commit](https://img.shields.io/github/last-commit/timoncool/speech-studio?style=flat-square)](https://github.com/timoncool/speech-studio/commits)
+[![Upstream release](https://img.shields.io/github/v/release/timoncool/speech-studio?include_prereleases&label=upstream%20release&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
+[![Upstream downloads](https://img.shields.io/github/downloads/timoncool/speech-studio/total?label=upstream%20downloads&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
+[![Last commit](https://img.shields.io/github/last-commit/alexeydott/speech-studio?style=flat-square)](https://github.com/alexeydott/speech-studio/commits)
 
 **English** · [Русский](README.ru.md) · [中文](README.zh.md) · [Español](README.es.md) · [Português](README.pt.md) · [Français](README.fr.md)
 
@@ -30,7 +30,7 @@ It's a **fully native app**: no embeddable Python, no torch, no CUDA wheels. The
 
 While Speech Studio is open it serves MCP at `http://127.0.0.1:8797/mcp`: an agent such as Claude Code, Claude Desktop, Cursor or Codex does everything the window does, through the same code — voices a text into a file in one call, makes and edits projects block by block, casts voices to characters, designs a voice from a description, transcribes and checks recordings, exports audiobooks with chapters and subtitles. Settings, **Agent (MCP)** shows whether an agent is connected and what to paste into the client. The one thing an agent cannot do is turn the microphone on: Live, a recording and the microphone test start only on your own click or key.
 
-1. Install the studio from the [latest release](https://github.com/timoncool/speech-studio/releases/latest) and start it.
+1. [Build this fork from source](desktop/src-tauri/STAGING.md) and start the app.
 2. Connect to its MCP server:
    ```bash
    claude mcp add --transport http speech-studio http://127.0.0.1:8797/mcp
@@ -39,6 +39,32 @@ While Speech Studio is open it serves MCP at `http://127.0.0.1:8797/mcp`: an age
 3. Read the skill the server serves (resource `studio://skill`), the same text as [docs/mcp-skill.md](docs/mcp-skill.md), and start with the tool `studio_status`.
 
 The studio also speaks the OpenAI audio API on the same port — `POST /v1/audio/speech`, `POST /v1/audio/transcriptions`, `GET /v1/models` — so tools written for OpenAI voice and transcribe through it, with a library voice's name as `voice`. [llms.txt](llms.txt) says the same for tools that look for it. Only programs on this computer may connect.
+
+### Director review and voice-cloning tools
+
+Open **Director review** in a speech project to see the tempo map, hear joins and compare saved takes. In the voice library, **Find the best pieces** can use the original recording to prepare a cloning reference.
+
+To enable listening assessments, install **Qwen-Audio-Jev Tiny (GGUF Q8_0)** in **Settings → Models → Audio tools**, where you can also set the backend and context size. From MCP, call `models_download` with `{"ids":["qwen-audio-jev"]}`, wait with `studio_wait` and `{"until":"download"}`, then check `models_status`. Tempo measurements and manual A/B work without the optional model.
+
+Set the recording language on each voice variant. The block editor offers matching variants first and lets you try a different-language reference in A/B.
+
+| MCP tools | What they do |
+| --- | --- |
+| `voice_ref_select`, `voice_ref_keep` | Shortlist fragments and save a selected clip as a separate reference with its transcript and word timings. When enabled, Jev listens for a clear single speaker. |
+| `project_director_analyze`, `project_director_report` | Read the pace of each block, flag changes between neighbors and listen to join previews. Set `jev:true` to assess eligible joins by ear. |
+| `project_director_tempo_mark_set`, `project_director_tempo_mark_delete` | Set or remove a target pace for a range of blocks. |
+| `project_director_issue_set` | Record a listening decision and a note in the review queue. |
+| `block_director_pronunciation` | Check recognized text alongside Jev's ratings for perceived accent and clarity. Jev assesses up to the first 24 seconds. |
+| `block_director_candidate`, `block_director_compare`, `block_director_accept` | Generate an alternate take with a different reference voice or opening rate, compare it to the approved or active take, and accept it after review. |
+| `project_director_baseline_get`, `project_director_baseline_set` | Save a chapter snapshot and compare later edits with it. |
+
+Use the MCP prompt `select_cloned_take_with_jev` to ask Jev to recommend a take based on accent or clarity. It can apply the result when explicitly requested and the evidence meets the selection criteria.
+
+For example, call `voice_ref_select` with `{"name":"Narrator","source":"auto","jev":true}` to shortlist clips and wait for its job with `studio_wait`. To compare saved takes by ear, run the MCP prompt with `{"pid":"project","bid":"b10","takes":"2,3","goal":"accent"}`.
+
+[Tool calls and examples](docs/mcp-skill.md#director-review) · [Jev take selection](docs/mcp-skill.md#let-jev-select-a-cloned-take)
+
+The **Audio tools** panel also runs **Fish Audio S2 Pro** in native CUDA batches of up to four texts. You can keep reference codes on disk between sessions and use windowed codec decoding to reduce memory use. On Windows, the app downloads the server from [this audio.cpp fork](https://github.com/alexeydott/audio.cpp).
 
 ## What you can make with it
 
@@ -68,7 +94,7 @@ Examples of every engine and voice, with Russian stress before and after, are on
 - **Engine per character and per block** over the project's own; an engine that can't speak the voice in use says which of its voices it takes.
 - **Voice library** — a voice pack in one click, 743 Russian voices from the cloud catalogue, recording from the microphone, import of files and ZIPs, photo, gender, age, language, tags and consent; the reference transcript is recognised once and kept.
 - **Clean a reference** — Mel-Band Roformer takes the voice from music, **DPDFNet** takes noise away with a strength control so speech stays alive; the original is kept.
-- **Best piece of a reference** — windows at pauses between recognised words, each with its length, signal-to-noise, clipping and longest pause.
+- **Reference selection** — shortlist clips using word boundaries and audio measurements, preview them, and save a new reference. With Jev installed, single-speaker speech clarity can also influence the ranking.
 - **Voice by description** — Qwen3-TTS VoiceDesign makes a voice from "an elderly woman with a soft, slightly hoarse voice…": hear several candidates, keep one in the library.
 
 - **Cloud voices** — OpenRouter, Google Gemini (parallel requests or Batch at half the price), fal.ai and Runware, each behind its own key and a confirmation before the first call.
@@ -191,8 +217,8 @@ On an NVIDIA machine the only thing you install by hand is a recent **[NVIDIA dr
 
 ## Quick start
 
-1. **Download** from the [latest release](https://github.com/timoncool/speech-studio/releases/latest): for Windows the portable `Speech-Studio-<version>-portable-windows-x64.zip` (unzip anywhere) or the installer `Speech.Studio_<version>_x64-setup.exe`; for macOS `Speech-Studio-<version>-macos-arm64.dmg`; for Linux `Speech-Studio-<version>-linux-x86_64-experimental.AppImage` or `Speech-Studio-<version>-linux-amd64-experimental.deb`.
-2. **Run** `Speech Studio.exe` (Windows), Speech Studio from Applications (macOS) or the AppImage (Linux).
+1. [Build this fork for Windows](desktop/src-tauri/STAGING.md).
+2. Run `speech-studio.exe` from the repository root.
 3. On the **First run** panel press **Download selected** — the app fetches models, engines and runtime once.
 4. **Paste a text** and press **Create**, or switch to **Listening** and drop a recording.
 
@@ -310,16 +336,16 @@ Step-by-step guides — [docs/USER-GUIDE.md](docs/USER-GUIDE.md): voicing a whol
 
 ### Build from source
 
-```bash
-git clone https://github.com/timoncool/speech-studio.git
+```powershell
+git clone https://github.com/alexeydott/speech-studio.git
 cd speech-studio
 
-cd frontend && npm install && npm run build && cd ..   # 1) SPA
-cargo build --release -p speech-server                  # 2) native server (axum)
-cd desktop && npm install && npx tauri build            # 3) desktop shell (Tauri)
+npm.cmd --prefix frontend ci
+npm.cmd --prefix desktop ci
+.\scripts\build-windows.ps1
 ```
 
-Needs Node 20+, Rust (MSVC toolchain) and WebView2. The engines don't need rebuilding — the app downloads prebuilt binaries. The release packages come from `scripts/build-release.ps1` (Windows), `scripts/build-linux-docker.sh` (Linux, in an Ubuntu 22.04 container) and `scripts/build-release-macos.sh` (macOS, on a Mac with Apple silicon).
+Needs Node.js 24, Rust (MSVC toolchain) and WebView2. The engines don't need rebuilding — the app downloads prebuilt binaries. The release packages come from `scripts/build-release.ps1` (Windows), `scripts/build-linux-docker.sh` (Linux, in an Ubuntu 22.04 container) and `scripts/build-release-macos.sh` (macOS, on a Mac with Apple silicon).
 
 ### Linux (experimental)
 

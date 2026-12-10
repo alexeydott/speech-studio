@@ -8,9 +8,9 @@
 
 [![License](https://img.shields.io/github/license/timoncool/speech-studio?style=flat-square)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/timoncool/speech-studio?style=flat-square)](https://github.com/timoncool/speech-studio/stargazers)
-[![Latest release](https://img.shields.io/github/v/release/timoncool/speech-studio?include_prereleases&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
-[![Downloads](https://img.shields.io/github/downloads/timoncool/speech-studio/total?style=flat-square)](https://github.com/timoncool/speech-studio/releases)
-[![Last commit](https://img.shields.io/github/last-commit/timoncool/speech-studio?style=flat-square)](https://github.com/timoncool/speech-studio/commits)
+[![Upstream release](https://img.shields.io/github/v/release/timoncool/speech-studio?include_prereleases&label=upstream%20release&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
+[![Upstream downloads](https://img.shields.io/github/downloads/timoncool/speech-studio/total?label=upstream%20downloads&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
+[![Last commit](https://img.shields.io/github/last-commit/alexeydott/speech-studio?style=flat-square)](https://github.com/alexeydott/speech-studio/commits)
 
 [English](README.md) · **Русский** · [中文](README.zh.md) · [Español](README.es.md) · [Português](README.pt.md) · [Français](README.fr.md)
 
@@ -30,7 +30,7 @@
 
 Пока Speech Studio открыта, она отдаёт MCP на `http://127.0.0.1:8797/mcp`: агент вроде Claude Code, Claude Desktop, Cursor или Codex делает всё, что умеет окно, тем же кодом — озвучивает текст в файл одним вызовом, создаёт и правит проекты по блокам, раздаёт голоса персонажам, создаёт голос по описанию, распознаёт и проверяет записи, экспортирует аудиокниги с главами и субтитрами. В настройках, раздел **Агент (MCP)**, видно, подключён ли агент и что вставить в клиент. Одного агент не может: включить микрофон. Live, запись и проверка микрофона начинаются только по вашему нажатию или клавише.
 
-1. Установите студию из [последнего релиза](https://github.com/timoncool/speech-studio/releases/latest) и запустите.
+1. [Соберите этот форк из исходников](desktop/src-tauri/STAGING.md) и запустите приложение.
 2. Подключитесь к её MCP-серверу:
    ```bash
    claude mcp add --transport http speech-studio http://127.0.0.1:8797/mcp
@@ -39,6 +39,32 @@
 3. Прочитайте навык, который отдаёт сервер (ресурс `studio://skill`), — тот же текст, что [docs/mcp-skill.md](docs/mcp-skill.md), и начните с тула `studio_status`.
 
 На том же порту студия говорит и на аудио-API OpenAI — `POST /v1/audio/speech`, `POST /v1/audio/transcriptions`, `GET /v1/models`, — так что программы, написанные под OpenAI, озвучивают и распознают через неё, а `voice` — имя голоса из библиотеки. [llms.txt](llms.txt) говорит то же для инструментов, которые его ищут. Подключаться могут только программы этого компьютера.
+
+### Режиссёрский контроль и клонирование голоса
+
+Откройте **Режиссёрский контроль** в проекте озвучки, чтобы посмотреть карту темпа, послушать стыки и сравнить сохранённые дубли. В библиотеке голосов команда **Найти лучшие куски** помогает подобрать референс для клонирования из оригинальной записи.
+
+Для оценки на слух установите **Qwen-Audio-Jev Tiny (GGUF Q8_0)** в разделе **Настройки → Модели → Аудиоинструменты**. Там же можно выбрать бэкенд и размер контекста. Через MCP вызовите `models_download` с `{"ids":["qwen-audio-jev"]}`, дождитесь загрузки через `studio_wait` с `{"until":"download"}` и проверьте `models_status`. Замеры темпа и ручное A/B доступны без модели.
+
+Укажите язык записи в карточке каждого варианта голоса. Редактор покажет варианты на языке блока или проекта, а в A/B можно проверить референс на другом языке.
+
+| Инструменты MCP | Что делают |
+| --- | --- |
+| `voice_ref_select`, `voice_ref_keep` | Отбирают фрагменты и сохраняют выбранный как отдельный референс с расшифровкой и таймингами слов. При включённом Jev модель оценивает на слух, насколько чётко слышна речь одного человека. |
+| `project_director_analyze`, `project_director_report` | Показывают темп блоков и перепады между соседними блоками, готовят стыки для прослушивания. Параметр `jev:true` включает оценку подходящих стыков на слух. |
+| `project_director_tempo_mark_set`, `project_director_tempo_mark_delete` | Задают или удаляют целевой темп для диапазона блоков. |
+| `project_director_issue_set` | Записывает решение по результатам прослушивания и заметку в очередь проверки. |
+| `block_director_pronunciation` | Показывает распознанный текст и отдельно оценки слышимого акцента и разборчивости от Jev. Модель оценивает до 24 секунд с начала дубля. |
+| `block_director_candidate`, `block_director_compare`, `block_director_accept` | Создают дубль с другим референсным голосом или начальным темпом, сравнивают его с утверждённым или активным дублем и позволяют утвердить результат после проверки. |
+| `project_director_baseline_get`, `project_director_baseline_set` | Сохраняют контрольную версию главы и показывают изменения относительно неё. |
+
+Промпт MCP `select_cloned_take_with_jev` просит Jev подобрать дубль по акценту или разборчивости. Сценарий может применить результат по явному запросу, если оценки удовлетворяют критериям отбора.
+
+Например, вызовите `voice_ref_select` с `{"name":"Narrator","source":"auto","jev":true}`, чтобы отобрать фрагменты, и дождитесь результата через `studio_wait`. Для оценки сохранённых дублей на слух передайте промпту MCP `{"pid":"project","bid":"b10","takes":"2,3","goal":"accent"}`.
+
+[Вызовы инструментов и примеры](docs/mcp-skill.md#director-review) · [Выбор дубля через Jev](docs/mcp-skill.md#let-jev-select-a-cloned-take)
+
+В **Аудиоинструментах** также доступен **Fish Audio S2 Pro** с нативной пакетной обработкой до четырёх текстов на CUDA. Коды референсов можно хранить на диске между запусками, а декодирование по окнам снижает расход памяти. В Windows приложение скачивает сервер из [этого форка audio.cpp](https://github.com/alexeydott/audio.cpp).
 
 ## Что с ней можно сделать
 
@@ -68,7 +94,7 @@
 - **Свой движок у персонажа и у блока** поверх движка проекта; движок, который не может говорить выбранным голосом, говорит, какой из своих голосов возьмёт.
 - **Библиотека голосов** — войспак одной кнопкой, 743 русских голоса из облачного каталога, запись с микрофона, импорт файлов и ZIP, фото, пол, возраст, язык, теги и согласие; текст рефа распознаётся один раз и хранится.
 - **Очистка рефа** — Mel-Band Roformer отделяет голос от музыки, **DPDFNet** убирает шум с регулятором силы, чтобы речь осталась живой; исходник сохраняется.
-- **Лучший кусок рефа** — окна по паузам между распознанными словами, у каждого длина, сигнал/шум, клиппинг и самая длинная пауза.
+- **Подбор референса** — отбор и прослушивание фрагментов по границам слов и акустическим показателям с сохранением нового референса. Установленный Jev может дополнительно оценить на слух чистоту речи одного диктора.
 - **Голос по описанию** — Qwen3-TTS VoiceDesign создаёт голос по «пожилая женщина с мягким, чуть хрипловатым голосом…»: послушайте несколько кандидатов и сохраните лучший в библиотеку.
 
 - **Облачные голоса** — OpenRouter, Google Gemini (параллельные запросы или Batch за полцены), fal.ai и Runware, у каждого свой ключ и подтверждение перед первым запросом.
@@ -186,8 +212,8 @@ Live — голосовой разговор с ИИ-агентом: что вы
 
 ## Быстрый старт
 
-1. **Скачайте** из [последнего релиза](https://github.com/timoncool/speech-studio/releases/latest): для Windows — портативную `Speech-Studio-<версия>-portable-windows-x64.zip` (распакуйте куда угодно) или установщик `Speech.Studio_<версия>_x64-setup.exe`; для macOS — `Speech-Studio-<версия>-macos-arm64.dmg`; для Linux — `Speech-Studio-<версия>-linux-x86_64-experimental.AppImage` или `Speech-Studio-<версия>-linux-amd64-experimental.deb`.
-2. **Запустите** `Speech Studio.exe` (Windows), Speech Studio из «Программ» (macOS) или AppImage (Linux).
+1. [Соберите этот форк для Windows](desktop/src-tauri/STAGING.md).
+2. Запустите `speech-studio.exe` из корня репозитория.
 3. На панели **Первый запуск** нажмите **Скачать отмеченное** — программа один раз скачает модели, движки и библиотеки.
 4. **Вставьте текст** и нажмите **Создать** или переключитесь в **Listening** и бросьте запись.
 
@@ -303,16 +329,16 @@ Live — голосовой разговор с ИИ-агентом: что вы
 
 ### Сборка из исходников
 
-```bash
-git clone https://github.com/timoncool/speech-studio.git
+```powershell
+git clone https://github.com/alexeydott/speech-studio.git
 cd speech-studio
 
-cd frontend && npm install && npm run build && cd ..   # 1) SPA
-cargo build --release -p speech-server                  # 2) нативный сервер (axum)
-cd desktop && npm install && npx tauri build            # 3) оболочка (Tauri)
+npm.cmd --prefix frontend ci
+npm.cmd --prefix desktop ci
+.\scripts\build-windows.ps1
 ```
 
-Нужны Node 20+, Rust (тулчейн MSVC) и WebView2. Движки пересобирать не нужно — программа скачивает готовые бинарники. Пакеты релиза собирают `scripts/build-release.ps1` (Windows), `scripts/build-linux-docker.sh` (Linux, в контейнере Ubuntu 22.04) и `scripts/build-release-macos.sh` (macOS, на Mac с Apple silicon).
+Нужны Node.js 24, Rust (тулчейн MSVC) и WebView2. Движки пересобирать не нужно — программа скачивает готовые бинарники. Пакеты релиза собирают `scripts/build-release.ps1` (Windows), `scripts/build-linux-docker.sh` (Linux, в контейнере Ubuntu 22.04) и `scripts/build-release-macos.sh` (macOS, на Mac с Apple silicon).
 
 ### Linux (экспериментально)
 

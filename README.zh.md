@@ -8,9 +8,9 @@
 
 [![License](https://img.shields.io/github/license/timoncool/speech-studio?style=flat-square)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/timoncool/speech-studio?style=flat-square)](https://github.com/timoncool/speech-studio/stargazers)
-[![Latest release](https://img.shields.io/github/v/release/timoncool/speech-studio?include_prereleases&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
-[![Downloads](https://img.shields.io/github/downloads/timoncool/speech-studio/total?style=flat-square)](https://github.com/timoncool/speech-studio/releases)
-[![Last commit](https://img.shields.io/github/last-commit/timoncool/speech-studio?style=flat-square)](https://github.com/timoncool/speech-studio/commits)
+[![Upstream release](https://img.shields.io/github/v/release/timoncool/speech-studio?include_prereleases&label=upstream%20release&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
+[![Upstream downloads](https://img.shields.io/github/downloads/timoncool/speech-studio/total?label=upstream%20downloads&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
+[![Last commit](https://img.shields.io/github/last-commit/alexeydott/speech-studio?style=flat-square)](https://github.com/alexeydott/speech-studio/commits)
 
 [English](README.md) · [Русский](README.ru.md) · **中文** · [Español](README.es.md) · [Português](README.pt.md) · [Français](README.fr.md)
 
@@ -30,7 +30,7 @@
 
 Speech Studio 打开时，会在 `http://127.0.0.1:8797/mcp` 提供 MCP：Claude Code、Claude Desktop、Cursor、Codex 等智能体可以用同一套代码完成窗口能做的一切——一次调用把文本配成文件、逐块创建和编辑项目、给角色分配声音、按描述设计声音、识别并核对录音、导出带章节和字幕的有声书。设置里的 **智能体 (MCP)** 显示是否已连接，以及要粘贴到客户端的内容。智能体唯一不能做的是打开麦克风：Live、录音和麦克风测试只会在你亲手点击或按键时开始。
 
-1. 从[最新发布](https://github.com/timoncool/speech-studio/releases/latest)安装并启动工作室。
+1. [从源代码构建此分支](desktop/src-tauri/STAGING.md)，然后启动应用。
 2. 连接它的 MCP 服务器：
    ```bash
    claude mcp add --transport http speech-studio http://127.0.0.1:8797/mcp
@@ -39,6 +39,32 @@ Speech Studio 打开时，会在 `http://127.0.0.1:8797/mcp` 提供 MCP：Claude
 3. 阅读服务器提供的技能说明（资源 `studio://skill`，与 [docs/mcp-skill.md](docs/mcp-skill.md) 内容相同），从工具 `studio_status` 开始。
 
 同一端口上还提供 OpenAI 音频 API——`POST /v1/audio/speech`、`POST /v1/audio/transcriptions`、`GET /v1/models`——为 OpenAI 编写的工具可直接通过它配音和识别，`voice` 填声音库中的声音名称。[llms.txt](llms.txt) 为寻找它的工具提供同样的信息。只有本机上的程序可以连接。
+
+### 配音审听与声音克隆
+
+在配音项目中打开**导演审核**，即可查看语速图、试听接缝并比较已保存的录音版本。在声音库中使用**查找最佳片段**，可以从原始录音中挑选克隆参考音频。
+
+如需启用听感评估，请在**设置 → 模型 → 音频工具**中安装 **Qwen-Audio-Jev Tiny (GGUF Q8_0)**。同一处还可以选择运行后端和上下文长度。通过 MCP 安装时，调用 `models_download` 并传入 `{"ids":["qwen-audio-jev"]}`，再调用 `studio_wait` 并传入 `{"until":"download"}`，最后用 `models_status` 确认安装状态。语速测量和手动 A/B 对比无需安装此模型。
+
+请标注每个声音变体的录音语言。编辑器优先显示与文本块或项目语言相同的变体，并可通过 A/B 对比试用其他语言的参考音频。
+
+| MCP 工具 | 功能 |
+| --- | --- |
+| `voice_ref_select`, `voice_ref_keep` | 筛选片段，并将选中的片段连同转写文本和逐词时间戳另存为参考音频。启用 Jev 后，还可判断单人语音是否清晰。 |
+| `project_director_analyze`, `project_director_report` | 查看各文本块的语速和相邻块的语速变化，并生成接缝试听。使用 `jev:true` 可让模型评估符合条件的接缝。 |
+| `project_director_tempo_mark_set`, `project_director_tempo_mark_delete` | 为一组连续文本块设置或删除目标语速。 |
+| `project_director_issue_set` | 在复听队列中记录审听决定和备注。 |
+| `block_director_pronunciation` | 同时显示识别文本及 Jev 对听感口音和清晰度的评估。Jev 最多评估开头 24 秒。 |
+| `block_director_candidate`, `block_director_compare`, `block_director_accept` | 用另一参考声音或起始语速生成候选录音，与已确认或当前启用的版本对比，并在审听后确认。 |
+| `project_director_baseline_get`, `project_director_baseline_set` | 保存章节基准版本，并与之后的编辑结果对比。 |
+
+使用 MCP 提示词 `select_cloned_take_with_jev` 按口音或清晰度推荐录音。只有明确要求应用结果且评估达到选择标准时，流程才会切换录音。
+
+例如，调用 `voice_ref_select` 并传入 `{"name":"Narrator","source":"auto","jev":true}` 来筛选片段，然后用 `studio_wait` 等待结果。如需根据听感比较已保存的录音，请向 MCP 提示词传入 `{"pid":"project","bid":"b10","takes":"2,3","goal":"accent"}`。
+
+[工具调用与示例](docs/mcp-skill.md#director-review) · [用 Jev 挑选录音](docs/mcp-skill.md#let-jev-select-a-cloned-take)
+
+**音频工具**面板也提供 **Fish Audio S2 Pro**，可在 CUDA 上原生批量处理最多四段文本。参考音频编码可保存在磁盘上供下次启动时复用，分窗解码可减少内存占用。在 Windows 上，应用从[此 audio.cpp 分支](https://github.com/alexeydott/audio.cpp)下载服务端。
 
 ## 能用它做什么
 
@@ -68,7 +94,7 @@ Speech Studio 打开时，会在 `http://127.0.0.1:8797/mcp` 提供 MCP：Claude
 - **角色和块可以有自己的引擎**，覆盖项目引擎；不能说当前声音的引擎会告诉你它会改用哪个内置声音。
 - **声音库**——一键导入声音包、云端目录中的 743 个俄语声音、麦克风录音、导入文件和 ZIP、照片、性别、年龄、语言、标签和授权说明；参考音频的文本只识别一次并保存。
 - **清理参考音频**——Mel-Band Roformer 把人声从音乐中分离，**DPDFNet** 去除噪声并可调节强度，让语音保持自然；原始文件会保留。
-- **参考音频的最佳片段**——按识别出的词之间的停顿切窗，每个窗口给出长度、信噪比、削波和最长停顿。
+- **参考音频筛选**可根据词语边界和声学指标筛选片段，支持试听并另存为新的参考音频。安装 Jev 后，还可以评估单人语音的清晰度。
 - **按描述生成声音**——Qwen3-TTS VoiceDesign 根据“一位声音柔和、略带沙哑的老奶奶……”生成声音：试听多个候选，把最好的保存到声音库。
 
 - **云端声音**——OpenRouter、Google Gemini（并行请求或半价的 Batch）、fal.ai 和 Runware，各自使用自己的密钥，首次调用前需确认。
@@ -186,8 +212,8 @@ Live——与 AI 智能体语音对话：你说了什么、它回答了什么，
 
 ## 快速开始
 
-1. 从[最新发布](https://github.com/timoncool/speech-studio/releases/latest)**下载**：Windows 用便携版 `Speech-Studio-<版本>-portable-windows-x64.zip`（解压到任意位置）或安装程序 `Speech.Studio_<版本>_x64-setup.exe`；macOS 用 `Speech-Studio-<版本>-macos-arm64.dmg`；Linux 用 `Speech-Studio-<版本>-linux-x86_64-experimental.AppImage` 或 `Speech-Studio-<版本>-linux-amd64-experimental.deb`。
-2. **运行** `Speech Studio.exe`（Windows）、“应用程序”中的 Speech Studio（macOS）或 AppImage（Linux）。
+1. [构建此分支的 Windows 版本](desktop/src-tauri/STAGING.md)。
+2. 在仓库根目录运行 `speech-studio.exe`。
 3. 在**首次运行**面板点击**下载所选**——程序一次性下载模型、引擎和运行库。
 4. **粘贴文本**并点击**创建**，或切换到 **Listening** 拖入录音。
 
@@ -303,16 +329,16 @@ Live——与 AI 智能体语音对话：你说了什么、它回答了什么，
 
 ### 从源码构建
 
-```bash
-git clone https://github.com/timoncool/speech-studio.git
+```powershell
+git clone https://github.com/alexeydott/speech-studio.git
 cd speech-studio
 
-cd frontend && npm install && npm run build && cd ..   # 1) SPA
-cargo build --release -p speech-server                  # 2) 原生服务器（axum）
-cd desktop && npm install && npx tauri build            # 3) 桌面外壳（Tauri）
+npm.cmd --prefix frontend ci
+npm.cmd --prefix desktop ci
+.\scripts\build-windows.ps1
 ```
 
-需要 Node 20+、Rust（MSVC 工具链）和 WebView2。引擎无需重新构建——程序会下载预编译的二进制文件。发布包由 `scripts/build-release.ps1`（Windows）、`scripts/build-linux-docker.sh`（Linux，在 Ubuntu 22.04 容器中）和 `scripts/build-release-macos.sh`（macOS，在 Apple silicon 的 Mac 上）构建。
+需要 Node.js 24、Rust（MSVC 工具链）和 WebView2。引擎无需重新构建——程序会下载预编译的二进制文件。发布包由 `scripts/build-release.ps1`（Windows）、`scripts/build-linux-docker.sh`（Linux，在 Ubuntu 22.04 容器中）和 `scripts/build-release-macos.sh`（macOS，在 Apple silicon 的 Mac 上）构建。
 
 ### Linux（实验性）
 
