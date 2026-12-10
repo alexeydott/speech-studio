@@ -59,6 +59,16 @@ describe("editing the blocks of a project", () => {
     expect(copy.approved_take).toBeUndefined();
   });
 
+  it("duplicates a block after its original without its takes or review", () => {
+    const src = { ...emptyBlock("a", "Анна", "Раз"), voice: "Анна", takes: [{ n: 1 } as never], active: 1, review: "approved" as const };
+    const p = project([src, emptyBlock("b", "Анна", "Два")]);
+    const made = duplicateBlocks(p, ["a"], () => "copy");
+    expect(made).toEqual(["copy"]);
+    expect(ids(p)).toEqual(["a", "copy", "b"]);
+    const copy = p.chapters[0].blocks[1];
+    expect([copy.text, copy.voice, copy.takes, copy.active, copy.pinned, copy.review]).toEqual(["Раз", "Анна", [], null, null, undefined]);
+  });
+
   it("duplicates the blocks of a selection and removes exactly the removed ones", () => {
     const p = project([emptyBlock("a", "Анна", "Раз"), emptyBlock("b", "Анна", "Два"), emptyBlock("c", "Анна", "Три")]);
     duplicateBlocks(p, ["a", "c"], (() => { let n = 0; return () => `n${++n}`; })());

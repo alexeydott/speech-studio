@@ -6,6 +6,10 @@ release notes on GitHub are taken from the release's section.
 
 ## Unreleased
 
+### Fixed
+
+- **Editing under a block filter** keeps the focused field mounted when a save changes its status. Keyboard navigation and the block menu preserve the current selection and return focus when the menu closes.
+
 ## 0.5.2-preview.1 — 2026-12-10
 
 ### Fixed
