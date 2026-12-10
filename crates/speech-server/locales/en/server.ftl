@@ -1161,6 +1161,8 @@ media-bad-bits = { $bits }-bit does not suit { $format } (WAV: 16, 24, 32; FLAC:
 media-bad-kbps = { $kbps } kbps does not suit { $format } (MP3, OGG, M4A: 64 to 320)
 speech-own-ref-missing = the own reference file { $file } is not in the project's refs folder - upload the reference again
 speech-own-ref-no-file = no reference file came
+speech-recording-edited = The block changed in another window while the recording was imported: nothing was kept. Try again.
+speech-recording-no-text = No speech could be read in the recording, so the block would have no text: nothing was kept. Try a clearer recording or type its text first.
 speech-no-block = the project has no block { $id }
 director-no-tags = { $engine } reads no expression tags - there is nothing to put in
 director-enriching = The director puts in tags: part { $n } of { $total }
@@ -1295,3 +1297,8 @@ director-annotations-status-invalid = Choose a valid review status.
 director-review-baseline-audio = The baseline audio is unavailable or has changed.
 director-annotations-join-invalid = Choose one adjacent join in the tempo mark's chapter for an intentional pause.
 director-review-context-long = This comparison with neighboring lines exceeds five minutes. Compare the line on its own.
+
+speech-fragment-shared-word = The check heard the selected characters as one word: select the whole word.
+speech-fragment-context = The phrase's reading depends on the block's surrounding text: voice the block again instead.
+speech-fragment-stale = The take was voiced for another text: voice the block again first.
+speech-fragment-edited = The block changed in another window while the phrase was voiced: nothing was changed. Voice the phrase again.

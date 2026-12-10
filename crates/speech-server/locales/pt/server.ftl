@@ -1155,6 +1155,8 @@ media-bad-bits = { $bits } bits não serve para { $format } (WAV: 16, 24, 32; FL
 media-bad-kbps = { $kbps } kbps não serve para { $format } (MP3, OGG, M4A: de 64 a 320)
 speech-own-ref-missing = falta o arquivo de referência próprio { $file } na pasta refs do projeto: envie-o de novo
 speech-own-ref-no-file = o arquivo de referência não chegou
+speech-recording-edited = O bloco mudou noutra janela durante a importação da gravação: nada foi guardado. Tente novamente.
+speech-recording-no-text = Não foi possível reconhecer nenhuma palavra na gravação e o bloco ficaria sem texto: nada foi guardado. Grave com mais clareza ou escreva o texto antes.
 speech-no-block = o projeto não tem o bloco { $id }
 director-no-tags = { $engine } não lê tags de expressão: não há nada a inserir
 director-enriching = O diretor insere tags: parte { $n } de { $total }
@@ -1289,3 +1291,8 @@ director-annotations-status-invalid = Selecione um estado válido para a revisã
 director-review-baseline-audio = O áudio da versão de referência está indisponível ou foi alterado.
 director-annotations-join-invalid = Selecione uma transição adjacente no capítulo da marca para a pausa intencional.
 director-review-context-long = A comparação com as falas vizinhas passa de cinco minutos. Compare apenas a fala.
+
+speech-fragment-shared-word = A verificação ouviu os caracteres selecionados como uma só palavra: selecione a palavra inteira.
+speech-fragment-context = A leitura da frase depende do texto à sua volta: narre o bloco inteiro novamente.
+speech-fragment-stale = A tomada foi narrada para outro texto: narre o bloco de novo primeiro.
+speech-fragment-edited = O bloco mudou noutra janela enquanto a frase era narrada: nada foi alterado. Narre a frase de novo.

@@ -1,41 +1,75 @@
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AudioLines, Loader2 } from "lucide-react";
-import { speechApi, type Block } from "../../lib/speech";
+import { charOffset, sourceOffsets, speechApi, type Block } from "../../lib/speech";
+import { CLOUD_ENGINE_NAMES, askCloud } from "../../lib/cloudConsent";
 import { errorText } from "../../lib/voices";
+import { useEscapeLayer } from "../../lib/escape";
 
-/** Voice again only the words selected in a block's text, the selected phrase corrected first when it reads wrong: the
- * fragment is voiced in the block's voice and direction and put in place of those words of the active take. */
-export default function FragmentRevoice({ pid, block, follow, onClose, onDone }: {
+/** Voice again only the words selected in a block's text, the phrase corrected first when it reads wrong: the corrected
+ * phrase replaces those words of the block's text and is voiced in the block's voice and direction, put in place of them
+ * in the active take. The rest of the text is read-only, so no edit outside the phrase can be lost. The phrase goes to a
+ * cloud engine only with the speech stage's consent, and a take that lost the check is told, not silently kept. */
+export default function FragmentRevoice({ pid, block, engine, follow, onClose, onDone, onWarn }: {
   pid: string;
   block: Block;
+  /** The engine the block is voiced with: a cloud one asks the speech-stage consent before the phrase leaves the computer. */
+  engine: string;
   follow: (jobId: string) => Promise<unknown>;
   onClose: () => void;
   onDone: () => void;
+  /** A take that was kept but failed the check, or a phrase whose take lost it, for the window to tell. */
+  onWarn: (message: string) => void;
 }) {
   const { t } = useTranslation();
-  const [text, setText] = useState(block.text);
   const [range, setRange] = useState<[number, number] | null>(null);
+  const [phrase, setPhrase] = useState("");
+  /** The text and take the range's char offsets were measured on: another window's edit moves them. */
+  const [origin, setOrigin] = useState({ text: block.text, active: block.active });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const area = useRef<HTMLTextAreaElement | null>(null);
   const field = "w-full bg-[var(--color-surface-2)] border border-[var(--color-border)] rounded-md px-2 py-1 text-[12px] focus:border-[var(--color-accent)] focus:outline-none";
   const tool = "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--color-border)] text-[12px] hover:border-[var(--color-accent)] disabled:opacity-40";
+  useEscapeLayer(() => { if (!busy) onClose(); });
+  // the block was edited meanwhile (another window, an agent): the offsets no longer mean the selected words
+  const stale = !busy && (block.text !== origin.text || block.active !== origin.active);
 
   const grab = () => {
     const el = area.current;
     if (!el) return;
-    setRange(el.selectionEnd > el.selectionStart ? [el.selectionStart, el.selectionEnd] : null);
+    // the textarea shows CRLF-normalised text: its selection offsets are mapped back to the block's text
+    const [from, to] = sourceOffsets(block.text, el.value, el.selectionStart, el.selectionEnd);
+    // a selection is made on the text the block holds now, whatever changed since the dialog opened
+    setOrigin({ text: block.text, active: block.active });
+    if (to > from) {
+      setRange([from, to]);
+      setPhrase(block.text.slice(from, to));
+    } else {
+      setRange(null);
+      setPhrase("");
+    }
   };
-  const selected = range ? text.slice(range[0], range[1]) : "";
+  const selected = range ? origin.text.slice(range[0], range[1]) : "";
 
   const run = async () => {
     if (!range) return;
+    if (stale) {
+      setError(t("speech.fragmentRevoiceChanged"));
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
-      const { job_id } = await speechApi.fragmentVoice(pid, block.id, { from: range[0], to: range[1], text: text.slice(range[0], range[1]) });
-      await follow(job_id);
+      const provider = CLOUD_ENGINE_NAMES[engine.split(":")[0]];
+      if (provider && !(await askCloud("speech", provider))) return;
+      const { job_id } = await speechApi.fragmentVoice(pid, block.id, { from: charOffset(origin.text, range[0]), to: charOffset(origin.text, range[1]), text: phrase, expect_text: origin.text, expect_take: origin.active });
+      const result = (await follow(job_id)) as { take?: number; active?: number | null; adopted?: boolean; passed?: boolean } | null;
+      if (result?.adopted === false) {
+        setError(t("speech.fragmentRevoiceKept"));
+        return;
+      }
+      if (result?.passed === false) onWarn(t("speech.fragmentRevoiceFailed"));
       onDone();
     } catch (e) {
       setError(errorText(e));
@@ -49,16 +83,18 @@ export default function FragmentRevoice({ pid, block, follow, onClose, onDone }:
       <div role="dialog" aria-modal="true" aria-label={t("speech.fragmentRevoice")} className="w-[min(94vw,700px)] rounded-xl glass-panel anim-pop p-5 space-y-3" onClick={(e) => e.stopPropagation()}>
         <h2 className="font-semibold flex items-center gap-2"><AudioLines size={16} />{t("speech.fragmentRevoice")}</h2>
         <p className="text-[12px] leading-5 text-[var(--color-muted)]">{t("speech.fragmentRevoiceHint")}</p>
-        <textarea ref={area} value={text} spellCheck={false} rows={8} className={`${field} mono resize-y`}
-          onChange={(e) => { setText(e.target.value); setRange(null); }}
+        <textarea ref={area} value={block.text} readOnly spellCheck={false} rows={8} className={`${field} mono resize-y text-[var(--color-muted)]`}
           onSelect={grab} onKeyUp={grab} onMouseUp={grab} />
+        <label className="block text-[11px] text-[var(--color-muted)] space-y-1">{t("speech.fragmentRevoicePhrase")}
+          <textarea value={phrase} rows={2} spellCheck={false} disabled={!range || busy} onChange={(e) => setPhrase(e.target.value)} className={`${field} mono resize-y`} />
+        </label>
         <p className="text-[11px] text-[var(--color-muted)] break-words">
-          {selected.trim() ? t("speech.fragmentRevoiceChosen", { words: selected.trim() }) : t("speech.fragmentRevoiceSelect")}
+          {range ? t("speech.fragmentRevoiceChosen", { words: selected }) : t("speech.fragmentRevoiceSelect")}
         </p>
-        {error && <p role="alert" className="text-[12px] text-[var(--color-warn)] break-words">{error}</p>}
+        {(stale || error) && <p role="alert" className="text-[12px] text-[var(--color-warn)] break-words">{stale ? t("speech.fragmentRevoiceChanged") : error}</p>}
         <div className="flex items-center justify-end gap-2">
           <button onClick={onClose} disabled={busy} className={tool}>{t("a11y.close")}</button>
-          <button onClick={() => void run()} disabled={busy || !selected.trim()}
+          <button onClick={() => void run()} disabled={busy || stale || !range || !phrase.trim()}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--color-accent)] text-[var(--color-on-accent)] text-[12px] font-semibold disabled:opacity-40">
             {busy ? <Loader2 size={13} className="animate-spin" /> : <AudioLines size={13} />}{t("speech.fragmentRevoiceRun")}
           </button>

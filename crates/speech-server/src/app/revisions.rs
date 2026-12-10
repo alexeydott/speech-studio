@@ -94,6 +94,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_job_s_save_is_not_the_window_s_own_for_a_later_stale_put() {
+        let folder = tempfile::tempdir().unwrap();
+        let dir = folder.path().join("jobrev1");
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir2 = dir.clone();
+        context::RequestContext::new("window:a".into(), None).run(async move {
+            let work = context::carry(move || save_with_revision(&dir2, || Ok(())));
+            tokio::task::spawn_blocking(work).await.unwrap().unwrap();
+        }).await;
+        let base = revision("jobrev1");
+        let dir2 = dir.clone();
+        context::RequestContext::new("window:a".into(), None).run(async move {
+            let work = context::carry_job(move |_: ()| save_with_revision(&dir2, || Ok(())));
+            tokio::task::spawn_blocking(move || work(())).await.unwrap().unwrap();
+        }).await;
+        assert_eq!(revision("jobrev1"), base + 1);
+        // the window's PUT of the state it had before the job would erase the job's take
+        let dir2 = dir.clone();
+        let stale: Result<(), String> = context::RequestContext::new("window:a".into(), Some(base)).run(async move {
+            let work = context::carry(move || save_with_revision(&dir2, || Ok(())));
+            tokio::task::spawn_blocking(work).await.unwrap()
+        }).await;
+        assert!(stale.is_err() && stale.unwrap_err().starts_with(PROJECT_CHANGED), "a job's save is someone else's for a stale whole-project PUT");
+    }
+
+    #[tokio::test]
     async fn failed_writes_do_not_advance_the_revision_or_mark_the_request_saved() {
         let dir = std::path::PathBuf::from(uuid::Uuid::new_v4().simple().to_string());
         let pid = dir.to_str().unwrap();

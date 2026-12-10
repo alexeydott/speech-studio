@@ -1407,7 +1407,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     release: () => { if (panel !== b.id) releaseRow(b.id); },
     ownRef: async (file, whole, keep) => { await flush(); await speechApi.setOwnRef(pid, b.id, file, whole, keep).catch((e: unknown) => { throw new Error(errorText(e)); }); reload(); },
     setText: (text) => edit((p) => { const at = locate(p, b.id); if (at) p.chapters[at[0]].blocks[at[1]].text = text; return p; }),
-    fragment: () => setFragment(b.id),
+    fragment: () => void flush().then(() => setFragment(b.id)).catch((error: unknown) => setJobError(errorText(error))),
     patch: (change) => edit((p) => {
       const at = locate(p, b.id);
       if (at) {
@@ -1825,8 +1825,8 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
       {settings && <ProjectSettings project={project} onChange={edit} onClose={() => setSettings(false)} />}
       {(() => {
         const target = fragment ? blocks.find((b) => b.id === fragment) : null;
-        return target ? <FragmentRevoice pid={pid} block={target} follow={(jobId) => followJob(jobId, "synth")}
-          onClose={() => setFragment(null)} onDone={() => { setFragment(null); reload(); }} /> : null;
+        return target ? <FragmentRevoice pid={pid} block={target} engine={engineOf(project, target)} follow={(jobId) => followJob(jobId, "synth")}
+          onClose={() => setFragment(null)} onDone={() => { setFragment(null); reload(); }} onWarn={(message) => setJobError(message)} /> : null;
       })()}
       {textDialog && <ProjectTextDialog hasBlocks={blocks.length > 0} onClose={() => setTextDialog(false)}
         onReplace={async (body) => { await replace(() => speechApi.replaceText(pid, body)); setTextDialog(false); setSelected([]); setShownState("all"); setShownReview("all"); setFilterQuery(""); }} />}

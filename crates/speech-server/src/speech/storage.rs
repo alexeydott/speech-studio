@@ -266,7 +266,7 @@ pub(super) fn edit_checked<R>(workspace: &Path, pid: &str, change: impl FnOnce(&
     })
 }
 
-pub(super) fn with_writer<R>(workspace: &Path, pid: &str, run: impl FnOnce() -> R) -> R {
+pub(crate) fn with_writer<R>(workspace: &Path, pid: &str, run: impl FnOnce() -> R) -> R {
     static WRITERS: LazyLock<std::sync::Mutex<std::collections::HashMap<PathBuf, std::sync::Arc<std::sync::Mutex<()>>>>> =
         LazyLock::new(Default::default);
     let lock = WRITERS

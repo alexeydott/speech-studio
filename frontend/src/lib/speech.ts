@@ -5,6 +5,8 @@ export type Take = {
   n: number; file: string; duration: number; seed: number; temperature: number; key: string; created: number;
   source: string; synth_secs: number; retried: string[];
   qc: QcCheck | null; cost: number | null; estimate: number | null; text: string; direction: string; fit_stretch: number; fit_lead: number; fit_over: boolean; first_ms?: number;
+  /** The tempo the engine wrote the take at, a multiple of the normal one: a fragment of this take is voiced at it too. */
+  native_speed?: number;
   /** The part of the take the project uses when its edges were moved on the waveform; the file stays whole. */
   cut?: [number, number] | null;
   /** The inserted silence the take's sound really carries, seconds (a repaired take's own count); empty - from its text. */
@@ -226,7 +228,8 @@ export const speechApi = {
   /** Replaces all the text of a project (or clears it with an empty text); the project's name, settings and cast stay. */
   replaceText: (pid: string, body: { text: string; split?: "paragraphs" | "lines" | "blank" }) => postCoded<SpeechProject>(`/projects/${pid}/text`, body),
   /** Voices again only the words of the char range `from..to` of a block and puts them in place of those of its take. */
-  fragmentVoice: (pid: string, bid: string, body: { from: number; to: number; text: string }) => postCoded<{ job_id: string }>(`/projects/${pid}/blocks/${bid}/fragment`, body),
+  /** The text and active take the range was measured on: a block changed while the job waited for the worker is refused. */
+  fragmentVoice: (pid: string, bid: string, body: { from: number; to: number; text: string; expect_text: string; expect_take: number | null }) => postCoded<{ job_id: string }>(`/projects/${pid}/blocks/${bid}/fragment`, body),
   remove: (pid: string) => sendCoded<{ deleted: string }>("DELETE", `/projects/${pid}`),
   /** Takes back from the recycle bin the project deleted last under this id. */
   restore: (pid: string) => postCoded<{ restored: string }>(`/projects/${pid}/restore`, {}),
@@ -366,6 +369,39 @@ export function withCase(word: string, variant: string): string {
 export function spliceChars(text: string, start: number, end: number, insert: string): string {
   const chars = Array.from(text);
   return [...chars.slice(0, start), ...Array.from(insert), ...chars.slice(end)].join("");
+}
+
+/** The place of the UTF-16 offset `at` as a code point index: the server counts a char range in code points, a textarea
+ * selection in UTF-16 units. */
+export function charOffset(text: string, at: number): number {
+  return Array.from(text.slice(0, at)).length;
+}
+
+/** The UTF-16 range `from..to` of a textarea selection over `value` as UTF-16 offsets in `source`: a textarea normalises
+ * CRLF and CR to LF, so a block's Windows line endings shift its offsets. */
+export function sourceOffsets(source: string, value: string, from: number, to: number): [number, number] {
+  const starts: number[] = [];
+  let at = 0;
+  for (let i = 0; i < source.length; ) {
+    if (source[i] === "\r") {
+      starts.push(at);
+      if (source[i + 1] === "\n") {
+        at += 2;
+        i += 2;
+      } else {
+        at += 1;
+        i += 1;
+      }
+      continue;
+    }
+    const size = (source.codePointAt(i) ?? 0) > 0xffff ? 2 : 1;
+    starts.push(at);
+    at += size;
+    i += size;
+  }
+  const index = (utf16: number) => Array.from(value.slice(0, Math.max(0, Math.min(utf16, value.length)))).length;
+  const offset = (i: number) => (i < starts.length ? starts[i] : source.length);
+  return [offset(index(from)), offset(index(to))];
 }
 
 export const newEntry = (find = "", say = ""): DictEntry => ({

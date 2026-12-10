@@ -6,6 +6,11 @@ release notes on GitHub are taken from the release's section.
 
 ## Unreleased
 
+### Added
+
+- **Keep an imported recording as a take** from the block's own reference controls. The recording's transcript becomes the editable block text.
+- **Replace a phrase in a take** from the editor or through MCP. Word timings locate the selected phrase, and the replacement keeps the source pace and the surrounding audio.
+
 ### Fixed
 
 - **Checking and repairing takes** accounts for pauses at their written boundaries, checks the retained audio after trimming, and rejects repairs if their source take or synthesis settings changed.
@@ -43,6 +48,7 @@ release notes on GitHub are taken from the release's section.
 
 ### Added
 
+
 - **Windows preview builds** are available through GitHub Actions as `speech-studio.exe`, a portable ZIP and a signed NSIS installer. Windows uses the fork’s update feed.
 
 - **Reference clip selection with Jev** finds timed clips in the original recording, checks them for a clear single voice when Jev is installed, and saves the chosen clip with its transcript as a new voice variant.
@@ -67,7 +73,6 @@ release notes on GitHub are taken from the release's section.
 
 - **An own recording becomes a block and its text can be corrected**: importing a clip as a block's own reference now can keep the clip as the block's take ("keep the recording as the block's take"): its recognised text is the block's text, and a phrase voiced again replaces those words in the recording, the rest of the recording staying (#36.4.5).
 
-- **A phrase is voiced again where it sounds**: select a word or a phrase in a block, correct it right there, and «Переозвучить фразу» voices only those words in the block's voice and direction and puts them in place of the old ones by the word times the recognition check heard, so the rest of the take is kept; a take without those times is checked first (#36).
 
 - **Work goes on while the project is voiced**: edits made during a voicing run are no longer thrown away with «the project was changed elsewhere» - the window saves its copy on top of the job's answer: what it changed (texts, speakers, takes it chose, settings, the dictionary) wins, the job's takes and statuses come from the server, and the save is retried on a fresh answer instead of failing (#37).
 

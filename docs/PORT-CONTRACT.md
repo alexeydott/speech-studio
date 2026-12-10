@@ -295,6 +295,39 @@ Tempo is measured from complete words with ASR timings after trim and voice mont
 removed blocks stay on disk. `split` is `paragraphs` (the default), `blank` (one block per paragraph between blank
 lines) or `lines` (one block per line, a `Name:` line being that speaker's part). `narrator` names the speaker of
 the unlabelled prose and defaults to the studio's narrator, never to the first dialogue speaker.
+#### Block fragment
+
+`POST /projects/{pid}/blocks/{bid}/fragment` takes `{"from": <number>, "to": <number>, "text": "<phrase>"}`: `from` and
+`to` are Unicode scalar indices into the block's text, widened to whole words when they cut through one; `text` replaces
+those characters of the block's text, is voiced again in the block's voice and direction, and the job puts it in place
+of those words in the active take. The answer is `{"job_id": "<id>"}`; the finished job answers
+`{"mode": "fragment", "take": <n>, "active": <n|null>, "adopted": <bool>, "passed": <bool>, "from": <seconds>,
+"to": <seconds>}`, where `adopted` is false when the take in place was kept and the block's text was left as it was. A
+text, voice or take the block gained meanwhile is not overwritten: the job answers `speech-fragment-edited` and changes
+nothing. A window that measured the range on a block it read earlier also sends `"expect_text": "<block text>"` and
+`"expect_take": <n|null>`; a block whose text or active take changed while the job waited in the queue answers
+`speech-fragment-edited` instead of replacing the words the offsets no longer name. An agent sends neither: the request
+snapshots the block's text and active take as it is when the request arrives, and a block changed while the job waited in
+the queue answers `speech-fragment-edited` all the same.
+
+The words are placed by the block's prepared projection: a word a dictionary rule or the number normalizer expands
+(`NYC` read as `New York City`) keeps the source characters it stands for, so selecting it replaces the whole sound of
+that source word, while a literal word with the same spelling keeps its own sound. The phrase is voiced with the delivery
+the prepared block gives the replacement at that place and at the source take's stored `native_speed` (the engine tempo it
+was written at, a multiple of the normal one) together with its `fit_stretch`, so the new sound is at the pace of the
+audio retained beside it; a whole-take replacement starts its own fit budget. A trim moved while the phrase was voiced
+answers `speech-fragment-edited` instead of saving a take fitted for other audio.
+
+#### Block recording
+
+`POST /projects/{pid}/blocks/{bid}/ref` is a multipart form: the `file` field is the clip and `text` its transcript (empty —
+recognised). `whole` uses the entire clip as the synthesis context (without it only its beginning, up to the reference
+length limit, is used); it does not change the block's script. `keep` puts the clip itself into the block as a take of the
+text it brings: the take's key names the block's new text, that transcript becomes the block's text, and a phrase voiced
+later goes over the kept recording. The extraction and recognition take a while and the editor stays writable: a block whose text, active take
+or key changed meanwhile is refused with `speech-recording-edited` instead of overwritten. The kept take is written and
+recognised in the global job worker, which owns the models, so an upload beside a running synthesis cannot unload its
+engine; the POST answers when that job is done, and a failed keep answers `bad_ref` with the job's error.
 
 ### record
 

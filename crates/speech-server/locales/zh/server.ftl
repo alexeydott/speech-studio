@@ -954,6 +954,8 @@ media-bad-bits = { $format } 不支持 { $bits } 位（WAV：16、24、32；FLAC
 media-bad-kbps = { $format } 不支持 { $kbps } kbps（MP3、OGG、M4A：64 到 320）
 speech-own-ref-missing = 项目 refs 文件夹中缺少自定义参考 { $file }：请重新上传
 speech-own-ref-no-file = 没有收到参考文件
+speech-recording-edited = 导入录音期间区块在另一个窗口中被更改：未保留任何内容。请重试。
+speech-recording-no-text = 录音中识别不出任何话语，区块将没有文本：未保留任何内容。请重新录制清楚一些，或先输入文本。
 speech-no-block = 项目中没有段落 { $id }
 director-no-tags = { $engine } 不支持表达标签，无需添加
 director-enriching = 导演正在添加标签：第 { $n } 部分，共 { $total } 部分
@@ -1088,3 +1090,8 @@ director-annotations-status-invalid = 请选择有效的复核状态。
 director-review-baseline-audio = 基准版本的音频不可用或已更改。
 director-annotations-join-invalid = 请在该标记所在章节选一个相邻衔接作为有意停顿。
 director-review-context-long = 含相邻台词的对比超过五分钟。请改用单句对比。
+
+speech-fragment-shared-word = 检查把所选字符听成一个词：请选择整个词。
+speech-fragment-context = 短语的读法取决于区块前后的文字：请整块重新配音。
+speech-fragment-stale = 该配音是为另一段文本录制的：请先重新为该块配音。
+speech-fragment-edited = 短语配音期间，块在另一个窗口中被修改：未做任何更改。请重新为短语配音。

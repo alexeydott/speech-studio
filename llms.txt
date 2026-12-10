@@ -29,6 +29,11 @@ For an agent given this repository: install the studio from the latest release, 
 - Use the `select_cloned_take_with_jev` MCP prompt or the `jev-clone-selection` guide for a [Jev-led clone selection](docs/mcp-skill.md#let-jev-select-a-cloned-take). It compares the full eligible takes for accent or clarity and applies a clear winner only when the user delegates activation for that run.
 - Before synthesizing candidates, use `voice_ref_select` to shortlist and optionally assess clips from the original recording with Jev Tiny. `voice_ref_keep` saves a chosen clip with its matching transcript as a new library voice variant.
 
+## Take repair
+
+- Use `project_get` to read the current text and take before calling `project_block_fragment`. For a block reading "The cat sleeps.", pass the project ID, block ID, and `{"from":4,"to":7,"text":"dog"}`. Follow the job with `studio_wait` and check `adopted` and `passed` before using the new audio.
+- The project dictionary applies to the phrase in context. If the correction changes the reading of words outside the chosen range, consult the [fragment contract](docs/PORT-CONTRACT.md#block-fragment) or revoice the whole block.
+
 ## Optional
 
 - Install the skill for Claude Code: save [docs/mcp-skill.md](https://raw.githubusercontent.com/timoncool/speech-studio/main/docs/mcp-skill.md) as `~/.claude/skills/speech-studio/SKILL.md`

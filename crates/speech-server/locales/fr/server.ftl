@@ -1155,6 +1155,8 @@ media-bad-bits = { $bits } bits ne convient pas à { $format } (WAV : 16, 24, 32
 media-bad-kbps = { $kbps } kbit/s ne convient pas à { $format } (MP3, OGG, M4A : de 64 à 320)
 speech-own-ref-missing = le fichier de référence { $file } manque dans le dossier refs du projet : chargez-le de nouveau
 speech-own-ref-no-file = aucun fichier de référence reçu
+speech-recording-edited = Le bloc a changé dans une autre fenêtre pendant l'import de l'enregistrement : rien n'a été conservé. Réessayez.
+speech-recording-no-text = Aucun mot n'a pu être reconnu dans l'enregistrement et le bloc resterait sans texte : rien n'a été conservé. Enregistrez plus clairement ou saisissez le texte au préalable.
 speech-no-block = le projet n’a pas de bloc { $id }
 director-no-tags = { $engine } ne lit aucune balise d’expression : rien à ajouter
 director-enriching = Le directeur place les balises : partie { $n } sur { $total }
@@ -1289,3 +1291,8 @@ director-annotations-status-invalid = Choisissez un état de révision valide.
 director-review-baseline-audio = L’audio de la version de référence est indisponible ou a changé.
 director-annotations-join-invalid = Choisissez un raccord adjacent dans le chapitre du repère pour la pause intentionnelle.
 director-review-context-long = La comparaison avec les répliques voisines dépasse cinq minutes. Comparez la réplique seule.
+
+speech-fragment-shared-word = Le contrôle a entendu les caractères sélectionnés comme un seul mot : sélectionnez le mot entier.
+speech-fragment-context = La lecture de la phrase dépend du texte qui l'entoure : redoublez le bloc entier.
+speech-fragment-stale = La prise a été doublée pour un autre texte : redoublez d'abord le bloc.
+speech-fragment-edited = Le bloc a changé dans une autre fenêtre pendant que la phrase était doublée : rien n'a été modifié. Doublez à nouveau la phrase.
