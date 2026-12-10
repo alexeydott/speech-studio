@@ -18,6 +18,8 @@ release notes on GitHub are taken from the release's section.
 
 - **Long reference timing** frees the voicing model’s memory for recognition even when that model is kept loaded during normal book voicing.
 
+- **Chapter controls** keep the chapter title visible and offer a shared voice only where one local engine can apply it. File imports keep their own split mode, and a text of chapter markers alone opens as an empty project.
+
 ## 0.5.2-preview — 2026-12-10
 
 ### Added

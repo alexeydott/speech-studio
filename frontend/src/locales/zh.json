@@ -1318,7 +1318,7 @@
     "clearProjectTitle": "清空项目？",
     "clearProjectMessage": "将移除所有块和章节标题。项目名称、设置和角色保留，配音文件仍在磁盘上。",
     "fromFiles": ".txt 文件",
-    "fromFilesHint": "从文本文件批量创建：每个文件成为一个以其命名的文本块",
+    "fromFilesHint": "从文本文件批量创建：每个文件成为一个章节；按章节导出时每个源文件得到一个文件",
     "perBlock": "每个文本块单独成文件（批量）",
     "clipsDone": "已生成文件：{{n}}",
     "saveAllToFolder": "将全部 {{n}} 个文件保存到文件夹",

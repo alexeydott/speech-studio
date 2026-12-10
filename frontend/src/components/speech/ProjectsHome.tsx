@@ -51,6 +51,7 @@ export default function ProjectsHome({ onOpen }: { onOpen: (pid: string) => void
   const [name, setName] = useState("");
   const [text, setText] = useState("");
   const [split, setSplit] = useState<"paragraphs" | "lines" | "blank" | "markers">("paragraphs");
+  const [filesSplit, setFilesSplit] = useState<"paragraphs" | "lines" | "blank">("paragraphs");
   const txtFiles = useRef<HTMLInputElement>(null);
   const batchFiles = useRef<HTMLInputElement>(null);
   const [batch, setBatch] = useState<BatchItem[] | null>(null);
@@ -104,7 +105,7 @@ export default function ProjectsHome({ onOpen }: { onOpen: (pid: string) => void
     setError(null);
     try {
       const files = await Promise.all([...list].map(async (f) => ({ name: f.name, text: await f.text() })));
-      const r = await speechApi.create({ name: name.trim() || undefined, text: "", voice, lang, files, split, engine });
+      const r = await speechApi.create({ name: name.trim() || undefined, text: "", voice, lang, files, split: filesSplit, engine });
       onOpen(r.project_id);
     } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   };
@@ -120,7 +121,7 @@ export default function ProjectsHome({ onOpen }: { onOpen: (pid: string) => void
       const upd = (patch: Partial<BatchItem>) => setBatch((xs) => xs && xs.map((x, j) => (j === i ? { ...x, ...patch } : x)));
       try {
         upd({ status: "working", pct: 0 });
-        const r = await speechApi.create({ name: f.name.replace(/\.[^.]+$/, ""), text: await f.text(), voice, lang, split, engine });
+        const r = await speechApi.create({ name: f.name.replace(/\.[^.]+$/, ""), text: await f.text(), voice, lang, split: filesSplit, engine });
         upd({ pid: r.project_id });
         const { job_id } = await speechApi.synth(r.project_id, {});
         const result = (await api.watchJob(job_id, (e) => { if (e.type === "progress") upd({ pct: e.pct ?? 0, detail: e.msg || undefined }); })) as { failed?: { error: string }[] };
@@ -237,7 +238,7 @@ export default function ProjectsHome({ onOpen }: { onOpen: (pid: string) => void
               </div>
               <label className="block text-[11px] text-[var(--color-muted)] space-y-1">
                 <span>{t("speech.splitBy")} <Hint text={t("speech.filesChaptersHint")} /></span>
-                <select value={split} onChange={(e) => setSplit(e.target.value === "lines" ? "lines" : e.target.value === "blank" ? "blank" : "paragraphs")} className={pick}>
+                <select value={filesSplit} onChange={(e) => setFilesSplit(e.target.value === "lines" ? "lines" : e.target.value === "blank" ? "blank" : "paragraphs")} className={pick}>
                   <option value="paragraphs">{t("speech.splitParagraphs")}</option>
                   <option value="blank">{t("speech.splitBlank")}</option>
                   <option value="lines">{t("speech.splitLines")}</option>

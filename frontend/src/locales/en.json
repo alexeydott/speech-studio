@@ -1318,7 +1318,7 @@
     "clearProjectTitle": "Clear the project?",
     "clearProjectMessage": "Every block and chapter title is removed. The project's name, settings and cast stay, and the takes stay on disk.",
     "fromFiles": ".txt files",
-    "fromFilesHint": "A batch from text files: each file becomes a block named after it",
+    "fromFilesHint": "A batch from text files: each file becomes a chapter of its own; an export by chapters gives a file per source file",
     "perBlock": "Each block as a separate file (a batch)",
     "clipsDone": "Files made: {{n}}",
     "saveAllToFolder": "Save all {{n}} files to a folder",

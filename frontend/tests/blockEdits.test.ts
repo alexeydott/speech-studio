@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chapterVoiceOf, cloneProject, duplicateBlocks, emptyBlock, insertBlock, removeBlocks, setChapterVoice } from "../src/lib/blockEdits";
+import { chapterVoiceEngine, chapterVoiceOf, cloneProject, duplicateBlocks, emptyBlock, insertBlock, removeBlocks, setChapterVoice } from "../src/lib/blockEdits";
 import type { Block, SpeechProject } from "../src/lib/speech";
 
 const project = (blocks: Block[]): SpeechProject => ({
@@ -65,5 +65,41 @@ describe("editing the blocks of a project", () => {
     expect(ids(p)).toEqual(["a", "n1", "b", "c", "n2"]);
     expect(removeBlocks(p, ["b", "n2"])).toBe(2);
     expect(ids(p)).toEqual(["a", "n1", "c"]);
+  });
+});
+
+const block = (id: string, speaker: string, text: string, engine?: string) => ({ ...emptyBlock(id, speaker, text), engine });
+const chapter = (blocks: Block[]) => project(blocks).chapters[0];
+const engineProject = (engine: string, cast_engines: Record<string, string> = {}) => {
+  const p = project([]);
+  p.settings.engine = engine;
+  p.cast_engines = cast_engines;
+  return p;
+};
+describe("offering a voice for a whole chapter", () => {
+  it("offers it when every block of the chapter speaks with one engine", () => {
+    expect(chapterVoiceEngine(engineProject("higgs"), chapter([block("a", "Анна", "Раз"), block("b", "Пётр", "Два")]))).toBe("higgs");
+  });
+
+  it("follows a speaker's engine, and a block's own engine over it", () => {
+    const cast = engineProject("higgs", { Анна: "supertonic" });
+    expect(chapterVoiceEngine(cast, chapter([block("a", "Анна", "Раз"), block("b", "Анна", "Два")]))).toBe("supertonic");
+    expect(chapterVoiceEngine(cast, chapter([block("a", "Анна", "Раз", "higgs"), block("b", "Анна", "Два")])))
+      .toBeNull();
+  });
+
+  it("does not offer it for a chapter of mixed engines", () => {
+    const mixed = chapter([block("a", "Анна", "Раз", "higgs"), block("b", "Анна", "Два", "supertonic")]);
+    expect(chapterVoiceEngine(engineProject("higgs"), mixed)).toBeNull();
+  });
+
+  it("does not offer it for a cloud-rendered chapter: the provider's voice comes from the project settings", () => {
+    for (const engine of ["openrouter", "google", "fal", "runware"]) {
+      expect(chapterVoiceEngine(engineProject(engine), chapter([block("a", "Анна", "Раз")])), engine).toBeNull();
+    }
+  });
+
+  it("does not offer it for a chapter with no blocks", () => {
+    expect(chapterVoiceEngine(engineProject("higgs"), chapter([]))).toBeNull();
   });
 });

@@ -1318,7 +1318,7 @@
     "clearProjectTitle": "Limpar o projeto?",
     "clearProjectMessage": "Todos os blocos e títulos de capítulo são removidos. O nome, as configurações e o elenco do projeto ficam, e as tomadas ficam no disco.",
     "fromFiles": "Arquivos .txt",
-    "fromFilesHint": "Um lote de arquivos de texto: cada arquivo vira um bloco com o seu nome",
+    "fromFilesHint": "Um lote de arquivos de texto: cada arquivo vira um capítulo; a exportação por capítulos dá um arquivo por arquivo de origem",
     "perBlock": "Cada bloco em um arquivo separado (lote)",
     "clipsDone": "Arquivos prontos: {{n}}",
     "saveAllToFolder": "Salvar os {{n}} arquivos em uma pasta",

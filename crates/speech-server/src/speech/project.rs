@@ -806,21 +806,21 @@ pub fn from_lines(name: &str, text: &str, narrator: &str) -> SpeechProject {
     SpeechProject { name: name.to_string(), created: now(), chapters: vec![Chapter { id: new_id(), title: String::new(), blocks }], ..Default::default() }
 }
 
-/// Пакет из файлов: текст файла — блок, имя файла — заметка блока и имя его клипа при экспорте.
-/// The blocks of a text cut by the asked split mode: `paragraphs` (long ones at sentences), `lines` (one per non-empty
-/// line) or `blank` (an editor paragraph between blank lines whole).
+/// The blocks of a text cut by the asked split mode: `paragraphs` (long ones at sentences) or `lines` (one per
+/// non-empty line).
 fn blocks_by_split(text: &str, split: &str, narrator: &str) -> Vec<Block> {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let project = match split {
-        "lines" => from_lines("", text, narrator),
-        "blank" => from_blank_lines("", text, narrator),
-        _ => from_text("", text, narrator),
+        "lines" => from_lines("", &text, narrator),
+        "blank" => from_blank_lines("", &text, narrator),
+        _ => from_text("", &text, narrator),
     };
     project.chapters.into_iter().flat_map(|c| c.blocks).collect()
 }
 
 /// A project from a text whose chapters are marked: a line starting with `#` opens a chapter named by the rest of the
 /// line, a line of `---` opens an unnamed one; the text between markers is cut into blocks as a plain text is. A text
-/// with no marker is one chapter, as `from_text` makes it.
+/// with no marker is one chapter, as `from_text` makes it; markers with no text under them open no chapter.
 pub fn from_marked_text(name: &str, text: &str, narrator: &str) -> SpeechProject {
     let mut chapters: Vec<Chapter> = Vec::new();
     let mut title = String::new();
@@ -845,11 +845,20 @@ pub fn from_marked_text(name: &str, text: &str, narrator: &str) -> SpeechProject
         }
     }
     close(&mut title, &mut body);
-    if chapters.is_empty() {
-        chapters.push(Chapter { id: new_id(), title: String::new(), blocks: blocks_by_split(text, "paragraphs", narrator) });
-    }
     SpeechProject { name: name.to_string(), created: now(), chapters, ..Default::default() }
 }
+
+/// A project that opens with at least one chapter and one block to type into, whatever source it was made from: a text
+/// of markers alone opens empty instead of reading its own markers aloud.
+pub fn ensure_first_block(project: &mut SpeechProject, narrator: &str) {
+    if project.chapters.is_empty() {
+        project.chapters.push(Chapter { id: new_id(), title: String::new(), blocks: Vec::new() });
+    }
+    if project.chapters[0].blocks.is_empty() {
+        project.chapters[0].blocks.push(Block { id: new_id(), speaker: narrator.to_string(), ..Default::default() });
+    }
+}
+
 /// A project from files: each file is a chapter of its own (named by the file, its extension dropped), its text cut by
 /// `split` into blocks. An export by chapters then gives a file per source file.
 pub fn from_files_split(name: &str, files: &[(String, String)], narrator: &str, split: &str) -> SpeechProject {
@@ -1283,6 +1292,29 @@ mod tests {
         assert_eq!(one.chapters.len(), 1, "no mark, one chapter");
         assert_eq!(one.chapters[0].blocks.len(), 1);
     }
+
+    #[test]
+    fn a_marked_text_with_windows_line_endings_keeps_chapters_and_blocks() {
+        let text = "# Глава первая\r\nПервый абзац.\r\n\r\nВторой абзац.\r\n---\r\nТретий абзац.\r\n";
+        let project = from_marked_text("Книга", text, "Рассказчик");
+        assert_eq!(project.chapters.len(), 2, "CRLF lines are markers too");
+        assert_eq!(project.chapters[0].title, "Глава первая");
+        assert_eq!(project.chapters[0].blocks.len(), 2);
+        assert_eq!(project.chapters[1].title, "");
+        assert_eq!(project.chapters[1].blocks[0].text, "Третий абзац.");
+    }
+
+    #[test]
+    fn a_text_of_markers_alone_opens_one_empty_block() {
+        let mut project = from_marked_text("Книга", "# Глава первая\n# Глава вторая\n---\n", "Рассказчик");
+        assert!(project.chapters.is_empty(), "a marker with no text under it opens no chapter");
+        ensure_first_block(&mut project, "Рассказчик");
+        assert_eq!(project.chapters.len(), 1);
+        assert_eq!(project.chapters[0].blocks.len(), 1);
+        assert_eq!(project.chapters[0].blocks[0].text, "", "the markers are not read aloud");
+        assert_eq!(project.chapters[0].blocks[0].speaker, "Рассказчик");
+    }
+
     #[test]
     fn each_imported_file_is_a_chapter_cut_by_the_split() {
         let files = vec![
@@ -1295,9 +1327,19 @@ mod tests {
         assert_eq!(project.chapters[0].blocks.len(), 1, "a short paragraph stays one block, as at creation");
         assert_eq!(project.chapters[1].blocks.len(), 2, "the blank line starts another block");
         assert_eq!(project.chapters[1].blocks[0].note, "", "the chapter names the file, the block does not");
-        let one = from_files_split("Книга", &files[..1], "Рассказчик", "lines");
-        assert_eq!(one.chapters.len(), 1);
-        assert_eq!(one.chapters[0].blocks.len(), 1, "no line break in the text, one block");
+        let lines = from_files_split("Книга", &files, "Рассказчик", "lines");
+        assert_eq!(lines.chapters[0].blocks.len(), 1, "lines mode: a single line is one block");
+        assert_eq!(lines.chapters[1].blocks.len(), 2, "lines mode: one block per non-empty line");
+        let crlf = vec![("глава-3.txt".to_string(), "Первый абзац.\r\n\r\nВторой абзац.".to_string())];
+        let windows = from_files_split("Книга", &crlf, "Рассказчик", "paragraphs");
+        assert_eq!(windows.chapters[0].blocks.len(), 2, "Windows line endings split paragraphs too");
+        let empty = vec![("пусто.txt".to_string(), " \r\n ".to_string())];
+        let mut none = from_files_split("Книга", &empty, "Рассказчик", "paragraphs");
+        assert!(none.chapters.is_empty(), "an empty file makes no chapter");
+        ensure_first_block(&mut none, "Рассказчик");
+        assert_eq!(none.chapters.len(), 1);
+        assert_eq!(none.chapters[0].blocks.len(), 1);
+        assert_eq!(none.chapters[0].blocks[0].text, "");
     }
     #[test]
     fn a_replaced_text_is_split_by_the_asked_mode() {

@@ -1318,7 +1318,7 @@
     "clearProjectTitle": "Vider le projet ?",
     "clearProjectMessage": "Tous les blocs et titres de chapitre sont retirés. Le nom, les réglages et la distribution du projet restent, et les prises restent sur le disque.",
     "fromFiles": "Fichiers .txt",
-    "fromFilesHint": "Un lot de fichiers texte : chaque fichier devient un bloc à son nom",
+    "fromFilesHint": "Un lot de fichiers texte : chaque fichier devient un chapitre ; l'export par chapitres donne un fichier par fichier source",
     "perBlock": "Chaque bloc dans un fichier à part (lot)",
     "clipsDone": "Fichiers prêts : {{n}}",
     "saveAllToFolder": "Enregistrer les {{n}} fichiers dans un dossier",
