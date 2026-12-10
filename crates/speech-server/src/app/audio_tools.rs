@@ -232,20 +232,10 @@ pub(super) async fn fish(State(st): State<AppState>, Json(body): Json<FishBatch>
 }
 
 pub(super) async fn jev(State(st): State<AppState>, mut form: Multipart) -> ApiResult {
-    let weights = st.models_root.join(
-        crate::setup::QWEN_AUDIO_JEV_FILE
-            .dest_rel
-            .trim_start_matches("models/"),
-    );
-    if !weights.is_file() {
-        return Err(error(
-            StatusCode::CONFLICT,
-            t!("audio-tools-missing", model = "Qwen-Audio-Jev Tiny"),
-        ));
+    use crate::engines::audio_jev;
+    if !audio_jev::weights(&st.models_root).is_file() {
+        return Err(error(StatusCode::CONFLICT, t!("audio-tools-missing", model = "Qwen-Audio-Jev Tiny")));
     }
-    let selections = models::load_selection(&st.models_root);
-    let build =
-        acpp::build_for(selections["audio_jev_backend"].as_str().unwrap_or("auto")).map_err(bad)?;
     let recording = tempfile::Builder::new()
         .prefix("audio-jev-")
         .tempdir()
@@ -304,32 +294,13 @@ pub(super) async fn jev(State(st): State<AppState>, mut form: Multipart) -> ApiR
     .await
     .map_err(|err| error(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()))?
     .map_err(bad)?;
-    let context = selections["audio_jev_context"]
-        .as_str()
-        .and_then(|v| v.parse::<u32>().ok())
-        .unwrap_or(2048);
-    let mode = if request.stream {
-        Mode::Streaming
-    } else {
-        Mode::Offline
-    };
-    let mut body = json!({"model":"audio-jev","request":{"audio":wav,"text":request.question.trim(),"options":options}});
-    if request.stream {
-        body["stream_format"] = json!("sse");
-        body["include_artifacts"] = json!(true);
-    }
+    let (build, model) = audio_jev::configuration(&st.models_root, request.stream).map_err(bad)?;
+    let body = audio_jev::request(&wav, request.question.trim(), options, request.stream);
     Ok(run(
         st,
         ToolCall {
             build,
-            model: model(
-                "audio-jev",
-                "qwen_audio_jev",
-                weights,
-                "cls",
-                mode,
-                Map::from_iter([("qwen_audio_jev.context_size".into(), json!(context))]),
-            ),
+            model,
             endpoint: if request.stream {
                 "/v1/tasks/stream"
             } else {
@@ -393,11 +364,7 @@ fn run_sidecar(st: AppState, call: ToolCall, events: &Sender) -> Result<(), Stri
         return Err(format!("audio.cpp HTTP {status}: {message}"));
     }
     if endpoint == "/v1/tasks/run" {
-        let answer: Value =
-            serde_json::from_reader(response.take(MAX_EVENT)).map_err(|err| err.to_string())?;
-        if answer.get("custom_schema_output").is_none() {
-            return Err(t!("audio-tools-no-decision"));
-        }
+        let answer = crate::engines::audio_jev::offline_answer(response)?;
         if events
             .blocking_send(Ok(
                 Event::default().data(json!({"type":done_type,"result":answer}).to_string())

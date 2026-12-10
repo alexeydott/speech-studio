@@ -8,6 +8,8 @@ release notes on GitHub are taken from the release's section.
 
 ### Added
 
+- **Director review on the timeline** gives editors a tempo map, persistent tempo marks, voice-only join playback, optional Jev Tiny hints, a relisten queue, and a chapter control version. Manual A/B compares a saved candidate with the approved take or chapter version. The director workflow is available to local MCP clients.
+
 - **Local Fish Audio and Jev tools**: Settings → Models downloads and configures two optional GGUF models. Fish Audio S2 Pro synthesizes up to four clips together on CUDA and can keep encoded voice references across sessions. Jev answers questions about a recording, chooses labels, or rates it. Its streaming mode reports decisions over consecutive 160 ms windows.
 
 - **Audio8 can play a phrase while it is being generated**: supported audio.cpp builds stream short audio pieces and remove the terminal click from each text chunk.

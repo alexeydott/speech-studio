@@ -277,6 +277,10 @@ impl JobCtl {
         self.cancel.load(Ordering::SeqCst)
     }
 
+    pub(crate) fn cancellation_flag(&self) -> &AtomicBool {
+        &self.cancel
+    }
+
     /// Взвести отмену и убить дочерние процессы джобы.
     fn request_cancel(&self) {
         self.cancel.store(true, Ordering::SeqCst);
@@ -447,6 +451,15 @@ fn child_hook(pid: u32, alive: bool) {
     } else {
         set.remove(&pid);
     }
+}
+
+pub(crate) fn track_child(pid: u32) -> impl Drop {
+    struct Tracked(u32);
+    impl Drop for Tracked {
+        fn drop(&mut self) { child_hook(self.0, false); }
+    }
+    child_hook(pid, true);
+    Tracked(pid)
 }
 
 fn carry_current() -> Box<dyn FnOnce() -> Box<dyn std::any::Any> + Send> {

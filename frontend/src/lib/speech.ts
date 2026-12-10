@@ -32,6 +32,8 @@ export type Block = {
   word_notes?: WordNote[];
   /** Review: approved (its text closed, "voice all again" keeps it) or to fix; empty — not reviewed. */
   review?: Review;
+  /** Last take approved by a person; remains the comparison reference while a newer take is auditioned. */
+  approved_take?: number | null;
   /** The block's language when it is not the project's; empty — the project's. */
   lang?: string;
   /** The block's own sampling, over its speaker's and the project's. */

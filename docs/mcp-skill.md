@@ -102,6 +102,19 @@ connected and the address to paste.
 
 ## Speech: voicing
 
+### Director review
+
+Use these tools after voicing when the listener wants to check the pace or an edit. Call `project_get` for chapter and block IDs. Give playback URLs to the user's Studio window or use them with a local player. Run queued operations to completion with `studio_wait`. Use `job_cancel` if the listener stops an analysis.
+
+Check `models_status` for the optional Jev Tiny model. To install it, call `models_download` with `{"ids":["qwen-audio-jev"]}` and wait with `studio_wait` using `{"until":"download"}`. Measurements, playback and manual A/B are available before installation.
+
+1. Call `project_director_analyze` with `{"pid":"project","chapter":"chapter","tempo_threshold":20}`, then `project_director_report` with `{"pid":"project"}`. The report gives ASR-based block and articulation rates, missing timings, and adjacent joins. Use `project_check_takes` for active takes that still need recognition.
+2. Call `project_director_analyze` with `{"pid":"project","joins":[{"left":"b1","right":"b2"}],"jev":true}` for the same voice montage on both the preview and Jev input. Use `jev:false` for audio only. Treat the result as a suggestion to listen. Complex overlaps, planned interruptions, chapter boundaries and joins with intervening unvoiced blocks are listed with their eligibility.
+3. Save a pace target with `project_director_tempo_mark_set` and `{"pid":"project","id":"slow-ending","chapter":"chapter","start_block":"b1","end_block":"b3","kind":"slow_down","max_wpm":120}`. The report includes the mark and its validity. Remove it with `project_director_tempo_mark_delete` and `{"pid":"project","id":"slow-ending"}`.
+4. Use `project_director_issue_set` after a listening decision, for example `{"pid":"project","id":"issue","status":"accepted","remark":"Deliberate pause","expected_fingerprint":"from-report"}`. A conflict means the listener needs the updated analysis. The queue status is independent of block approval.
+5. Call `block_director_candidate` with `{"pid":"project","bid":"b2","check":true}` to save a new candidate with optional QC. Compare it or an existing take with `block_director_compare` and `{"pid":"project","bid":"b2","candidate_take":2,"mode":"neighbors"}`. Present the sides without revealing take numbers until the listener has heard them. After explicit acceptance, pass the returned `approved_take`, `candidate_take`, `mode`, `fingerprint`, and `comparison` with `pid` and `bid` to `block_director_accept`. Keeping the approval or declaring a tie requires no write. Run a new comparison if the acceptance conflicts.
+6. Read `project_director_baseline_get` with `{"pid":"project","chapter":"chapter"}` and pass its revision to `project_director_baseline_set`, for example `{"pid":"project","chapter":"chapter","name":"First edit","expected_revision":5,"allow_missing":true}`. Future reads compare the chapter by block ID. To hear a changed block against the saved chapter take, add `"baseline_chapter":"chapter"` to `block_director_compare`. Only a comparison with `can_accept:true` can be used to change approval.
+
 - **One call**: `speak_text` (text, voice, engine, lang, format, direction) gives an audio file; the same arguments
   again answer with the same file at once. Longer work answers `done: false` with its job: `studio_wait`, then call
   again.

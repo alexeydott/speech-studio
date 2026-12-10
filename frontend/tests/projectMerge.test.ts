@@ -38,6 +38,25 @@ describe("the window's edits on top of a project a job saved meanwhile", () => {
     expect(rebaseProject(base, local, server).chapters[0].blocks[0].takes.map((t) => t.n)).toEqual([9]);
   });
 
+  it("keeps a cleared approval while merging a job's new takes", () => {
+    const base = project([{ ...block("a", "one", [take(1)]), approved_take: 1 }]);
+    const local = project([{ ...block("a", "one", [take(1)]), approved_take: null }]);
+    const server = project([{ ...block("a", "one", [take(1), take(2)]), approved_take: 1, active: 2 }]);
+    const merged = rebaseProject(base, local, server).chapters[0].blocks[0];
+    expect(merged.approved_take).toBeNull();
+    expect(merged.takes.map((item) => item.n)).toEqual([1, 2]);
+  });
+
+  it("preserves an untouched approved reference when a job appends a take", () => {
+    const base = project([{ ...block("a", "one", [take(1)]), approved_take: 1 }]);
+    const local = project([{ ...block("a", "two", [take(1)]), approved_take: 1 }]);
+    const server = project([{ ...block("a", "one", [take(1), take(2)]), approved_take: 1, active: 2 }]);
+    const merged = rebaseProject(base, local, server).chapters[0].blocks[0];
+    expect(merged.approved_take).toBe(1);
+    expect(merged.text).toBe("two");
+    expect(merged.takes.map((item) => item.n)).toEqual([1, 2]);
+  });
+
   it("keeps a block the agent added and drops one the window deleted", () => {
     const base = project([block("a", "one"), block("b", "two")]);
     const local = project([block("a", "one (edited)")]);

@@ -55,6 +55,8 @@ export type BlockActions = {
   ownRef: (file: File, whole: boolean, keep: boolean) => Promise<void>;
   /** Opens the blind comparison of two engines on this block. */
   compare: () => void;
+  /** Opens the director's comparison with the last approved take. */
+  directorReview: () => void;
   /** Opens this block's actions menu at the pointer. */
   menu: (x: number, y: number) => void;
   /** Voices again only the phrase selected in the block's text. */
@@ -344,7 +346,12 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
         {block.takes.length > 1 && take && <TakeCompare block={block} active={take.n} playingTake={playingTake} onAB={a.ab} />}
         {!simple && (
           <div className="col-span-full">
-            <Tip text={t("ab.hint")}><button onClick={a.compare} disabled={!block.text.trim()} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[var(--color-border)] text-[12px] hover:border-[var(--color-accent)] disabled:opacity-40"><Scale size={13} />{t("ab.open")}</button></Tip>
+            <div className="flex flex-wrap gap-1.5">
+              <Tip text={t("ab.hint")}><button onClick={a.compare} disabled={!block.text.trim()} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[var(--color-border)] text-[12px] hover:border-[var(--color-accent)] disabled:opacity-40"><Scale size={13} />{t("ab.open")}</button></Tip>
+              <button onClick={a.directorReview} disabled={!block.text.trim()} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[var(--color-border)] text-[12px] hover:border-[var(--color-accent)] disabled:opacity-40"><Scale size={13} />{t("directorReview.openCompare")}</button>
+              {block.approved_take != null && <span className="self-center text-[11px] text-[var(--color-muted)]">{t("directorReview.referenceTake", { n: block.approved_take })}</span>}
+              {(block.approved_take != null || (block.review === "approved" && block.active != null)) && <button onClick={() => a.patch({ approved_take: null, review: "" })} className="self-center text-[11px] text-[var(--color-muted)] hover:text-[var(--color-warn)]">{t("directorReview.clearApproval")}</button>}
+            </div>
           </div>
         )}
       </div>

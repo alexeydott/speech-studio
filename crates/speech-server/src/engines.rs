@@ -3,6 +3,7 @@
 //! вид клона, продолжение, стриминг, что из разметки текста движок читает.
 
 pub(crate) mod acpp;
+pub(crate) mod audio_jev;
 pub(crate) mod asr;
 pub(crate) mod audio8;
 pub(crate) mod voxcpm;

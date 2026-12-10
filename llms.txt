@@ -19,6 +19,13 @@ For an agent given this repository: install the studio from the latest release, 
 - [Latest release](https://github.com/timoncool/speech-studio/releases/latest): the installer and the portable archive
 - [Site](https://timoncool.github.io/speech-studio/): examples of every engine and the engines measured on an RTX 4090
 
+## Director review
+
+- Read the [Director review workflow](docs/mcp-skill.md#director-review) for agent examples and the [HTTP contract](docs/PORT-CONTRACT.md#director-review) for request fields.
+- Use `project_director_analyze` and `project_director_report` for the tempo map and join measurements. Pass selected joins with `jev:true` for optional local Qwen-Audio-Jev Tiny hints. The returned previews are voice montage WAVs on the Studio's local origin.
+- Use `project_director_tempo_mark_set`, `project_director_tempo_mark_delete` and `project_director_issue_set` for the user's editing intent and relisten decisions. Use `project_director_baseline_get` and `project_director_baseline_set` to compare a chapter with its control version.
+- For manual A/B, use `block_director_candidate` to save a new take and `block_director_compare` to get blind playback sides. Call `block_director_accept` only after the user chooses the candidate and the comparison can be accepted. The agent should present Jev output as a listening hint.
+
 ## Optional
 
 - Install the skill for Claude Code: save [docs/mcp-skill.md](https://raw.githubusercontent.com/timoncool/speech-studio/main/docs/mcp-skill.md) as `~/.claude/skills/speech-studio/SKILL.md`

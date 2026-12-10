@@ -38,6 +38,8 @@ fn shown(p: &SpeechPaths, project: &SpeechProject) -> Value {
     let keys = speech_jobs::keys_cached(p, project);
     let mut thin = project.clone();
     thin.dictionary = Vec::new();
+    thin.director_baselines.clear();
+    thin.director_annotations = Default::default();
     sp::with_status(&thin, &keys)
 }
 
@@ -258,17 +260,33 @@ pub async fn put(State(st): State<AppState>, AxPath(pid): AxPath<String>, Json(b
     let p = paths(&st);
     let res = joined(tokio::task::spawn_blocking(crate::app::carry(move || -> Result<Value, String> {
         let mut project: SpeechProject = serde_json::from_value(body).map_err(|e| e.to_string())?;
-        let was = crate::speech::load(&p.workspace, &pid)?;
-        // Окно присылает проект без словаря (он сохраняется отдельным маршрутом): пустой словарь в теле не трогает
-        // сохранённый. Непустой — запись старой версии, ей и следуем.
-        // A take whose edges moved is checked anew: the old verdict was about another part of its sound.
-        sp::reset_moved_checks(&mut project, &was);
-        if project.dictionary.is_empty() {
-            project.dictionary = was.dictionary;
-        }
-        project.kind = sp::KIND.into();
-        crate::speech::save(&p.workspace, &pid, &project)?;
-        Ok(shown(&p, &project))
+        super::storage::edit_checked(&p.workspace, &pid, |was| {
+            // A take whose edges moved is checked anew: its old verdict covered different audio.
+            sp::reset_moved_checks(&mut project, was);
+            let old: HashMap<_, _> = was.blocks().map(|block| (block.id.as_str(), block)).collect();
+            for b in project.chapters.iter_mut().flat_map(|chapter| &mut chapter.blocks) {
+                if b.review == "approved" && b.approved_take.is_none() {
+                    if let Some(previous) = old.get(b.id.as_str()).filter(|old| old.review == "approved" && old.approved_take.is_some()) {
+                        b.approved_take = previous.approved_take.filter(|n| b.takes.iter().any(|take| take.n == *n));
+                        b.approved_take_inferred = b.approved_take.is_some() && previous.approved_take_inferred;
+                    } else {
+                        b.approved_take = b.active;
+                        b.approved_take_inferred = false;
+                    }
+                } else if b.review.is_empty() {
+                    b.approved_take = None;
+                    b.approved_take_inferred = false;
+                }
+            }
+            if project.dictionary.is_empty() {
+                project.dictionary = std::mem::take(&mut was.dictionary);
+            }
+            project.director_baselines = std::mem::take(&mut was.director_baselines);
+            project.director_annotations = std::mem::take(&mut was.director_annotations);
+            project.kind = sp::KIND.into();
+            *was = project;
+            Ok(shown(&p, was))
+        })
     }))
     .await);
     match res {

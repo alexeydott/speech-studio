@@ -23,7 +23,7 @@ use crate::{mcp, AppState};
 use crate::speech::{http as speech_api, stream as live, talk as say_api};
 use crate::speech::http::director as director_api;
 use crate::voices::http as voice_api;
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use axum::Router;
 
 #[cfg(test)]
@@ -223,6 +223,15 @@ pub fn build_router(state: AppState) -> Router {
         .route("/projects/{pid}/lint", get(speech_api::lint))
         .route("/projects/{pid}/auto-cast", get(speech_api::auto_cast))
         .route("/projects/{pid}/timeline", get(speech_api::timeline))
+        .route("/projects/{pid}/director-review", get(crate::speech::director_review::report))
+        .route("/projects/{pid}/director-review/analyze", post(crate::speech::director_review::analyze))
+        .route("/projects/{pid}/director-review/audio/{token}", get(crate::speech::director_review::audio))
+        .route("/projects/{pid}/director-review/tempo-marks/{id}", put(crate::speech::director_annotations::put_mark).delete(crate::speech::director_annotations::delete_mark))
+        .route("/projects/{pid}/director-review/issues/{id}", put(crate::speech::director_annotations::put_issue))
+        .route("/projects/{pid}/director-review/chapters/{cid}/baseline", get(crate::speech::director_baseline::get).put(crate::speech::director_baseline::put))
+        .route("/projects/{pid}/blocks/{bid}/director-review/candidate", post(crate::speech::director_review::candidate))
+        .route("/projects/{pid}/blocks/{bid}/director-review/compare", post(crate::speech::director_review::compare))
+        .route("/projects/{pid}/blocks/{bid}/director-review/accept", post(crate::speech::director_review::accept))
         .route("/projects/{pid}/save-export", post(speech_api::save_export))
         .route("/projects/{pid}/takes/{file}", get(speech_api::take_file))
         .route("/projects/{pid}/takes/{file}/peaks", get(speech_api::take_peaks))

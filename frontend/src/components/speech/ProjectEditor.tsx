@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, BookOpen, BookUp, ChartGantt, Check, CopyPlus, Download, Drama, FileText, History, ListOrdered, Loader2, MessagesSquare, PenLine, Play, Redo2, Search, Settings2, Sparkles, SpellCheck, Square, Trash2, Undo2, Users, Wand2, Wrench, X, ListChecks } from "lucide-react";
-import { api, ApiError } from "../../lib/api";
+import { ArrowLeft, BookOpen, BookUp, ChartGantt, Check, CopyPlus, Download, Drama, FileText, History, ListOrdered, Loader2, MessagesSquare, PenLine, Play, Redo2, Search, Settings2, Sparkles, SpellCheck, Square, Trash2, Undo2, Users, Wand2, Wrench, X, ListChecks, Scale } from "lucide-react";
+import { api, ApiError, BASE } from "../../lib/api";
 import type { VoiceAge, VoiceGender } from "../../lib/api";
 import { activeTake, engineOf, fxOf, newId, VOICE_FX, spliceChars, SPEAKER_TINTS, speechApi, stressDoubts, voiceOf, type Block, type BlockState, type SpeechProject, type QueuedSynth, type StressWord, type BookPreview } from "../../lib/speech";
 import { openSettings } from "../../lib/settingsNav";
@@ -13,6 +13,7 @@ import { LAYER_OPENED } from "../../lib/escape";
 import { useEngines } from "../../lib/engines";
 import { followJob } from "../../lib/followJob";
 import { errorText } from "../../lib/voices";
+import { directorApi, type AcceptedTake, type DirectorReport } from "../../lib/directorReview";
 import { named } from "../../lib/a11y";
 import EditorMore from "../EditorMore";
 import StepBar from "./StepBar";
@@ -53,6 +54,8 @@ import ExportDialog from "./ExportDialog";
 import DictionaryDialog from "./DictionaryDialog";
 import SearchReplace from "./SearchReplace";
 import ProjectTimeline, { type Montage, type OverlapChoice } from "./ProjectTimeline";
+import DirectorReviewPanel from "./DirectorReviewPanel";
+import DirectorCompare from "./DirectorCompare";
 import MusicDialog from "./MusicDialog";
 import EngineSelect from "./EngineSelect";
 import HistoryDialog from "./HistoryDialog";
@@ -102,8 +105,42 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
   const [dictionary, setDictionary] = useState(false);
   const [searching, setSearching] = useState(false);
   const [found, setFound] = useState<{ re: RegExp | null; current: string | null }>({ re: null, current: null });
-  const onFound = useCallback((re: RegExp | null, current: string | null) => setFound({ re, current }), []);
   const [timelineOpen, setTimelineOpen] = useState(false);
+  const [directorOpen, setDirectorOpen] = useState(false);
+  const [directorReport, setDirectorReport] = useState<DirectorReport | null>(null);
+  const [directorReload, setDirectorReload] = useState(0);
+  const [projectSaved, setProjectSaved] = useState(0);
+  const wasSaving = useRef(false);
+  const [directorTempo, setDirectorTempo] = useState<string | null>(null);
+  const [directorCompare, setDirectorCompare] = useState<{ block: string; baselineChapter?: string } | null>(null);
+  const directorPreview = useRef<HTMLAudioElement | null>(null);
+  useEffect(() => {
+    if (wasSaving.current && !saving) setProjectSaved((n) => n + 1);
+    wasSaving.current = saving;
+  }, [saving]);
+  const onFound = useCallback((re: RegExp | null, current: string | null) => setFound({ re, current }), []);
+  useEffect(() => {
+    if ((!directorOpen && !timelineOpen) || saving) return;
+    let alive = true;
+    directorApi.report(pid).then((value) => { if (alive) setDirectorReport(value); }, (e: unknown) => {
+      if (alive) { setDirectorReport(null); setJobError(errorText(e)); }
+    });
+    return () => { alive = false; };
+  }, [pid, directorOpen, timelineOpen, directorReload, saving]);
+  const refreshDirector = useCallback(() => setDirectorReload((n) => n + 1), []);
+  const openDirectorCompare = useCallback((block: string, baselineChapter?: string) => {
+    setDirectorCompare({ block, ...(baselineChapter ? { baselineChapter } : {}) });
+    setDirectorOpen(true);
+  }, []);
+  const playDirectorJoin = useCallback((left: string, right: string) => {
+    const url = directorReport?.joins?.find((join) => join.left === left && join.right === right)?.audio_url;
+    if (!url) { setJobError(t("directorReview.previewUnavailable")); return; }
+    directorPreview.current?.pause();
+    const player = new Audio(BASE + url);
+    player.volume = 1;
+    directorPreview.current = player;
+    void player.play().catch((e: unknown) => setJobError(errorText(e)));
+  }, [directorReport, t]);
   const [musicOpen, setMusicOpen] = useState(false);
   const [history, setHistory] = useState(false);
   const [castOpen, setCastOpen] = useState(false);
@@ -236,7 +273,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   }, [selected, edit]);
-  useEffect(() => () => { audio.current?.pause(); }, []);
+  useEffect(() => () => { audio.current?.pause(); directorPreview.current?.pause(); }, []);
   useLivePlayback(pid);
   const setSpeechEngine = useStore((s) => s.setSpeechEngine);
   const engines = useEngines();
@@ -758,7 +795,10 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     setSelected([]);
   };
   const markReview = (ids: string[], review: "approved" | "fix") => edit((p) => {
-    for (const b of blockList(p)) if (ids.includes(b.id)) b.review = review;
+    for (const b of blockList(p)) if (ids.includes(b.id)) {
+      b.review = review;
+      if (review === "approved") b.approved_take = activeTake(b)?.n ?? null;
+    }
     return p;
   });
   const actions = (b: Block): BlockActions => ({
@@ -769,8 +809,20 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     ownRef: async (file, whole, keep) => { await flush(); await speechApi.setOwnRef(pid, b.id, file, whole, keep).catch((e: unknown) => { throw new Error(errorText(e)); }); reload(); },
     setText: (text) => edit((p) => { const at = locate(p, b.id); if (at) p.chapters[at[0]].blocks[at[1]].text = text; return p; }),
     fragment: () => setFragment(b.id),
-    patch: (change) => edit((p) => { const at = locate(p, b.id); if (at) Object.assign(p.chapters[at[0]].blocks[at[1]], change); return p; }),
+    patch: (change) => edit((p) => {
+      const at = locate(p, b.id);
+      if (at) {
+        const block = p.chapters[at[0]].blocks[at[1]];
+        Object.assign(block, change);
+        if (Object.prototype.hasOwnProperty.call(change, "review")) {
+          if (change.review === "approved") block.approved_take = activeTake(block)?.n ?? null;
+          else if (change.review === "") block.approved_take = null;
+        }
+      }
+      return p;
+    }),
     compare: () => void flush().then(() => setComparing(b.id)),
+    directorReview: () => openDirectorCompare(b.id),
     split: (pos) => edit((p) => {
       const at = locate(p, b.id);
       if (!at) return p;
@@ -779,7 +831,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
       const tail = src.text.slice(pos).trim();
       if (!head || !tail) return p;
       src.text = head;
-      p.chapters[at[0]].blocks.splice(at[1] + 1, 0, { ...src, id: newId(), text: tail, takes: [], active: null, pinned: null, error: null, note: "", marker: "", start: null, end: null });
+      p.chapters[at[0]].blocks.splice(at[1] + 1, 0, { ...src, id: newId(), text: tail, takes: [], active: null, pinned: null, approved_take: undefined, review: undefined, error: null, note: "", marker: "", start: null, end: null });
       return p;
     }),
     mergeNext: () => edit((p) => {
@@ -843,6 +895,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
           className="min-w-0 flex-1 md:flex-initial md:w-56 xl:w-72 lg:min-w-24 bg-transparent text-[15px] font-semibold focus:outline-none rounded px-1 focus:bg-[var(--color-surface-2)]" />
         <span className="hidden sm:inline lg:hidden xl:inline shrink-0 whitespace-nowrap text-[11px] text-[var(--color-muted)] tabnum">{t("speech.readyOf", { ready: counts.ready ?? 0, total: blocks.length - (counts.skipped ?? 0) })}{saving ? ` · ${t("speech.saving")}` : ""}</span>
         <QualityButton pid={pid} version={project} onOpen={() => void flush().then(() => setQuality(true))} />
+          {!simple && <button onClick={() => { setDirectorOpen((v) => !v); setTimelineOpen(true); }} aria-pressed={directorOpen} className={`${bar} max-md:hidden`} {...named(t("directorReview.title"))}><Scale size={13} /><span className="hidden min-[1700px]:inline">{t("directorReview.title")}</span></button>}
         <button onClick={undo} disabled={!canUndo} className="hidden sm:grid place-items-center w-8 h-8 rounded-md text-[var(--color-muted)] hover:text-[var(--color-text)] disabled:opacity-30" {...named(t("speech.undo"))}><Undo2 size={15} /></button>
         <button onClick={redo} disabled={!canRedo} className="hidden sm:grid place-items-center w-8 h-8 rounded-md text-[var(--color-muted)] hover:text-[var(--color-text)] disabled:opacity-30" {...named(t("speech.redo"))}><Redo2 size={15} /></button>
         <div className="flex items-center gap-1.5 w-full md:w-auto md:shrink-0 max-md:order-last">
@@ -884,6 +937,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
           { icon: FileText, label: t("speech.textReplace"), act: () => setTextDialog(true) },
           { icon: Search, label: t("search.open"), act: () => setSearching((v) => !v), narrowOnly: true },
           { icon: ChartGantt, label: t("timeline.open"), act: () => setTimelineOpen((v) => !v), narrowOnly: !simple },
+          { icon: Scale, label: t("directorReview.title"), act: () => { setDirectorOpen(true); setTimelineOpen(true); }, narrowOnly: !simple },
           { icon: BookOpen, label: t("speech.dictionary"), act: () => setDictionary(true), narrowOnly: !simple },
           { icon: Drama, label: t("speech.castCharacters"), act: () => void castCharacters(), disabled: casting, narrowOnly: !simple },
           { icon: Users, label: t("speech.cast"), act: () => setCastOpen((v) => !v), belowLarge: true },
@@ -909,6 +963,14 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
         ]} />
       )}
 
+      {directorOpen && <section aria-label={t("directorReview.title")} className="border-b border-[var(--color-border)] bg-[var(--color-surface)]/70 px-5 py-3">
+        <div className="flex items-center gap-2 mb-2"><h2 className="font-semibold text-sm">{t("directorReview.title")}</h2><button onClick={() => setDirectorOpen(false)} className="ml-auto text-xs text-[var(--color-muted)] hover:text-[var(--color-text)]">{t("a11y.close")}</button></div>
+        <DirectorReviewPanel pid={pid} report={directorReport} onReport={setDirectorReport} tempo={directorTempo} onTempo={setDirectorTempo}
+          clock={(s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`} onJump={(id) => revealBlock(id, { smooth: true })}
+          onPlay={(id) => { const block = blocks.find((item) => item.id === id); if (block) playBlock(block, []); }} onPlayJoin={playDirectorJoin}
+          onCompare={openDirectorCompare} flush={flush} onRefresh={refreshDirector} chapters={project.chapters} refresh={projectSaved} />
+      </section>}
+
       {selected.length > 0 && (
         <div role="toolbar" aria-label={t("speech.selection")} className="flex flex-wrap items-center gap-2 px-5 py-2 border-b border-[var(--color-border)] bg-[color-mix(in_oklab,var(--color-accent)_8%,var(--color-surface))]">
           <span className="text-[12px] font-medium tabnum">{t("speech.selectedCount", { n: selected.length })}</span>
@@ -919,7 +981,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
               {emotions.map((v) => <option key={v} value={v}>{t(`tags.${v}` as "tags.anger", { defaultValue: v })}</option>)}
             </select>
           )}
-          <button onClick={() => edit((p) => { for (const b of blockList(p)) if (selected.includes(b.id)) b.review = "approved"; return p; })} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[var(--color-border)] text-[12px] hover:border-[var(--color-accent)]">{t("review.approveSelected")}</button>
+          <button onClick={() => markReview(selected, "approved")} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[var(--color-border)] text-[12px] hover:border-[var(--color-accent)]">{t("review.approveSelected")}</button>
           <button onClick={() => void runSynth({ ids: selected, force: true })} disabled={!!job} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[var(--color-accent)] text-[var(--color-on-accent)] text-[12px] font-medium disabled:opacity-40"><Sparkles size={12} />{t("speech.voiceSelected")}</button>
           <button onClick={() => void stressBlocks(selected)} className="px-2.5 py-1 rounded-md border border-[var(--color-border)] text-[12px] hover:border-[var(--color-accent)]">{t("speech.stressBlock")}</button>
           <button onClick={() => edit((p) => { const all = blockList(p).filter((b) => selected.includes(b.id)); const hide = all.some((b) => !b.hidden); all.forEach((b) => { b.hidden = hide; }); return p; })} className="px-2.5 py-1 rounded-md border border-[var(--color-border)] text-[12px] hover:border-[var(--color-accent)]">{t("speech.hideShow")}</button>
@@ -1069,7 +1131,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
         <aside ref={setSide} aria-label={t("speech.blockPanel")} className={`${wide && panel ? "block" : "hidden"} w-80 shrink-0 border-l border-[var(--color-border)] bg-[var(--color-surface)]/60 overflow-y-auto`} />
       </div>
       {timelineOpen && (
-        <ProjectTimeline pid={pid} speakers={speakers} tintOf={tintOf} textOf={(id) => blocks.find((b) => b.id === id)?.text ?? ""} refresh={saving ? undefined : project} onClose={() => setTimelineOpen(false)}
+        <ProjectTimeline pid={pid} speakers={speakers} tintOf={tintOf} textOf={(id) => blocks.find((b) => b.id === id)?.text ?? ""} refresh={saving ? undefined : project} directorReport={directorReport} onTempo={setDirectorTempo} onClose={() => setTimelineOpen(false)}
           cueTimed={project.settings.timeline}
           tracks={project.tracks ?? []}
           onTrackClip={(trackId, clipId, change) => edit((p) => {
@@ -1163,6 +1225,10 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
         <EngineAB pid={pid} project={project} block={blockList(project).find((b) => b.id === comparing)!} onClose={() => setComparing(null)} onReload={reload}
           onPick={(change) => edit((p) => { const at = locate(p, comparing); if (at) Object.assign(p.chapters[at[0]].blocks[at[1]], change); return p; })} />
       )}
+      {directorCompare && blockList(project).some((b) => b.id === directorCompare.block) && <DirectorCompare pid={pid} block={blockList(project).find((b) => b.id === directorCompare.block)!} flush={flush}
+        baselineChapter={directorCompare.baselineChapter} onClose={() => setDirectorCompare(null)}
+        onAccepted={(take: AcceptedTake) => edit((p) => { const at = locate(p, directorCompare.block); if (at) Object.assign(p.chapters[at[0]].blocks[at[1]], take); return p; })}
+        onRefresh={() => { reload(); refreshDirector(); }} />}
       {quality && <QualityReport pid={pid} blocks={blocks} onClose={() => setQuality(false)} onChanged={reload} onJump={(id) => { setSelected([id]); revealBlock(id, { smooth: true }); }} />}
       {linting && <LintDialog pid={pid} blocks={blocks} onClose={() => setLinting(false)} onJump={(id) => { setSelected([id]); revealBlock(id, { smooth: true }); }} />}
       {exporting && <ExportDialog pid={pid} project={project} onChange={edit} flush={flush} onClose={() => setExporting(false)} onVoiceMissing={(ids) => { setExporting(false); void runSynth({ ids, force: true }); }} onDone={(file) => { setExported(true); pushActivity(t("speech.exported", { file }), "done"); }} />}

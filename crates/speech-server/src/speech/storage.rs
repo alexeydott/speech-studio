@@ -111,6 +111,12 @@ pub fn load(workspace: &Path, pid: &str) -> Result<SpeechProject, String> {
         return Err(format!("project {pid} is not a speech project"));
     }
     let mut project: SpeechProject = serde_json::from_value(v).map_err(|e| format!("{}: {e}", p.display()))?;
+    for block in project.chapters.iter_mut().flat_map(|chapter| &mut chapter.blocks) {
+        if block.review == "approved" && block.approved_take.is_none() {
+            block.approved_take = block.active.filter(|n| block.takes.iter().filter(|take| take.n == *n).count() == 1);
+            block.approved_take_inferred = block.approved_take.is_some();
+        }
+    }
     attach_dictionary(workspace, pid, &mut project)?;
     Ok(project)
 }
@@ -146,19 +152,29 @@ pub fn save(workspace: &Path, pid: &str, project: &SpeechProject) -> Result<(), 
 
 /// Only callers of `edit` share this read-modify-write lock; direct saves do not take it.
 pub fn edit<R>(workspace: &Path, pid: &str, change: impl FnOnce(&mut SpeechProject) -> R) -> Result<R, String> {
-    static WRITERS: LazyLock<std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<std::sync::Mutex<()>>>>> =
+    edit_checked(workspace, pid, |p| Ok(change(p)))
+}
+
+pub(super) fn edit_checked<R>(workspace: &Path, pid: &str, change: impl FnOnce(&mut SpeechProject) -> Result<R, String>) -> Result<R, String> {
+    with_writer(workspace, pid, || {
+        let mut project = load(workspace, pid)?;
+        let out = change(&mut project)?;
+        save(workspace, pid, &project)?;
+        Ok(out)
+    })
+}
+
+pub(super) fn with_writer<R>(workspace: &Path, pid: &str, run: impl FnOnce() -> R) -> R {
+    static WRITERS: LazyLock<std::sync::Mutex<std::collections::HashMap<PathBuf, std::sync::Arc<std::sync::Mutex<()>>>>> =
         LazyLock::new(Default::default);
     let lock = WRITERS
         .lock()
         .unwrap_or_else(|p| p.into_inner())
-        .entry(pid.to_string())
+        .entry(workspace.join(pid))
         .or_default()
         .clone();
     let _turn = lock.lock().unwrap_or_else(|p| p.into_inner());
-    let mut project = load(workspace, pid)?;
-    let out = change(&mut project);
-    save(workspace, pid, &project)?;
-    Ok(out)
+    run()
 }
 
 #[cfg(test)]

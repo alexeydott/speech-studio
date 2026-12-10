@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FileAudio, FolderOpen, Minus, Music, Play, Plus, SlidersHorizontal, Trash2, Volume2, VolumeX, X } from "lucide-react";
 import { FLAT_MIX, MIX_GAIN_DB, speechApi, type Mix, type TimelineBlock, type Track } from "../../lib/speech";
+import type { DirectorReport } from "../../lib/directorReview";
 import { errorText } from "../../lib/voices";
 import { named } from "../../lib/a11y";
 import { Tip } from "../Hint";
@@ -42,7 +43,7 @@ type Live = { start: number; cut: [number, number]; mix: Mix };
  * is not voiced), an interruption striped where it covers the previous reply, with the choice to cut that reply off, join
  * the two back to back or keep both. «Montage» turns it into a track editor: the clip's waveform, its edges trimmed, its
  * fades and gain dragged, the clip moved along the time, everything kept in the project and the take left as it is. */
-export default function ProjectTimeline({ pid, speakers, tintOf, textOf, refresh, cueTimed, tracks, onChoose, onJump, onMontage, onPlay, onTrackClip, onTrack, onAddFiles, onMusic, onPlayMedia, onClose }: {
+export default function ProjectTimeline({ pid, speakers, tintOf, textOf, refresh, cueTimed, tracks, directorReport, onTempo, onChoose, onJump, onMontage, onPlay, onTrackClip, onTrack, onAddFiles, onMusic, onPlayMedia, onClose }: {
   pid: string;
   /** A block's text, shown inside its clip as far as it fits. */
   textOf: (block: string) => string;
@@ -59,6 +60,8 @@ export default function ProjectTimeline({ pid, speakers, tintOf, textOf, refresh
   onPlay: (block: string) => void;
   /** The book's or the play's own tracks, under the voices. */
   tracks: Track[];
+  directorReport?: DirectorReport | null;
+  onTempo?: (block: string) => void;
   onTrackClip: (track: string, clip: string, change: ClipChange) => void;
   onTrack: (track: string, change: { gain_db?: number; muted?: boolean; remove?: boolean }) => void;
   /** Sound files onto a track, or a new one when `track` is null. */
@@ -117,9 +120,10 @@ export default function ProjectTimeline({ pid, speakers, tintOf, textOf, refresh
     for (const r of rows ?? []) if (!seen.includes(r.speaker)) seen.push(r.speaker);
     return [...seen.filter((s) => rows?.some((r) => r.speaker === s)), ...tracks.map((tr) => trackLane(tr.id))];
   }, [rows, speakers, tracks]);
+  const tempoRows = !directorReport?.stale ? directorReport?.blocks?.filter((r) => r.start != null && r.end != null) ?? [] : [];
   const pps = ZOOMS[zoom];
   const lane = editing ? LANE_EDIT : LANE;
-  const total = Math.max(1, ...all.map((r) => r.end));
+  const total = Math.max(1, directorReport?.stale ? 0 : directorReport?.duration ?? 0, ...all.map((r) => r.end));
   const overlaps = (rows ?? []).filter((r) => r.overlap);
   const chosen = rows?.find((r) => r.block === open);
   const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
@@ -291,9 +295,10 @@ export default function ProjectTimeline({ pid, speakers, tintOf, textOf, refresh
                 </div>
               );
             })}
+            {!!tempoRows.length && <div className="text-[11px] font-semibold text-[var(--color-muted)] truncate pr-2" style={{ height: 22, lineHeight: "22px" }}>{t("directorReview.tempoLane")}</div>}
           </div>
           <div ref={scroller} onWheel={wheel} className="relative flex-1 min-w-0 overflow-x-auto pb-1">
-            <div className="relative" style={{ width: total * pps + 40, height: RULER + lanes.length * lane }}>
+            <div className="relative" style={{ width: total * pps + 40, height: RULER + lanes.length * lane + (tempoRows.length ? 22 : 0) }}>
               {Array.from({ length: Math.floor(total / ticks) + 1 }, (_, k) => (
                 <span key={k} className="absolute top-0 text-[9px] tabnum text-[var(--color-muted)] border-l border-[var(--color-border)] pl-0.5 h-full" style={{ left: k * ticks * pps }}>{clock(k * ticks)}</span>
               ))}
@@ -369,6 +374,17 @@ export default function ProjectTimeline({ pid, speakers, tintOf, textOf, refresh
                   </div>
                 );
               })}
+              {!!tempoRows.length && <div className="absolute left-0 right-0 border-t border-[var(--color-border)]" style={{ top: RULER + lanes.length * lane, height: 22 }}>
+                {tempoRows.map((row) => {
+                  const left = row.start! * pps;
+                  const width = Math.max(3, (row.end! - row.start!) * pps);
+                  const warning = row.tempo_warning || row.qc_warning;
+                  return <button key={row.block} onClick={() => { onTempo?.(row.block); onJump(row.block); }} title={`${row.speaker} · ${clock(row.start!)}–${clock(row.end!)}`}
+                    aria-label={t("directorReview.tempoBlock", { speaker: row.speaker, at: clock(row.start!) })}
+                    className="absolute top-1 h-4 rounded-sm border hover:brightness-125"
+                    style={{ left, width, borderColor: warning ? "var(--color-warn)" : "var(--color-accent)", background: warning ? "color-mix(in oklab, var(--color-warn) 45%, transparent)" : "color-mix(in oklab, var(--color-accent) 32%, transparent)" }} />;
+                })}
+              </div>}
             </div>
           </div>
         </div>

@@ -914,6 +914,55 @@ fn voice_block(p: &SpeechPaths, pid: &str, id: &str, count: u32, source: &str, p
     Ok(made)
 }
 
+pub(super) fn director_candidate(p: &SpeechPaths, pid: &str, id: &str, check: bool, progress: &dyn Fn(Value)) -> Result<Value, String> {
+    let project = crate::speech::load(&p.workspace, pid)?;
+    let block = project.blocks().find(|b| b.id == id).ok_or_else(|| t!("speech-no-block", id = id.to_string()))?;
+    let approved = block.approved_take.ok_or_else(|| t!("director-review-no-reference"))?;
+    let key = keys(p, &project).remove(id).ok_or_else(|| t!("director-review-changed"))?;
+    let next = |b: &Block| b.takes.iter().map(|t| t.n).max().unwrap_or(0).checked_add(1).ok_or_else(|| t!("director-review-changed"));
+    let (samples, _, mut take) = synth_block(p, pid, &project, block, next(block)?)?;
+    crate::jobs::check_cancelled()?;
+    take.file = format!("director-{}.flac", uuid::Uuid::new_v4().simple());
+    take.source = "director_candidate".into();
+    take.key = key.clone();
+    let path = takes_dir(p, pid).join(&take.file);
+    let file = tempfile::Builder::new().prefix("director-candidate-").tempdir_in(p.workspace.join(pid)).map_err(|e| e.to_string())?;
+    let tmp = file.path().join("take.flac");
+    write_flac(&samples, &tmp)?;
+    take.bytes = std::fs::metadata(&tmp).map_err(|e| e.to_string())?.len();
+    let mut moved = false;
+    let number = super::storage::edit_checked(&p.workspace, pid, |fresh| {
+        crate::jobs::check_cancelled()?;
+        if keys(p, fresh).get(id) != Some(&key) {
+            return Err(t!("director-review-changed"));
+        }
+        let b = fresh.block_mut(id).filter(|b| b.approved_take == Some(approved)).ok_or_else(|| t!("director-review-changed"))?;
+        take.n = next(b)?;
+        let number = take.n;
+        std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+        moved = true;
+        b.takes.push(take);
+        Ok(number)
+    });
+    let number = match number {
+        Err(err) if moved => {
+            if let Err(cleanup) = std::fs::remove_file(&path) {
+                return Err(format!("{err}; {}: {cleanup}", path.display()));
+            }
+            return Err(err);
+        }
+        result => result?,
+    };
+    drop(file);
+    let qc_error = if check {
+        check_takes_with_selection(p, pid, &BTreeMap::from([(id.to_string(), vec![number])]), true, false, progress).err()
+    } else {
+        None
+    };
+    crate::jobs::check_cancelled()?;
+    Ok(json!({"candidate_take": number, "approved_take": approved, "qc_error": qc_error}))
+}
+
 /// Распознать новые дубли блоков, выбрать лучший по WER; блоки, где проверку не прошёл ни один, — в ответе.
 /// Голос рефа и дубля в одном пространстве WeSpeaker: эмбеддинг 16 кГц моно.
 fn voice_embedding(embedder: &mut dub_faces::VoiceEmbedder, audio: &Path) -> Result<Vec<f32>, String> {
@@ -1057,6 +1106,10 @@ fn cloud_visible(prepared: &crate::text::prep::Prepared) -> String {
 
 /// `recognise` checks the text by recognition whatever the project's settings say.
 pub(crate) fn check_takes(p: &SpeechPaths, pid: &str, made: &BTreeMap<String, Vec<u32>>, recognise: bool, progress: &dyn Fn(Value)) -> Result<Vec<String>, String> {
+    check_takes_with_selection(p, pid, made, recognise, true, progress)
+}
+
+fn check_takes_with_selection(p: &SpeechPaths, pid: &str, made: &BTreeMap<String, Vec<u32>>, recognise: bool, select_best: bool, progress: &dyn Fn(Value)) -> Result<Vec<String>, String> {
     tts_host::make_room(&p.models_root);
     let settings = crate::speech::load(&p.workspace, pid)?.settings;
     let asr_on = recognise || settings.qc.asr_check || settings.qc.takes > 1;
@@ -1206,11 +1259,14 @@ pub(crate) fn check_takes(p: &SpeechPaths, pid: &str, made: &BTreeMap<String, Ve
             let block = fresh.block_mut(id)?;
             for (n, c) in &checks {
                 if let Some(t) = block.takes.iter_mut().find(|t| t.n == *n) {
+                    if !select_best && !b.takes.iter().any(|old| old.n == *n && old.file == t.file && old.cut == t.cut && old.key == t.key) {
+                        continue;
+                    }
                     t.qc = marked(Some(c.clone()), &t.flawed);
                 }
             }
             let best = checks.iter().min_by(|a, b| rank(&a.1).partial_cmp(&rank(&b.1)).unwrap_or(std::cmp::Ordering::Equal))?;
-            if block.pinned.is_none() {
+            if select_best && block.pinned.is_none() {
                 block.active = Some(best.0);
             }
             Some(!best.1.ok())
@@ -1584,18 +1640,76 @@ fn gain_envelope(before: &[f32], after: &[f32]) -> Vec<f32> {
         .collect()
 }
 
+pub(super) struct VoiceClip {
+    pub samples: Vec<f32>,
+    pub words: Vec<(String, f64, f64)>,
+}
+
+pub(super) fn voice_clip(project: &SpeechProject, b: &Block, take: &Take, src: &Path, wav: &Path) -> Result<VoiceClip, String> {
+    crate::audio::media::extract_audio(src, wav, SR, 1)?;
+    let (samples, _) = crate::audio::wavio::read_mono_f32(wav)?;
+    let samples = match take.cut {
+        Some([a, z]) => {
+            let a = ((a * SR as f64) as usize).min(samples.len());
+            samples[a..((z * SR as f64) as usize).clamp(a, samples.len())].to_vec()
+        }
+        None => samples,
+    };
+    let tidied = project.settings.tidy_pauses.then(|| {
+        if crate::text::markup::has_explicit_pause(&b.text) {
+            crate::audio::trim::tidy_keeping_pauses(&samples, SR)
+        } else {
+            crate::audio::trim::tidy(&samples, SR)
+        }
+    });
+    let samples = match &tidied { Some(t) => t.samples.clone(), None => samples };
+    let mut samples = match project.fx_of(b) {
+        Some(fx) => crate::voices::fx::apply(&samples, SR, fx)?,
+        None => samples,
+    };
+    if project.settings.level_pieces {
+        crate::audio::loudness::level_piece(&mut samples, SR);
+    }
+    b.mix.apply(&mut samples, SR);
+    let [from, to] = take.cut.unwrap_or([0.0, f64::INFINITY]);
+    let place = |secs: f64| tidied.as_ref().map_or(secs, |t| t.at(secs));
+    let words = take.qc.as_ref().map(|q| q.timed.iter()
+        .filter(|(_, a, z)| *a >= from && *z <= to)
+        .map(|(word, a, z)| (word.clone(), place(a - from), place(z - from)))
+        .collect()).unwrap_or_default();
+    Ok(VoiceClip { samples, words })
+}
+
+pub(super) fn planned_breath(enabled: bool, end: Option<usize>, at: usize, index: usize, samples: &[f32]) -> Option<(usize, Vec<f32>)> {
+    let end = end.filter(|_| enabled)?;
+    let gap = at.saturating_sub(end) as f64 / SR as f64;
+    if !(0.40..=1.80).contains(&gap) {
+        return None;
+    }
+    let level = (samples.iter().map(|s| s * s).sum::<f32>() / samples.len().max(1) as f32).sqrt();
+    let mut audio = breath(SR, index, level);
+    let margin = (0.04 * SR as f64) as usize;
+    let start = at.saturating_sub(audio.len() + margin).max(end + margin);
+    audio.truncate(at.saturating_sub(start));
+    Some((start, audio))
+}
+
+pub(super) const CUT_FADE: usize = SR as usize * 30 / 1000;
+
+pub(super) fn cut_removed(into: usize) -> f32 {
+    if into < CUT_FADE { 1.0 - (1.0 - into as f32 / CUT_FADE as f32) } else { 1.0 }
+}
+
 /// Перебивание обрывает предыдущую реплику: её звук после `cut` уходит из склейки за 30 мс; перебивание, что начато
 /// раньше самой реплики, её не трогает.
-fn cut_tail(mix: &mut [f32], prev_at: usize, prev: &[f32], cut: usize) {
+pub(super) fn cut_tail(mix: &mut [f32], prev_at: usize, prev: &[f32], cut: usize) {
     if cut <= prev_at {
         return;
     }
-    let fade = (SR as usize * 30 / 1000).max(1);
     for (k, s) in prev.iter().enumerate().skip(cut.saturating_sub(prev_at)) {
         let into = prev_at + k - cut;
-        let keep = if into < fade { 1.0 - into as f32 / fade as f32 } else { 0.0 };
         if let Some(m) = mix.get_mut(prev_at + k) {
-            *m -= s * (1.0 - keep);
+            *m -= s * cut_removed(into);
         }
     }
 }
@@ -2206,36 +2320,9 @@ pub fn export(p: &SpeechPaths, pid: &str, opts: &ExportOpts, progress: &dyn Fn(V
     for (i, b) in blocks.iter().enumerate() {
         progress(json!({ "type": "progress", "stage": "speech_export", "msg": t!("speech-export-block", n = (i + 1) as i64, total = blocks.len() as i64), "pct": (i * 90 / blocks.len()) as i64 }));
         let take = b.active.and_then(|n| b.takes.iter().find(|t| t.n == n)).ok_or_else(|| t!("speech-export-not-ready", count = 1))?;
-        let src = takes_dir(p, pid).join(&take.file);
-        let wav = work.path().join(format!("{i}.wav"));
-        crate::audio::media::extract_audio(&src, &wav, SR, 1)?;
-        let (samples, _) = crate::audio::wavio::read_mono_f32(&wav)?;
-        let samples = match take.cut {
-            Some([a, z]) => {
-                let a = ((a * SR as f64) as usize).min(samples.len());
-                samples[a..((z * SR as f64) as usize).clamp(a, samples.len())].to_vec()
-            }
-            None => samples,
-        };
-        let tidied = project.settings.tidy_pauses.then(|| {
-            if crate::text::markup::has_explicit_pause(&b.text) {
-                crate::audio::trim::tidy_keeping_pauses(&samples, SR)
-            } else {
-                crate::audio::trim::tidy(&samples, SR)
-            }
-        });
-        let place = |secs: f64| tidied.as_ref().map_or(secs, |t| t.at(secs));
-        let samples = match &tidied { Some(t) => t.samples.clone(), None => samples };
-        let mut samples = match project.fx_of(b) {
-            Some(fx) => crate::voices::fx::apply(&samples, SR, fx)?,
-            None => samples,
-        };
-        if project.settings.level_pieces {
-            crate::audio::loudness::level_piece(&mut samples, SR);
-        }
-        b.mix.apply(&mut samples, SR);
+        let VoiceClip { samples, words } = voice_clip(&project, b, take, &takes_dir(p, pid).join(&take.file), &work.path().join(format!("{i}.wav")))?;
         let at = placer.place(b, take.fit_lead, samples.len());
-        if let Some((prev_at, prev)) = prev_audio.as_ref().filter(|(pa, pv)| b.cut_previous && at < pa + pv.len()) {
+        if let Some((prev_at, prev)) = prev_audio.as_ref().filter(|(pa, pv)| b.cut_previous && at > *pa && at < pa + pv.len()) {
             cut_tail(&mut mix, *prev_at, prev, at);
             if let Some(track) = stems.get_mut(&prev_speaker) {
                 cut_tail(track, *prev_at, prev, at);
@@ -2261,30 +2348,23 @@ pub fn export(p: &SpeechPaths, pid: &str, opts: &ExportOpts, progress: &dyn Fn(V
         }
         cues.push((at as f64 / SR as f64, (at + samples.len()) as f64 / SR as f64, b.speaker.clone(), crate::speech::text::visible(&b.text)));
         made.push((at as f64 / SR as f64, recipe_block(b, take)));
-        let [from, to] = take.cut.unwrap_or([0.0, f64::INFINITY]);
-        let words = take.qc.as_ref().map(|q| q.timed.iter().filter(|(_, a, z)| *a >= from && *z <= to).map(|(w, a, z)| (w.clone(), at as f64 / SR as f64 + place(a - from), at as f64 / SR as f64 + place(z - from))).collect()).unwrap_or_default();
+        let offset = at as f64 / SR as f64;
+        let words = words.into_iter().map(|(word, a, z)| (word, offset + a, offset + z)).collect();
         timed.push((at as f64 / SR as f64, (at + samples.len()) as f64 / SR as f64, b.speaker.clone(), crate::speech::text::visible(&b.text), words));
         if mix.len() < at + samples.len() {
             mix.resize(at + samples.len(), 0.0);
         }
-        if let Some(end) = prev_end.filter(|_| project.settings.breaths) {
-            let gap = at.saturating_sub(end) as f64 / SR as f64;
-            if (0.40..=1.80).contains(&gap) {
-                let level = (samples.iter().map(|s| s * s).sum::<f32>() / samples.len().max(1) as f32).sqrt();
-                let b = breath(SR, i, level);
-                let margin = (0.04 * SR as f64) as usize;
-                let b_at = at.saturating_sub(b.len() + margin).max(end + margin);
-                for (k, s) in b.iter().enumerate().take(at.saturating_sub(b_at)) {
-                    mix[b_at + k] += *s;
+        if let Some((b_at, breath)) = planned_breath(project.settings.breaths, prev_end, at, i, &samples) {
+            for (k, s) in breath.iter().enumerate() {
+                mix[b_at + k] += *s;
+            }
+            if opts.stems {
+                let track = stems.entry(b.speaker.clone()).or_default();
+                if track.len() < at {
+                    track.resize(at, 0.0);
                 }
-                if opts.stems {
-                    let track = stems.entry(blocks[i].speaker.clone()).or_default();
-                    if track.len() < at {
-                        track.resize(at, 0.0);
-                    }
-                    for (k, s) in b.iter().enumerate().take(at.saturating_sub(b_at)) {
-                        track[b_at + k] += *s;
-                    }
+                for (k, s) in breath.iter().enumerate() {
+                    track[b_at + k] += *s;
                 }
             }
         }

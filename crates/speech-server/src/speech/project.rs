@@ -170,6 +170,10 @@ pub struct Block {
     pub takes: Vec<Take>,
     pub active: Option<u32>,
     pub pinned: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approved_take: Option<u32>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub approved_take_inferred: bool,
     pub error: Option<BlockError>,
     /// Заметка к блоку: на синтез не влияет.
     pub note: String,
@@ -343,6 +347,10 @@ pub struct SpeechProject {
     /// The book's or the play's own tracks beside the voices — music, sounds, ambience — mixed into the export.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tracks: Vec<Track>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) director_baselines: BTreeMap<String, super::director_baseline::ChapterBaseline>,
+    #[serde(skip_serializing_if = "super::director_annotations::DirectorAnnotations::is_empty")]
+    pub(crate) director_annotations: super::director_annotations::DirectorAnnotations,
 }
 
 /// A track of the book or play: its clips on the export's time scale, its gain over theirs, muted or not.
@@ -400,7 +408,7 @@ pub struct BookMeta {
 
 impl Default for SpeechProject {
     fn default() -> Self {
-        SpeechProject { kind: KIND.into(), version: 1, name: String::new(), created: 0, settings: Settings::default(), cast: BTreeMap::new(), cast_engines: BTreeMap::new(), cast_params: BTreeMap::new(), characters: BTreeMap::new(), cast_fx: BTreeMap::new(), chapters: Vec::new(), dictionary: Vec::new(), book: None, key: String::new(), tracks: Vec::new() }
+        SpeechProject { kind: KIND.into(), version: 1, name: String::new(), created: 0, settings: Settings::default(), cast: BTreeMap::new(), cast_engines: BTreeMap::new(), cast_params: BTreeMap::new(), characters: BTreeMap::new(), cast_fx: BTreeMap::new(), chapters: Vec::new(), dictionary: Vec::new(), book: None, key: String::new(), tracks: Vec::new(), director_baselines: BTreeMap::new(), director_annotations: Default::default() }
     }
 }
 
@@ -571,6 +579,11 @@ impl SpeechProject {
                 for n in [b.active, b.pinned].into_iter().flatten() {
                     if !b.takes.iter().any(|t| t.n == n) {
                         return Err(format!("block {} points at take {n}, which it does not have", b.id));
+                    }
+                }
+                if let Some(n) = b.approved_take {
+                    if b.takes.iter().filter(|take| take.n == n).count() != 1 {
+                        return Err(format!("block {} must have one saved take numbered {n} for approval", b.id));
                     }
                 }
                 if let Some(t) = b.takes.iter().find(|t| t.cut.is_some_and(|[a, z]| !(a >= 0.0 && z > a + 0.05 && z <= t.duration + 0.05))) {

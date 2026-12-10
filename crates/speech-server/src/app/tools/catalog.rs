@@ -632,6 +632,7 @@ pub(crate) fn annotations(name: &str) -> Value {
     ];
     // reads whose names the rules above miss
     const READ_NAMES: &[&str] = &[
+        "project_director_report",
         "studio_wait",
         "proxy_test",
         "openrouter_verify",
@@ -677,6 +678,8 @@ pub(crate) fn annotations(name: &str) -> Value {
     ];
     // writes over what was stored, so the earlier content is gone: a client asks first
     const OVERWRITES: &[&str] = &[
+        "block_director_accept",
+        "project_director_baseline_set",
         "openrouter_set_key",
         "voice_transcript_set",
         "cloud_set_key",

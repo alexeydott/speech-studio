@@ -174,6 +174,8 @@ pub fn pack(p: &SpeechPaths, pid: &str, with_audio: bool) -> Result<(String, u64
             for b in &mut c.blocks {
                 b.takes.clear();
                 b.active = None;
+                b.approved_take = None;
+                b.approved_take_inferred = false;
                 b.pinned = None;
                 b.error = None;
             }
