@@ -477,7 +477,7 @@ pub fn export_zip(dir: &Path, names: &[String]) -> Result<Vec<u8>, String> {
         let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
         for name in names {
             lib::audio_path(dir, name).ok_or_else(|| t!("voice-missing", name = name.clone()))?;
-            let exts: Vec<&str> = lib::AUDIO_EXTS.iter().chain(lib::PHOTO_EXTS.iter()).chain(["txt", "json", "words.json"].iter()).copied().collect();
+            let exts = lib::AUDIO_EXTS.iter().chain(lib::PHOTO_EXTS.iter()).chain(["json", "words.json"].iter()).copied();
             for ext in exts {
                 let p = dir.join(format!("{name}.{ext}"));
                 if !p.is_file() {
@@ -487,6 +487,10 @@ pub fn export_zip(dir: &Path, names: &[String]) -> Result<Vec<u8>, String> {
                 zip.start_file(format!("{name}.{ext}"), opts).map_err(|e| e.to_string())?;
                 zip.write_all(&bytes).map_err(|e| e.to_string())?;
             }
+            if let Some(transcript) = lib::read_transcript(dir, name) {
+                zip.start_file(format!("{name}.txt"), opts).map_err(|e| e.to_string())?;
+                zip.write_all(transcript.as_bytes()).map_err(|e| e.to_string())?;
+            }
         }
         zip.finish().map_err(|e| e.to_string())?;
     }
@@ -494,7 +498,7 @@ pub fn export_zip(dir: &Path, names: &[String]) -> Result<Vec<u8>, String> {
 }
 
 /// Голоса из архива экспорта: имя, занятое в библиотеке, получает номер; повторный импорт того же голоса
-/// (тот же звук побайтно) распознаётся и пропускается.
+/// (тот же звук побайтно и тот же текст рефа) распознаётся и пропускается.
 pub fn import_zip(dir: &Path, bytes: &[u8]) -> Result<(Vec<String>, Vec<String>), String> {
     let (added, same) = import_zip_mapped(dir, bytes)?;
     Ok((added.into_iter().map(|(_, to)| to).collect(), same))
@@ -511,10 +515,13 @@ pub fn import_zip_mapped(dir: &Path, bytes: &[u8]) -> Result<(Vec<(String, Strin
         }
         let entry = Path::new(f.name().map_err(|e| e.to_string())?.as_ref()).file_name().and_then(|s| s.to_str()).unwrap_or("").to_string();
         let Some((stem, ext)) = entry.strip_suffix(".words.json").map(|stem| (stem, "words.json")).or_else(|| entry.rsplit_once('.')) else { continue };
-        let name = lib::sanitize(stem);
+        let Ok(name) = lib::check_name(stem) else { continue };
+        if name.contains(':') {
+            continue;
+        }
         let ext = ext.to_ascii_lowercase();
         let known = lib::AUDIO_EXTS.contains(&ext.as_str()) || lib::PHOTO_EXTS.contains(&ext.as_str()) || ext == "txt" || ext == "json" || ext == "words.json";
-        if name.is_empty() || !known {
+        if !known {
             continue;
         }
         let mut data = Vec::new();
@@ -526,7 +533,10 @@ pub fn import_zip_mapped(dir: &Path, bytes: &[u8]) -> Result<(Vec<(String, Strin
     for (name, files) in groups {
         let Some((audio_ext, audio)) = files.iter().find(|(e, _)| lib::AUDIO_EXTS.contains(&e.as_str())) else { continue };
         if let Some(existing) = lib::audio_path(dir, &name) {
-            if std::fs::read(&existing).ok().as_deref() == Some(audio.as_slice()) {
+            let transcript = files.iter().find(|(ext, _)| ext == "txt")
+                .and_then(|(_, data)| std::str::from_utf8(data).ok()).map(str::trim).unwrap_or_default();
+            let same_transcript = lib::read_transcript(dir, &name).as_deref().unwrap_or_default() == transcript;
+            if same_transcript && std::fs::read(&existing).ok().as_deref() == Some(audio.as_slice()) {
                 same.push(name);
                 continue;
             }

@@ -59,6 +59,12 @@ release notes on GitHub are taken from the release's section.
 
 ### Fixed
 
+- **Speech project packages preserve ready takes and their references**: importing a `.speechproj` keeps current takes ready when their synthesis inputs match, even if a library voice gets a new name. Packages also carry per-language voices, block recordings, track clips and the book cover.
+
+- **A finished chapter exports on its own**: when exporting one chapter, the readiness check covers only that chapter.
+
+- **Speech exports use the encoded channel layout for loudness**: the normalizer accounts for both channels in dual-mono files and measures single-channel files as mono.
+
 - **A written pause is not little speech and not a pause to mend**: the sound flags measured the whole take, so «Спокойной ночи. [pause 5s]» was noted as «мало речи», «пауза внутри» and «слишком длинный», and those notes fed the second-opinion check that called a right take «каша». The flags now leave the written pause out: speaking time, pause length and word length are judged on the words alone (the pause is still reported when it is longer than the one asked for).
 
 - **A word that carries a written pause is not stretched**: a 5 s pause written after «Спокойной ночи.» made recognition give «ночи.» 5.8 s, and the stretch allowance covered only three seconds of a written pause, so the block stayed failed as «затянутое слово»; the allowance now covers the whole written pause (up to the 10 s the markup allows).

@@ -5,6 +5,7 @@ __pycache__/
 /casting_library/
 node_modules/
 dist/
+*.tsbuildinfo
 test_e2e_*
 
 # portable runtime — all created by install.bat / run.bat, never committed
@@ -26,6 +27,7 @@ run-dev.bat
 # Rust-порт (crates/): артефакты сборки; веса/бинари движков не коммитим
 /target/
 target/
+*.exe
 *.dll
 
 # llama.cpp prebuilt-бинари (сайдкар llama-server) — негитуемо, кладёт раунд 3
@@ -61,11 +63,17 @@ NEXT_SESSION_PROMPT.md
 # dev-данные локального запуска
 _devdata/
 
-# Локальные данные запуска: журнал, хаб студий, язык интерфейса, временные файлы, роли Live и
-# локальный запускатор с путями этой машины — в репозиторий не попадают
+# Локальные данные портативного запуска
 /journal.jsonl
 /studio-hub.json
 /ui-lang.txt
+/listen-watch.json
+/cloud/
+/dictionaries/pronunciation.json
+/reports/
+/bench/
 /tmp/
 /roles/
 /start-speech-studio.bat
+/portable.flag
+/webview-data/

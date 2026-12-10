@@ -85,6 +85,14 @@ fn preset_of<'a>(engine: &str, voice: Option<&'a str>) -> Option<&'a str> {
 
 /// Ключи синтеза всех блоков проекта при нынешних голосах и настройках.
 pub fn keys(p: &SpeechPaths, project: &SpeechProject) -> BTreeMap<String, String> {
+    keys_with_voice_tag(p, project, crate::speech::voice_tag)
+}
+
+pub(super) fn keys_with_voice_tag(
+    p: &SpeechPaths,
+    project: &SpeechProject,
+    voice_tag: impl Fn(&Path, Option<&str>) -> String,
+) -> BTreeMap<String, String> {
     let limit = ref_limit(&p.models_root);
     let entries = dictionary(p, project);
     let mut tags: BTreeMap<(String, Option<String>), String> = BTreeMap::new();
@@ -99,7 +107,7 @@ pub fn keys(p: &SpeechPaths, project: &SpeechProject) -> BTreeMap<String, String
                 .entry((own.to_string(), voice.clone()))
                 .or_insert_with(|| match preset_of(own, voice.as_deref()) {
                     Some(preset) => format!("preset:{preset}"),
-                    None => crate::speech::voice_tag(&p.voices_dir, voice.as_deref()),
+                    None => voice_tag(&p.voices_dir, voice.as_deref()),
                 })
                 .clone();
             let prep = preparation::fingerprint(&b.text, &prep_opts(p, project, project.lang_of(b), own, voice.as_deref(), &entries, project.settings.auto_stress));
@@ -1702,9 +1710,12 @@ fn round3(v: f64) -> f64 {
 /// Что мешает экспорту: блоки без звука, устаревшие, упавшие, со стёртым или изменённым после записи файлом дубля, не
 /// влезшие в реплику даже с ускорением (`duration` — единственное, что пользователь может разрешить). Пусто — можно.
 pub fn export_check(p: &SpeechPaths, pid: &str, project: &SpeechProject) -> Vec<Value> {
+    export_problems(p, pid, project, project.blocks())
+}
+
+fn export_problems<'a>(p: &SpeechPaths, pid: &str, project: &SpeechProject, blocks: impl Iterator<Item = &'a Block>) -> Vec<Value> {
     let keys = keys(p, project);
-    project
-        .blocks()
+    blocks
         .filter_map(|b| {
             let key = keys.get(&b.id).cloned().unwrap_or_default();
             match sp::status(b, &key) {
@@ -2144,7 +2155,10 @@ pub fn export(p: &SpeechPaths, pid: &str, opts: &ExportOpts, progress: &dyn Fn(V
         return Err(t!("media-bad-format", format = opts.format.clone()));
     }
     let project = crate::speech::load(&p.workspace, pid)?;
-    let check = export_check(p, pid, &project);
+    let selected_blocks = project.chapters.iter()
+        .filter(|c| opts.chapter.as_ref().is_none_or(|id| &c.id == id))
+        .flat_map(|c| c.blocks.iter());
+    let check = export_problems(p, pid, &project, selected_blocks.clone());
     // allow_unvoiced lets the done part export: a block with no usable take (not voiced, failed, or its take file
     // gone) is left out of the file and counted; "duration" (a take that is there but too long) is allow_duration's.
     let skip_unvoiced: std::collections::HashSet<String> = if opts.allow_unvoiced {
@@ -2164,11 +2178,7 @@ pub fn export(p: &SpeechPaths, pid: &str, opts: &ExportOpts, progress: &dyn Fn(V
     if !problems.is_empty() {
         return Err(t!("speech-export-not-ready", count = problems.len() as i64));
     }
-    let blocks: Vec<&Block> = project
-        .chapters
-        .iter()
-        .filter(|c| opts.chapter.as_ref().is_none_or(|id| &c.id == id))
-        .flat_map(|c| c.blocks.iter())
+    let blocks: Vec<&Block> = selected_blocks
         .filter(|b| !b.hidden && !sp::says_nothing(&b.text) && !skip_unvoiced.contains(&b.id))
         .collect();
     if blocks.is_empty() {
@@ -2302,8 +2312,9 @@ pub fn export(p: &SpeechPaths, pid: &str, opts: &ExportOpts, progress: &dyn Fn(V
     }
     progress(json!({ "type": "progress", "stage": "speech_export", "msg": t!("speech-export-loudness"), "pct": 92 }));
     let unlevelled = opts.stems.then(|| mix.clone());
+    let dual_mono = opts.format == "mp3" || (opts.format == "flac" && opts.quality.bits != Some(16));
     let levelled = match loudness(&project.settings.loudness) {
-        Some((i, tp, _)) => Some(crate::audio::loudness::level(&mut mix, SR, i, peak_for(&opts.format, tp), project.settings.loudness != "acx")?),
+        Some((i, tp, _)) => Some(crate::audio::loudness::level(&mut mix, SR, i, peak_for(&opts.format, tp), dual_mono)?),
         None => None,
     };
     let acx = project.settings.loudness == "acx";
@@ -2412,7 +2423,7 @@ pub fn export(p: &SpeechPaths, pid: &str, opts: &ExportOpts, progress: &dyn Fn(V
         let encoded = (|| -> Result<(), String> {
             match opts.format.as_str() {
                 // FLAC and MP3 as the music studios write them: libFLAC 24-bit and LAME from audio-post, tags by lofty
-                "flac" | "mp3" if !(opts.format == "flac" && opts.quality.bits == Some(16)) => {
+                "flac" | "mp3" if dual_mono => {
                     let fail = |e: String| format!("{}: {e}", target.display());
                     let mut file = std::fs::File::options().read(true).write(true).create(true).truncate(true).open(&unfinished).map_err(|e| fail(e.to_string()))?;
                     if opts.format == "mp3" {
@@ -2585,7 +2596,7 @@ fn export_clips(p: &SpeechPaths, pid: &str, project: &SpeechProject, blocks: &[&
         };
         b.mix.apply(&mut samples, SR);
         if let Some((target, tp, _)) = loudness(&project.settings.loudness) {
-            crate::audio::loudness::level(&mut samples, SR, target, peak_for(&opts.format, tp), project.settings.loudness != "acx")?;
+            crate::audio::loudness::level(&mut samples, SR, target, peak_for(&opts.format, tp), false)?;
         }
         crate::audio::wavio::write_mono_f32(&wav, &samples, SR)?;
         let label = if b.note.trim().is_empty() { crate::speech::text::visible(&b.text).chars().take(40).collect::<String>() } else { b.note.trim_end_matches(".txt").to_string() };
@@ -2812,6 +2823,38 @@ mod tests {
         assert_eq!(states, vec![("b".to_string(), "modified".to_string()), ("c".to_string(), "duration".to_string())], "a take of an old project has no size and is not compared");
         std::fs::remove_file(dir.join("a-1.flac")).unwrap();
         assert_eq!(export_check(&p, "pid", &project)[0]["state"], "missing");
+    }
+
+    #[test]
+    fn a_ready_chapter_exports_while_another_chapter_is_pending() {
+        let root = tempfile::tempdir().unwrap();
+        let p = SpeechPaths { repo_root: root.path().into(), workspace: root.path().join("ws"), voices_dir: root.path().join("voices"), models_root: root.path().join("models") };
+        let mut project = sp::from_files_split("Book", &[("Prologue.txt".into(), "Hello.".into()), ("Chapter one.txt".into(), "Good morning.".into())], "Narrator", "paragraphs");
+        project.settings.loudness = "acx".into();
+        let keys = keys(&p, &project);
+        let dir = takes_dir(&p, "pid");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = "take.wav";
+        let duration = 8;
+        let samples: Vec<_> = (0..duration * SR).map(|i| 0.2 * (i as f32 * 0.05).sin()).collect();
+        crate::audio::wavio::write_mono_f32(&dir.join(file), &samples, SR).unwrap();
+        let block = &mut project.chapters[0].blocks[0];
+        block.takes.push(Take { n: 1, file: file.into(), key: keys[&block.id].clone(), duration: f64::from(duration), ..Default::default() });
+        block.active = Some(1);
+        crate::speech::save(&p.workspace, "pid", &project).unwrap();
+        let options = ExportOpts {
+            format: "mp3".into(), chapter: Some(project.chapters[0].id.clone()), per_block: false,
+            part_minutes: None, per_chapter: false, stems: false, allow_duration: false, allow_unvoiced: false, quality: Default::default(),
+        };
+        let exported = export(&p, "pid", &options, &|_| {}).unwrap();
+        assert_eq!(exported["skipped"], 0);
+        let output = p.workspace.join("pid/exports").join(exported["file"].as_str().unwrap());
+        let decoded = root.path().join("decoded.wav");
+        crate::audio::media::extract_audio(&output, &decoded, 44_100, 2).unwrap();
+        let (channel, rate) = crate::audio::wavio::read_mono_f32(&decoded).unwrap();
+        let measured = crate::audio::loudness::integrated_lufs(&channel, rate).unwrap() + crate::audio::loudness::DUAL_MONO_DB;
+        assert!((measured + 20.0).abs() < 0.6, "exported loudness: {measured} LUFS");
+        assert_eq!(export_check(&p, "pid", &project)[0]["block"], project.chapters[1].blocks[0].id);
     }
 
     /// A whole book exported as the window exports it with «skip the unvoiced»: `BOOK` — the book's file, `BOOK_WORK` —

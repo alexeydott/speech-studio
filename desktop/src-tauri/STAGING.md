@@ -1,5 +1,31 @@
 # Сборка релиза и staging бандла
 
+## Локальная сборка Windows x64
+
+Для сборки нужны Node.js 24 с npm, стабильный Rust MSVC, Visual Studio Build Tools
+с компилятором C++, Windows SDK и CMake. Для запуска нужен WebView2 Runtime.
+
+Из корня репозитория установите зависимости npm и запустите сборку:
+
+```powershell
+npm.cmd --prefix frontend ci
+npm.cmd --prefix desktop ci
+.\scripts\build-windows.ps1
+```
+
+Скрипт собирает интерфейс и Release-версию приложения, затем обновляет
+`speech-studio.exe` в корне репозитория. Приложение запускается из этой папки
+и хранит данные рядом с EXE.
+
+Если установлены Visual Studio 2022 и 2026, а версия CMake ниже 4.2,
+перед сборкой выберите генератор для Visual Studio 2022:
+
+```powershell
+$env:CMAKE_GENERATOR = 'Visual Studio 17 2022'
+```
+
+## Сборка пакетов для публикации
+
 Релиз собирает один скрипт: `scripts/build-release.ps1` (PowerShell 5.1, файл в UTF-8 с BOM). Версия берётся из
 `desktop/src-tauri/tauri.conf.json` и обязана совпадать с `version` в `desktop/src-tauri/Cargo.toml`.
 

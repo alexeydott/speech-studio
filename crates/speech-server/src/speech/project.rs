@@ -458,6 +458,7 @@ impl SpeechProject {
         }
         self.settings.lang_voices.values_mut().for_each(&mut swap);
         self.cast.values_mut().for_each(&mut swap);
+        self.dictionary.iter_mut().for_each(|entry| swap(&mut entry.voice));
         for b in self.chapters.iter_mut().flat_map(|c| c.blocks.iter_mut()) {
             if let Some(v) = b.voice.as_mut() {
                 swap(v);
