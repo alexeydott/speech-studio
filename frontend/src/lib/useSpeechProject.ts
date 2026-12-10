@@ -11,9 +11,11 @@ import { errorText } from "./voices";
 const SAVE_DELAY = 500;
 const HISTORY = 100;
 
+type Snapshot<T> = { project: T; rev?: number };
+
 type Doc<T> = {
-  get: (pid: string) => Promise<T>;
-  put: (pid: string, project: T) => Promise<T>;
+  get: (pid: string) => Promise<Snapshot<T>>;
+  put: (pid: string, project: T, rev?: number) => Promise<Snapshot<T>>;
   /** What of the saved answer the window takes while newer local edits wait to be saved. */
   keep: (cur: T, saved: T) => T;
   /** A copy an edit may change: cheap for a book of thousands of blocks, and not touching the last undo snapshot. */
@@ -24,13 +26,13 @@ type Doc<T> = {
 };
 
 const SPEECH: Doc<SpeechProject> = {
-  get: speechApi.get,
-  put: speechApi.put,
+  get: speechApi.getWithRev,
+  put: speechApi.putWithRev,
   keep: (cur, saved) => ({ ...cur, status: saved.status }),
   clone: cloneProject,
   rebase: (base, local, server) => rebaseProject(base, local, server),
 };
-const LISTEN: Doc<ListenProject> = { get: listenApi.get, put: listenApi.put, keep: (cur) => cur };
+const LISTEN: Doc<ListenProject> = { get: listenApi.getWithRev, put: listenApi.putWithRev, keep: (cur) => cur };
 
 /**
  * One speech project in the window: read, edited locally, saved after a short pause (a PUT with the revision the
@@ -44,14 +46,14 @@ export function useSpeechProject(pid: string, onLocalChange?: (before: SpeechPro
 
 /** Saves the window's copy on top of the answer the server holds now: a job that voiced a block meanwhile is not lost
  * and the edits made during the voicing are not refused. Three tries, each merging onto a fresh answer. */
-async function rebaseAndSave<T>(doc: Doc<T>, pid: string, base: T, local: T): Promise<T> {
+async function rebaseAndSave<T>(doc: Doc<T>, pid: string, base: T, local: T): Promise<Snapshot<T>> {
   const rebase = doc.rebase;
   if (!rebase) throw new Error("no rebase for this project kind");
   let conflict: unknown = null;
   for (let attempt = 0; attempt < 3; attempt++) {
     const server = await doc.get(pid);
     try {
-      return await doc.put(pid, rebase(base, local, server));
+      return await doc.put(pid, rebase(base, local, server.project), server.rev);
     } catch (e) {
       if (!(e instanceof ApiError && e.code === "project_changed")) throw e;
       conflict = e;
@@ -73,6 +75,9 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
   const latest = useRef<T | null>(null);
   /** What the server holds as far as this window knows: the base of the next merge. */
   const lastSaved = useRef<T | null>(null);
+  const baseRev = useRef<number | undefined>(undefined);
+  const readSequence = useRef(0);
+  const dirty = useRef(false);
   /** The end of the save chain: a save runs only after every save asked for before it has settled. */
   const tail = useRef<Promise<void>>(Promise.resolve());
   /** A save is waiting for the chain to reach it; a burst of flushes waits for that one instead of writing again. */
@@ -94,22 +99,35 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
   // while the answer is on its way is not replaced by it — the read would drop the keystrokes and the autosave then
   // write the older text back; the window keeps its copy and the next save merges it onto the answer.
   const load = useCallback(() => {
+    if (dirty.current || timer.current !== null || queued.current || inFlight.current) {
+      noticeWhileSaving.current = true;
+      return Promise.resolve(latest.current ?? undefined);
+    }
     const at = edits.current;
+    const read = ++readSequence.current;
     return doc.get(pid).then(
-      (p) => {
-        if (edits.current !== at && latest.current) {
-          // The answer was read but not installed, and reading it still moved the revision `api.ts` remembers. A plain PUT
-          // of the kept copy would now be accepted over the takes this answer carries, so the next save reads and merges.
-          recoverNext.current = true;
+      ({ project: p, rev }) => {
+        if (read !== readSequence.current) return latest.current ?? undefined;
+        if ((edits.current !== at || inFlight.current || queued.current) && latest.current) {
+          noticeWhileSaving.current = true;
           return latest.current;
         }
+        baseRev.current = rev;
         latest.current = p; lastSaved.current = p; setProject(p); setError(null); return p;
       },
-      (e: unknown) => { setError(errorText(e)); },
+      (e: unknown) => { if (read === readSequence.current) setError(errorText(e)); },
     );
   }, [pid, doc]);
   useEffect(() => { past.current = []; future.current = []; load(); }, [load]);
   useEffect(() => () => { past.current = []; future.current = []; }, []);
+
+  const refresh = useCallback(() => {
+    if (inFlight.current || queued.current || timer.current !== null || dirty.current) {
+      noticeWhileSaving.current = true;
+      return;
+    }
+    void load();
+  }, [load]);
 
   const doSave = useCallback(async () => {
     const p = latest.current;
@@ -120,7 +138,10 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
     try {
       if (!recoverNext.current) {
         try {
-          const saved = await doc.put(pid, p);
+          const at = edits.current;
+          const { project: saved, rev } = await doc.put(pid, p, baseRev.current);
+          baseRev.current = rev;
+          dirty.current = edits.current !== at;
           lastSaved.current = saved;
           if (latest.current === p) { latest.current = saved; setProject(saved); }
           else setProject((cur) => (cur ? doc.keep(cur, saved) : cur));
@@ -136,7 +157,12 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
       if (!doc.rebase) {
         recoverNext.current = false;
         lastSaved.current = null;
-        await load();
+        const latestRead = await doc.get(pid);
+        baseRev.current = latestRead.rev;
+        latest.current = latestRead.project;
+        lastSaved.current = latestRead.project;
+        dirty.current = false;
+        setProject(latestRead.project);
         setError(i18n.t("speech.changedElsewhere"));
         return;
       }
@@ -150,7 +176,9 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
         let merged: T | null = null;
         for (let attempt = 0; attempt < 3 && !merged; attempt++) {
           const local = latest.current ?? p;
-          last = await rebaseAndSave(doc, pid, compared, local);
+          const result = await rebaseAndSave(doc, pid, compared, local);
+          last = result.project;
+          baseRev.current = result.rev;
           if (latest.current === local) merged = last;
           // The next pass compares against the copy this one already saved: a field changed back reads as a change
           // again, not as untouched, so a reversion is not overwritten with the previous pass's value.
@@ -158,6 +186,7 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
         }
         recoverNext.current = false;
         if (merged) {
+          dirty.current = false;
           lastSaved.current = merged;
           latest.current = merged;
           setProject(merged);
@@ -197,7 +226,7 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
       inFlight.current = false;
       setSaving(false);
       // A queued save makes the same read-and-merge itself: reloading now would drop the working copy it is to write.
-      if (!queued.current && !failed && noticeWhileSaving.current) {
+      if (!queued.current && !failed && timer.current === null && !dirty.current && noticeWhileSaving.current) {
         noticeWhileSaving.current = false;
         if (!timer.current) void load();
       }
@@ -234,6 +263,7 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
     }
     const next = change(doc.clone ? doc.clone(cur) : structuredClone(cur));
     edits.current += 1;
+    dirty.current = true;
     latest.current = next;
     setProject(next);
     onLocalChange?.(cur, next);
@@ -248,6 +278,7 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
     from.current = from.current.slice(0, -1);
     to.current = [...to.current, structuredClone(cur)].slice(-HISTORY);
     edits.current += 1;
+    dirty.current = true;
     latest.current = target;
     setProject(target);
     onLocalChange?.(cur, target);
@@ -283,5 +314,5 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
     load();
   });
 
-  return { project, error, saving, edit, undo, redo, canUndo: history.undo > 0, canRedo: history.redo > 0, reload: load, flush: save, pending: () => timer.current !== null || queued.current || inFlight.current };
+  return { project, error, saving, edit, undo, redo, canUndo: history.undo > 0, canRedo: history.redo > 0, reload: load, refresh, flush: save, pending: () => timer.current !== null || queued.current || inFlight.current };
 }

@@ -1088,6 +1088,7 @@
     "noProjects": "Aún no hay proyectos.",
     "untitled": "Sin título",
     "readyOf": "{{ready}} de {{total}} locutados",
+    "dictionaryBroken": "No se puede leer el diccionario de pronunciación: el recuento de locutados puede ser menor",
     "deleteProject": "Eliminar el proyecto",
     "deleteProjectMessage": "{{name}} irá a la papelera con sus tomas y exportaciones.",
     "delete": "Eliminar",
@@ -1638,7 +1639,9 @@
     "reviewShow_fix": "por corregir ({{n}})",
     "review_none": "Sin revisar de oído: pulsa cuando la escuches",
     "review_approved": "Revisada de oído: suena bien",
-    "review_fix": "Por corregir: no suena bien"
+    "review_fix": "Por corregir: no suena bien",
+    "changedElsewhere": "El diccionario se cambió en otro lugar: tus cambios sin guardar se sustituyeron por sus reglas actuales",
+    "countsFailed": "No se pudieron leer las apariciones de las reglas: {{cause}}"
   },
   "prep": {
     "layer_dictionary": "diccionario",

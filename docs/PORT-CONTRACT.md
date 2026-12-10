@@ -17,8 +17,9 @@ the token from `SPEECH_STUDIO_API_TOKEN`. A refusal is the plain text "This stud
 agents on this computer." with status 403.
 
 Errors are JSON in every route: {"error": "<code>", "detail": "<human text>"} with 400, 404, 409 or 500. A stale
-window save answers 409 with `error` = `project_changed`: the project was changed by another window, an agent or a job,
-so the window must read it again before saving.
+save answers 409 with `error` = `project_changed`: a whole-project PUT and the project dictionary PUT carry
+`X-Project-Rev`, the revision their state was read at, and the studio refuses them when another window, an agent or a
+job saved that project after it, so the window must read it again before saving.
 
 ## Server-sent events
 
@@ -79,6 +80,13 @@ so the window must read it again before saving.
 | --- | --- | --- |
 | GET, PUT | /dictionary | text_api.rs |
 | POST | /dictionary/import | text_api.rs |
+
+The dictionary routes carry the same envelope in and out: `{"entries": [...]}`, the rules in the order they apply; a
+PUT replaces the whole list. The project's rules are not part of `project.json`: `GET /projects/{pid}` answers
+`dictionary: []`, and `GET /projects/{pid}/dictionary` answers the rules of the project folder's `dictionary.json`.
+`PUT /projects/{pid}/dictionary` replaces that list whole — an empty list clears the project's rules — and an
+ordinary whole-project `PUT /projects/{pid}` carries no dictionary, so an empty `dictionary` array in it leaves the
+stored rules as they are.
 
 ### engine
 

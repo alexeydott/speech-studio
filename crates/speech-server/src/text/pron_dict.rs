@@ -135,29 +135,61 @@ pub struct Compiled {
     pub slots: Vec<Slot>,
     /// слово-подсказка → места записей: проверяются только те, чьё слово есть в тексте
     by_word: std::collections::HashMap<String, Vec<usize>>,
-    /// записи без слова-подсказки: выражения, слова с `*`, слова с учётом регистра и из нескольких частей
+    /// записи без слова-подсказки: выражения, слова с `*` по краю, без границ слова и из нескольких частей
     others: Vec<usize>,
     /// записи с `*`: слово ищется по началу слова текста, выражение решает остальное
     wild: Vec<(String, usize)>,
 }
 
+/// Слова текста по тем же границам, что у `compile()`: `\p{L}`/`\p{N}` — не то же, что `char::is_alphanumeric()`
+/// (тот считает буквой комбинирующие знаки вроде ивритских огласовок через `Other_Alphabetic`), а индекс обязан резать
+/// текст тем же словом, какое видит выражение, иначе правило с границей слова до него не дойдёт.
+fn word_runs(text: &str) -> impl Iterator<Item = &str> {
+    static WORD: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    WORD.get_or_init(|| regex::Regex::new(r"[\p{L}\p{N}]+").expect("the word class is a valid expression"))
+        .find_iter(text)
+        .map(|found| found.as_str())
+}
+
+/// Слово вместе с комбинирующими знаками: знак, который сворачивается в букву (`α` + U+0345 — это `αι` для `(?i)`),
+/// продолжает слово, которое видит выражение, а `word_runs` обрезал бы его на знаке.
+fn marked_word_runs(text: &str) -> impl Iterator<Item = &str> {
+    static MARKED: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    MARKED
+        .get_or_init(|| regex::Regex::new(r"[\p{L}\p{N}][\p{L}\p{N}\p{M}]*").expect("the word-with-marks class is a valid expression"))
+        .find_iter(text)
+        .map(|found| found.as_str())
+}
+
 impl Compiled {
-    /// Места записей, которые могут сработать в тексте: чьё слово в нём встретилось, и все записи без подсказки.
-    pub fn candidates(&self, lowered: &str) -> Vec<usize> {
+    /// Места записей, которые могут сработать в тексте: чьё слово в нём встретилось, и все записи без подсказки. Текст
+    /// режется по словам до сворачивания регистра: нижний регистр `İ` — это `i` и точка, и границы слов стали бы не те,
+    /// что проверяет выражение.
+    pub fn candidates(&self, text: &str) -> Vec<usize> {
         let mut found = self.others.clone();
         if !self.by_word.is_empty() || !self.wild.is_empty() {
-            for word in lowered.split(|c: char| !c.is_alphanumeric()) {
-                if word.is_empty() {
-                    continue;
-                }
-                if let Some(list) = self.by_word.get(word) {
-                    found.extend_from_slice(list);
-                }
-                for (prefix, index) in &self.wild {
-                    if word.starts_with(prefix.as_str()) {
-                        found.push(*index);
+            let mut lookup = |word: &str| {
+                let folded = fold_key(word).into_owned();
+                // a mark that keeps its own identity in folding is a boundary for the expression: the same word without it
+                // is the key it matches (a folded iota followed by a combining acute is `αι`, not `αι` + acute)
+                let mut keys = vec![folded];
+                keys.extend(folded_parts(word));
+                for key in keys {
+                    if let Some(list) = self.by_word.get(key.as_str()) {
+                        found.extend_from_slice(list);
+                    }
+                    for (prefix, index) in &self.wild {
+                        if key.starts_with(prefix.as_str()) {
+                            found.push(*index);
+                        }
                     }
                 }
+            };
+            for run in marked_word_runs(text) {
+                for word in word_runs(run) {
+                    lookup(word);
+                }
+                lookup(run);
             }
         }
         found.sort_unstable();
@@ -181,8 +213,8 @@ pub(crate) fn content_key(entries: &[Entry]) -> u64 {
     let mut h = blake3::Hasher::new();
     for e in entries {
         for part in [&e.id, &e.kind, &e.find, &e.say, &e.lang, &e.voice, &e.engine] {
+            h.update(&(part.len() as u64).to_le_bytes());
             h.update(part.as_bytes());
-            h.update(b"\x1f");
         }
         h.update(&[e.enabled as u8, e.case_sensitive as u8, e.whole_word as u8]);
     }
@@ -218,6 +250,69 @@ pub fn compiled(entries: &[Entry]) -> std::sync::Arc<Compiled> {
     guard.insert(0, Cache { key, compiled: built.clone() });
     guard.truncate(4);
     built
+}
+
+/// Место записи в индексе слов: нижний регистр — не то же, что свёртка регистра у выражения. `(?i)` считает `σ` и
+/// конечную `ς` одной буквой, а `to_lowercase` оставляет их разными; ключ проходит через верхний регистр, чтобы обе
+/// стороны попали в одну букву. Буквы, чей верхний регистр состоит из нескольких букв (`ß`), остаются как есть.
+fn fold_key(s: &str) -> std::borrow::Cow<'_, str> {
+    if s.chars().all(|c| fold_char(c) == c) {
+        return std::borrow::Cow::Borrowed(s);
+    }
+    s.chars().map(fold_char).collect::<String>().into()
+}
+
+fn fold_char(c: char) -> char {
+    let mut upper = c.to_uppercase();
+    match (upper.next(), upper.next()) {
+        (Some(first), None) => first.to_lowercase().next().unwrap_or(first),
+        _ => c,
+    }
+}
+
+/// The folded word split at combining marks that keep their own identity in folding: such a mark is a boundary for the
+/// expression, so the word it matches ends before it (a folded iota followed by U+0301 matches `αι`, not `αι` + acute),
+/// and the following letters are another word.
+fn folded_parts(word: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    for ch in word.chars() {
+        let folded = fold_char(ch);
+        if folded == ch && !ch.is_alphanumeric() {
+            if !current.is_empty() {
+                parts.push(std::mem::take(&mut current));
+            }
+            continue;
+        }
+        current.push(folded);
+    }
+    if !current.is_empty() {
+        parts.push(current);
+    }
+    parts
+}
+
+/// Первое слово записи в свёрнутом регистре — то, с чего начинается её поиск; `None`, если поиск начинается не с
+/// буквы или цифры (выражение, знак, `*`), и если запись без границ слова может сработать в середине чужого слова: такие
+/// проверяются всегда.
+fn first_word(e: &Entry) -> Option<String> {
+    if e.kind == "regex" || e.find.is_empty() || !e.whole_word {
+        return None;
+    }
+    // the word the expression starts with, marks included: a mark that folds into a letter is part of it (`α` + U+0345 is
+    // `αι` to the case-insensitive expression), and a hint cut at the mark would never be looked up for the folded text
+    let word = marked_word_runs(&e.find).next().filter(|word| e.find.starts_with(*word))?;
+    // a hint is only safe when its letters fold one to one: an uppercase letter that expands to two (`ᾀ` -> `ἈΙ`) keeps a
+    // different hint than the lowercase while the expression matches both, and the rule would never be looked up
+    if !word.chars().all(simple_case) {
+        return None;
+    }
+    Some(fold_key(word).into_owned())
+}
+
+/// A letter whose case maps to one letter in both directions, so a folded word is a safe index hint for it.
+fn simple_case(ch: char) -> bool {
+    ch.to_lowercase().count() == 1 && ch.to_uppercase().count() == 1
 }
 
 /// Подстановка REX: `$N` и `\N` — группы, `\U…\E`, `\L…\E` — регистр до конца или до `\E`, `\u`, `\l` — следующая буква.
@@ -318,12 +413,29 @@ pub fn apply(text: &str, entries: &[Entry], scope: &Scope, phonemes_ok: bool) ->
     let compiled = compiled(entries);
     let mut segs = segments(text);
     let mut res = Applied::default();
-    // Слово из замены само может сработать записью ниже, поэтому список записей для проверки собирается по тексту,
-    // каким он стал: это дешевле, чем перебирать словарь в сотню тысяч слов после каждой замены.
-    let mut from = 0;
+    // Кандидаты ищутся по каждому свободному куску отдельно: замена может убрать разделитель, и тогда соседние куски
+    // слились бы в слово, которого в тексте нет, а выражение следующей записи проверяет куски по границам, которые у
+    // него действительно есть. Список собирается заново только после замены: без неё свободные куски те же.
+    let candidates_of = |segs: &[(String, bool)]| {
+        let mut candidates = Vec::new();
+        for (seg, free) in segs {
+            if *free {
+                candidates.extend(compiled.candidates(seg));
+            }
+        }
+        candidates.sort_unstable();
+        candidates.dedup();
+        candidates
+    };
+    let mut candidates = candidates_of(&segs);
+    // `from` — первая ещё не проверенная запись, `cursor` ведёт по собранному списку.
+    let (mut from, mut cursor) = (0usize, 0usize);
     loop {
-        let lowered: String = segs.iter().map(|(seg, _)| seg.to_lowercase()).collect();
-        let Some(index) = compiled.candidates(&lowered).into_iter().find(|index| *index >= from) else { break };
+        while cursor < candidates.len() && candidates[cursor] < from {
+            cursor += 1;
+        }
+        let Some(&index) = candidates.get(cursor) else { break };
+        cursor += 1;
         from = index + 1;
         let slot = &compiled.slots[index];
         let e = &slot.entry;
@@ -342,9 +454,9 @@ pub fn apply(text: &str, entries: &[Entry], scope: &Scope, phonemes_ok: bool) ->
             }
         };
         let mut next: Vec<(String, bool)> = Vec::new();
-        for (seg, free) in segs {
-            if !free {
-                next.push((seg, false));
+        for (seg, free) in &segs {
+            if !*free {
+                next.push((seg.clone(), false));
                 continue;
             }
             let mut last = 0;
@@ -374,7 +486,14 @@ pub fn apply(text: &str, entries: &[Entry], scope: &Scope, phonemes_ok: bool) ->
                 next.push((seg[last..].to_string(), true));
             }
         }
+        // Слово из замены само может сработать записью ниже, поэтому список для проверки собирается по тексту, каким
+        // он стал: без замены он тот же, и собирать его на каждой отключённой записи незачем.
+        let changed = next != segs;
         segs = next;
+        if changed {
+            candidates = candidates_of(&segs);
+            cursor = 0;
+        }
     }
     res.text = segs.into_iter().map(|(s, _)| s).collect();
     res
@@ -383,9 +502,8 @@ pub fn apply(text: &str, entries: &[Entry], scope: &Scope, phonemes_ok: bool) ->
 /// Сколько раз каждая запись сработала бы в тексте (без учёта порядка) — счётчик в окне словаря.
 pub fn counts(text: &str, entries: &[Entry]) -> Vec<(String, usize)> {
     let compiled = compiled(entries);
-    let lowered = text.to_lowercase();
     let mut seen: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
-    for index in compiled.candidates(&lowered) {
+    for index in compiled.candidates(text) {
         let n = match compiled.slots[index].regex() {
             Ok(re) => re.find_iter(text).flatten().filter(|m| !m.as_str().is_empty()).count(),
             Err(_) => 0,
@@ -416,6 +534,21 @@ pub fn save_global(repo_root: &Path, entries: &[Entry]) -> Result<(), String> {
     std::fs::create_dir_all(path.parent().expect("a folder")).map_err(|e| e.to_string())?;
     let text = serde_json::to_string_pretty(&File { version: 1, entries: entries.to_vec() }).map_err(|e| e.to_string())?;
     crate::platform::fs::write_atomic(&path, text.as_bytes())
+}
+
+/// Токен содержимого словаря: все поля всех записей по порядку. Список, прочитанный по страницам, сохраняется, только
+/// пока файл, из которого его читали, — тот же самый список; сравниваются токены, а не записи по одной.
+pub fn revision(entries: &[Entry]) -> String {
+    let mut h = blake3::Hasher::new();
+    for e in entries {
+        for part in [&e.id, &e.kind, &e.find, &e.say, &e.lang, &e.voice, &e.engine, &e.note, &e.source, &e.review] {
+            h.update(&(part.len() as u64).to_le_bytes());
+            h.update(part.as_bytes());
+        }
+        h.update(&[e.enabled as u8, e.case_sensitive as u8, e.whole_word as u8]);
+        h.update(b"\x1e");
+    }
+    h.finalize().to_hex()[..16].to_string()
 }
 
 /// Записи без пустого `find`, известного типа, с собирающимся шаблоном и уникальным id.
@@ -462,7 +595,8 @@ pub fn import_balabolka(file_name: &str, bytes: &[u8]) -> Result<Vec<Entry>, Str
     if ext == "dic" {
         entries.sort_by(|a, b| b.case_sensitive.cmp(&a.case_sensitive).then(b.find.chars().count().cmp(&a.find.chars().count())));
     }
-    Ok(entries.into_iter().filter(|e| compile(e).is_ok()).collect())
+    // собрать можно только выражение: слово и фонемы экранируются и шаблоном не являются
+    Ok(entries.into_iter().filter(|e| e.kind != "regex" || compile(e).is_ok()).collect())
 }
 
 fn decode(bytes: &[u8]) -> String {
@@ -642,16 +776,114 @@ mod tests {
         assert_eq!((b[0].kind.as_str(), b[1].kind.as_str(), b[1].say.as_str()), ("word", "regex", "$2"));
         assert_eq!(import_balabolka("a.dic", &[0xCA, 0xCE, 0xD2, b'=', 0xEA, 0xEE, 0xF2]).unwrap()[0].find, "КОТ");
     }
-}
 
-
-/// Первое слово записи в нижнем регистре — то, с чего начинается её поиск; `None`, если поиск начинается не с буквы
-/// или цифры (выражением или знаком): такие проверяются всегда.
-fn first_word(e: &Entry) -> Option<String> {
-    if e.kind == "regex" || e.find.is_empty() {
-        return None;
+    #[test]
+    fn a_removed_separator_keeps_the_free_segments_a_later_rule_checks() {
+        let r = apply("foo-bar", &[e("regex", "-", ""), e("word", "bar", "BAZ")], &ANY, false);
+        assert_eq!(r.text, "fooBAZ");
     }
-    let lowered = e.find.to_lowercase();
-    let word: String = lowered.chars().take_while(|c| c.is_alphanumeric()).collect();
-    (!word.is_empty()).then_some(word)
+
+    #[test]
+    fn rules_that_cannot_fire_do_not_change_the_order_of_the_ones_that_do() {
+        // отключённая, чужая по голосу и сломанная записи ничего не меняют, а записи ниже применяются в своём порядке
+        let mut disabled = e("regex", "(foo)", "bar");
+        disabled.enabled = false;
+        let mut for_anna = e("word", "кот", "котик");
+        for_anna.voice = "Anna".into();
+        let entries = [disabled, for_anna, e("regex", "(", "x"), e("word", "кот", "кис")];
+        let r = apply("кот и кот", &entries, &ANY, false);
+        assert_eq!(r.text, "кис и кис", "the first applicable rule replaces every occurrence");
+        assert_eq!(r.hits.len(), 2);
+        assert_eq!(r.broken.len(), 1, "the broken rule is named once");
+    }
+
+    #[test]
+    fn a_case_insensitive_rule_is_found_through_unicode_case_folding() {
+        // (?i) считает σ и конечную ς одной буквой, а to_lowercase — нет; индекс слов обязан их свести.
+        // В тексте Σ в конце слова, в записи — конечная сигма ς: без свёртки ключ записи не нашёлся бы в индексе.
+        let entries = [e("word", "σοφιας", "софиас")];
+        assert_eq!(apply("ΣΟΦΙΑΣ", &entries, &ANY, false).text, "софиас");
+        assert_eq!(counts("ΣΟΦΙΑΣ", &entries), [("σοφιας".to_string(), 1)]);
+    }
+
+    #[test]
+    fn a_word_boundary_is_the_unicode_class_the_expression_uses() {
+        // Ивритская огласовка — комбинирующий знак: для `compile()` она не буква и не цифра, поэтому граница слова у `ב`
+        // в `בָ` есть, а `char::is_alphanumeric()` считает её буквой (Other_Alphabetic). Индекс слов обязан резать текст
+        // по классам выражения, иначе правило с границей слова не попадёт в кандидаты и не сработает.
+        let entries = [e("word", "ב", "бет")];
+        assert_eq!(apply("בָ", &entries, &ANY, false).text, "бет\u{05b8}");
+        assert_eq!(counts("בָ", &entries), [("ב".to_string(), 1)]);
+        assert_eq!(first_word(&entries[0]), Some("ב".to_string()), "the hint is the same word the expression matches");
+    }
+
+    #[test]
+    fn a_mark_that_folds_into_a_letter_is_looked_up_with_its_word() {
+        // `α` + U+0345 COMBINING GREEK YPOGEGRAMMENI folds to `αι`, which the case-insensitive expression matches even though
+        // the plain word run stops at the mark: the run with its marks must be looked up too
+        let entry = e("word", "αι", "альфа-йота");
+        assert_eq!(apply("\u{3b1}\u{345}", std::slice::from_ref(&entry), &ANY, false).text, "альфа-йота");
+        assert_eq!(counts("\u{3b1}\u{345}", std::slice::from_ref(&entry)), [("αι".to_string(), 1)]);
+        // a plain combining mark after the folded one is a boundary for the expression, not part of the word
+        // the expression matches the folded word; the combining acute after it is outside the match
+        assert!(apply("\u{3b1}\u{345}\u{301}", std::slice::from_ref(&entry), &ANY, false).text.starts_with("альфа-йота"));
+        // the acute is a boundary, not a joiner: the following letter is another word, so the rule still applies
+        assert!(apply("\u{3b1}\u{345}\u{301}\u{3b2}", std::slice::from_ref(&entry), &ANY, false).text.starts_with("альфа-йота"));
+        // and the plain tokens of a run with marks are still looked up: a rule for `e` matches `e` + U+0301 as before
+        let plain = e("word", "e", "е");
+        assert_eq!(apply("e\u{301}", std::slice::from_ref(&plain), &ANY, false).text, "е\u{301}");
+    }
+
+    #[test]
+    fn a_rule_written_with_a_folding_mark_is_found_through_its_folded_hint() {
+        // `α` + U+0345 COMBINING GREEK YPOGEGRAMMENI and `αι` are one word to the case-insensitive expression: the mark
+        // folds to iota. The hint stored for the index must be that folded word, not the plain run that stops at the mark,
+        // or the rule is excluded from candidates before its expression runs.
+        let entry = e("word", "\u{3b1}\u{345}", "альфа-йота");
+        assert_eq!(apply("\u{3b1}\u{3b9}", std::slice::from_ref(&entry), &ANY, false).text, "альфа-йота");
+        assert_eq!(counts("\u{3b1}\u{3b9}", std::slice::from_ref(&entry)), [("\u{3b1}\u{345}".to_string(), 1)]);
+        // the written form still matches, and both forms select the same rule
+        assert_eq!(apply("\u{3b1}\u{345}", std::slice::from_ref(&entry), &ANY, false).text, "альфа-йота");
+        // the index hint is the folded word too: the plain run would end at the mark and never be looked up
+        assert_eq!(first_word(&entry), Some("\u{3b1}\u{3b9}".to_string()));
+    }
+
+    #[test]
+    fn a_letter_whose_case_folds_to_two_letters_is_still_found() {
+        // `ᾀ` and `ᾈ` have two-letter uppercase expansions while the case-insensitive expression matches both: the folded
+        // word is no safe hint, so the rule is checked on every text instead of being skipped
+        let entry = e("word", "ᾀ", "альфа");
+        assert_eq!(apply("ᾈ", std::slice::from_ref(&entry), &ANY, false).text, "альфа");
+        assert_eq!(counts("ᾈ", std::slice::from_ref(&entry)), [("ᾀ".to_string(), 1)]);
+    }
+
+    #[test]
+    fn a_rule_with_a_dotted_capital_is_found_before_lowercasing_moves_the_letters() {
+        // `İ` lowercases to `i` and a combining dot: lowercasing the text before splitting it would cut the word there
+        let mut exact = e("word", "İstanbul", "Стамбул");
+        exact.case_sensitive = true;
+        assert_eq!(apply("İstanbul", std::slice::from_ref(&exact), &ANY, false).text, "Стамбул");
+        assert_eq!(counts("İstanbul", std::slice::from_ref(&exact)), [("İstanbul".to_string(), 1)]);
+    }
+
+    #[test]
+    fn a_rule_without_word_boundaries_matches_inside_a_longer_word() {
+        let mut inside = e("word", "кот", "котик");
+        inside.whole_word = false;
+        let r = apply("котлета и кот", std::slice::from_ref(&inside), &ANY, false);
+        assert_eq!(r.text, "котиклета и котик");
+        assert_eq!(counts("котлета и кот", std::slice::from_ref(&inside)), [("кот".to_string(), 2)]);
+        // границы слова выключены и у шаблона с `*`: он срабатывает не только с начала слова текста
+        let mut tail = e("word", "от*", "отэ");
+        tail.whole_word = false;
+        assert_eq!(apply("котлета", std::slice::from_ref(&tail), &ANY, false).text, "котэлета");
+        // в письме без пробелов границ слова у иероглифа нет вовсе
+        let mut cjk = e("word", "猫", "猫咪");
+        cjk.whole_word = false;
+        assert_eq!(apply("我喜欢猫", std::slice::from_ref(&cjk), &ANY, false).text, "我喜欢猫咪");
+        // от границ слова зависит отпечаток: кэш обязан собрать записи заново
+        let mut bounded = inside.clone();
+        bounded.whole_word = true;
+        assert_ne!(content_key(std::slice::from_ref(&inside)), content_key(std::slice::from_ref(&bounded)));
+    }
 }

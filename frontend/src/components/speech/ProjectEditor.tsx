@@ -122,7 +122,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
   // job's reload never passes through the local edit path.
   const localChange = useRef<((before: SpeechProject, after: SpeechProject) => void) | null>(null);
   const onLocalChange = useCallback((before: SpeechProject, after: SpeechProject) => { localChange.current?.(before, after); }, []);
-  const { project, error, saving, edit, undo, redo, canUndo, canRedo, flush, reload } = useSpeechProject(pid, onLocalChange);
+  const { project, error, saving, edit, undo, redo, canUndo, canRedo, flush, reload, refresh } = useSpeechProject(pid, onLocalChange);
   const [job, setJob] = useState<{ id: string; ids: string[] | null; suffix?: string[] | null; forced?: boolean } | null>(null);
   const latestProject = useRef(project);
   const latestJob = useRef(job);
@@ -165,6 +165,9 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
   const [dictionary, setDictionary] = useState(false);
   const [searching, setSearching] = useState(false);
   const [found, setFound] = useState<{ re: RegExp | null; current: string | null }>({ re: null, current: null });
+  const onFound = useCallback((re: RegExp | null, current: string | null) => setFound({ re, current }), []);
+  // стабильная ссылка для окна словаря: новый колбэк на каждый рендер — лишняя зависимость его эффектов
+  const onDictionarySaved = useCallback(() => { refresh(); }, [refresh]);
   const [timelineOpen, setTimelineOpen] = useState(false);
   const [directorOpen, setDirectorOpen] = useState(false);
   const [directorReport, setDirectorReport] = useState<DirectorReport | null>(null);
@@ -178,7 +181,6 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     if (wasSaving.current && !saving) setProjectSaved((n) => n + 1);
     wasSaving.current = saving;
   }, [saving]);
-  const onFound = useCallback((re: RegExp | null, current: string | null) => setFound({ re, current }), []);
   useEffect(() => {
     if ((!directorOpen && !timelineOpen) || saving) return;
     let alive = true;
@@ -1802,7 +1804,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
           onApply={(kept) => { edit((p) => { for (const b of blockList(p)) { const c = kept.find((x) => x.id === b.id); if (c && b.text === c.before) b.text = c.after; } return p; }); setEnriched(null); }} />
       )}
       {history && <HistoryDialog pid={pid} level={project.settings.loudness} onClose={() => setHistory(false)} onRepeat={(block, seed) => { setHistory(false); void runSynth({ ids: [block], force: true, seed }); }} />}
-      {dictionary && <DictionaryDialog pid={pid} project={project} onSaved={() => { void flush(); }} onClose={() => setDictionary(false)} />}
+      {dictionary && <DictionaryDialog pid={pid} project={project} onSaved={onDictionarySaved} onClose={() => setDictionary(false)} />}
       {recast && (
         <RecastDialog speaker={recast.speaker} from={project.cast[recast.speaker] ?? null} to={recast.to} blocks={castBlocks(recast.speaker)} engine={project.settings.engine}
           onApply={(revoice) => {

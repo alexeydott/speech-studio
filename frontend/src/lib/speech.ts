@@ -1,4 +1,4 @@
-import { BASE, coded, postCoded, sendCoded, getCoded, getCodedPeek, getCodedPolled, type VoiceAge, type VoiceGender } from "./api";
+import { BASE, coded, postCoded, sendCoded, sendCodedWithRev, getCoded, getCodedPeek, getCodedWithRev, getCodedPolled, type VoiceAge, type VoiceGender } from "./api";
 
 export type Take = {
   n: number; file: string; duration: number; seed: number; temperature: number; key: string; created: number;
@@ -129,7 +129,7 @@ export type SpeechProject = {
 export type TrackClip = { id: string; file: string; label: string; start: number; duration: number; cut: [number, number] | null; mix?: Mix; source?: { studio: string; song: string; values: Record<string, unknown> } };
 export type Track = { id: string; name: string; gain_db: number; muted: boolean; clips: TrackClip[] };
 export type MusicStudio = { id: string; name: string; page: string; running: boolean; fields: import("./cloud").CloudField[] };
-export type ProjectCard = { pid: string; kind: string; name: string; mtime: number; created?: number; blocks?: number; ready?: number };
+export type ProjectCard = { pid: string; kind: string; name: string; mtime: number; created?: number; blocks?: number; ready?: number; dictionary_error?: string };
 export type ExportFormat = "wav" | "flac" | "mp3" | "ogg" | "m4a" | "m4b";
 /** The export's sample rate, bit depth (WAV, FLAC) and bitrate (MP3, OGG, M4A); unset — the format's own. */
 export type ExportQuality = { sample_rate?: number; bits?: number; kbps?: number };
@@ -201,10 +201,22 @@ export const speechApi = {
   /** The project as the server holds it, read to decide what to play: it does not become the window's copy and does not
    * move the revision that copy is at. */
   peek: (pid: string) => getCodedPeek<SpeechProject>(`/projects/${pid}`),
-  put: (pid: string, project: SpeechProject) => {
+  /** The project and the revision its own answer named, so the window keeps that revision with that snapshot. */
+  getWithRev: async (pid: string) => {
+    const { body, rev } = await getCodedWithRev<SpeechProject>(`/projects/${pid}`);
+    return { project: body, rev };
+  },
+  put: (pid: string, project: SpeechProject, base?: number) => {
     const { status: _status, ...body } = project;
     void _status;
-    return sendCoded<SpeechProject>("PUT", `/projects/${pid}`, body);
+    return sendCoded<SpeechProject>("PUT", `/projects/${pid}`, body, base === undefined ? undefined : { "x-project-rev": String(base) });
+  },
+  /** The saved project and the revision its own answer named, for the same reason. */
+  putWithRev: async (pid: string, project: SpeechProject, base?: number) => {
+    const { status: _status, ...body } = project;
+    void _status;
+    const { body: saved, rev } = await sendCodedWithRev<SpeechProject>("PUT", `/projects/${pid}`, body, base === undefined ? undefined : { "x-project-rev": String(base) });
+    return { project: saved, rev };
   },
   /** Replaces all the text of a project (or clears it with an empty text); the project's name, settings and cast stay. */
   replaceText: (pid: string, body: { text: string; split?: "paragraphs" | "lines" | "blank" }) => postCoded<SpeechProject>(`/projects/${pid}/text`, body),
@@ -279,9 +291,23 @@ export const speechApi = {
   directSpeech: (text: string) => postCoded<{ parts: { speech: boolean; text: string }[]; speaker: string }>("/text/direct-speech", { text }),
   prepare: (text: string, pid?: string, block?: string, engine?: string) => postCoded<{ prepared: Prepared; stress_applied: boolean; stress_missing: boolean }>("/text/prepare", { text, pid, block, engine }),
   dictionary: () => getCoded<{ entries: DictEntry[] }>("/dictionary"),
-  projectDictionary: (pid: string) => getCoded<{ entries: DictEntry[] }>(`/projects/${pid}/dictionary`),
+  /** The global dictionary, the content token its answer named and whether the list could be read at all. */
+  dictionaryWithRev: async () => {
+    const { body, dictionaryRev } = await getCodedWithRev<{ entries: DictEntry[] }>("/dictionary");
+    return { entries: body.entries, token: dictionaryRev };
+  },
+  /** The project dictionary and the revision its answer named: the dialog accepts the list with that revision. */
+  projectDictionary: async (pid: string) => {
+    const { body, rev } = await getCodedWithRev<{ entries: DictEntry[] }>(`/projects/${pid}/dictionary`);
+    return { entries: body.entries, rev };
+  },
   saveProjectDictionary: (pid: string, entries: DictEntry[]) => sendCoded<{ entries: DictEntry[] }>("PUT", `/projects/${pid}/dictionary`, { entries }),
-  saveDictionary: (entries: DictEntry[]) => sendCoded<{ entries: DictEntry[] }>("PUT", "/dictionary", { entries }),
+  /** A whole global dictionary save, bound to the content token the list was read at: the studio refuses a stale one. */
+  saveDictionary: async (entries: DictEntry[], token?: string) => {
+    const path = token === undefined ? "/dictionary" : `/dictionary?rev=${encodeURIComponent(token)}`;
+    const { body, dictionaryRev } = await sendCodedWithRev<{ entries: DictEntry[] }>("PUT", path, { entries });
+    return { entries: body.entries, token: dictionaryRev };
+  },
   importDictionary: (file: File) => {
     const form = new FormData();
     form.append("file", file, file.name);

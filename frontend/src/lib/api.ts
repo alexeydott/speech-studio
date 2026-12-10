@@ -7,10 +7,12 @@ export const BASE = (import.meta.env.VITE_API as string | undefined) ?? (import.
 /** This window's mark: the studio tells the changes the window made itself apart from an agent's or another window's. */
 export const WINDOW_ID = crypto.randomUUID();
 
-// Ревизия копии проекта в окне: её называет заголовок ответов, которые и есть проект (GET, PATCH, PUT).
+// Ревизия копии проекта в окне и ревизия словаря проекта — разные снимки: ответ словаря не может поднять ревизию
+// проекта, чей снимок ещё старый, иначе PUT проекта обойдёт проверку и затрёт чужое сохранение.
 const revisions = new Map<string, number>();
+const dictionaryRevisions = new Map<string, number>();
 const REV_HEADER = "x-project-rev";
-const PROJECT_ROUTE = /^\/projects\/([A-Za-z0-9]+)(\/|$)/;
+const PROJECT_ROUTE = /^\/(?:projects|listen)\/([A-Za-z0-9]+)(\/|$)/;
 /** A read the window only looks at — it decides what to play — and must not install as its copy: what it saw does not
  * advance the revision the window's own copy is at, so the next save still meets the merge path if a job saved meanwhile. */
 const PEEK = { "x-speech-peek": "1" };
@@ -20,11 +22,16 @@ export function projectRev(pid: string): number | undefined {
   return revisions.get(pid);
 }
 
+/** The revision an answer named, captured with its own response: the shared cache may already be at a newer one. */
+const responseRevisions = new WeakMap<Response, number>();
+/** The content token a global dictionary answer named, captured with its own response. */
+const responseDictionaryTokens = new WeakMap<Response, string>();
+
 /**
  * Every request of this module goes through here instead of the global fetch: it carries the window's mark,
  * a whole-project PUT carries the revision its state was taken at - the one it names itself, or the latest the
  * window knows (the studio refuses it when someone else saved the project after that revision) - and the
- * revision an answer shows is remembered.
+ * revision an answer shows is remembered, per snapshot: the project's copy and the dictionary's copy apart.
  */
 export function apiFetch(input: string, init: RequestInit = {}): Promise<Response> {
   return fetch(input, init);
@@ -36,15 +43,49 @@ function fetch(input: string, init: RequestInit = {}): Promise<Response> {
   if (peek) headers.delete("x-speech-peek");
   const path = new URL(input, window.location.href).pathname;
   const pid = PROJECT_ROUTE.exec(path)?.[1];
-  const known = pid === undefined ? undefined : revisions.get(pid);
-  if (pid !== undefined && known !== undefined && init.method === "PUT" && path === `/projects/${pid}` && !headers.has(REV_HEADER)) headers.set(REV_HEADER, String(known));
+  const dictionary = pid !== undefined && path === `/projects/${pid}/dictionary`;
+  const known = pid === undefined ? undefined : (dictionary ? dictionaryRevisions : revisions).get(pid);
+  // the whole project and its dictionary are replaced as a whole: each carries the revision its own state was read at
+  const replacing = init.method === "PUT" && pid !== undefined && (path === `/projects/${pid}` || path === `/listen/${pid}` || dictionary);
+  if (replacing && known !== undefined && !headers.has(REV_HEADER)) headers.set(REV_HEADER, String(known));
   return globalThis.fetch(input, { ...init, headers }).then((r) => {
+    // the global dictionary names the content a page and its save are bound to, whichever route answered
+    const token = r.headers.get("x-dictionary-rev");
+    if (r.ok && token !== null) responseDictionaryTokens.set(r, token);
     const rev = r.headers.get(REV_HEADER);
-    if (!peek && pid !== undefined && r.ok && rev !== null) revisions.set(pid, Number(rev));
+    if (peek || pid === undefined || !r.ok || rev === null) return r;
+    const revision = Number(rev);
+    responseRevisions.set(r, revision);
+    const mutation = init.method !== undefined && init.method !== "GET";
+    if (dictionary) {
+      // a read is installed by whoever accepts its list, together with this revision (the dialog accepts them in one step);
+      // a save is accepted as it succeeds and names the revision it wrote
+      if (!mutation) return r;
+      // a save's own answer cannot lower the accepted list's revision: a foreign reload may already be newer
+      const current = dictionaryRevisions.get(pid);
+      if (current === undefined || revision >= current) dictionaryRevisions.set(pid, revision);
+      // the dictionary save writes the whole project too: a project copy that was at the save's base is at this revision
+      if (known !== undefined && revisions.get(pid) === known) revisions.set(pid, revision);
+    } else if (path === `/projects/${pid}` || path === `/listen/${pid}`) {
+      revisions.set(pid, revision);
+      // only a project save preserves the dictionary under the new revision: a read leaves the dictionary's own revision
+      if (mutation && known !== undefined && dictionaryRevisions.get(pid) === known) dictionaryRevisions.set(pid, revision);
+    }
     return r;
   });
 }
 
+/** The revision of the project dictionary the window's accepted list is at. */
+export const dictionaryRevision = (pid: string): number | undefined => dictionaryRevisions.get(pid);
+/** Install a dictionary list's revision together with the list the caller accepted: an older answer changes nothing. */
+export const acceptDictionaryRevision = (pid: string, revision: number): boolean => {
+  const current = dictionaryRevisions.get(pid);
+  if (current !== undefined && revision < current) return false;
+  dictionaryRevisions.set(pid, revision);
+  return true;
+};
+/** The studio restarted and begins its revisions again: nothing cached names the new sequence. */
+export const resetDictionaryRevisions = (): void => dictionaryRevisions.clear();
 export type SubStyle = {
   color: string; outline: string; italic: boolean; bold: boolean; uppercase: boolean;
   font?: string | null; scene_color?: string | null; scene_flat: boolean;
@@ -345,11 +386,32 @@ export async function coded<T>(r: Response): Promise<T> {
   }
   throw new ApiError(`http_${r.status}`, text);
 }
-export const sendCoded = <T>(method: "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<T> =>
-  fetch(`${BASE}${path}`, body === undefined ? { method } : { method, headers: JSON_HEADERS, body: JSON.stringify(body) }).then(coded<T>);
+export const sendCoded = <T>(method: "POST" | "PUT" | "DELETE", path: string, body?: unknown, headers?: Record<string, string>): Promise<T> =>
+  fetch(`${BASE}${path}`, body === undefined
+    ? { method, ...(headers ? { headers } : {}) }
+    : { method, headers: { ...JSON_HEADERS, ...headers }, body: JSON.stringify(body) }).then(coded<T>);
 export const getCoded = <T>(path: string): Promise<T> => fetch(`${BASE}${path}`).then(coded<T>);
 /** `getCoded` for a read only looked at (see `PEEK`): it does not advance the revision the window remembers. */
 export const getCodedPeek = <T>(path: string): Promise<T> => fetch(`${BASE}${path}`, { headers: PEEK }).then(coded<T>);
+/** The revision the answer named, if it named one: read with the response before a newer one can replace the cache. */
+export const revisionOf = (response: Response): number | undefined => responseRevisions.get(response);
+/** The global dictionary's content token the answer named, if it named one: the list and its token are accepted together. */
+export const dictionaryTokenOf = (response: Response): string | undefined => responseDictionaryTokens.get(response);
+/** A write that also tells the revision and the dictionary token its own answer named, so a caller can keep them with the snapshot it saved. */
+export const sendCodedWithRev = async <T>(method: "POST" | "PUT" | "DELETE", path: string, body?: unknown, headers?: Record<string, string>): Promise<{ body: T; rev: number | undefined; dictionaryRev: string | undefined }> => {
+  const response = await fetch(
+    `${BASE}${path}`,
+    body === undefined
+      ? { method, ...(headers ? { headers } : {}) }
+      : { method, headers: { ...JSON_HEADERS, ...headers }, body: JSON.stringify(body) },
+  );
+  return { body: await coded<T>(response), rev: revisionOf(response), dictionaryRev: dictionaryTokenOf(response) };
+};
+/** A read that also tells the revision and the dictionary token its own answer named. */
+export const getCodedWithRev = async <T>(path: string): Promise<{ body: T; rev: number | undefined; dictionaryRev: string | undefined }> => {
+  const response = await fetch(`${BASE}${path}`);
+  return { body: await coded<T>(response), rev: revisionOf(response), dictionaryRev: dictionaryTokenOf(response) };
+};
 /** `getCoded` for a read the window makes by itself (see `POLLED`). */
 export const getCodedPolled = <T>(path: string): Promise<T> => fetch(`${BASE}${path}`, { headers: POLLED }).then(coded<T>);
 export const postCoded = <T>(path: string, body: unknown): Promise<T> =>

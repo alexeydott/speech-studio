@@ -14,6 +14,8 @@ release notes on GitHub are taken from the release's section.
 
 - **Edits during voicing** are saved in order and merged with new takes, chapter moves and concurrent settings changes. Director approvals stay linked to the reviewed take.
 
+- **Dictionary revisions** tie each page and save to the version read by the editor or MCP client. A rejected project save leaves its dictionary intact, and word rules account for Unicode case folding.
+
 ## 0.5.2-preview.1 — 2026-12-10
 
 ### Fixed

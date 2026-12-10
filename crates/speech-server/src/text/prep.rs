@@ -182,8 +182,8 @@ pub fn fingerprint(text: &str, o: &Opts, stress_model: Option<&str>) -> String {
     let mut h = blake3::Hasher::new();
     let mut any = false;
     let compiled = pron_dict::compiled(o.entries);
-    let lowered = text.to_lowercase();
-    for index in compiled.candidates(&lowered) {
+    // the words are cut out of the original text: lowercasing first moves word boundaries (`İ` becomes `i` and a dot)
+    for index in compiled.candidates(text) {
         let slot = &compiled.slots[index];
         if !slot.entry.applies(&scope) {
             continue;
@@ -284,5 +284,20 @@ mod tests {
         let p = prepare("В 2020 (2020) году.", &o).finish(Adapter::Drama);
         assert!(p.engine_text.contains("(две тысячи двадцать)"), "the bracketed number stays speech: {}", p.engine_text);
         assert!(p.engine_text.contains("году"), "{}", p.engine_text);
+    }
+
+    #[test]
+    fn the_fingerprint_notices_a_rule_written_with_a_folding_mark() {
+        // the word is cut out of the original text, and the rule's hint folds the mark into the letter it matches: a
+        // changed answer for such a rule must invalidate an existing take's synthesis key
+        let rule = |say: &str| [Entry {
+            id: "e1".into(),
+            find: "\u{3b1}\u{345}".into(),
+            say: say.into(),
+            ..Default::default()
+        }];
+        let first = fingerprint("\u{3b1}\u{3b9}", &opts(&rule("альфа-йота")), None);
+        assert!(!first.is_empty(), "the rule fires in this text");
+        assert_ne!(first, fingerprint("\u{3b1}\u{3b9}", &opts(&rule("иота")), None));
     }
 }

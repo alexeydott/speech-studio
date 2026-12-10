@@ -1,4 +1,4 @@
-use super::*;
+﻿use super::*;
 
 #[tokio::test]
 async fn chat_batches_keep_the_same_tool_restrictions_and_stop_policy() {
@@ -304,4 +304,75 @@ fn a_journal_line_names_what_the_agent_named() {
     assert_eq!(journal_target(&json!({ "pid": "abc", "name": " Глава 1 " })), "Глава 1");
     assert_eq!(journal_target(&json!({ "pid": "abc" })), "abc");
     assert_eq!(journal_target(&json!({})), "");
+}
+
+#[test]
+fn a_dictionary_read_comes_in_pages_and_names_where_the_next_starts() {
+    let entries: Vec<Value> = (0..500)
+        .map(|n| json!({ "id": format!("e{n}"), "find": format!("слово{n}"), "say": "x", "kind": "word" }))
+        .collect();
+    let value = json!({ "entries": entries });
+    let mut seen = Vec::new();
+    let mut from = 0u64;
+    loop {
+        let page = super::summaries::paged(&json!({ "from": from }), &value, "entries", None);
+        let shown = page["entries"].as_array().unwrap();
+        assert!(!shown.is_empty() && shown.len() < 500, "a page stops before the whole dictionary");
+        assert!(
+            serde_json::to_string_pretty(&page).unwrap().len() < LIMIT,
+            "a page is below the cut that would drop its structured part"
+        );
+        assert_eq!((page["total"].as_u64(), page["from"].as_u64()), (Some(500), Some(from)));
+        seen.extend(shown.iter().map(|entry| entry["id"].as_str().unwrap().to_string()));
+        let next = page["next"].as_u64().unwrap();
+        assert_eq!(next, from + shown.len() as u64);
+        if page["more"].as_bool() != Some(true) {
+            break;
+        }
+        from = next;
+    }
+    assert_eq!(seen.len(), 500, "every entry is read once over the pages");
+    assert_eq!((seen[0].as_str(), seen[499].as_str()), ("e0", "e499"));
+
+    let some = super::summaries::paged(&json!({ "from": 5, "limit": 2 }), &value, "entries", None);
+    let ids: Vec<&str> = some["entries"].as_array().unwrap().iter().map(|entry| entry["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["e5", "e6"]);
+    assert_eq!((some["next"].as_u64(), some["more"].as_bool()), (Some(7), Some(true)));
+    assert!(super::summaries::paged(&json!({ "limit": 0 }), &value, "entries", None)["error"].as_str().unwrap().contains("limit"));
+
+    let shaped = super::summaries::shape("project_dictionary_get", &json!({}), value.clone(), Some(7), None);
+    assert_eq!((shaped["total"].as_u64(), shaped["more"].as_bool()), (Some(500), Some(true)));
+    assert_eq!(shaped["entries"].as_array().unwrap().len(), shaped["next"].as_u64().unwrap() as usize);
+}
+
+
+#[test]
+fn a_dictionary_page_names_its_revision_and_the_save_carries_it_back() {
+    // a page names the revision it was read at; reading on and saving name it back to the route, where a mismatch is refused
+    let page = super::summaries::shape("project_dictionary_get", &json!({ "pid": "p1" }), json!({ "entries": [] }), Some(7), None);
+    assert_eq!(page["rev"].as_u64(), Some(7));
+    let global = super::summaries::shape("dictionary_get", &json!({}), json!({ "entries": [] }), None, Some("abc".into()));
+    assert_eq!(global["rev"].as_str(), Some("abc"));
+    let tool = |name: &str| super::tools().iter().find(|tool| tool.name == name).unwrap();
+    let read = (tool("project_dictionary_get").call)(&json!({ "pid": "p1", "rev": 7 })).unwrap();
+    assert_eq!(read.path, "/projects/p1/dictionary?rev=7");
+    let save = (tool("project_dictionary_set").call)(&json!({ "pid": "p1", "entries": [], "rev": 7 })).unwrap();
+    assert_eq!((save.method, save.path.as_str()), (Method::PUT, "/projects/p1/dictionary?rev=7"));
+    let global_read = (tool("dictionary_get").call)(&json!({ "rev": "abc" })).unwrap();
+    assert_eq!(global_read.path, "/dictionary?rev=abc");
+    let global_save = (tool("dictionary_set").call)(&json!({ "entries": [], "rev": "abc" })).unwrap();
+    assert_eq!(global_save.path, "/dictionary?rev=abc");
+}
+
+
+#[test]
+fn only_a_dictionary_route_may_answer_with_a_very_large_body() {
+    // a dictionary is aggregated whole and paged afterwards, so its routes get the large cap; every other answer keeps the
+    // small one that refuses a body no tool can carry
+    for path in ["/dictionary", "/dictionary?rev=abc", "/projects/p1/dictionary", "/projects/p1/dictionary?rev=7"] {
+        assert_eq!(super::routing::reply_limit(path), super::routing::DICTIONARY_REPLY_LIMIT, "{path}");
+    }
+    for path in ["/projects/p1", "/dictionary/import", "/dictionary-counts", "/projects/p1/dictionary-counts", "/projects/p1/dictionary/try"] {
+        assert_eq!(super::routing::reply_limit(path), super::routing::REPLY_LIMIT, "{path}");
+    }
 }
