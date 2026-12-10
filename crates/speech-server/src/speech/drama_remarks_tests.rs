@@ -217,10 +217,10 @@ fn the_whole_path_of_a_drama_remark() {
         assert_eq!(prepared.text, row.prepared, "{}: prepared text", row.name);
         assert_eq!(prepared.engine_text, row.engine_text, "{}: preview projection", row.name);
         assert_eq!(engine_input(&prepared, row.lang, row.engine), row.engine_text, "{}: what the engine is given", row.name);
-        assert_eq!(super::jobs::expected_spoken(&prepared, row.engine), row.engine_text, "{}: QC reference", row.name);
+        assert_eq!(super::jobs::expected_spoken(&prepared), row.engine_text, "{}: QC reference", row.name);
         let words: Vec<String> = qc::normalize(&row.engine_text);
         assert_eq!(words, row.words, "{}: QC words", row.name);
-        let check = qc::check(&row.engine_text, &row.words.join(" "), "normal");
+        let check = qc::check(&row.engine_text, &row.words.join(" "), "normal", row.lang);
         assert!(check.passed && check.wer == 0.0, "{}: a correct take passes the check: {:?}", row.name, check.off);
         assert_eq!(removed_remarks(&prepared), row.remarks, "{}: the preview names what it took off", row.name);
 
@@ -288,14 +288,14 @@ fn projected_per_sentence(project: &SpeechProject, p: &super::jobs::SpeechPaths,
             let lang = project.settings.lang.as_str();
             let engine = project.settings.engine.as_str();
             let prepared = preparation::prepare(sentence, &prep_opts(p, project, lang, engine, None, &entries, false)).expect("preparation");
-            super::jobs::expected_spoken(&prepared, engine)
+            super::jobs::expected_spoken(&prepared)
         })
         .collect()
 }
 
 fn span(edit: &super::take_fix::Edit) -> (f64, f64) {
     match edit {
-        super::take_fix::Edit::Cut { from, to } | super::take_fix::Edit::Revoice { from, to, .. } => (*from, *to),
+        super::take_fix::Edit::Cut { from, to, .. } | super::take_fix::Edit::Revoice { from, to, .. } => (*from, *to),
     }
 }
 
@@ -324,8 +324,8 @@ fn a_repair_revoices_the_whole_sentence_a_direction_sits_in() {
     let project = project_of(DRAMA_TTS, "en", source);
     let projection = projected_per_sentence(&project, &p, source);
     assert_eq!(projection, ["Hello. Get out now.", "Good night."], "one written sentence, one projection");
-    let whole = super::jobs::expected_spoken(&prepared(&p, &project, &project.chapters[0].blocks[0]), DRAMA_TTS);
-    assert!(super::jobs::projections_match(&projection, &whole), "the sentences say the same words as the block: {projection:?} vs {whole}");
+    let whole = super::jobs::expected_spoken(&prepared(&p, &project, &project.chapters[0].blocks[0]));
+    assert!(super::jobs::sentence_projections_add_up(&projection, &whole), "the sentences say the same words as the block: {projection:?} vs {whole}");
     let check = checked(
         &[("hello", 0.0, 0.3), ("get", 0.4, 0.6), ("out", 0.6, 0.8), ("wrong", 0.8, 1.0), ("good", 1.2, 1.4), ("night", 1.4, 1.6)],
         false,
@@ -379,7 +379,7 @@ fn a_cut_beside_a_revoiced_sentence_does_not_overlap_it() {
     assert!(!plan.whole && !plan.edits.is_empty(), "{:?}", plan.edits);
     assert!(!overlapping(&plan), "edits must not share audio: {:?}", plan.edits);
     let cut = plan.edits.iter().find_map(|e| match e {
-        super::take_fix::Edit::Cut { from, to } => Some((*from, *to)),
+        super::take_fix::Edit::Cut { from, to, .. } => Some((*from, *to)),
         _ => None,
     });
     assert!(cut.is_some_and(|(from, to)| from == 0.0 && to <= 0.75), "the cut stops where the voiced sentence starts: {cut:?}");
@@ -394,11 +394,11 @@ fn a_repair_declines_a_projection_that_lost_the_block_context() {
     let p = paths(work.path());
     let source = "Nice blue day. WARNING: leave now. Bye.";
     let project = project_of("higgs", "en", source);
-    let whole = super::jobs::expected_spoken(&prepared(&p, &project, &project.chapters[0].blocks[0]), "higgs");
+    let whole = super::jobs::expected_spoken(&prepared(&p, &project, &project.chapters[0].blocks[0]));
     assert_eq!(whole, source, "the block keeps the mid-line label: the engine hears it");
     let projection = projected_per_sentence(&project, &p, source);
     assert_eq!(projection, ["Nice blue day.", "leave now.", "Bye."], "a sentence alone starts at a line start");
-    assert!(!super::jobs::projections_match(&projection, &whole), "the per-sentence words are not what the engine heard");
+    assert!(!super::jobs::sentence_projections_add_up(&projection, &whole), "the per-sentence words are not what the engine heard");
 }
 
 /// A block that is only a Drama direction is nothing to voice: it is skipped like a block of pauses, not failed as silent,

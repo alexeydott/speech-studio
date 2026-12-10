@@ -5,6 +5,11 @@ pub(crate) use crate::text::adapter::Ignored;
 pub(crate) use crate::text::markup::{has_stress, markup_problems, phrases, pieces, sentences, visible, written_pause, Piece, WORD_GAP_MS};
 
 pub(super) fn adapter(engine: &str) -> Adapter {
+    // a cloud provider has no expression markup of its own: the tags of the local engines are not sent to it, as the
+    // old `visible` projection did not send them either
+    if crate::engines::is_cloud(engine) {
+        return Adapter::Plain { acute: false, own: &[] };
+    }
     match engine {
         crate::engines::models::DRAMA_TTS => Adapter::Drama,
         crate::engines::supertonic::ENGINE => Adapter::Plain {
@@ -39,6 +44,16 @@ pub(crate) fn speaks_nothing(text: &str, lang: &str, engine: &str) -> bool {
         }
         Piece::Pause(_) | Piece::Rate(_) => true,
     })
+}
+
+/// The adapter a recognition verdict compares the words through: the engine's own, but a stress mark the engine would read
+/// as an acute is dropped rather than written as U+0301. The mark is a pronunciation annotation, not a word; recognition
+/// does not hear it, and under «auto» there is no language to say the mark is a letter (see qc's `normalize_in`).
+pub(super) fn check_adapter(engine: &str) -> Adapter {
+    match adapter(engine) {
+        Adapter::Plain { own, .. } => Adapter::Plain { acute: false, own },
+        other => other,
+    }
 }
 
 #[cfg(test)]
@@ -90,5 +105,15 @@ mod tests {
         assert!(q.contains("замок"), "{q}");
         assert!(!q.contains('+') && !q.contains('\u{301}') && !q.contains("<|") && !q.contains("[laughs]"), "{q}");
         assert!(ignored.stress && ignored.unknown_tags.len() == 2, "{ignored:?}");
+    }
+
+    #[test]
+    fn a_checking_projection_does_not_write_a_stress_mark_as_an_acute() {
+        // the engine reads `c+at` as `cát`, but recognition hears no mark: a verdict must not count it as a letter, and an
+        // English block under «auto» must not lose its words to one
+        let (read, _) = for_engine("c+at the cat", "auto", crate::engines::supertonic::ENGINE);
+        assert_eq!(read, "ca\u{301}t the cat");
+        let (checked, _) = check_adapter(crate::engines::supertonic::ENGINE).apply("c+at the cat", "auto");
+        assert_eq!(checked, "cat the cat");
     }
 }

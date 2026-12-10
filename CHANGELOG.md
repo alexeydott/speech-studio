@@ -8,6 +8,9 @@ release notes on GitHub are taken from the release's section.
 
 ### Fixed
 
+- **Checking and repairing takes** accounts for pauses at their written boundaries, checks the retained audio after trimming, and rejects repairs if their source take or synthesis settings changed.
+- **Text copied from chat** removes timestamp and author labels while keeping dialogue that follows a stage direction.
+
 - **Editing under a block filter** keeps the focused field mounted when a save changes its status. Keyboard navigation and the block menu preserve the current selection and return focus when the menu closes.
 
 - **Autoplay after voicing** uses fresh takes for untouched blocks and respects edits made during the run. The transport tracks pauses and cuts on the continuous scale, and previewing another take uses its own time scale.

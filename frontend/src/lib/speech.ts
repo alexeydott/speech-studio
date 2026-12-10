@@ -7,6 +7,10 @@ export type Take = {
   qc: QcCheck | null; cost: number | null; estimate: number | null; text: string; direction: string; fit_stretch: number; fit_lead: number; fit_over: boolean; first_ms?: number;
   /** The part of the take the project uses when its edges were moved on the waveform; the file stays whole. */
   cut?: [number, number] | null;
+  /** The inserted silence the take's sound really carries, seconds (a repaired take's own count); empty - from its text. */
+  inserted_silence?: number | null;
+  /** The part of that silence between the phrases: the length checks subtract only it from the measured sound. */
+  inserted_silence_inner?: number | null;
 };
 export type QcCheck = { text_checked: boolean; wer: number; words: number; inserted: number; deleted: number; substituted: number; heard: string; passed: boolean; similarity: number | null; similar: boolean | null; issues: QcIssue[];
   /** What does not redo the take: loudness off the voice, noise in pauses, `listen`, suspects recognition cleared. */

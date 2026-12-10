@@ -131,10 +131,24 @@ static LEADING_LABEL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^\s*[\p{L}\p{N}][\p{L}\p{N}_.'#-]{0,20}(?:\s+[\p{L}\p{N}_.'#-]{0,20})?\s*:\s+").expect("leading label")
 });
 
+/// Вставка в начале реплики — метка переписки (`[09.12.2026 20:11]`), а не режиссура: только после неё снимается
+/// метка автора. Режиссёрская вставка метки автора не доказывает: `[speaking softly] Look: here` — это речь.
+fn is_chat_timestamp(note: &str) -> bool {
+    let inner = note.trim_start_matches(['[', '【']).trim_end_matches([']', '】']).trim();
+    // a chat insert is a whole clock time or a whole date (optionally with its time): a direction like `[volume 0.75]` or a
+    // bare `[2026]` is prose, and the label after it must be read aloud
+    static CLOCK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d{1,2}[:.]\d{2}(?:[:.]\d{2})?$").expect("a chat clock"));
+    static DATE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^\d{1,2}\s*[./-]\s*\d{1,2}\s*[./-]\s*\d{2,4}(?:\s*,?\s+\d{1,2}[:.]\d{2}(?:[:.]\d{2})?)?$").expect("a chat date")
+    });
+    CLOCK.is_match(inner) || DATE.is_match(inner)
+}
+
 /// Текст без того, что движок не прочтёт: разметки HTML/ASS, квадратных вставок (режиссура, таймкоды и метки,
 /// вставленные из переписки), тегов неречевых звуков и меток говорящего. Речь и её порядок остаются.
 fn without_notes(text: &str) -> String {
-    let leading_note = text.trim_start().starts_with('[');
+    let leading = text.trim_start();
+    let chat_prefix = SQUARE.find(leading).is_some_and(|m| m.start() == 0 && is_chat_timestamp(m.as_str()));
     let t = ASS_OVERRIDE.replace_all(text, "");
     let t = ASS_BREAK.replace_all(&t, "\n").replace("\\h", " ");
     let t = HTML_TAG.replace_all(&t, "");
@@ -147,11 +161,14 @@ fn without_notes(text: &str) -> String {
     let t = ASTERISK.replace_all(&t, |c: &regex::Captures| {
         if is_sound_tag(&c[1]) { " ".to_string() } else { c[1].to_string() }
     });
+    let speaker_label_at_start = SPEAKER.find(&t).is_some_and(|m| m.start() == 0);
     let t = SPEAKER.replace_all(&t, |c: &regex::Captures| match c.get(1) {
         Some(label) if label.as_str().chars().filter(|ch| ch.is_alphabetic()).count() < 3 => c[0].to_string(),
         _ => String::new(),
     });
-    let t = if leading_note { LEADING_LABEL.replace(&t, "") } else { t };
+    // the author label pasted with a timestamp is one: when the speaker rule has already taken it, a colon after it is
+    // the speech's own (`[09.12.2026 20:11] JOHN: Look: here`)
+    let t = if chat_prefix && !speaker_label_at_start { LEADING_LABEL.replace(&t, "") } else { t };
     t.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -214,6 +231,15 @@ mod tests {
             clean("[09. 12. 2026 20:11] alexey t: [speaking softly] He went on.").text,
             "He went on.",
             "a timestamp and the author's label pasted with it are not speech either"
+        );
+        assert_eq!(clean("[speaking softly] Look: here").text, "Look: here", "a direction is no chat timestamp: the words after it stay");
+        assert_eq!(clean("[2026] Top speed: one hundred.").text, "Top speed: one hundred.", "a bare number is prose: its label is speech");
+        assert_eq!(clean("[volume 0.75] Top speed: one hundred.").text, "Top speed: one hundred.", "a decimal in a direction is no clock");
+        assert_eq!(clean("[whispers] He said: run").text, "He said: run", "only a timestamp in front makes the next label an author's");
+        assert_eq!(
+            clean("[09.12.2026 20:11] JOHN: Look: here").text,
+            "Look: here",
+            "one author label is taken off, not a colon in the speech"
         );
         assert_eq!(tts_text("— Куда?\\N— Сюда.", "", "ru", &[]).text, "Куда? Сюда.");
         assert_eq!(clean("<i>Hello</i> {\\an8}world").text, "Hello world");

@@ -312,6 +312,12 @@ fn breath(sr: u32, seed: usize, level: f32) -> Vec<f32> {
         .collect()
 }
 
+/// The words a cloud engine is given for one `Piece::Say`: the same adapter the recognition verdict reads the block
+/// through, so a direction note dropped from the check is dropped from the request too.
+fn cloud_say(text: &str, lang: &str, engine: &str) -> String {
+    stx::for_engine(text, lang, engine).0
+}
+
 /// Звук одного блока: фразы синтезом, паузы тишиной. Возвращает сэмплы (SR), что разметки проигнорировано и сводку.
 /// Блок облаком: фраза за фразой, паузы и темп — как у Higgs. OpenRouter — своим клиентом, fal и Runware — через
 /// каталог (`cloud`), с ручкой задачи на диске до ответа и ценой в журнале расходов.
@@ -333,7 +339,8 @@ fn synth_block_cloud(p: &SpeechPaths, pid: &str, project: &SpeechProject, b: &Bl
     let entries = dictionary(p, project);
     let stress = project.settings.auto_stress && crate::engines::stress::is_russian(&b.text, project.lang_of(b));
     let prepared = preparation::prepare(&b.text, &prep_opts(p, project, project.lang_of(b), project.engine_of(b), Some(voice.as_str()), &entries, stress)).map_err(|e| t!("stress-failed", detail = e))?;
-    let spoken = stx::visible(&cloud_visible(&prepared));
+    let spoken = stx::visible(&expected_spoken(&prepared));
+    let lang = crate::text::prep::block_lang(&b.text, project.lang_of(b));
     let (mut out, mut rate, started) = (Vec::new(), 1.0f64, std::time::Instant::now());
     let (mut cost, mut estimate) = (None::<f64>, None::<f64>);
     let live = crate::speech::live::Phrase::begin(pid, &b.id);
@@ -346,7 +353,7 @@ fn synth_block_cloud(p: &SpeechPaths, pid: &str, project: &SpeechProject, b: &Bl
             }
             Piece::Rate(r) => rate = r,
             Piece::Say(text) => {
-                let say = stx::visible(&text);
+                let say = cloud_say(&text, &lang, project.engine_of(b));
                 if say.trim().is_empty() {
                     continue;
                 }
@@ -396,6 +403,10 @@ fn synth_block_cloud(p: &SpeechPaths, pid: &str, project: &SpeechProject, b: &Bl
         text: b.text.clone(),
         spoken,
         direction: b.direction.clone(),
+        // the pauses this synthesis inserted between the phrases: its sound carries them, and the check subtracts them -
+        // scaled with the sound when cue fitting retimed the whole waveform
+        inserted_silence: Some(stx::written_pause(&b.text).inserted_s / fitted.stretch.max(0.01)),
+        inserted_silence_inner: Some(stx::written_pause(&b.text).inserted_inner_s / fitted.stretch.max(0.01)),
         voice: voice.clone(),
         engine: format!("{provider}:{model}"),
         fit_stretch: fitted.stretch,
@@ -428,10 +439,11 @@ fn google_prefetch(p: &SpeechPaths, pid: &str, ids: &[String], force: bool, take
         }
         let stress = project.settings.auto_stress && crate::engines::stress::is_russian(&b.text, project.lang_of(b));
         let prepared = preparation::prepare(&b.text, &prep_opts(p, &project, project.lang_of(b), project.engine_of(b), Some(g.voice.as_str()), &entries, stress)).map_err(|e| t!("stress-failed", detail = e))?;
+        let lang = crate::text::prep::block_lang(&b.text, project.lang_of(&b));
         let first = b.takes.iter().map(|t| t.n).max().unwrap_or(0) + 1;
         for piece in stx::pieces(&prepared.text) {
             if let Piece::Say(text) = piece {
-                let say = stx::visible(&text);
+                let say = cloud_say(&text, &lang, project.engine_of(&b));
                 if !say.trim().is_empty() {
                     for n in first..first + takes.max(1) {
                         phrases.push(crate::app::google::Want { text: say.clone(), style: b.direction.trim().to_string(), n });
@@ -661,6 +673,9 @@ fn synth_block_with(p: &SpeechPaths, pid: &str, project: &SpeechProject, b: &Blo
         text: b.text.clone(),
         spoken,
         direction: b.direction.clone(),
+        // the pauses are carried in fitted-audio seconds: cue fitting may have retimed the whole waveform
+        inserted_silence: Some(stx::written_pause(&b.text).inserted_s / fitted.stretch.max(0.01)),
+        inserted_silence_inner: Some(stx::written_pause(&b.text).inserted_inner_s / fitted.stretch.max(0.01)),
         top_k: params.top_k,
         top_p: params.top_p,
         max_tokens: params.max_tokens,
@@ -1031,9 +1046,16 @@ fn voice_norm(project: &SpeechProject, voice: Option<&str>) -> crate::audio::fla
     let (mut rate_v, mut rate_all, mut lufs_v) = (Vec::new(), Vec::new(), Vec::new());
     for b in project.blocks() {
         let same = project.voice_of(b).as_deref() == voice;
-        for q in b.takes.iter().filter_map(|t| t.qc.as_ref().map(|q| (q, q.syllables.unwrap_or_else(|| crate::audio::flags::syllables(&t.text))))) {
-            let (q, syl) = q;
+        for (q, syl, pauses) in b.takes.iter().filter_map(|t| {
+            t.qc.as_ref().map(|q| (q, q.syllables.unwrap_or_else(|| crate::audio::flags::syllables(&t.text)), checked_pauses(t, &t.text)))
+        }) {
             if let Some(s) = q.speech_secs.filter(|_| syl >= 6) {
+                // the recorded speech length counted the pauses the text wrote inside the take, while the syllables of
+                // the baseline are the words alone: the pace of the voice is the words' own. Only silence the synthesis
+                // inserts is in the audio: an ellipsis asks for a pause without writing one, and subtracting its timing
+                // allowance would teach a faster voice than the take has - and a repaired take keeps only the inserted
+                // silence its sound really carries.
+                let s = (s - pauses.inserted_inner_s).max(0.1);
                 rate_all.push(s / syl as f64);
                 if same {
                     rate_v.push(s / syl as f64);
@@ -1071,14 +1093,252 @@ fn asked_pace(project: &SpeechProject, b: &Block) -> f64 {
     if speeds { tts_host::pace_of(project.params_of(b).speed) } else { 1.0 }
 }
 
+/// Whether a take's sound is measured: the flags of `want` are read from it, and recognition judges the tail by where
+/// the sound ends, so the words need it even when no flag is asked for.
+fn measures_sound(want: &[String], asr_on: bool) -> bool {
+    asr_on || !want.is_empty()
+}
+
+/// The pause each recognised word may sound longer by in the timing checks, seconds: the written pause after the word it
+/// stands for, bounded by the take's inserted-silence record - a repaired take's audio no longer carries a pause its text
+/// still asks for. An ellipsis allowance is not inserted silence and is not bounded by the record.
+fn timing_pauses(take: &Take, text: &str, spoken: &str, lang: &str, heard: &[crate::voices::ref_pick::Word]) -> Vec<f64> {
+    let timed: Vec<(String, f64, f64)> = heard.iter().map(|w| (w.word.clone(), w.start, w.end)).collect();
+    let asked = crate::speech::take_fix::pause_after(text, spoken, lang, &timed);
+    let bound = |j: usize| -> f64 {
+        let last = j + 1 == asked.len();
+        match (take.inserted_silence, take.inserted_silence_inner) {
+            (Some(total), _) if last => total.max(0.0),
+            (Some(total), None) => total.max(0.0),
+            (Some(_), Some(inner)) => inner.max(0.0),
+            (None, Some(inner)) => inner.max(0.0),
+            (None, None) => f64::INFINITY,
+        }
+    };
+    asked.iter().enumerate().map(|(j, (inserted, timing))| inserted.min(bound(j)) + (timing - inserted).max(0.0)).collect()
+}
+
+/// The inserted silence a take's file carries, seconds: a take that recorded it tells that, a take that never recorded one
+/// (an old project) is counted from its text. The file stays whole when its edges are moved, so a cut changes what the
+/// project uses, not what the file holds: [`kept_silence`] reads the part the project keeps.
+fn retained_pause(take: &Take, pauses: crate::text::markup::WrittenPause) -> f64 {
+    take.inserted_silence.unwrap_or(pauses.inserted_s).max(0.0)
+}
+
+/// The inserted silence the kept part of a take carries, seconds: the pauses between its phrases plus the silence left
+/// before or after its speech. A cut that leaves a written pause inside the kept sound keeps charging the take for it; a
+/// cut that took the pause away must not. A take's record bounds all of it.
+fn kept_silence(take: &Take, pauses: crate::text::markup::WrittenPause, f: &crate::audio::flags::Features) -> f64 {
+    let total = retained_pause(take, pauses);
+    if take.cut.is_none() {
+        return total;
+    }
+    let inner = take.inserted_silence_inner.unwrap_or(pauses.inserted_inner_s).max(0.0).min(total);
+    let lead = (f.speech_end_s - f.trimmed_s).max(0.0);
+    let tail = (f.raw_s - f.speech_end_s).max(0.0);
+    total.min(inner + lead + tail).max(0.0)
+}
+
+
+/// How much of `from..to` is silence, seconds: the actual inserted silence a voiced-again span replaces, read from the
+/// predecessor's sound rather than guessed from the record.
+fn silence_seconds(x: &[f32], sr: u32, from: f64, to: f64) -> f64 {
+    const FRAME: f64 = 0.01;
+    let step = ((sr as f64 * FRAME) as usize).max(1);
+    let a = ((from.max(0.0) * sr as f64) as usize).min(x.len());
+    let b = ((to.max(from) * sr as f64) as usize).min(x.len());
+    if b <= a {
+        return 0.0;
+    }
+    let mut silent = 0usize;
+    for frame in x[a..b].chunks(step) {
+        let rms = (frame.iter().map(|s| (*s as f64) * (*s as f64)).sum::<f64>() / frame.len().max(1) as f64).sqrt();
+        if rms < 0.01 {
+            silent += 1;
+        }
+    }
+    silent as f64 * FRAME
+}
+/// The pauses a check may charge a take for: its text's, bounded by the inserted silence its sound really carries (a
+/// repaired patch keeps its source text but not the pauses its cuts removed).
+fn checked_pauses(take: &Take, text: &str) -> crate::text::markup::WrittenPause {
+    let mut pauses = stx::written_pause(text);
+    if let Some(recorded) = take.inserted_silence {
+        pauses.inserted_s = pauses.inserted_s.min(recorded.max(0.0));
+        // the density of speech is judged against the sound: a source pause that is not in the audio is no allowance
+        pauses.total_s = pauses.total_s.min(recorded.max(0.0));
+        // the inner count is its own record: a surviving edge pause is not silence between the phrases
+        pauses.inserted_inner_s = pauses.inserted_inner_s.min(take.inserted_silence_inner.unwrap_or(recorded).max(0.0));
+    } else if let Some(inner) = take.inserted_silence_inner {
+        pauses.inserted_inner_s = pauses.inserted_inner_s.min(inner.max(0.0));
+    }
+    // a gap is compared with the longest pause the audio still carries between the phrases, not with the longest one the
+    // text asks for: a pause a repair removed cannot excuse an unrequested gap
+    pauses.max_inner_s = pauses.max_inner_s.min(pauses.inserted_inner_s);
+    pauses
+}
+
+/// What a repair leaves of the inserted silence, seconds: the whole carried and the part between the phrases. A cut takes
+/// silence where it cuts, but only the written pauses it reaches are lost - a tail cut takes the end pause (a small kept
+/// margin stays), a gap cut takes a pause between phrases, at most the longest written one, and never one elsewhere. A
+/// sentence voiced again restores the pauses of its own text (their inner seconds in `revived`), and a predecessor's
+/// record stands: a pause an earlier repair removed is not brought back by a later one.
+fn surviving_inserted(before: &Take, pauses: crate::text::markup::WrittenPause, edits: &[crate::speech::take_fix::Edit], revived: &[(f64, f64)]) -> (f64, f64) {
+    let mut gap = 0.0;
+    let mut tail = false;
+    for edit in edits {
+        if let crate::speech::take_fix::Edit::Cut { from, to, asked } = edit {
+            if *to >= before.duration - 1e-6 {
+                tail = true;
+            } else {
+                // a gap cut joins the phrases of one written pause: it can take no more than the longest pause the text asks
+                gap += (to - from).max(0.0).min(asked.max(0.0));
+            }
+        }
+    }
+    let restored_total: f64 = revived.iter().map(|(total, _)| *total).sum();
+    let restored_inner: f64 = revived.iter().map(|(_, inner)| *inner).sum();
+    let base = retained_pause(before, pauses);
+    if before.cut.is_none() {
+        if let Some(recorded) = before.inserted_silence {
+            // the predecessor already recorded what its sound carries: this repair can only take from it or restore what a
+            // sentence voiced again puts back, never a pause an earlier repair removed
+            let recorded = recorded.max(0.0);
+            // the trailing part of the record is what is left after the inner count: successive repairs only leave that much
+            let inner_before = before.inserted_silence_inner.unwrap_or(recorded.min(pauses.inserted_inner_s.max(0.0))).max(0.0);
+            let trailing_before = (recorded - inner_before).max(0.0).min(pauses.trailing_s.max(0.0));
+            let kept_trailing = if tail { trailing_before.min(crate::speech::take_fix::KEEP) } else { trailing_before };
+            let taken_gap = gap.min((recorded - trailing_before).max(0.0));
+            let total = (recorded - trailing_before - taken_gap + kept_trailing + restored_total).max(0.0);
+            let inner = (inner_before - gap.min(inner_before) + restored_inner).max(0.0);
+            return (total, inner);
+        }
+    }
+    if before.cut.is_some() {
+        // the file stays whole under a cut, and a patch is spliced from it: the repair only takes the silence its cuts reach
+        let inner_before = before.inserted_silence_inner.unwrap_or(pauses.inserted_inner_s).max(0.0);
+        let total = (base - gap.min(base)).max(0.0);
+        let inner = (inner_before - gap.min(inner_before)).max(0.0);
+        return (total, inner);
+    }
+    let trailing = if tail { pauses.trailing_s.max(0.0).min(crate::speech::take_fix::KEEP) } else { pauses.trailing_s.max(0.0) };
+    let inner = (pauses.inserted_inner_s.max(0.0) - gap).max(0.0);
+    // pauses at the edges of the take are part of the count but neither inner nor trailing
+    let edges = (base - pauses.inserted_inner_s.max(0.0) - pauses.trailing_s.max(0.0)).max(0.0);
+    (inner + trailing + edges, inner)
+}
+
+/// The inserted silence, whole and between the phrases, a patched take spliced from `x` carries. A sentence voiced again
+/// replaces the silence inside its span, so only the part the predecessor no longer carried there is added back; a trimmed
+/// piece keeps no leading pause, and the trailing pause written after the block's last words is put back with the piece.
+fn patch_record(x: &[f32], sr: u32, old: &Take, text: &str, plan: &crate::speech::take_fix::Plan) -> (f64, f64) {
+    let pauses = stx::written_pause(text);
+    let revived: Vec<(f64, f64)> = plan
+        .edits
+        .iter()
+        .filter_map(|edit| match edit {
+            crate::speech::take_fix::Edit::Revoice { sentence, from, to } => {
+                let s = stx::written_pause(&plan.sentences[*sentence]);
+                let inner = s.inserted_inner_s.max(0.0);
+                let piece_total = inner + if *sentence + 1 == plan.sentences.len() { pauses.trailing_s.max(0.0) } else { 0.0 };
+                let old_silence = silence_seconds(x, sr, *from, *to).min(piece_total);
+                Some(((piece_total - old_silence).max(0.0), (inner - old_silence.min(inner)).max(0.0)))
+            }
+            crate::speech::take_fix::Edit::Cut { .. } => None,
+        })
+        .collect();
+    surviving_inserted(old, pauses, &plan.edits, &revived)
+}
+
+/// What a patch was planned from: the block's words and synthesis key, the take it repairs, and that take's kept edges and
+/// silence record. The plan and the spliced sound are made from these, so they must still be the project's at the commit.
+#[derive(Clone)]
+struct PatchSource {
+    text: String,
+    key: String,
+    take: u32,
+    file: String,
+    cut: Option<[f64; 2]>,
+    inserted_silence: Option<f64>,
+    inserted_silence_inner: Option<f64>,
+}
+
+fn patch_source(block: &Block, key: &str, take: &Take) -> PatchSource {
+    PatchSource {
+        text: block.text.clone(),
+        key: key.to_string(),
+        take: take.n,
+        file: take.file.clone(),
+        cut: take.cut,
+        inserted_silence: take.inserted_silence,
+        inserted_silence_inner: take.inserted_silence_inner,
+    }
+}
+
+/// Why a patch can no longer be put over the project: the words or the voice changed since the plan was made, or the
+/// repaired take is gone, is no longer the active one, or its kept edges moved. A patch over the new take would carry
+/// words the check never compared and a silence record that says nothing of the sound it is spliced from.
+fn patch_drift(source: &PatchSource, block: &Block, key: &str) -> Option<&'static str> {
+    if block.text != source.text {
+        return Some("text");
+    }
+    if key != source.key {
+        return Some("key");
+    }
+    if block.active != Some(source.take) {
+        return Some("take");
+    }
+    let Some(take) = block.takes.iter().find(|t| t.n == source.take) else { return Some("take") };
+    (take.file != source.file || take.cut != source.cut || take.inserted_silence != source.inserted_silence || take.inserted_silence_inner != source.inserted_silence_inner)
+        .then_some("take")
+}
+
+/// The patch spliced from the take whose sound it was planned over: written beside the block's takes and made the active
+/// take. Refused when the project no longer is the one the plan was made from - the person voices the block again then,
+/// rather than keeping a patch keyed to words and a take the check never judged.
+fn commit_patch(p: &SpeechPaths, pid: &str, id: &str, source: &PatchSource, out: &[f32], surviving: f64, surviving_inner: f64) -> Result<u32, String> {
+    crate::speech::edit(&p.workspace, pid, |fresh| -> Result<u32, String> {
+        let key = keys(p, fresh).remove(id).unwrap_or_default();
+        let block = fresh.block_mut(id).ok_or_else(|| t!("speech-no-block", id = id.to_string()))?;
+        if patch_drift(source, block, &key).is_some() {
+            return Err(t!("speech-fix-changed"));
+        }
+        let n = block.takes.iter().map(|t| t.n).max().unwrap_or(0) + 1;
+        let file = format!("{id}-{n}.flac");
+        let path = takes_dir(p, pid).join(&file);
+        write_flac(out, &path)?;
+        let base = block.takes.iter().find(|t| t.n == source.take).cloned().ok_or_else(|| t!("speech-fix-no-take"))?;
+        let mut take = base;
+        take.n = n;
+        take.file = file;
+        take.duration = out.len() as f64 / SR as f64;
+        take.bytes = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
+        take.key = key;
+        take.source = "patch".into();
+        take.created = sp::now();
+        take.qc = None;
+        take.cut = None;
+        take.inserted_silence = Some(surviving);
+        take.inserted_silence_inner = Some(surviving_inner);
+        take.tidy = None;
+        take.tidy_pauses = None;
+        take.text = source.text.clone();
+        block.takes.push(take);
+        if block.pinned.is_none() {
+            block.active = Some(n);
+        }
+        Ok(n)
+    })?
+}
+
 /// The take's sound measured and the flags of `want` it raises (Dub Studio's synthesis defect first), over the part of
 /// the take the project uses; its expected length is counted on `spoken`, the take's text as the engine was given it,
 /// at the `pace` it was asked at (`asked_pace`), as the voicing guard counts it.
 /// Где кончается звук той части дубля, которую использует проект: последний громкий кадр, но не дальше края `cut`.
 /// Без замеров звука — край `cut`: обрезанный хвост дефектом не считается.
 fn used_sound_end(take: &Take, features: Option<&crate::audio::flags::Features>) -> f64 {
-    let end = take.cut.map_or(take.duration, |c| c[1]);
-    features.map_or(end, |f| f.speech_end_s.min(end))
+    let (start, end) = take.cut.map_or((0.0, take.duration), |c| (c[0], c[1]));
+    features.map_or(end, |f| (start + f.speech_end_s).min(end))
 }
 
 fn sound_flags(take: &Take, spoken: &str, lang: &str, pace: f64, file: &Path, want: &[String], norm: crate::audio::flags::Norm) -> Result<(crate::audio::flags::Features, Vec<String>), String> {
@@ -1094,19 +1354,32 @@ fn sound_flags(take: &Take, spoken: &str, lang: &str, pace: f64, file: &Path, wa
         }
         None => all,
     };
+    Ok(sound_verdict(take, spoken, lang, pace, &samples, want, norm))
+}
+
+/// The measured sound of a take's kept samples and the flags of `want` it raises. The take's record and text say which
+/// written silence those samples carry, so a pause the synthesis inserted is not judged as a defect of the model.
+fn sound_verdict(take: &Take, spoken: &str, lang: &str, pace: f64, samples: &[f32], want: &[String], norm: crate::audio::flags::Norm) -> (crate::audio::flags::Features, Vec<String>) {
+    const SR: u32 = 24_000;
     let on = |k: &str| want.iter().any(|w| w == k);
-    let features = crate::audio::flags::measure(&samples, SR, on("whistle"), on("audio_repeat"));
-    // a written pause ([pause 5s]) is silence the take is meant to carry: it is neither little speech, nor a pause to
-    // mend, nor length to measure the words by, nor a runaway or cutoff of the model
-    let pause = stx::written_pause(&take.text);
+    let features = crate::audio::flags::measure(samples, SR, on("whistle"), on("audio_repeat"));
+    // a written pause ([pause 5s] or an ellipsis) is silence the take is meant to carry: it is neither little speech,
+    // nor a pause to mend, nor length to measure the words by, nor a runaway or cutoff of the model
+    let mut pause = checked_pauses(take, &take.text);
+    let written_silence = kept_silence(take, pause, &features);
+    if take.cut.is_some() {
+        // the density of speech is judged on the kept samples: a pause the cut took away is not silence they carry
+        pause.total_s = pause.total_s.min(written_silence);
+    }
     let mut raised = crate::audio::flags::flags(&features, want, spoken, norm, pause);
     if on("defect") {
         let chars = stx::visible(spoken).chars().filter(|c| c.is_alphanumeric()).count();
-        if let Some(d) = tts_host::defect(&samples, SR as i32, chars, lang, pace, pause) {
+        // the samples are the take's kept part: only the written pause they still carry is not a defect of the model
+        if let Some(d) = tts_host::defect(samples, SR as i32, chars, lang, pace, written_silence) {
             raised.insert(0, d.to_string());
         }
     }
-    Ok((features, raised))
+    (features, raised)
 }
 
 /// The language a block's take is checked in: the block's own, or under «auto» the one its text is read in
@@ -1117,49 +1390,85 @@ fn take_language(project: &SpeechProject, b: &Block) -> String {
     Some(crate::text::prep::block_lang(&b.text, project.lang_of(b))).filter(|l| !l.is_empty()).unwrap_or_else(|| "auto".into())
 }
 
+/// The block's text prepared for its engine: `engine_text` is the words it is given, with the pauses and tempo the text
+/// asks for still in `text` (a sentence voiced again alone is prepared from its own written text). `stress` says whether
+/// the Russian stress model is applied: the voicing does it, a check must not need the model to judge audio it has.
+#[cfg(test)]
+fn prepared_text_of(p: &SpeechPaths, project: &SpeechProject, b: &Block, text: &str, stress: bool) -> Result<crate::text::prep::Prepared, String> {
+    let entries = dictionary(p, project);
+    preparation::prepare(text, &prep_opts(p, project, project.lang_of(b), project.engine_of(b), project.voice_of(b).as_deref(), &entries, stress))
+        .map_err(|e| t!("stress-failed", detail = e))
+}
+
+/// Whether the projections of a block's sentences add up to the block's own projection: a sentence prepared alone can be
+/// given words the whole block was not (a rule anchored to the block's start, a speaker label only a line's start has),
+/// and a repair by sentence would then voice words the checked take never said. Whitespace is not a difference: a pause
+/// after the last sentence projects to an empty sentence that only adds a space.
+pub(super) fn sentence_projections_add_up(projected: &[String], whole: &str) -> bool {
+    let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    words(&projected.join(" ")) == words(whole)
+}
+
+/// Whether a projection mismatch must abandon a sentence repair: only a plan that voices a sentence again depends on the
+/// sentence words, while a plan that only cuts the existing sound does not.
+fn projection_mismatch_needs_whole(projected: &[String], whole: &str, edits: &[crate::speech::take_fix::Edit]) -> bool {
+    !sentence_projections_add_up(projected, whole)
+        && edits.iter().any(|e| matches!(e, crate::speech::take_fix::Edit::Revoice { .. }))
+}
+
 /// The text the engine is given for a block (`text` is the block's text or the text a take was made from): markup, the
 /// direction in square brackets and speaker labels the engine does not read are not part of it. A recognition verdict
 /// compares the sound to these words, not to the written form, so notes beside the speech are not counted as missed.
 fn engine_text_of(p: &SpeechPaths, project: &SpeechProject, b: &Block, text: &str) -> Result<String, String> {
+    checked_text_of(p, project, b, text, false)
+}
+
+/// The engine projection, including the adapter that filters provider-specific text.
+pub(super) fn expected_spoken(prepared: &crate::text::prep::Prepared) -> String {
+    prepared.engine_text.clone()
+}
+
+/// The words the check compares the sound against: the engine's projection, but a stress mark the engine would read as an
+/// acute is dropped instead of written as one — recognition never hears it, whatever language the block names.
+fn checked_text_of(p: &SpeechPaths, project: &SpeechProject, b: &Block, text: &str, stress: bool) -> Result<String, String> {
     let entries = dictionary(p, project);
-    let stress = project.settings.auto_stress && crate::engines::stress::is_russian(text, project.lang_of(b));
-    let prepared = preparation::prepare(text, &prep_opts(p, project, project.lang_of(b), project.engine_of(b), project.voice_of(b).as_deref(), &entries, stress))
-        .map_err(|e| t!("stress-failed", detail = e))?;
-    Ok(if crate::engines::is_cloud(project.engine_of(b)) { cloud_visible(&prepared) } else { prepared.engine_text })
+    preparation::prepare_for_check(text, &prep_opts(p, project, project.lang_of(b), project.engine_of(b), project.voice_of(b).as_deref(), &entries, stress))
+        .map(|prepared| expected_spoken(&prepared))
+        .map_err(|e| t!("stress-failed", detail = e))
 }
 
-/// The text a cloud provider is given: the visible words of every spoken piece of the prepared text, pauses left out.
-/// The dictionary rules are already applied in `prepared.text`, so the QC reference and the heuristic counts speak the
-/// same words the provider was asked for.
-pub(super) fn cloud_visible(prepared: &crate::text::prep::Prepared) -> String {
-    stx::pieces(&prepared.text)
-        .into_iter()
-        .filter_map(|piece| match piece {
-            Piece::Say(text) => {
-                let say = stx::visible(&text);
-                (!say.trim().is_empty()).then_some(say)
-            }
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+/// A take voiced from a text that has changed since is stale: its key is not the block's current one.
+fn stale(take: &Take, current_key: &str) -> bool {
+    take.key != current_key
 }
 
-/// The words a take of the block is heard against: a cloud provider is given the visible words of the prepared text, a
-/// local engine the adapter projection. The heuristic counts read the same words the engine was asked for.
-pub(super) fn expected_spoken(prepared: &crate::text::prep::Prepared, engine: &str) -> String {
-    if crate::engines::is_cloud(engine) {
-        cloud_visible(prepared)
+/// The takes the check judges: a stale take keeps the verdict it got. Its old sound judged against the new text would
+/// fail the block after every text edit, and voicing the block anew is the mending.
+fn judged_takes<'a>(b: &'a Block, takes: &'a [u32], current_key: &'a str) -> impl Iterator<Item = &'a Take> + 'a {
+    takes.iter().filter_map(move |n| b.takes.iter().find(|t| t.n == *n)).filter(move |t| !stale(t, current_key))
+}
+
+/// How the check ranks a take: one that passed beats one that did not, then fewer word errors, then the voice closer to
+/// the reference.
+fn check_rank(c: &crate::audio::qc::Check) -> (bool, f64, f64) {
+    (!c.ok(), c.wer, -c.similarity.unwrap_or(0.0))
+}
+
+/// The best of a block's checked takes, the one left active.
+fn best_checked(checks: &[(u32, crate::audio::qc::Check)]) -> Option<&(u32, crate::audio::qc::Check)> {
+    checks.iter().min_by(|a, b| check_rank(&a.1).partial_cmp(&check_rank(&b.1)).unwrap_or(std::cmp::Ordering::Equal))
+}
+
+/// Why a block stands failed: a recognition verdict that did not pass, a voice unlike the reference, or the defects the
+/// check named.
+fn check_error_text(qc: &crate::audio::qc::Check) -> String {
+    if qc.text_checked && !qc.passed {
+        t!("speech-qc-failed", heard = qc.heard.clone())
+    } else if qc.similar == Some(false) {
+        t!("speech-qc-unlike", similarity = format!("{:.2}", qc.similarity.unwrap_or(0.0)))
     } else {
-        prepared.engine_text.clone()
+        t!("speech-qc-defects", list = crate::audio::qc::issue_names(&qc.issues))
     }
-}
-
-/// Whether the per-sentence projections say the same words as the whole block's projection: a rule of the shared cleaner
-/// reads the block beyond one sentence (a label after a mid-line colon, a loop spanning sentences), so a sentence
-/// prepared alone loses context the engine heard and its projection cannot be aligned with or revoiced from.
-pub(super) fn projections_match(projected: &[String], whole: &str) -> bool {
-    crate::audio::qc::normalize(&projected.join(" ")) == crate::audio::qc::normalize(whole)
 }
 
 /// `recognise` checks the text by recognition whatever the project's settings say.
@@ -1228,29 +1537,29 @@ fn check_takes_with_selection(p: &SpeechPaths, pid: &str, made: &BTreeMap<String
             _ => None,
         };
         let mut checks: Vec<(u32, crate::audio::qc::Check)> = Vec::new();
-        for n in takes {
-            let Some(take) = b.takes.iter().find(|t| t.n == *n) else { continue };
-            if take.key != current_keys.get(id).cloned().unwrap_or_default() {
-                continue;
-            }
+        let current_key = current_keys.get(id).map(String::as_str).unwrap_or_default();
+        for take in judged_takes(&b, takes, current_key) {
             let file = takes_dir(p, pid).join(&take.file);
             // The sound is measured before the recognition verdict, so the tail is judged by where the sound ends and
             // not by where the engine file ends; the flags themselves are applied after the check.
-            let sound = if want.is_empty() {
-                None
-            } else {
+            let sound = if measures_sound(&want, asr_on) {
                 let spoken = engine_text_of(p, &project, &b, &take.text)?;
                 let flags = sound_flags(take, &spoken, &lang, asked_pace(&project, &b), &file, &want, norm)?;
                 Some((spoken, flags))
+            } else {
+                None
             };
             let mut check = if asr_on {
                 let heard = heard_all.remove(&file).ok_or_else(|| format!("{}: not recognised", file.display()))??;
                 let expected = engine_text_of(p, &project, &b, &b.text)?;
                 let (expected, heard_said) = crate::audio::qc::said_alike(&expected, &heard.text, &crate::text::prep::block_lang(&b.text, &lang))?;
-                let mut c = crate::audio::qc::check(&expected, &heard_said, &strictness);
+                let mut c = crate::audio::qc::check(&expected, &heard_said, &strictness, &lang);
                 c.heard = heard.text.clone();
-                c.issues = crate::audio::qc::timing_issues(&heard.words, used_sound_end(take, sound.as_ref().map(|(_, (f, _))| f)), stx::written_pause(&b.text));
-                if crate::audio::qc::repeated(&crate::audio::qc::normalize(&expected), &crate::audio::qc::normalize(&heard_said)) {
+                // the written pause a word may carry is the one the text writes after that word, not the longest pause of
+                // the block: an unrelated stretched word elsewhere is still a defect
+                let pauses_after = timing_pauses(take, &b.text, &expected, &lang, &heard.words);
+                c.issues = crate::audio::qc::timing_issues(&heard.words, used_sound_end(take, sound.as_ref().map(|(_, (f, _))| f)), &pauses_after);
+                if crate::audio::qc::repeated(&crate::audio::qc::normalize_in(&expected, &lang), &crate::audio::qc::normalize_in(&heard_said, &lang)) {
                     c.issues.push("repeat".to_string());
                 }
                 if non_speech(p, &file)? {
@@ -1310,9 +1619,8 @@ fn check_takes_with_selection(p: &SpeechPaths, pid: &str, made: &BTreeMap<String
                 check.similarity = Some(cos);
                 check.similar = Some(cos >= threshold);
             }
-            checks.push((*n, check));
+            checks.push((take.n, check));
         }
-        let rank = |c: &crate::audio::qc::Check| (!c.ok(), c.wer, -c.similarity.unwrap_or(0.0));
         let bad = crate::speech::edit(&p.workspace, pid, |fresh| {
             let block = fresh.block_mut(id)?;
             for (n, c) in &checks {
@@ -1323,7 +1631,7 @@ fn check_takes_with_selection(p: &SpeechPaths, pid: &str, made: &BTreeMap<String
                     t.qc = marked(Some(c.clone()), &t.flawed);
                 }
             }
-            let best = checks.iter().min_by(|a, b| rank(&a.1).partial_cmp(&rank(&b.1)).unwrap_or(std::cmp::Ordering::Equal))?;
+            let best = best_checked(&checks)?;
             if select_best && block.pinned.is_none() {
                 block.active = Some(best.0);
             }
@@ -2043,26 +2351,32 @@ pub fn fix_take(p: &SpeechPaths, pid: &str, id: &str, progress: &dyn Fn(Value)) 
         return Ok(json!({ "mode": "none", "take": old.n, "passed": true }));
     }
     let lang = crate::text::prep::block_lang(&b.text, project.lang_of(&b));
-    let pause = stx::written_pause(&b.text);
-    // the check compared the engine's projection, so a removed cue must not mark its sentence as damaged; the projection
-    // is cut per written sentence, keeping the source sentence of each so a patch revoices the right fragment
-    let entries = dictionary(p, &project);
-    let voice = project.voice_of(&b);
+    let pauses = stx::written_pause(&b.text);
+    // what the plan is made from, checked again when the patch is committed: a concurrent edit between the planning and the
+    // commit must not key a patch to words or a take the check and the spliced sound never came from
+    let key = keys(p, &project).remove(id).unwrap_or_default();
+    let planned = patch_source(&b, &key, &old);
+    // the check compared the engine's projection of each written sentence: a cue the adapter drops must not mark its
+    // sentence damaged, and the sentence voiced again is the written one, prepared once by the synthesis
     let source: Vec<String> = crate::speech::text::sentences(&b.text).into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+    // planning only needs the words, not the stress marks a machine without RUAccent cannot make: a repair that only cuts
+    // the take works without the model, and the sentences it does voice again are prepared by the synthesis itself
+    let whole = checked_text_of(p, &project, &b, &b.text, false)?;
     let mut projected = Vec::with_capacity(source.len());
     for sentence in &source {
-        let prepared = preparation::prepare(sentence, &prep_opts(p, &project, project.lang_of(&b), project.engine_of(&b), voice.as_deref(), &entries, false)).map_err(|e| t!("stress-failed", detail = e))?;
-        projected.push(expected_spoken(&prepared, project.engine_of(&b)));
+        projected.push(checked_text_of(p, &project, &b, sentence, false)?);
     }
-    // a rule of the shared cleaner reads the whole block: a speaker label after a mid-line colon, a loop spanning
-    // sentences. A sentence prepared alone would then lose context the engine heard, so its words would not be the ones
-    // to align or revoice; the block is voiced again whole instead of patching from a projection it does not match.
-    let whole = preparation::prepare(&b.text, &prep_opts(p, &project, project.lang_of(&b), project.engine_of(&b), voice.as_deref(), &entries, false)).map_err(|e| t!("stress-failed", detail = e))?;
-    let plan = if projections_match(&projected, &expected_spoken(&whole, project.engine_of(&b))) {
-        crate::speech::take_fix::plan_projected(&b.text, &projected, &lang, &qc, old.duration, pause)
-    } else {
-        crate::speech::take_fix::Plan { whole: true, ..Default::default() }
-    };
+    // only the pause written after the last words excuses a tail: a pause between the sentences is no reason to keep the
+    // silence after the end, and a gap is judged by the pause written at its own boundary
+    let mut plan = crate::speech::take_fix::plan_projected(&b.text, &projected, &lang, &qc, old.duration, pauses.trailing_s);
+    // the check judged the sound against the block's own projection: a sentence prepared alone may be given words the
+    // block was not (a rule anchored to the block's start, a label only a line's start has), and voicing it alone would
+    // say words the checked take never did — such a repair is the whole block voiced again. A plan that only cuts the
+    // existing sound does not depend on those sentence words and is kept.
+    if projection_mismatch_needs_whole(&projected, &whole, &plan.edits) {
+        plan.whole = true;
+        plan.edits.clear();
+    }
     let n = if plan.whole || plan.edits.is_empty() {
         let made = voice_block(p, pid, id, 1, "patch", progress)?;
         *made.first().ok_or_else(|| t!("speech-fix-no-take"))?
@@ -2074,7 +2388,13 @@ pub fn fix_take(p: &SpeechPaths, pid: &str, id: &str, progress: &dyn Fn(Value)) 
                 let mut one = b.clone();
                 one.text = plan.sentences[*sentence].clone();
                 let (samples, _, _) = synth_block(p, pid, &project, &one, old.n)?;
-                pieces.insert(*sentence, crate::audio::trim::trim_edges(&samples, SR).0);
+                let (mut piece, _) = crate::audio::trim::trim_edges(&samples, SR);
+                // the written pause after the last words belongs to the take's text: replacing the last sentence through
+                // the end of the take must keep it, or the recheck subtracts silence the spliced audio no longer carries
+                if *sentence + 1 == plan.sentences.len() && pauses.trailing_s > 0.0 {
+                    piece.extend(std::iter::repeat_n(0.0, (SR as f64 * pauses.trailing_s) as usize));
+                }
+                pieces.insert(*sentence, piece);
             }
         }
         let tmp = tempfile::Builder::new().prefix("fix-").tempdir().map_err(|e| e.to_string())?;
@@ -2082,32 +2402,10 @@ pub fn fix_take(p: &SpeechPaths, pid: &str, id: &str, progress: &dyn Fn(Value)) 
         crate::audio::media::extract_audio(&takes_dir(p, pid).join(&old.file), &wav, SR, 1)?;
         let (x, sr) = crate::audio::wavio::read_mono_f32(&wav)?;
         let out = crate::speech::take_fix::splice(&x, sr, &plan.edits, &pieces);
-        crate::speech::edit(&p.workspace, pid, |fresh| -> Result<u32, String> {
-            let key = keys(p, fresh).remove(id).unwrap_or_default();
-            let block = fresh.block_mut(id).ok_or_else(|| t!("speech-no-block", id = id.to_string()))?;
-            let n = block.takes.iter().map(|t| t.n).max().unwrap_or(0) + 1;
-            let file = format!("{id}-{n}.flac");
-            let path = takes_dir(p, pid).join(&file);
-            write_flac(&out, &path)?;
-            let mut take = old.clone();
-            take.n = n;
-            take.file = file;
-            take.duration = out.len() as f64 / sr as f64;
-            take.bytes = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
-            take.key = key;
-            take.source = "patch".into();
-            take.created = sp::now();
-            take.qc = None;
-            take.cut = None;
-            take.tidy = None;
-        take.tidy_pauses = None;
-            take.text = b.text.clone();
-            block.takes.push(take);
-            if block.pinned.is_none() {
-                block.active = Some(n);
-            }
-            Ok(n)
-        })??
+        // the patch's sound carries the predecessor's inserted silence less what its cuts took away, plus what a
+        // sentence voiced again puts back
+        let (surviving, surviving_inner) = patch_record(&x, sr, &old, &b.text, &plan);
+        commit_patch(p, pid, id, &planned, &out, surviving, surviving_inner)?
     };
     let failed = check_takes(p, pid, &BTreeMap::from([(id.to_string(), vec![n])]), true, progress)?;
     let rank = |c: &crate::audio::qc::Check| (!c.ok(), c.wer, c.issues.len());
@@ -2260,14 +2558,7 @@ fn mark_checked(p: &SpeechPaths, pid: &str, checked: &[String], failed: &[String
                 continue;
             }
             let qc = block.active.and_then(|n| block.takes.iter().find(|t| t.n == n)).and_then(|t| t.qc.clone()).unwrap_or_default();
-            let text = if qc.text_checked && !qc.passed {
-                t!("speech-qc-failed", heard = qc.heard.clone())
-            } else if qc.similar == Some(false) {
-                t!("speech-qc-unlike", similarity = format!("{:.2}", qc.similarity.unwrap_or(0.0)))
-            } else {
-                t!("speech-qc-defects", list = crate::audio::qc::issue_names(&qc.issues))
-            };
-            block.error = Some(sp::BlockError { key, text });
+            block.error = Some(sp::BlockError { key, text: check_error_text(&qc) });
         }
     })
 }
@@ -2892,7 +3183,11 @@ pub fn file_stem(project: &str, chapter: Option<&str>) -> String {
 }
 
 #[cfg(test)]
+mod take_check_matrix;
+
+#[cfg(test)]
 mod tests {
+    use super::*;
 
     #[test]
     fn a_long_book_is_cut_at_chapters_then_blocks() {
@@ -2914,8 +3209,6 @@ mod tests {
         ];
         assert_eq!(lrc(&timed), "[00:01.50]<00:01.50>Привет <00:02.10>мир\n[01:05.25]Без слов");
     }
-
-    use super::*;
 
     #[test]
     fn a_short_overlap_is_trimmed_and_an_interruption_stays() {
@@ -3452,19 +3745,6 @@ mod tests {
         assert_ne!(dict_changed[&first], settings_changed[&first], "a changed dictionary reaches the blocks it speaks in");
     }
 
-    #[test]
-    fn a_tail_outside_the_kept_part_or_after_the_last_sound_is_no_defect() {
-        let take = Take { n: 1, duration: 3.3, cut: Some([0.0, 1.0]), ..Default::default() };
-        let kept = crate::audio::flags::Features { speech_end_s: 0.8, ..Default::default() };
-        let words = [crate::voices::ref_pick::Word { word: "да".into(), start: 0.0, end: 0.8 }];
-        assert!((used_sound_end(&take, Some(&kept)) - 0.8).abs() < 1e-9, "2.3 с файла за cut не считаются");
-        assert!(crate::audio::qc::timing_issues(&words, used_sound_end(&take, Some(&kept)), 0.0).is_empty());
-        let whole = Take { cut: None, ..take.clone() };
-        assert!(crate::audio::qc::timing_issues(&words, used_sound_end(&whole, Some(&kept)), 0.0).is_empty(), "тишина после последнего слова — не звук");
-        assert_eq!(crate::audio::qc::timing_issues(&words, whole.duration, 0.0), ["tail".to_string()], "старый вызов по длине файла дал бы ложный хвост");
-
-    }
-
     /// A continuation reads the words recorded on the take when it was voiced, never its text projected under today's
     /// rules: a dictionary rule added since would put into the transcript words the audio does not say. A take voiced
     /// before the record says nothing of what its audio spoke and does not continue the block.
@@ -3563,4 +3843,421 @@ mod tests {
         assert_eq!(ids(&cache), ["book-2", "book-3", "book-4", "book-1"], "a project read again becomes the newest answer");
     }
 
+    #[test]
+    fn a_tail_is_where_the_sound_ends_in_the_kept_part() {
+        let take = Take { n: 1, duration: 4.0, cut: Some([0.5, 3.0]), ..Default::default() };
+        // the sound was measured from the start of the kept part: 0.8 s into it is 1.3 s of the take
+        let kept = crate::audio::flags::Features { speech_end_s: 0.8, ..Default::default() };
+        assert!((used_sound_end(&take, Some(&kept)) - 1.3).abs() < 1e-9, "the start of the cut is added to the sound end");
+        let words = [crate::voices::ref_pick::Word { word: "да".into(), start: 0.0, end: 0.2 }];
+        assert_eq!(
+            crate::audio::qc::timing_issues(&words, used_sound_end(&take, Some(&kept)), &[0.0]),
+            ["tail".to_string()],
+            "the sound goes on 1.1 s past the word"
+        );
+        let words = [crate::voices::ref_pick::Word { word: "да".into(), start: 0.0, end: 1.2 }];
+        assert!(crate::audio::qc::timing_issues(&words, used_sound_end(&take, Some(&kept)), &[0.0]).is_empty());
+        let long = crate::audio::flags::Features { speech_end_s: 2.8, ..Default::default() };
+        assert!((used_sound_end(&take, Some(&long)) - 3.0).abs() < 1e-9, "the sound end is not past the cut");
+        let whole = Take { cut: None, ..take.clone() };
+        assert!(crate::audio::qc::timing_issues(&words, used_sound_end(&whole, Some(&kept)), &[0.0]).is_empty(), "тишина после последнего слова — не звук");
+        assert_eq!(crate::audio::qc::timing_issues(&words, whole.duration, &[0.0]), ["tail".to_string()], "старый вызов по длине файла дал бы ложный хвост");
+    }
+
+    #[test]
+    fn an_empty_want_still_measures_the_sound_when_the_tail_is_judged() {
+        let none: Vec<String> = Vec::new();
+        assert!(!measures_sound(&none, false), "no flag and no words read the sound");
+        assert!(measures_sound(&none, true), "recognition judges the tail by where the sound ends, not by the file end");
+        assert!(measures_sound(&["little_speech".into()], false), "a flag is read from the sound");
+        let take = Take { duration: 4.0, ..Default::default() };
+        let words = [crate::voices::ref_pick::Word { word: "да".into(), start: 0.0, end: 1.1 }];
+        let measured = crate::audio::flags::Features { speech_end_s: 1.2, ..Default::default() };
+        assert!(crate::audio::qc::timing_issues(&words, used_sound_end(&take, Some(&measured)), &[0.0]).is_empty(), "the measured sound ends after the last word");
+        assert_eq!(crate::audio::qc::timing_issues(&words, used_sound_end(&take, None), &[0.0]), ["tail".to_string()], "the file end of an unmeasured take is the false tail");
+    }
+
+    #[test]
+    fn a_patched_sentence_keeps_the_pause_written_inside_it() {
+        let root = tempfile::tempdir().unwrap();
+        let p = SpeechPaths { repo_root: root.path().into(), workspace: root.path().join("ws"), voices_dir: root.path().join("voices"), models_root: root.path().join("models") };
+        let mut project = SpeechProject::default();
+        project.settings.auto_stress = false;
+        let text = "Привет [pause 2s] мир. Потом ушли.";
+        let b = Block { id: "b".into(), text: text.into(), ..Default::default() };
+        let prepared = prepared_text_of(&p, &project, &b, text, false).unwrap();
+        assert_eq!(prepared.engine_text, "Привет мир. Потом ушли.", "the engine is not given the pause");
+        let check = crate::audio::qc::Check {
+            text_checked: true,
+            passed: false,
+            timed: vec![("привет".into(), 0.0, 0.4), ("был".into(), 0.5, 0.8), ("потом".into(), 1.0, 1.3), ("ушли".into(), 1.3, 1.6)],
+            ..Default::default()
+        };
+        // сверка сравнивала слова движка, а озвучивается заново написанное предложение — с его паузой и без второй
+        // подготовки: иначе словарь сработал бы на уже заменённом тексте
+        let pauses = stx::written_pause(text);
+        let plan = crate::speech::take_fix::plan_from(&prepared.engine_text, text, "ru", &check, 2.0, pauses.trailing_s);
+        match plan.edits.as_slice() {
+            [crate::speech::take_fix::Edit::Revoice { sentence: 0, .. }] => {}
+            other => panic!("{other:?}"),
+        }
+        assert!(plan.sentences[0].contains("[pause 2s]"), "the written sentence voiced again has its pause: {:?}", plan.sentences);
+    }
+
+    #[test]
+    fn a_dictionary_replacement_is_not_a_missed_word_in_a_repair() {
+        let root = tempfile::tempdir().unwrap();
+        let p = SpeechPaths { repo_root: root.path().into(), workspace: root.path().join("ws"), voices_dir: root.path().join("voices"), models_root: root.path().join("models") };
+        let mut project = SpeechProject::default();
+        project.settings.auto_stress = false;
+        project.dictionary = vec![crate::text::pron_dict::Entry { id: "e1".into(), find: "Alice".into(), say: "Maria".into(), ..Default::default() }];
+        let text = "Hello Alice. Good night.";
+        let b = Block { id: "b".into(), text: text.into(), ..Default::default() };
+        let source: Vec<String> = crate::speech::text::sentences(&b.text).into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+        let projected: Vec<String> = source.iter().map(|s| prepared_text_of(&p, &project, &b, s, false).unwrap().engine_text).collect();
+        assert_eq!(projected[0], "Hello Maria.", "the engine says the rule's word");
+        let check = crate::audio::qc::Check {
+            text_checked: true,
+            passed: true,
+            timed: vec![("hello".into(), 0.0, 0.4), ("maria".into(), 0.4, 0.9), ("good".into(), 1.2, 1.5), ("night.".into(), 1.5, 2.0)],
+            ..Default::default()
+        };
+        let plan = crate::speech::take_fix::plan_projected(&b.text, &projected, "en", &check, 2.2, 0.0);
+        assert!(!plan.whole);
+        assert!(plan.edits.is_empty(), "the heard rule's word is not a defect: {:?}", plan.edits);
+    }
+
+    #[test]
+    fn a_repair_by_sentence_is_whole_when_a_sentence_alone_says_other_words() {
+        let root = tempfile::tempdir().unwrap();
+        let p = SpeechPaths { repo_root: root.path().into(), workspace: root.path().join("ws"), voices_dir: root.path().join("voices"), models_root: root.path().join("models") };
+        // `^` anchors the rule to the start of what is prepared: inside the block it does not fire, alone it does
+        let mut project = SpeechProject::default();
+        project.settings.auto_stress = false;
+        project.dictionary = vec![crate::text::pron_dict::Entry { id: "e1".into(), kind: "regex".into(), find: "^Cat".into(), say: "Kitten".into(), ..Default::default() }];
+        let text = "Hello there. Cat slept. Dog barked.";
+        let b = Block { id: "b".into(), text: text.into(), ..Default::default() };
+        let whole = prepared_text_of(&p, &project, &b, text, false).unwrap().engine_text;
+        assert_eq!(whole, "Hello there. Cat slept. Dog barked.", "the rule is anchored to the block's start and does not fire inside it");
+        let source: Vec<String> = crate::speech::text::sentences(&b.text).into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+        let projected: Vec<String> = source.iter().map(|s| prepared_text_of(&p, &project, &b, s, false).unwrap().engine_text).collect();
+        assert_eq!(projected[1], "Kitten slept.", "alone, the sentence starts where the rule looks");
+        assert!(!sentence_projections_add_up(&projected, &whole));
+        // a pause after the last sentence projects to an empty sentence: its space is not a different projection
+        assert!(sentence_projections_add_up(&["Hello there.".into(), "Good night.".into(), String::new()], "Hello there. Good night."));
+        // only a plan that voices a sentence again depends on those words: a cut of the existing sound is kept
+        assert!(
+            !projection_mismatch_needs_whole(&projected, &whole, &[crate::speech::take_fix::Edit::Cut { from: 1.0, to: 2.0, asked: 0.0 }]),
+            "a cut-only plan does not depend on the sentence projection"
+        );
+        assert!(projection_mismatch_needs_whole(
+            &projected,
+            &whole,
+            &[crate::speech::take_fix::Edit::Revoice { sentence: 1, from: 1.0, to: 2.0 }]
+        ));
+    }
+
+    #[test]
+    fn rechecking_existing_audio_does_not_need_the_stress_model() {
+        let root = tempfile::tempdir().unwrap();
+        // no RUAccent under models_root: it was removed since the take was voiced
+        let p = SpeechPaths { repo_root: root.path().into(), workspace: root.path().join("ws"), voices_dir: root.path().join("voices"), models_root: root.path().join("models") };
+        let mut project = SpeechProject::default();
+        project.settings.lang = "ru".into();
+        project.settings.auto_stress = true;
+        let b = Block { id: "b".into(), text: "Привет, мир.".into(), ..Default::default() };
+        assert_eq!(engine_text_of(&p, &project, &b, &b.text).unwrap(), "Привет, мир.", "the words are read without the stress model");
+    }
+
+    #[test]
+    fn an_english_block_under_auto_is_checked_without_its_engine_stress_mark() {
+        // Supertonic reads `c+at` as `cát`: the check projection drops the mark the engine would be given, and recognition
+        // saying `cat` is then no substitution — under «auto» there is no language that could make the mark a letter
+        let root = tempfile::tempdir().unwrap();
+        let p = SpeechPaths { repo_root: root.path().into(), workspace: root.path().join("ws"), voices_dir: root.path().join("voices"), models_root: root.path().join("models") };
+        let mut project = SpeechProject::default();
+        project.settings.lang = "auto".into();
+        project.settings.auto_stress = false;
+        project.settings.engine = crate::engines::supertonic::ENGINE.into();
+        let b = Block { id: "b".into(), text: "c+at the cat".into(), ..Default::default() };
+        let expected = engine_text_of(&p, &project, &b, &b.text).unwrap();
+        assert_eq!(expected, "cat the cat", "the checked words carry no acute the engine alone would take");
+        let checked = crate::audio::qc::check(&expected, "cat the cat", "normal", "auto");
+        assert!(checked.passed && checked.wer == 0.0, "{checked:?}");
+    }
+
+    #[test]
+    fn a_cloud_request_says_what_the_recognition_verdict_expects() {
+        // a direction note is not speech: the adapter drops it from the request and from the expected words alike
+        assert_eq!(cloud_say("[speaking softly] Hello.", "en", "openrouter"), "Hello.");
+        // a local engine's expression tag is not sent to a provider that has no tags of its own
+        assert_eq!(cloud_say("<|emotion:awe|>Hello.", "en", "google"), "Hello.");
+        let root = tempfile::tempdir().unwrap();
+        let p = SpeechPaths { repo_root: root.path().into(), workspace: root.path().join("ws"), voices_dir: root.path().join("voices"), models_root: root.path().join("models") };
+        let mut project = SpeechProject::default();
+        project.settings.auto_stress = false;
+        project.settings.engine = "openrouter".into();
+        let text = "[speaking softly] <|emotion:awe|>Hello there. [pause 1s] Dog barked.";
+        let b = Block { id: "b".into(), text: text.into(), ..Default::default() };
+        let prepared = prepared_text_of(&p, &project, &b, text, false).unwrap();
+        let lang = crate::text::prep::block_lang(&b.text, project.lang_of(&b));
+        let sent: Vec<String> = stx::pieces(&prepared.text)
+            .into_iter()
+            .filter_map(|piece| match piece {
+                Piece::Say(text) => Some(cloud_say(&text, &lang, project.engine_of(&b))),
+                _ => None,
+            })
+            .filter(|say| !say.trim().is_empty())
+            .collect();
+        assert_eq!(sent.join(" "), prepared.engine_text, "the request and the check are built through the same adapter");
+    }
+
+    #[test]
+    fn a_repair_records_the_inserted_silence_its_patch_still_carries() {
+        let pauses = stx::written_pause("Привет [pause 5s]");
+        let old = Take { n: 1, duration: 10.0, text: "Привет [pause 5s]".into(), ..Default::default() };
+        // a tail cut takes the written end pause down to the margin it keeps
+        let cut = [crate::speech::take_fix::Edit::Cut { from: 7.0, to: 10.0, asked: 0.0 }];
+        let (total, inner) = surviving_inserted(&old, pauses, &cut, &[]);
+        assert!((total - crate::speech::take_fix::KEEP).abs() < 1e-9);
+        assert_eq!(inner, 0.0, "the end pause is not silence between the phrases");
+        // a sentence voiced again keeps the pauses of its own text, the trailing pause included
+        let revoice = [crate::speech::take_fix::Edit::Revoice { sentence: 0, from: 0.0, to: 10.0 }];
+        assert_eq!(surviving_inserted(&old, pauses, &revoice, &[]), (5.0, 0.0));
+        // a tail cut takes no pause elsewhere in the take
+        let internal = stx::written_pause("Раз [pause 3s] два");
+        let short = Take { n: 2, duration: 8.0, text: "Раз [pause 3s] два".into(), ..Default::default() };
+        let tail = [crate::speech::take_fix::Edit::Cut { from: 7.0, to: 8.0, asked: 0.0 }];
+        assert_eq!(surviving_inserted(&short, internal, &tail, &[]), (3.0, 3.0));
+        // a gap cut takes the pause in the gap it joins
+        let gap = [crate::speech::take_fix::Edit::Cut { from: 1.0, to: 5.5, asked: 3.0 }];
+        assert_eq!(surviving_inserted(&short, internal, &gap, &[]), (0.0, 0.0));
+        // a later repair keeps the predecessor's deductions for the regions it does not touch
+        let repaired = Take { n: 5, duration: 8.0, text: "Раз [pause 3s] два".into(), inserted_silence: Some(0.0), inserted_silence_inner: Some(0.0), ..Default::default() };
+        let voiced_again = [crate::speech::take_fix::Edit::Revoice { sentence: 0, from: 0.0, to: 3.0 }];
+        // but the sentence voiced again puts back the pause it contains
+        assert_eq!(surviving_inserted(&repaired, internal, &voiced_again, &[(3.0, 3.0)]), (3.0, 3.0));
+        assert_eq!(surviving_inserted(&repaired, internal, &tail, &[]), (0.0, 0.0));
+        // a take that recorded its own inserted silence tells the check that, not what its text asks for
+        let recorded = Take { n: 3, cut: None, inserted_silence: Some(0.5), ..Default::default() };
+        assert_eq!(retained_pause(&recorded, pauses), 0.5);
+        // trimming a patched take afterwards must not bring the source text's paces back
+        let trimmed_patch = Take { n: 4, cut: Some([0.1, 2.7]), inserted_silence: Some(0.0), ..Default::default() };
+        assert_eq!(retained_pause(&trimmed_patch, pauses), 0.0);
+    }
+
+
+    #[test]
+    fn a_cut_takes_only_the_pause_its_text_asks_for_at_that_boundary() {
+        let take = Take { n: 9, duration: 8.0, text: "Раз [pause 3s] два".into(), inserted_silence: Some(3.0), inserted_silence_inner: Some(3.0), ..Default::default() };
+        let pauses = stx::written_pause(&take.text);
+        // a cut at an unannotated gap removes no inserted silence: the written pause elsewhere stays in the record
+        let unannotated = [crate::speech::take_fix::Edit::Cut { from: 1.0, to: 6.0, asked: 0.0 }];
+        assert_eq!(surviving_inserted(&take, pauses, &unannotated, &[]), (3.0, 3.0));
+        // the same span at the annotated pause takes it
+        let annotated = [crate::speech::take_fix::Edit::Cut { from: 1.0, to: 6.0, asked: 3.0 }];
+        assert_eq!(surviving_inserted(&take, pauses, &annotated, &[]), (0.0, 0.0));
+        // a mixed repair takes only the annotated part
+        let mixed_take = Take { duration: 10.0, ..take.clone() };
+        let mixed = [crate::speech::take_fix::Edit::Cut { from: 1.0, to: 6.0, asked: 1.5 }, crate::speech::take_fix::Edit::Cut { from: 7.0, to: 9.0, asked: 0.0 }];
+        assert_eq!(surviving_inserted(&mixed_take, pauses, &mixed, &[]), (1.5, 1.5));
+    }
+    #[test]
+    fn a_surviving_edge_pause_is_not_an_inner_allowance() {
+        // the patch recorded three seconds of a surviving leading pause but none between its phrases: the length check must
+        // not subtract that edge silence from the trimmed sound
+        let take = Take { text: "Раз [pause 3s] два".into(), inserted_silence: Some(3.0), inserted_silence_inner: Some(0.0), ..Default::default() };
+        let pauses = checked_pauses(&take, &take.text);
+        assert_eq!((pauses.inserted_s, pauses.inserted_inner_s), (3.0, 0.0));
+    }
+
+    #[test]
+    fn an_ellipsis_asks_for_no_inserted_silence_to_subtract() {
+        // an ellipsis asks for a pause in the timing checks but writes no silence: a take's own count is zero
+        let pauses = stx::written_pause("Было... тихо... было... тихо.");
+        assert_eq!(pauses.inserted_s, 0.0);
+        let old = Take { n: 1, text: "Было... тихо... было... тихо.".into(), ..Default::default() };
+        assert_eq!(surviving_inserted(&old, pauses, &[], &[]), (0.0, 0.0));
+        assert_eq!(retained_pause(&old, pauses), 0.0);
+    }
+
+    #[test]
+    fn a_repaired_take_is_not_charged_for_pauses_its_audio_lost() {
+        // the text still asks for the pause, the patch's record says its audio does not carry it
+        let patch = Take { text: "Раз [pause 3s] два".into(), inserted_silence: Some(0.0), ..Default::default() };
+        let pauses = checked_pauses(&patch, &patch.text);
+        assert_eq!((pauses.inserted_s, pauses.inserted_inner_s), (0.0, 0.0));
+        assert_eq!(retained_pause(&patch, stx::written_pause(&patch.text)), 0.0);
+        // an untouched take keeps its text's pauses
+        let untouched = Take { text: "Раз [pause 3s] два".into(), inserted_silence: Some(3.0), ..Default::default() };
+        assert_eq!(checked_pauses(&untouched, &untouched.text).inserted_inner_s, 3.0);
+    }
+
+    #[test]
+    fn a_repaired_take_teaches_the_pace_of_the_sound_it_carries() {
+        // five patches still carry [pause 3s] in their text but recorded that their sound carries none: their pace must be
+        // the words' own, not 0.1 s of words for a 2 s take
+        let mut project = SpeechProject { name: "t".into(), ..Default::default() };
+        let mut chapter = crate::speech::project::Chapter { id: "c".into(), title: String::new(), blocks: Vec::new(), ..Default::default() };
+        for n in 0..5 {
+            let take = Take {
+                n: 1,
+                text: "Раз [pause 3s] два".into(),
+                inserted_silence: Some(0.0),
+                qc: Some(crate::audio::qc::Check { speech_secs: Some(2.0), syllables: Some(8), ..Default::default() }),
+                ..Default::default()
+            };
+            chapter.blocks.push(crate::speech::project::Block { id: format!("b{n}"), text: "Раз [pause 3s] два".into(), takes: vec![take], ..Default::default() });
+        }
+        project.chapters.push(chapter);
+        let norm = voice_norm(&project, None);
+        assert!((norm.secs_per_syllable.unwrap() - 0.25).abs() < 1e-9, "{norm:?}");
+    }
+
+    #[test]
+    fn a_trimmed_take_is_not_charged_for_the_pause_the_cut_removed() {
+        let pauses = stx::written_pause("Спокойной ночи. [pause 5s]");
+        let whole = Take { n: 1, ..Default::default() };
+        assert_eq!(retained_pause(&whole, pauses), 5.0, "the whole file carries the written pause");
+        // the file still holds the pause, but the kept part is the words alone: the cut took it away
+        let trimmed = Take { n: 1, cut: Some([0.0, 1.4]), ..Default::default() };
+        let words_only = crate::audio::flags::Features { raw_s: 1.4, trimmed_s: 1.4, speech_end_s: 1.4, ..Default::default() };
+        assert_eq!(kept_silence(&trimmed, pauses, &words_only), 0.0, "the cut took the written pause away: the kept sound is not charged for it");
+        // a cut that leaves most of the trailing pause keeps carrying it: a correct reading is no runaway
+        let kept_tail = crate::audio::flags::Features { raw_s: 6.3, trimmed_s: 1.4, speech_end_s: 1.4, ..Default::default() };
+        let kept = kept_silence(&trimmed, pauses, &kept_tail);
+        assert!(kept > 4.8, "the trailing pause inside the kept part is silence the take carries: {kept}");
+        let inner = stx::written_pause("Спокойной ночи. [pause 5s] И снова ночь.");
+        let trimmed = Take { n: 1, cut: Some([0.5, 4.0]), ..Default::default() };
+        let between = crate::audio::flags::Features { raw_s: 3.5, trimmed_s: 3.5, speech_end_s: 3.5, ..Default::default() };
+        assert_eq!(kept_silence(&trimmed, inner, &between), 5.0, "a pause between the phrases stays in the kept part");
+    }
+
+    #[test]
+    fn the_voice_pace_baseline_leaves_written_pauses_out() {
+        let text = "Раз [pause 3s] два.";
+        let mut project = SpeechProject::default();
+        project.settings.auto_stress = false;
+        let mut b = Block { id: "b".into(), text: text.into(), ..Default::default() };
+        for n in 1..=5 {
+            // проверка мерила длину речи вместе с заказанной паузой: 2 с слов и 3 с тишины на 8 слогов
+            b.takes.push(Take { n, text: text.into(), qc: Some(crate::audio::qc::Check { speech_secs: Some(5.0), syllables: Some(8), ..Default::default() }), ..Default::default() });
+        }
+        project.chapters = vec![sp::Chapter { id: "c".into(), title: String::new(), blocks: vec![b] }];
+        let rate = voice_norm(&project, None).secs_per_syllable.expect("the voice has a pace");
+        assert!((rate - 0.25).abs() < 1e-9, "the written 3 s of silence is not part of the words' pace: {rate}");
+    }
+
+    #[test]
+    fn the_voice_pace_baseline_does_not_subtract_an_ellipsis_allowance() {
+        // an ellipsis asks for a pause in the checks but writes no silence in the sound: subtracting its 0.8 s allowance
+        // from five takes with three ellipses each would teach a ten-times faster voice
+        let text = "Ну... да... и... всё.";
+        let mut project = SpeechProject::default();
+        project.settings.auto_stress = false;
+        let mut b = Block { id: "b".into(), text: text.into(), ..Default::default() };
+        for n in 1..=5 {
+            b.takes.push(Take { n, text: text.into(), qc: Some(crate::audio::qc::Check { speech_secs: Some(2.0), syllables: Some(8), ..Default::default() }), ..Default::default() });
+        }
+        project.chapters = vec![sp::Chapter { id: "c".into(), title: String::new(), blocks: vec![b] }];
+        let rate = voice_norm(&project, None).secs_per_syllable.expect("the voice has a pace");
+        assert!((rate - 0.25).abs() < 1e-9, "an ellipsis writes no silence to subtract: {rate}");
+    }
+
+    #[test]
+    fn a_stale_take_keeps_its_verdict_and_is_not_judged() {
+        let mut b = Block { id: "b".into(), text: "Привет.".into(), ..Default::default() };
+        b.takes.push(Take { n: 1, key: "old".into(), qc: Some(crate::audio::qc::Check::default()), ..Default::default() });
+        b.takes.push(Take { n: 2, key: "new".into(), ..Default::default() });
+        let judged: Vec<u32> = judged_takes(&b, &[1, 2], "new").map(|t| t.n).collect();
+        assert_eq!(judged, [2], "only the take voiced from the current text is judged");
+        assert!(b.takes[0].qc.is_some(), "the stale take keeps the verdict it got");
+    }
+
+    /// A patch is made from one project snapshot. The edit the window saves while a fix runs is interleaved here: when it
+    /// changes the words, the voice, the take the plan repairs, its kept edges or the active take, the patch is refused -
+    /// it must not be keyed to words the check never compared or spliced from a take the plan was not made over.
+    #[test]
+    fn a_patch_planned_from_another_snapshot_is_refused() {
+        let _lang = crate::i18n::test_language("en");
+        let attempt = |change: &dyn Fn(&SpeechPaths, &str), expected_takes: usize| -> Result<u32, String> {
+            let root = tempfile::tempdir().unwrap();
+            let p = SpeechPaths { repo_root: root.path().into(), workspace: root.path().join("ws"), voices_dir: root.path().join("voices"), models_root: root.path().join("models") };
+            let pid = "0123456789";
+            let text = "Привет [pause 3s] мир. Потом ушли.";
+            let mut project = SpeechProject { name: "t".into(), ..Default::default() };
+            project.settings.auto_stress = false;
+            project.chapters = vec![sp::Chapter { id: "c".into(), title: String::new(), blocks: vec![Block { id: "b".into(), text: text.into(), ..Default::default() }] }];
+            crate::speech::save(&p.workspace, pid, &project).unwrap();
+            std::fs::create_dir_all(takes_dir(&p, pid)).unwrap();
+            let key = keys(&p, &project).remove("b").unwrap();
+            let take = Take {
+                n: 1,
+                file: "b-1.flac".into(),
+                duration: 5.6,
+                key: key.clone(),
+                cut: Some([0.0, 5.6]),
+                inserted_silence: Some(3.0),
+                inserted_silence_inner: Some(3.0),
+                ..Default::default()
+            };
+            crate::speech::edit(&p.workspace, pid, |fresh| {
+                let block = fresh.block_mut("b").unwrap();
+                block.takes.push(take);
+                block.active = Some(1);
+            })
+            .unwrap();
+            let project = crate::speech::load(&p.workspace, pid).unwrap();
+            let block = &project.chapters[0].blocks[0];
+            let source = patch_source(block, &key, &block.takes[0]);
+            change(&p, pid);
+            let made = commit_patch(&p, pid, "b", &source, &vec![0.2; SR as usize], 3.0, 3.0);
+            let after = crate::speech::load(&p.workspace, pid).unwrap();
+            let block = &after.chapters[0].blocks[0];
+            assert_eq!(block.takes.len(), expected_takes, "only a committed patch writes a take");
+            if made.is_ok() {
+                let new = block.takes.iter().find(|t| t.n == 2).expect("the patch is a take of the block");
+                assert_eq!((new.text.as_str(), new.cut, new.inserted_silence, new.inserted_silence_inner, new.source.as_str()), (text, None, Some(3.0), Some(3.0), "patch"));
+                assert_eq!(block.active, Some(2), "the patch becomes the active take");
+            }
+            made
+        };
+        // no edit between planning and commit: the patch goes in
+        assert_eq!(attempt(&|_, _| {}, 2), Ok(2));
+        // the words changed
+        assert_eq!(
+            attempt(&|p, pid| crate::speech::edit(&p.workspace, pid, |fresh| fresh.chapters[0].blocks[0].text.push('!')).unwrap(), 1),
+            Err(t!("speech-fix-changed"))
+        );
+        // the voice (and so the synthesis key) changed
+        assert_eq!(
+            attempt(&|p, pid| crate::speech::edit(&p.workspace, pid, |fresh| fresh.settings.engine = crate::engines::supertonic::ENGINE.into()).unwrap(), 1),
+            Err(t!("speech-fix-changed"))
+        );
+        // the repaired take's kept edges moved
+        assert_eq!(
+            attempt(&|p, pid| crate::speech::edit(&p.workspace, pid, |fresh| fresh.chapters[0].blocks[0].takes[0].cut = Some([0.1, 5.5])).unwrap(), 1),
+            Err(t!("speech-fix-changed"))
+        );
+        // the repaired take was voiced again (another file, same number) under the plan
+        assert_eq!(
+            attempt(&|p, pid| crate::speech::edit(&p.workspace, pid, |fresh| fresh.chapters[0].blocks[0].takes[0].file = "b-2.flac".into()).unwrap(), 1),
+            Err(t!("speech-fix-changed"))
+        );
+        // another take became the active one
+        assert_eq!(
+            attempt(
+                &|p, pid| crate::speech::edit(&p.workspace, pid, |fresh| {
+                    let block = fresh.block_mut("b").unwrap();
+                    block.takes.push(Take { n: 2, file: "b-2.flac".into(), ..Default::default() });
+                    block.active = Some(2);
+                })
+                .unwrap(),
+                2
+            ),
+            Err(t!("speech-fix-changed"))
+        );
+        // no active take at all
+        assert_eq!(attempt(&|p, pid| crate::speech::edit(&p.workspace, pid, |fresh| fresh.chapters[0].blocks[0].active = None).unwrap(), 1), Err(t!("speech-fix-changed")));
+    }
 }
