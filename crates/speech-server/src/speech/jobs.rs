@@ -1025,9 +1025,26 @@ fn take_language(project: &SpeechProject, b: &Block) -> String {
 fn engine_text_of(p: &SpeechPaths, project: &SpeechProject, b: &Block, text: &str) -> Result<String, String> {
     let entries = dictionary(p, project);
     let stress = project.settings.auto_stress && crate::engines::stress::is_russian(text, project.lang_of(b));
-    preparation::prepare(text, &prep_opts(p, project, project.lang_of(b), project.engine_of(b), project.voice_of(b).as_deref(), &entries, stress))
-        .map(|prepared| prepared.engine_text)
-        .map_err(|e| t!("stress-failed", detail = e))
+    let prepared = preparation::prepare(text, &prep_opts(p, project, project.lang_of(b), project.engine_of(b), project.voice_of(b).as_deref(), &entries, stress))
+        .map_err(|e| t!("stress-failed", detail = e))?;
+    Ok(if crate::engines::is_cloud(project.engine_of(b)) { cloud_visible(&prepared) } else { prepared.engine_text })
+}
+
+/// The text a cloud provider is given: the visible words of every spoken piece of the prepared text, pauses left out.
+/// The dictionary rules are already applied in `prepared.text`, so the QC reference and the heuristic counts speak the
+/// same words the provider was asked for.
+fn cloud_visible(prepared: &crate::text::prep::Prepared) -> String {
+    stx::pieces(&prepared.text)
+        .into_iter()
+        .filter_map(|piece| match piece {
+            Piece::Say(text) => {
+                let say = stx::visible(&text);
+                (!say.trim().is_empty()).then_some(say)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// `recognise` checks the text by recognition whatever the project's settings say.
@@ -1152,7 +1169,9 @@ pub(crate) fn check_takes(p: &SpeechPaths, pid: &str, made: &BTreeMap<String, Ve
                     // numbers are written alike on both sides before the texts are compared: a recogniser writes
                     // «18.30» and «150» where the take's text says them in words, and that is not mush
                     let said_lang = crate::text::prep::block_lang(&b.text, &lang);
-                    let written = engine_text_of(p, &project, &b, &take.text)?;
+                    // the confirmation reads the same projection, with synthesis tags and stress marks off: the flags
+                    // cleaner must not see a tag or a combining acute where the engine read plain words
+                    let written: String = stx::visible(&spoken).chars().filter(|c| !('\u{0300}'..='\u{036f}').contains(c)).collect();
                     let text_said = crate::audio::qc::said_alike(&written, "", &said_lang)?.0;
                     let heard_said: Vec<String> = std::iter::once(first.as_str())
                         .chain(second.as_deref())
@@ -1793,8 +1812,18 @@ pub fn fix_take(p: &SpeechPaths, pid: &str, id: &str, progress: &dyn Fn(Value)) 
         return Ok(json!({ "mode": "none", "take": old.n, "passed": true }));
     }
     let lang = crate::text::prep::block_lang(&b.text, project.lang_of(&b));
-    let spoken = engine_text_of(p, &project, &b, &b.text)?;
-    let plan = crate::speech::take_fix::plan(&spoken, &lang, &qc, old.duration, stx::written_pause(&b.text));
+    let pause = stx::written_pause(&b.text);
+    // the check compared the engine's projection, so a removed cue must not mark its sentence as damaged; the projection
+    // is cut per written sentence, keeping the source sentence of each so a patch revoices the right fragment
+    let entries = dictionary(p, &project);
+    let voice = project.voice_of(&b);
+    let source: Vec<String> = crate::speech::text::sentences(&b.text).into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+    let mut projected = Vec::with_capacity(source.len());
+    for sentence in &source {
+        let prepared = preparation::prepare(sentence, &prep_opts(p, &project, project.lang_of(&b), project.engine_of(&b), voice.as_deref(), &entries, false)).map_err(|e| t!("stress-failed", detail = e))?;
+        projected.push(if crate::engines::is_cloud(project.engine_of(&b)) { cloud_visible(&prepared) } else { prepared.engine_text });
+    }
+    let plan = crate::speech::take_fix::plan_projected(&b.text, &projected, &lang, &qc, old.duration, pause);
     let n = if plan.whole || plan.edits.is_empty() {
         let made = voice_block(p, pid, id, 1, "patch", progress)?;
         *made.first().ok_or_else(|| t!("speech-fix-no-take"))?
