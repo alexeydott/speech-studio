@@ -149,7 +149,7 @@ fn imported_voice_keeps_current_takes_and_does_not_refresh_stale_ones() {
     assert_eq!(copied.settings.lang_voices["en"], local_name);
     assert_eq!(crate::voices::read_transcript(&pb.voices_dir, &local_name).as_deref(), Some("original transcript"));
     let keys = super::super::jobs::keys(&pb, &copied);
-    let statuses: Vec<_> = copied.blocks().map(|b| sp::status(b, &keys[&b.id])).collect();
+    let statuses: Vec<_> = copied.blocks().map(|b| sp::status(&copied, b, &keys[&b.id])).collect();
     assert_eq!(statuses, ["ready", "stale"]);
     assert_eq!(copied.chapters[0].blocks[0].takes[0].voice, local_name);
 }

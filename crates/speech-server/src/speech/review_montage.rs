@@ -65,7 +65,7 @@ pub(super) fn build<'a>(
         for block in section
             .blocks
             .iter()
-            .filter(|b| !b.hidden && !project::says_nothing(&b.text))
+            .filter(|b| !b.hidden && !project::says_nothing_in(project, b))
         {
             crate::jobs::check_cancelled()?;
             sequence += 1;

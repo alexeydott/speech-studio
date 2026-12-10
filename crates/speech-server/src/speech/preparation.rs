@@ -79,7 +79,20 @@ fn prepare_with(text: &str, o: &Opts, annotate: impl FnOnce(&str) -> Result<stre
 pub(super) fn fingerprint(text: &str, o: &Opts) -> String {
     let model = (prep::block_lang(text, o.lang) == "ru" && o.stress && crate::engines::get(o.engine).is_some_and(|e| e.reads.stress))
         .then(|| stress_engine::omograph_model(o.models_root));
-    prep::fingerprint(text, &o.rules(), model.as_deref())
+    let fingerprint = prep::fingerprint(text, &o.rules(), model.as_deref());
+    let adapter = adapter_revision(o.engine);
+    if adapter.is_empty() { fingerprint } else { format!("{fingerprint}|{adapter}") }
+}
+
+/// Ревизия того, что движок делает с фразой после подготовки: адаптер снимает разметку, которой движок не понимает.
+/// Он меняет звучание, не меняя отпечатка подготовки, поэтому ревизия входит в ключ синтеза и отменяет дубли,
+/// озвученные по прежним правилам; у движков, чей адаптер не менялся, она пуста — их ключи остаются прежними.
+pub(super) fn adapter_revision(engine: &str) -> &'static str {
+    match engine {
+        // Drama 3: ремарка в скобках — указание, а не речь; до этой ревизии она читалась как слова.
+        crate::engines::models::DRAMA_TTS => "drama3-remark-v1",
+        _ => "",
+    }
 }
 
 pub(crate) struct PrepareText {

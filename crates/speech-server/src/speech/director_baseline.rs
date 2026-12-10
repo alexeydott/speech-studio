@@ -337,7 +337,7 @@ fn capture_with_montage(
             } else {
                 (None, None, None, false)
             };
-            let source = if block.hidden || project::says_nothing(&block.text) {
+            let source = if block.hidden || project::says_nothing_in(project, block) {
                 "skipped"
             } else if take.is_some() {
                 "unavailable"
@@ -604,7 +604,7 @@ pub(super) fn current_rows(
                 order,
                 mix: block.mix,
                 pause_ms: block.pause_ms,
-                source: if block.hidden || project::says_nothing(&block.text) {
+                source: if block.hidden || project::says_nothing_in(project, block) {
                     "skipped".into()
                 } else if take.is_some() {
                     "unavailable".into()

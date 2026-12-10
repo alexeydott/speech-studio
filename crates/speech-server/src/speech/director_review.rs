@@ -81,7 +81,7 @@ fn sound_snapshot(
 ) -> Result<(String, BTreeMap<String, String>), String> {
     let active = project
         .blocks()
-        .filter(|b| !b.hidden && !project::says_nothing(&b.text))
+        .filter(|b| !b.hidden && !project::says_nothing_in(project, b))
         .filter_map(|b| b.takes.iter().find(|t| Some(t.n) == b.active));
     let mut files = BTreeMap::new();
     for take in active.chain(extra.iter().copied()) {
@@ -278,7 +278,7 @@ fn rows(project: &SpeechProject, plan: &Montage, request: &Analyze) -> Vec<Value
             let Some(&(clip, count, duration, pace, speech, warning)) =
                 samples.get(block.id.as_str())
             else {
-                let reason = if block.hidden || project::says_nothing(&block.text) {
+                let reason = if block.hidden || project::says_nothing_in(project, block) {
                     "skipped"
                 } else {
                     "unvoiced"
