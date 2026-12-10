@@ -5,6 +5,7 @@ import { directorApi, type DirectorReport, type Join, type TempoRow } from "../.
 import { speechApi, type Chapter } from "../../lib/speech";
 import DirectorReviewAnnotations from "./DirectorReviewAnnotations";
 import DirectorChapterBaseline from "./DirectorChapterBaseline";
+import DirectorPronunciation from "./DirectorPronunciation";
 import { reviewButton } from "./directorReviewUi";
 import { useDirectorJob } from "./useDirectorJob";
 
@@ -23,7 +24,7 @@ export default function DirectorReviewPanel({ pid, report, onReport, tempo, onTe
   const found = report?.blocks ?? [];
   const pairs = report?.joins ?? [];
   const row = found.find(item => item.block === tempo) ?? found.find(item => item.tempo_warning || item.qc_warning) ?? found[0];
-  const joinIndex = Math.min(selectedJoin ?? Math.max(0, pairs.findIndex(item => item.warning)), pairs.length - 1);
+  const joinIndex = Math.min(selectedJoin ?? Math.max(0, pairs.findIndex(item => item.warning || item.pace?.warning)), pairs.length - 1);
   const join = pairs[joinIndex];
   const valid = !report?.stale;
   const measured = new Map(found.map(row => [row.block, row]));
@@ -63,10 +64,10 @@ export default function DirectorReviewPanel({ pid, report, onReport, tempo, onTe
   const decision = join?.jev && Object.values(join.jev.answer.answers)[0];
   return <div className="space-y-2 text-xs">
     <div className="flex flex-wrap items-center gap-2">
-      <button className={reviewButton} onClick={() => analyze()} disabled={job.busy}>{t("directorReview.analyze")}</button>
-      <label>{t("directorReview.threshold")} <input className="w-16 rounded border border-[var(--color-border)] px-1" type="number" min={0} max={100} value={threshold} disabled={job.busy}
+      <button title={t("hint.directorAnalyze")} className={reviewButton} onClick={() => analyze()} disabled={job.busy}>{t("directorReview.analyze")}</button>
+      <label>{t("directorReview.threshold")} <input title={t("hint.directorThreshold")} className="w-16 rounded border border-[var(--color-border)] px-1" type="number" min={0} max={100} value={threshold} disabled={job.busy}
         onChange={event => setThreshold(Math.min(100, Math.max(0, Number(event.target.value))))} /></label>
-      {job.job && <button className={reviewButton} onClick={job.cancel}>{t("audioTools.cancel")}</button>}
+      {job.job && <button title={t("hint.cancelWork")} className={reviewButton} onClick={job.cancel}>{t("audioTools.cancel")}</button>}
       {report?.stale && <span role="status" className="text-[var(--color-warn)]">{t("directorReview.stale")}</span>}
     </div>
     {job.error && <p role="alert" className="text-[var(--color-warn)]">{job.error}</p>}
@@ -85,16 +86,17 @@ export default function DirectorReviewPanel({ pid, report, onReport, tempo, onTe
             row.qc_warning ? t("directorReview.qcWarning") : null].filter(Boolean).join(" · ")}
         </p>
         <div className="flex flex-wrap gap-1.5">
-          <button className={reviewButton} onClick={() => onJump(row.block)}>{t("directorReview.openBlock")}</button>
-          {row.start != null && <button className={reviewButton} onClick={() => onPlay(row.block)}>{t("directorReview.playBlock")}</button>}
-          <button className={reviewButton} onClick={() => onCompare(row.block)}>{t("directorReview.compare")}</button>
-          {row.source === "needs_asr" && <button className={reviewButton} onClick={() => recognise(row)} disabled={job.busy}>{t("directorReview.recognise")}</button>}
+          <button title={t("hint.directorOpenBlock")} className={reviewButton} onClick={() => onJump(row.block)}>{t("directorReview.openBlock")}</button>
+          {row.start != null && <button title={t("hint.directorPlayBlock")} className={reviewButton} onClick={() => onPlay(row.block)}>{t("directorReview.playBlock")}</button>}
+          <button title={t("hint.directorOpenCompare")} className={reviewButton} onClick={() => onCompare(row.block)}>{t("directorReview.compare")}</button>
+          {row.source === "needs_asr" && <button title={t("hint.directorRecognize")} className={reviewButton} onClick={() => recognise(row)} disabled={job.busy}>{t("directorReview.recognise")}</button>}
         </div>
+        {row.take != null && <DirectorPronunciation key={`${row.block}:${row.take}`} pid={pid} bid={row.block} take={row.take} flush={flush} />}
       </section>}
       {join && <section aria-label={t("directorReview.joins")} className="space-y-2 rounded border border-[var(--color-border)] p-2">
         <label className="flex flex-wrap items-center gap-2">{t("directorReview.joins")}
           <select className={reviewButton} value={joinIndex} disabled={job.busy} onChange={event => setSelectedJoin(Number(event.target.value))}>
-            {pairs.map((item, i) => <option key={item.right} value={i}>{`${clock(item.time)} · ${t(kindKey[item.kind])}${item.warning ? " ⚑" : ""}`}</option>)}
+            {pairs.map((item, i) => <option key={item.right} value={i}>{`${clock(item.time)} · ${t(kindKey[item.kind])}${item.warning || item.pace?.warning ? " ⚑" : ""}`}</option>)}
           </select>
         </label>
         <p className={join.warning ? "text-[var(--color-warn)]" : undefined}>
@@ -102,11 +104,14 @@ export default function DirectorReviewPanel({ pid, report, onReport, tempo, onTe
             metric(join.explicit_pause_ms, "directorReview.explicit"), join.cue_time == null ? null : t("directorReview.cue", { value: clock(join.cue_time) }),
             join.complex ? t("directorReview.complex") : null, join.unchecked ? t("directorReview.unchecked") : null].filter(Boolean).join(" · ")}
         </p>
+        {join.pace && <p className={join.pace.warning ? "text-[var(--color-warn)]" : undefined}>
+          {t("directorReview.paceChange", { before: number(join.pace.before_wpm), after: number(join.pace.after_wpm), change: number(join.pace.change_pct) })}
+        </p>}
         <div className="flex flex-wrap gap-1.5">
-          {!join.audio_url && <button className={reviewButton} onClick={() => analyze(join)} disabled={join.unchecked || job.busy}>{t("directorReview.preview")}</button>}
-          <button className={reviewButton} onClick={() => analyze(join, true)} disabled={!join.jev_eligible || job.busy}>{t("directorReview.judge")}</button>
-          <button className={reviewButton} onClick={() => onJump(join.right)}>{t("directorReview.openBlock")}</button>
-          <button className={reviewButton} onClick={() => listenJoin(join.left, join.right)} disabled={join.unchecked || job.busy}>{t("directorReview.playJoin")}</button>
+          {!join.audio_url && <button title={t("hint.directorJoinPreview")} className={reviewButton} onClick={() => analyze(join)} disabled={join.unchecked || job.busy}>{t("directorReview.preview")}</button>}
+          <button title={t("hint.directorJudgeJoin")} className={reviewButton} onClick={() => analyze(join, true)} disabled={!join.jev_eligible || job.busy}>{t("directorReview.judge")}</button>
+          <button title={t("hint.directorOpenBlock")} className={reviewButton} onClick={() => onJump(join.right)}>{t("directorReview.openBlock")}</button>
+          <button title={t("hint.directorPlayJoin")} className={reviewButton} onClick={() => listenJoin(join.left, join.right)} disabled={join.unchecked || job.busy}>{t("directorReview.playJoin")}</button>
         </div>
         {join.audio_url && <audio controls className="w-full" src={BASE + join.audio_url} aria-label={t("directorReview.preview")} />}
         {decision?.choice && <p role="status">{t("directorReview.assessed")} {decision.choice} {t("directorReview.listenHint")}</p>}
@@ -118,7 +123,7 @@ export default function DirectorReviewPanel({ pid, report, onReport, tempo, onTe
     </div>}
     {report && <DirectorReviewAnnotations pid={pid} report={{ ...report, blocks: annotationRows }} annotations={report.annotations ?? { marks: [], issues: [] }}
       onChanged={onRefresh} onJump={onJump} onPlay={onPlay} onPlayJoin={listenJoin} onCompare={onCompare} />}
-    <button type="button" className={reviewButton} aria-expanded={baselineOpen} onClick={() => setBaselineOpen(open => !open)}>{t("directorBaseline.title")}</button>
+    <button title={t("hint.directorOpenBaseline")} type="button" className={reviewButton} aria-expanded={baselineOpen} onClick={() => setBaselineOpen(open => !open)}>{t("directorBaseline.title")}</button>
     {baselineOpen && <DirectorChapterBaseline pid={pid} chapters={chapters} onJump={onJump} onCompare={onCompare} onJumpJoin={jumpJoin} flush={flush} refresh={refresh} />}
   </div>;
 }

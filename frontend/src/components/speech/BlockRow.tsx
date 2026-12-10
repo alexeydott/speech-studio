@@ -8,6 +8,8 @@ import { named } from "../../lib/a11y";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import VoicePicker from "./VoicePicker";
+import VoiceVariants, { type BlockVoiceVariants } from "./VoiceVariants";
+import { targetReferenceLanguage } from "../../lib/voices";
 import OwnParams from "./OwnParams";
 import { LANG_CHOICES } from "./langs";
 import EngineSelect from "./EngineSelect";
@@ -240,7 +242,7 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
   /** The sampling the block gets from its speaker or the project when it has none of its own. */
   inheritedParams: SpeechParams;
   /** The character's variants this block can speak with: its base voice, the voice it gets from its speaker, and each variant. */
-  variants: { base: string; inherited: string | null; list: { name: string; variant: string }[] } | null;
+  variants: BlockVoiceVariants | null;
   tint: string;
   a: BlockActions;
 }) {
@@ -326,18 +328,8 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
               className={`p-1 rounded-md ${block.pinned != null && block.pinned === block.active ? "text-[var(--color-accent)]" : "text-[var(--color-muted)]"} hover:text-[var(--color-text)] disabled:opacity-30`} {...named(t("speech.pinTake"))}><Pin size={13} /></button>
           </div>
         </label>
-        {variants && (
-          <div role="radiogroup" aria-label={t("speech.voiceVariant")} className="col-span-full flex flex-wrap items-center gap-1 text-[11px]">
-            <span className="text-[var(--color-muted)] mr-1">{t("speech.voiceVariant")} <Hint text={t("hint.voiceVariant")} /></span>
-            {[{ name: variants.base, variant: t("speech.variantBase") }, ...variants.list].map((v) => {
-              const on = voice === v.name;
-              return (
-                <button key={v.name} role="radio" aria-checked={on} onClick={() => a.patch({ voice: v.name === variants.inherited ? null : v.name })}
-                  className={`px-2 py-0.5 rounded-md border ${on ? "border-[var(--color-accent)] text-[var(--color-text)]" : "border-[var(--color-border)] text-[var(--color-muted)] hover:text-[var(--color-text)]"}`}>{v.variant}</button>
-              );
-            })}
-          </div>
-        )}
+        {variants && caps?.clone !== "none" && <VoiceVariants choices={variants} voice={voice} language={targetReferenceLanguage(block.lang, projectLang)}
+          hasOwnReference={!!block.own_ref?.file} needsTranscript={!!caps?.ref_text_required} onSelect={(name) => a.patch({ voice: name })} />}
         {!simple && (
           <div className="col-span-full">
             <OwnParams engine={engine} value={block.params} inherited={inheritedParams} label={t("speech.ownParamsBlock")} onChange={(v) => a.patch({ params: v })} />
@@ -348,9 +340,9 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
           <div className="col-span-full">
             <div className="flex flex-wrap gap-1.5">
               <Tip text={t("ab.hint")}><button onClick={a.compare} disabled={!block.text.trim()} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[var(--color-border)] text-[12px] hover:border-[var(--color-accent)] disabled:opacity-40"><Scale size={13} />{t("ab.open")}</button></Tip>
-              <button onClick={a.directorReview} disabled={!block.text.trim()} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[var(--color-border)] text-[12px] hover:border-[var(--color-accent)] disabled:opacity-40"><Scale size={13} />{t("directorReview.openCompare")}</button>
+              <Tip text={t("hint.directorOpenCompare")}><button onClick={a.directorReview} disabled={!block.text.trim()} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[var(--color-border)] text-[12px] hover:border-[var(--color-accent)] disabled:opacity-40"><Scale size={13} />{t("directorReview.openCompare")}</button></Tip>
               {block.approved_take != null && <span className="self-center text-[11px] text-[var(--color-muted)]">{t("directorReview.referenceTake", { n: block.approved_take })}</span>}
-              {(block.approved_take != null || (block.review === "approved" && block.active != null)) && <button onClick={() => a.patch({ approved_take: null, review: "" })} className="self-center text-[11px] text-[var(--color-muted)] hover:text-[var(--color-warn)]">{t("directorReview.clearApproval")}</button>}
+              {(block.approved_take != null || (block.review === "approved" && block.active != null)) && <button title={t("hint.directorClearApproval")} onClick={() => a.patch({ approved_take: null, review: "" })} className="self-center text-[11px] text-[var(--color-muted)] hover:text-[var(--color-warn)]">{t("directorReview.clearApproval")}</button>}
             </div>
           </div>
         )}

@@ -327,16 +327,33 @@ fn joins(project: &SpeechProject, plan: &Montage, request: &Analyze) -> Vec<(usi
         let interrupt = right.block.cut_previous || pause.is_some_and(|ms| ms < 0);
         let complex = plan.complex_at(plan.around(right.start));
         let kind = if chapter { "chapter" } else if interrupt { "interrupt" } else if offset < 0.0 { "overlap" } else { "pause" };
-        let last_word = valid_words(left).into_iter().map(|(_, stop)| stop).max_by(f64::total_cmp);
-        let first_word = valid_words(right).first().map(|(start, _)| *start);
+        let left_words = valid_words(left);
+        let right_words = valid_words(right);
+        let last_word = left_words.iter().map(|(_, stop)| *stop).max_by(f64::total_cmp);
+        let first_word = right_words.first().map(|(start, _)| *start);
         let word_gap = last_word.zip(first_word).map(|(end, start)| seconds(right.start) + start - seconds(left.start) - end);
         let warning = !between && !chapter && !interrupt && !complex && !cue && pause.is_none() && (offset >= 0.800 - 1e-9 || offset <= -0.150 + 1e-9);
+        let comparable = !(between || chapter || interrupt || complex) && left.block.speaker == right.block.speaker
+            && language(project, left.block) == language(project, right.block)
+            && ![left, right].into_iter().any(|clip| clip.take.qc.as_ref().is_some_and(|qc| qc.text_checked && !qc.passed));
+        let pace = comparable.then(|| {
+            let before = tempo(&left_words, seconds(left.end() - left.start)).0;
+            let after = tempo(&right_words, seconds(right.end() - right.start)).0;
+            pace_change(left_words.len(), right_words.len(), before, after, request.tempo_threshold.unwrap_or(DEFAULT_THRESHOLD))
+        }).flatten();
         Some((i, json!({
             "left":left.block.id,"right":right.block.id,"time":seconds(right.start),"gap":offset,"word_gap":word_gap,
             "kind":kind,"explicit_pause_ms":pause,"cue_time":right.block.start.filter(|_| cue),"complex":complex,
-            "unchecked":between,"warning":warning,"jev_eligible":!between && !complex && !chapter && !interrupt
+            "unchecked":between,"warning":warning,"pace":pace,"jev_eligible":!between && !complex && !chapter && !interrupt
         })))
     }).collect()
+}
+
+fn pace_change(left_words: usize, right_words: usize, before: Option<f64>, after: Option<f64>, threshold: f64) -> Option<Value> {
+    let (before, after) = before.zip(after).filter(|(before, _)| *before > 0.0)?;
+    if left_words.min(right_words) < 5 { return None; }
+    let change = (after / before - 1.0) * 100.0;
+    Some(json!({"before_wpm":before,"after_wpm":after,"change_pct":change,"threshold":threshold,"warning":change.abs() >= threshold}))
 }
 
 fn preview_key(expected: &str, left: &str, right: &str) -> Result<String, String> {
@@ -637,6 +654,51 @@ pub(crate) struct Accept {
 pub(crate) struct Candidate {
     #[serde(default)]
     check: bool,
+    voice: Option<String>,
+    rate: Option<f64>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Pronunciation {
+    take: Option<u32>,
+}
+
+fn assess_pronunciation(p: &SpeechPaths, pid: &str, bid: &str, request: Pronunciation) -> Result<Value, String> {
+    let project = storage::load(&p.workspace, pid)?;
+    let block = project.blocks().find(|block| block.id == bid).ok_or_else(changed)?;
+    let take = request.take.or(block.active).and_then(|n| block.takes.iter().find(|take| take.n == n))
+        .ok_or_else(|| t!("director-review-no-candidate"))?;
+    let expected = fingerprint(p, pid, &project, &[take])?;
+    let work = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let source = montage::take_path(p, pid, take)?;
+    let clip = speech_jobs::voice_clip(&project, block, take, &source, &work.path().join("decode.wav"))?;
+    if clip.samples.is_empty() { return Err(t!("director-review-no-candidate")); }
+    let samples = &clip.samples[..clip.samples.len().min(24 * SR as usize)];
+    let wav = work.path().join("pronunciation.wav");
+    crate::audio::wavio::write_mono_f32(&wav, &crate::audio::wavio::to_16k(samples, SR), 16_000)?;
+    let lang = language(&project, block);
+    let options = |labels: [&str; 3]| json!({"decision_type":"choice","criteria":json!(labels).to_string()});
+    let outcome = audio_jev::with_offline(&p.repo_root, &p.models_root, |call| {
+        let accent = if lang == "ru" {
+            "Слышен ли в этой русской речи заметный иностранный акцент в произношении слов?".to_owned()
+        } else { format!("Is there a noticeable non-native accent in the pronunciation of this speech in language {lang}?") };
+        let clarity = if lang == "ru" { "Насколько отчётливо произнесены слова в этом отрывке русской речи?".to_owned() }
+            else { format!("How intelligibly are words pronounced in this speech in language {lang}?") };
+        let answers = [
+            ("accent", call(&wav, &accent, options(if lang == "ru" { ["заметный иностранный акцент", "произношение близко к нейтральному русскому", "недостаточно данных"] } else { ["noticeable non-native accent", "pronunciation close to native", "insufficient evidence"] }))),
+            ("clarity", call(&wav, &clarity, options(if lang == "ru" { ["слова произнесены отчётливо", "часть слов трудно разобрать", "недостаточно данных"] } else { ["words pronounced clearly", "some words hard to understand", "insufficient evidence"] }))),
+        ];
+        Ok(answers.into_iter().map(|(key, answer)| (key, match answer {
+            Ok(value) => json!({"decision":value.pointer("/custom_schema_output/data/answers/q1")}),
+            Err(error) => json!({"error":error}),
+        })).collect::<BTreeMap<_, _>>())
+    });
+    jobs::check_cancelled()?;
+    let fresh = storage::load(&p.workspace, pid)?;
+    if fingerprint(p, pid, &fresh, &[take])? != expected { return Err(changed()); }
+    let (jev, model_error) = match outcome { Ok(answers) => (Some(answers), None), Err(error) => (None, Some(error)) };
+    Ok(json!({"block":bid,"take":take.n,"voice":take.voice,"lang":lang,"audio_seconds":seconds(samples.len()),
+        "duration":seconds(clip.samples.len()),"qc":take.qc,"jev":jev,"model_error":model_error,"question_version":1}))
 }
 
 fn compared<'a>(
@@ -646,7 +708,7 @@ fn compared<'a>(
 ) -> Result<(&'a Block, &'a Take, &'a Take), String> {
     let b = project.blocks().find(|b| b.id == bid).ok_or_else(changed)?;
     let approved = b
-        .approved_take
+        .approved_take.or(b.active)
         .and_then(|n| b.takes.iter().find(|t| t.n == n))
         .ok_or_else(|| t!("director-review-no-reference"))?;
     let candidate = b
@@ -691,10 +753,11 @@ fn compare_project(
                 .ok_or_else(|| t!("director-review-baseline-audio"))
         })
         .transpose()?;
+    let current = approved.or_else(|| block.active.and_then(|n| block.takes.iter().find(|take| take.n == n)));
     let reference = baseline
         .as_ref()
         .map(|reference| &reference.take)
-        .or(approved)
+        .or(current)
         .ok_or_else(|| t!("director-review-no-reference"))?;
     if reference.n == candidate.n
         && reference.file == candidate.file
@@ -702,7 +765,7 @@ fn compare_project(
     {
         return Err(t!("director-review-no-candidate"));
     }
-    let can_accept = approved.is_some_and(|take| {
+    let can_accept = current.is_some_and(|take| {
         take.n != candidate.n
             && take.n == reference.n
             && take.file == reference.file
@@ -902,6 +965,9 @@ pub(crate) async fn candidate(
     AxPath((pid, bid)): AxPath<(String, String)>,
     Json(request): Json<Candidate>,
 ) -> Response {
+    if request.rate.is_some_and(|rate| !(0.7..=1.3).contains(&rate)) || request.voice.as_ref().is_some_and(|voice| voice.trim().is_empty()) {
+        return result(StatusCode::BAD_REQUEST, Err::<Value, _>(t!("director-review-request")));
+    }
     let p = paths(&st);
     let id = pid.clone();
     start_job(
@@ -909,10 +975,23 @@ pub(crate) async fn candidate(
         &pid,
         jobs::JobKind::Synth,
         Box::new(move |progress| {
-            speech_jobs::director_candidate(&p, &id, &bid, request.check, &|ev| progress(ev))
+            speech_jobs::director_candidate(&p, &id, &bid, request.check, request.voice.as_deref(), request.rate, &|ev| progress(ev))
         }),
     )
     .await
+}
+
+pub(crate) async fn pronunciation(
+    State(st): State<AppState>,
+    AxPath((pid, bid)): AxPath<(String, String)>,
+    Json(request): Json<Pronunciation>,
+) -> Response {
+    let p = paths(&st);
+    let id = pid.clone();
+    start_job(&st, &pid, jobs::JobKind::Analyze, Box::new(move |progress| {
+        progress(json!({"stage":"director_review", "msg":t!("director-review-listening")}));
+        assess_pronunciation(&p, &id, &bid, request)
+    })).await
 }
 
 pub(crate) async fn compare(
@@ -968,6 +1047,17 @@ mod tests {
     use super::*;
     use crate::audio::{media::Quality, qc::Check, wavio};
     use crate::speech::project::Chapter;
+
+    #[test]
+    fn adjacent_pace_detects_the_measured_story_jump_without_an_approved_baseline() {
+        let before = 60.0 * 39.0 / 18.44;
+        let after = 60.0 * 34.0 / 13.38;
+        let change = pace_change(39, 34, Some(before), Some(after), 20.0).unwrap();
+        assert_eq!(change["warning"], true);
+        assert!(change["change_pct"].as_f64().unwrap() > 20.0);
+        assert!(pace_change(4, 34, Some(before), Some(after), 20.0).is_none());
+        assert_eq!(pace_change(39, 34, Some(before), Some(after), 25.0).unwrap()["warning"], false);
+    }
 
     fn paths_at(root: &Path) -> SpeechPaths {
         SpeechPaths {
@@ -1245,5 +1335,25 @@ mod tests {
             (Some(2), Some(2), Some(2), "approved")
         );
         assert!(!block.approved_take_inferred);
+    }
+
+    #[test]
+    fn current_take_can_be_compared_without_granting_approval() {
+        const PID: &str = "directorreviewcurrent";
+        let root = tempfile::tempdir().unwrap();
+        let p = paths_at(root.path());
+        let takes = vec![save_take(&p, PID, "one.wav", 1.0, 200.0, 1), save_take(&p, PID, "two.wav", 1.1, 212.0, 2)];
+        let block = Block { id: "line".into(), text: "Line".into(), active: Some(1), takes, ..Default::default() };
+        let mut project = SpeechProject::default();
+        project.chapters.push(Chapter { id: "c".into(), title: String::new(), blocks: vec![block] });
+        storage::save(&p.workspace, PID, &project).unwrap();
+        let mut compared = compare_project(&p, PID, "line", Compare { candidate_take: 2, mode: ComparisonMode::Line, baseline_chapter: None }).unwrap();
+        assert_eq!(compared["can_accept"], true);
+        assert!(compared["approved_take"].is_null());
+        assert_eq!(compared["reference_take"], 1);
+        assert_eq!(storage::load(&p.workspace, PID).unwrap().blocks().next().unwrap().approved_take, None);
+        compared["approved_take"] = compared["reference_take"].clone();
+        let request: Accept = serde_json::from_value(compared).unwrap();
+        assert_eq!(accept_candidate(&p, PID, "line", &request).unwrap()["approved_take"], 2);
     }
 }

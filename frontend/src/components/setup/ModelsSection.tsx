@@ -374,7 +374,7 @@ export default function ModelsSection({ part = "models" }: { part?: "models" | "
       {(get("fish-audio") || get("qwen-audio-jev")) && group(t("audioTools.title"), <>
         {rowOf("fish-audio")}
         {get("fish-audio")?.installed && <details className={orRowCls} onToggle={event => setFishOpen(event.currentTarget.open)}>
-          <summary className="cursor-pointer text-sm">{t("audioTools.fish")}</summary>
+          <summary title={t("hint.fishBatchRun")} className="cursor-pointer text-sm">{t("audioTools.fish")}</summary>
           {fishOpen && <div className="mt-2 space-y-2">
             {backendTabs("fish_audio_backend", true)}
             <label className="block text-xs">{t("audioTools.codecWindow")}
@@ -389,7 +389,7 @@ export default function ModelsSection({ part = "models" }: { part?: "models" | "
         </details>}
         {rowOf("qwen-audio-jev")}
         {get("qwen-audio-jev")?.installed && <details className={orRowCls} onToggle={event => setJevOpen(event.currentTarget.open)}>
-          <summary className="cursor-pointer text-sm">{t("audioTools.jev")}</summary>
+          <summary title={t("hint.jevRun")} className="cursor-pointer text-sm">{t("audioTools.jev")}</summary>
           {jevOpen && <div className="mt-2 space-y-2">
             {backendTabs("audio_jev_backend")}
             {rowOf(voicingBuild("higgs-engine", "audiocpp", "audio_jev_backend"))}

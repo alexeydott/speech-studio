@@ -77,12 +77,12 @@ export function FishBatchTool() {
         {voices.filter(voice => voice.transcript?.trim()).map(voice => <option key={voice.name} value={voice.name}>{voice.name}</option>)}
       </select>
     </label>
-    <button type="submit" className={buttonClass} disabled={busy || requests.length < 1 || requests.length > 4 || requests.some(text => [...text].length > 1200)}>{t("audioTools.synthesize")}</button>
-    {busy && <button type="button" className={buttonClass} onClick={stop}>{t("audioTools.cancel")}</button>}
+    <button title={t("hint.fishBatchRun")} type="submit" className={buttonClass} disabled={busy || requests.length < 1 || requests.length > 4 || requests.some(text => [...text].length > 1200)}>{t("audioTools.synthesize")}</button>
+    {busy && <button title={t("hint.cancelWork")} type="button" className={buttonClass} onClick={stop}>{t("audioTools.cancel")}</button>}
     {(error || voiceError) && <p role="alert" className="text-xs text-[var(--color-danger,#ef4444)]">{error || voiceError}</p>}
     {Object.entries(results).map(([index, src]) => <div key={index} className="flex flex-wrap items-center gap-2">
       <audio controls src={src} aria-label={t("audioTools.clip", { index: Number(index) + 1 })} />
-      <a href={src} download={`fish-audio-${Number(index) + 1}.wav`} className={buttonClass}>{t("audioTools.saveClip", { index: new Intl.NumberFormat(i18n.language).format(Number(index) + 1) })}</a>
+      <a title={t("hint.fishSaveClip")} href={src} download={`fish-audio-${Number(index) + 1}.wav`} className={buttonClass}>{t("audioTools.saveClip", { index: new Intl.NumberFormat(i18n.language).format(Number(index) + 1) })}</a>
     </div>)}
   </form>;
 }
@@ -162,8 +162,8 @@ export function JevAudioTool() {
       <textarea className={inputClass} rows={2} value={labels} onChange={event => setLabels(event.target.value)} disabled={busy} />
     </label>}
     <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={stream} onChange={event => setStream(event.target.checked)} disabled={busy} />{t("audioTools.stream")}</label>
-    <button type="submit" className={buttonClass} disabled={busy || !file || !question.trim() || (kind !== "noul" && (criteria.length < 2 || criteria.length > (kind === "score" ? 10 : 12)))}>{t("audioTools.analyze")}</button>
-    {busy && <button type="button" className={buttonClass} onClick={stop}>{t("audioTools.cancel")}</button>}
+    <button title={t("hint.jevRun")} type="submit" className={buttonClass} disabled={busy || !file || !question.trim() || (kind !== "noul" && (criteria.length < 2 || criteria.length > (kind === "score" ? 10 : 12)))}>{t("audioTools.analyze")}</button>
+    {busy && <button title={t("hint.cancelWork")} type="button" className={buttonClass} onClick={stop}>{t("audioTools.cancel")}</button>}
     {error && <p role="alert" className="text-xs text-[var(--color-danger,#ef4444)]">{error}</p>}
     {answer && <DecisionSummary answer={answer} />}
     {steps.length > 0 && <ol className="max-h-60 space-y-2 overflow-auto" aria-label={t("audioTools.stream")}>

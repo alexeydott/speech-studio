@@ -433,6 +433,35 @@ pub fn import_audio(dir: &Path, base: &str, src: &Path, card: VoiceCard) -> Resu
     Ok(name)
 }
 
+pub(super) fn import_reference(dir: &Path, base: &str, src: &Path, card: VoiceCard, text: &str, words: &[crate::voices::ref_pick::Word]) -> Result<Voice, String> {
+    let stage = tempfile::tempdir_in(dir.join(".work")).map_err(|e| e.to_string())?;
+    let staged = import_audio(stage.path(), "reference", src, card)?;
+    write_transcript(stage.path(), &staged, text)?;
+    write_words(stage.path(), &staged, words)?;
+    let name = free_name(dir, base);
+    let mut published = Vec::new();
+    let mut publish = || -> Result<(), String> {
+        for suffix in [".json", ".txt", ".words.json", ".wav"] {
+            let path = dir.join(format!("{name}{suffix}"));
+            let mut src = std::fs::File::open(stage.path().join(format!("{staged}{suffix}"))).map_err(|e| e.to_string())?;
+            let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+            std::io::copy(&mut src, &mut tmp).map_err(|e| e.to_string())?;
+            tmp.persist_noclobber(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            published.push(path);
+        }
+        Ok(())
+    };
+    if let Err(mut error) = publish() {
+        for path in published {
+            if let Err(cleanup) = std::fs::remove_file(&path) {
+                error.push_str(&format!(" {}: {cleanup}", path.display()));
+            }
+        }
+        return Err(error);
+    }
+    get(dir, &name)
+}
+
 /// Заменить звук голоса очищенным, сохранив исходник в `.originals` (только первый: повторная очистка не
 /// затирает настоящий исходник уже очищенным звуком).
 pub fn replace_with_cleaned(dir: &Path, name: &str, cleaned: &Path) -> Result<(), String> {
@@ -497,6 +526,10 @@ fn replace_audio(dir: &Path, name: &str, src: &Path) -> Result<(), String> {
 
 pub fn read_words(dir: &Path, name: &str) -> Option<Vec<crate::voices::ref_pick::Word>> {
     std::fs::read_to_string(dir.join(format!("{name}.words.json"))).ok().and_then(|t| serde_json::from_str(&t).ok())
+}
+
+pub(super) fn read_original_words(dir: &Path, name: &str) -> Option<Vec<crate::voices::ref_pick::Word>> {
+    read_words(&dir.join(ORIGINALS), name)
 }
 
 pub fn write_words(dir: &Path, name: &str, words: &[crate::voices::ref_pick::Word]) -> Result<(), String> {

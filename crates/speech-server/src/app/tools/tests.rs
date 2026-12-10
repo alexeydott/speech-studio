@@ -286,14 +286,15 @@ fn every_guide_reads_and_every_prompt_takes_its_arguments() {
     }
     assert!(guides::guide("podcast").unwrap().contains("podcast scriptwriter"));
     assert!(guides::guide("audiobook").unwrap().contains("VERBATIM"));
+    let examples = json!({ "topic":"кофе по утрам", "path":"C:/books/war.epub", "pid":"example-project", "bid":"example-block" });
     for prompt in guides::prompts() {
         let name = prompt["name"].as_str().unwrap();
-        let text =
-            guides::prompt(name, &json!({ "topic": "кофе по утрам", "path": "C:/books/war.epub" })).unwrap_or_else(|| panic!("{name}"));
-        assert!(
-            text.contains("кофе по утрам") || text.contains("C:/books/war.epub"),
-            "{name} drops its argument"
-        );
+        let text = guides::prompt(name, &examples).unwrap_or_else(|| panic!("{name}"));
+        for argument in prompt["arguments"].as_array().unwrap().iter().filter(|argument| argument["required"] == true) {
+            let key = argument["name"].as_str().unwrap();
+            let sample = examples[key].as_str().unwrap_or_else(|| panic!("no test value for {name}.{key}"));
+            assert!(text.contains(sample), "{name} drops {key}");
+        }
     }
     assert!(resource("studio://guide/nothing").is_none());
 }

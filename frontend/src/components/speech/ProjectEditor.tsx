@@ -12,7 +12,7 @@ import { useLivePlayback } from "../../lib/livePlayback";
 import { LAYER_OPENED } from "../../lib/escape";
 import { useEngines } from "../../lib/engines";
 import { followJob } from "../../lib/followJob";
-import { errorText } from "../../lib/voices";
+import { errorText, targetReferenceLanguage, useVoices } from "../../lib/voices";
 import { directorApi, type AcceptedTake, type DirectorReport } from "../../lib/directorReview";
 import { named } from "../../lib/a11y";
 import EditorMore from "../EditorMore";
@@ -22,7 +22,7 @@ import EngineAB from "./EngineAB";
 import QualityReport, { QualityButton } from "./QualityReport";
 import OwnParams from "./OwnParams";
 import { useSimpleMode } from "../../lib/simpleMode";
-import { useVoices } from "../../lib/voices";
+import type { BlockVoiceVariants } from "./VoiceVariants";
 import { comboOf, matches, typingIn, useShortcuts } from "../../lib/shortcuts";
 import DirectorAsk from "./DirectorAsk";
 import EnrichDialog, { type EnrichChange, type EnrichMode } from "./EnrichDialog";
@@ -147,15 +147,18 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
   const simple = useSimpleMode();
   const keys = useShortcuts();
   const { listing: library } = useVoices();
-  // the character's variants (angry, whispering) a block can speak with, from the voice it gets from its speaker
-  const variantsFor = (b: Block): { base: string; inherited: string | null; list: { name: string; variant: string }[] } | null => {
-    if (!project) return null;
-    const inherited = (project.settings.one_voice ? null : project.cast[b.speaker]) || project.settings.voice || null;
+  const variantsFor = (b: Block): BlockVoiceVariants | null => {
+    if (!project || project.settings.one_voice || !library) return null;
     const own = voiceOf(project, b);
     if (!own) return null;
-    const base = library?.voices.find((v) => v.name === own)?.card.variant_of || own;
-    const list = (library?.voices ?? []).filter((v) => v.card.variant_of === base).map((v) => ({ name: v.name, variant: v.card.variant }));
-    return list.length ? { base, inherited, list } : null;
+    const baseName = library.voices.find((v) => v.name === own)?.card.variant_of || own;
+    const list = library.voices.filter((v) => v.card.variant_of === baseName);
+    return list.length ? {
+      baseName,
+      base: library.voices.find((v) => v.name === baseName),
+      inherited: voiceOf(project, { ...b, voice: null }),
+      list,
+    } : null;
   };
   const [exported, setExported] = useState(false);
   const [linting, setLinting] = useState(false);
@@ -895,7 +898,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
           className="min-w-0 flex-1 md:flex-initial md:w-56 xl:w-72 lg:min-w-24 bg-transparent text-[15px] font-semibold focus:outline-none rounded px-1 focus:bg-[var(--color-surface-2)]" />
         <span className="hidden sm:inline lg:hidden xl:inline shrink-0 whitespace-nowrap text-[11px] text-[var(--color-muted)] tabnum">{t("speech.readyOf", { ready: counts.ready ?? 0, total: blocks.length - (counts.skipped ?? 0) })}{saving ? ` · ${t("speech.saving")}` : ""}</span>
         <QualityButton pid={pid} version={project} onOpen={() => void flush().then(() => setQuality(true))} />
-          {!simple && <button onClick={() => { setDirectorOpen((v) => !v); setTimelineOpen(true); }} aria-pressed={directorOpen} className={`${bar} max-md:hidden`} {...named(t("directorReview.title"))}><Scale size={13} /><span className="hidden min-[1700px]:inline">{t("directorReview.title")}</span></button>}
+          {!simple && <button onClick={() => { setDirectorOpen((v) => !v); setTimelineOpen(true); }} aria-pressed={directorOpen} className={`${bar} max-md:hidden`} {...named(t("directorReview.title"))} title={t("hint.directorOpen")}><Scale size={13} /><span className="hidden min-[1700px]:inline">{t("directorReview.title")}</span></button>}
         <button onClick={undo} disabled={!canUndo} className="hidden sm:grid place-items-center w-8 h-8 rounded-md text-[var(--color-muted)] hover:text-[var(--color-text)] disabled:opacity-30" {...named(t("speech.undo"))}><Undo2 size={15} /></button>
         <button onClick={redo} disabled={!canRedo} className="hidden sm:grid place-items-center w-8 h-8 rounded-md text-[var(--color-muted)] hover:text-[var(--color-text)] disabled:opacity-30" {...named(t("speech.redo"))}><Redo2 size={15} /></button>
         <div className="flex items-center gap-1.5 w-full md:w-auto md:shrink-0 max-md:order-last">
@@ -937,7 +940,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
           { icon: FileText, label: t("speech.textReplace"), act: () => setTextDialog(true) },
           { icon: Search, label: t("search.open"), act: () => setSearching((v) => !v), narrowOnly: true },
           { icon: ChartGantt, label: t("timeline.open"), act: () => setTimelineOpen((v) => !v), narrowOnly: !simple },
-          { icon: Scale, label: t("directorReview.title"), act: () => { setDirectorOpen(true); setTimelineOpen(true); }, narrowOnly: !simple },
+          { icon: Scale, label: t("directorReview.title"), hint: t("hint.directorOpen"), act: () => { setDirectorOpen(true); setTimelineOpen(true); }, narrowOnly: !simple },
           { icon: BookOpen, label: t("speech.dictionary"), act: () => setDictionary(true), narrowOnly: !simple },
           { icon: Drama, label: t("speech.castCharacters"), act: () => void castCharacters(), disabled: casting, narrowOnly: !simple },
           { icon: Users, label: t("speech.cast"), act: () => setCastOpen((v) => !v), belowLarge: true },
@@ -964,7 +967,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
       )}
 
       {directorOpen && <section aria-label={t("directorReview.title")} className="border-b border-[var(--color-border)] bg-[var(--color-surface)]/70 px-5 py-3">
-        <div className="flex items-center gap-2 mb-2"><h2 className="font-semibold text-sm">{t("directorReview.title")}</h2><button onClick={() => setDirectorOpen(false)} className="ml-auto text-xs text-[var(--color-muted)] hover:text-[var(--color-text)]">{t("a11y.close")}</button></div>
+        <div className="flex items-center gap-2 mb-2"><h2 className="font-semibold text-sm">{t("directorReview.title")}</h2><Hint text={t("hint.directorOpen")} /><button title={t("a11y.close")} onClick={() => setDirectorOpen(false)} className="ml-auto text-xs text-[var(--color-muted)] hover:text-[var(--color-text)]">{t("a11y.close")}</button></div>
         <DirectorReviewPanel pid={pid} report={directorReport} onReport={setDirectorReport} tempo={directorTempo} onTempo={setDirectorTempo}
           clock={(s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`} onJump={(id) => revealBlock(id, { smooth: true })}
           onPlay={(id) => { const block = blocks.find((item) => item.id === id); if (block) playBlock(block, []); }} onPlayJoin={playDirectorJoin}
@@ -981,12 +984,12 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
               {emotions.map((v) => <option key={v} value={v}>{t(`tags.${v}` as "tags.anger", { defaultValue: v })}</option>)}
             </select>
           )}
-          <button onClick={() => markReview(selected, "approved")} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[var(--color-border)] text-[12px] hover:border-[var(--color-accent)]">{t("review.approveSelected")}</button>
-          <button onClick={() => void runSynth({ ids: selected, force: true })} disabled={!!job} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[var(--color-accent)] text-[var(--color-on-accent)] text-[12px] font-medium disabled:opacity-40"><Sparkles size={12} />{t("speech.voiceSelected")}</button>
-          <button onClick={() => void stressBlocks(selected)} className="px-2.5 py-1 rounded-md border border-[var(--color-border)] text-[12px] hover:border-[var(--color-accent)]">{t("speech.stressBlock")}</button>
-          <button onClick={() => edit((p) => { const all = blockList(p).filter((b) => selected.includes(b.id)); const hide = all.some((b) => !b.hidden); all.forEach((b) => { b.hidden = hide; }); return p; })} className="px-2.5 py-1 rounded-md border border-[var(--color-border)] text-[12px] hover:border-[var(--color-accent)]">{t("speech.hideShow")}</button>
-          <button onClick={() => { edit((p) => { for (const c of p.chapters) c.blocks = c.blocks.filter((b) => !selected.includes(b.id)); if (!blockList(p).length) p.chapters[0].blocks.push({ id: newId(), speaker: t("speech.narrator"), voice: null, text: "", direction: "", pause_ms: null, hidden: false, takes: [], active: null, pinned: null, error: null, note: "", marker: "", start: null, end: null }); return p; }); setSelected([]); }} className="px-2.5 py-1 rounded-md border border-[var(--color-border)] text-[12px] hover:border-[var(--color-warn)] hover:text-[var(--color-warn)]">{t("speech.deleteSelected")}</button>
-          <button onClick={() => setSelected(blocks.map((b) => b.id))} className="px-2.5 py-1 rounded-md text-[12px] text-[var(--color-muted)] hover:text-[var(--color-text)]">{t("speech.selectAll")}</button>
+          <button title={t("hint.approveSelected")} onClick={() => markReview(selected, "approved")} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[var(--color-border)] text-[12px] hover:border-[var(--color-accent)]">{t("review.approveSelected")}</button>
+          <button title={t("hint.voiceSelected")} onClick={() => void runSynth({ ids: selected, force: true })} disabled={!!job} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[var(--color-accent)] text-[var(--color-on-accent)] text-[12px] font-medium disabled:opacity-40"><Sparkles size={12} />{t("speech.voiceSelected")}</button>
+          <button title={t("hint.stressSelected")} onClick={() => void stressBlocks(selected)} className="px-2.5 py-1 rounded-md border border-[var(--color-border)] text-[12px] hover:border-[var(--color-accent)]">{t("speech.stressBlock")}</button>
+          <button title={t("hint.hideSelected")} onClick={() => edit((p) => { const all = blockList(p).filter((b) => selected.includes(b.id)); const hide = all.some((b) => !b.hidden); all.forEach((b) => { b.hidden = hide; }); return p; })} className="px-2.5 py-1 rounded-md border border-[var(--color-border)] text-[12px] hover:border-[var(--color-accent)]">{t("speech.hideShow")}</button>
+          <button title={t("hint.deleteSelected")} onClick={() => { edit((p) => { for (const c of p.chapters) c.blocks = c.blocks.filter((b) => !selected.includes(b.id)); if (!blockList(p).length) p.chapters[0].blocks.push({ id: newId(), speaker: t("speech.narrator"), voice: null, text: "", direction: "", pause_ms: null, hidden: false, takes: [], active: null, pinned: null, error: null, note: "", marker: "", start: null, end: null }); return p; }); setSelected([]); }} className="px-2.5 py-1 rounded-md border border-[var(--color-border)] text-[12px] hover:border-[var(--color-warn)] hover:text-[var(--color-warn)]">{t("speech.deleteSelected")}</button>
+          <button title={t("hint.selectAllBlocks")} onClick={() => setSelected(blocks.map((b) => b.id))} className="px-2.5 py-1 rounded-md text-[12px] text-[var(--color-muted)] hover:text-[var(--color-text)]">{t("speech.selectAll")}</button>
           <button onClick={() => setSelected([])} className="ml-auto p-1 rounded text-[var(--color-muted)] hover:text-[var(--color-text)]" {...named(t("speech.selectNone"))}><X size={14} /></button>
         </div>
       )}
@@ -1225,10 +1228,14 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
         <EngineAB pid={pid} project={project} block={blockList(project).find((b) => b.id === comparing)!} onClose={() => setComparing(null)} onReload={reload}
           onPick={(change) => edit((p) => { const at = locate(p, comparing); if (at) Object.assign(p.chapters[at[0]].blocks[at[1]], change); return p; })} />
       )}
-      {directorCompare && blockList(project).some((b) => b.id === directorCompare.block) && <DirectorCompare pid={pid} block={blockList(project).find((b) => b.id === directorCompare.block)!} flush={flush}
-        baselineChapter={directorCompare.baselineChapter} onClose={() => setDirectorCompare(null)}
-        onAccepted={(take: AcceptedTake) => edit((p) => { const at = locate(p, directorCompare.block); if (at) Object.assign(p.chapters[at[0]].blocks[at[1]], take); return p; })}
-        onRefresh={() => { reload(); refreshDirector(); }} />}
+      {directorCompare && (() => {
+        const block = blockList(project).find((b) => b.id === directorCompare.block);
+        return block && <DirectorCompare key={block.id} pid={pid} block={block} voices={library?.voices ?? []} flush={flush}
+          language={targetReferenceLanguage(block.lang, project.settings.lang)} engine={engineOf(project, block)}
+          baselineChapter={directorCompare.baselineChapter} onClose={() => setDirectorCompare(null)}
+          onAccepted={(take: AcceptedTake) => edit((p) => { const at = locate(p, directorCompare.block); if (at) Object.assign(p.chapters[at[0]].blocks[at[1]], take); return p; })}
+          onRefresh={() => { reload(); refreshDirector(); }} />;
+      })()}
       {quality && <QualityReport pid={pid} blocks={blocks} onClose={() => setQuality(false)} onChanged={reload} onJump={(id) => { setSelected([id]); revealBlock(id, { smooth: true }); }} />}
       {linting && <LintDialog pid={pid} blocks={blocks} onClose={() => setLinting(false)} onJump={(id) => { setSelected([id]); revealBlock(id, { smooth: true }); }} />}
       {exporting && <ExportDialog pid={pid} project={project} onChange={edit} flush={flush} onClose={() => setExporting(false)} onVoiceMissing={(ids) => { setExporting(false); void runSynth({ ids, force: true }); }} onDone={(file) => { setExported(true); pushActivity(t("speech.exported", { file }), "done"); }} />}

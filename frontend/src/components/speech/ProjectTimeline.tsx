@@ -379,7 +379,7 @@ export default function ProjectTimeline({ pid, speakers, tintOf, textOf, refresh
                   const left = row.start! * pps;
                   const width = Math.max(3, (row.end! - row.start!) * pps);
                   const warning = row.tempo_warning || row.qc_warning;
-                  return <button key={row.block} onClick={() => { onTempo?.(row.block); onJump(row.block); }} title={`${row.speaker} · ${clock(row.start!)}–${clock(row.end!)}`}
+                  return <button key={row.block} onClick={() => { onTempo?.(row.block); onJump(row.block); }} title={t("hint.directorTempoBlock", { speaker: row.speaker, span: `${clock(row.start!)}–${clock(row.end!)}` })}
                     aria-label={t("directorReview.tempoBlock", { speaker: row.speaker, at: clock(row.start!) })}
                     className="absolute top-1 h-4 rounded-sm border hover:brightness-125"
                     style={{ left, width, borderColor: warning ? "var(--color-warn)" : "var(--color-accent)", background: warning ? "color-mix(in oklab, var(--color-warn) 45%, transparent)" : "color-mix(in oklab, var(--color-accent) 32%, transparent)" }} />;

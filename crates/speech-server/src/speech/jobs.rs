@@ -914,14 +914,36 @@ fn voice_block(p: &SpeechPaths, pid: &str, id: &str, count: u32, source: &str, p
     Ok(made)
 }
 
-pub(super) fn director_candidate(p: &SpeechPaths, pid: &str, id: &str, check: bool, progress: &dyn Fn(Value)) -> Result<Value, String> {
-    let project = crate::speech::load(&p.workspace, pid)?;
+pub(super) fn director_candidate(p: &SpeechPaths, pid: &str, id: &str, check: bool, voice: Option<&str>, rate: Option<f64>, progress: &dyn Fn(Value)) -> Result<Value, String> {
+    let mut project = crate::speech::load(&p.workspace, pid)?;
     let block = project.blocks().find(|b| b.id == id).ok_or_else(|| t!("speech-no-block", id = id.to_string()))?;
-    let approved = block.approved_take.ok_or_else(|| t!("director-review-no-reference"))?;
+    let approved = block.approved_take;
+    let reference = approved.or(block.active).ok_or_else(|| t!("director-review-no-reference"))?;
     let key = keys(p, &project).remove(id).ok_or_else(|| t!("director-review-changed"))?;
     let next = |b: &Block| b.takes.iter().map(|t| t.n).max().unwrap_or(0).checked_add(1).ok_or_else(|| t!("director-review-changed"));
-    let (samples, _, mut take) = synth_block(p, pid, &project, block, next(block)?)?;
+    let mut render = block.clone();
+    let number = next(block)?;
+    let original_text = render.text.clone();
+    if let Some(voice) = voice {
+        let voice = crate::voices::check_name(voice)?;
+        if crate::voices::audio_path(&p.voices_dir, &voice).is_none() {
+            return Err(t!("voices-not-found", name = voice));
+        }
+        let engine = project.engine_of(&render).to_string();
+        let params = project.params_of(&render).clone();
+        project.settings.one_voice = false;
+        project.settings.continuation = false;
+        render.engine = Some(engine);
+        render.params = Some(params);
+        render.voice = Some(voice);
+        render.own_ref = None;
+    }
+    if let Some(rate) = rate {
+        render.text = format!("[rate:{rate}] {}", render.text);
+    }
+    let (samples, _, mut take) = synth_block(p, pid, &project, &render, number)?;
     crate::jobs::check_cancelled()?;
+    take.text = original_text;
     take.file = format!("director-{}.flac", uuid::Uuid::new_v4().simple());
     take.source = "director_candidate".into();
     take.key = key.clone();
@@ -936,7 +958,7 @@ pub(super) fn director_candidate(p: &SpeechPaths, pid: &str, id: &str, check: bo
         if keys(p, fresh).get(id) != Some(&key) {
             return Err(t!("director-review-changed"));
         }
-        let b = fresh.block_mut(id).filter(|b| b.approved_take == Some(approved)).ok_or_else(|| t!("director-review-changed"))?;
+        let b = fresh.block_mut(id).filter(|b| b.approved_take == approved && b.approved_take.or(b.active) == Some(reference)).ok_or_else(|| t!("director-review-changed"))?;
         take.n = next(b)?;
         let number = take.n;
         std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
@@ -960,7 +982,7 @@ pub(super) fn director_candidate(p: &SpeechPaths, pid: &str, id: &str, check: bo
         None
     };
     crate::jobs::check_cancelled()?;
-    Ok(json!({"candidate_take": number, "approved_take": approved, "qc_error": qc_error}))
+    Ok(json!({"candidate_take": number, "approved_take": approved, "reference_take":reference, "rate":rate, "voice":voice, "qc_error": qc_error}))
 }
 
 /// Распознать новые дубли блоков, выбрать лучший по WER; блоки, где проверку не прошёл ни один, — в ответе.

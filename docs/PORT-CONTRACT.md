@@ -139,7 +139,7 @@ Install the optional `fish-audio` and `qwen-audio-jev` components through `/setu
 
 | Method | Path | Request and response |
 | --- | --- | --- |
-| POST | /projects/{pid}/director-review/analyze | Accepts `{chapter?, ids?, tempo_threshold?, joins?:[{left,right}], jev?}` and returns `job_id`. Use `joins` for up to 16 preview windows in one job. `jev:true` also rates the chosen eligible joins with the optional Qwen-Audio-Jev Tiny model. |
+| POST | /projects/{pid}/director-review/analyze | Accepts `{chapter?, ids?, tempo_threshold?, joins?:[{left,right}], jev?}` and returns `job_id`. Records local pace change under `joins[].pace` for comparable adjacent blocks. Use `joins` for up to 16 preview windows in one job. `jev:true` also rates the chosen eligible joins with the optional Qwen-Audio-Jev Tiny model. |
 | GET | /projects/{pid}/director-review | Returns the latest `schema`, `fingerprint`, `stale`, `blocks`, `joins`, `annotations` and model status. Before analysis it returns `status:not_analyzed` and the saved annotations. |
 | GET | /projects/{pid}/director-review/audio/{token} | Seekable WAV from the report or comparison job. The JSON response contains the loopback-relative `audio_url`. |
 | PUT | /projects/{pid}/director-review/tempo-marks/{id} | Saves `{id,chapter,start_block,end_block,kind,comment?,min_wpm?,max_wpm?,reference_block?,reference_take?,join_left?,join_right?}`. The supported kinds are `slow_down`, `build`, `pause_before_climax` and `note`. A planned pause on a join needs both `join_left` and `join_right`. |
@@ -147,9 +147,10 @@ Install the optional `fish-audio` and `qwen-audio-jev` components through `/setu
 | PUT | /projects/{pid}/director-review/issues/{id} | Stores `{status,remark?,expected_fingerprint}` against one signal. A stale report or issue returns HTTP 409. The update leaves the block's review and QC independent. |
 | GET | /projects/{pid}/director-review/chapters/{cid}/baseline | Returns the project `revision`, saved control version if present, current metrics, changes, summarized shifts, and unavailable reference audio. |
 | PUT | /projects/{pid}/director-review/chapters/{cid}/baseline | Saves `{name,expected_revision,allow_missing?,replace?}`. A revision mismatch or an existing version without explicit replacement returns HTTP 409. The snapshot retains measurements when its reference audio becomes unavailable. |
-| POST | /projects/{pid}/blocks/{bid}/director-review/candidate | Accepts `{check?}` and returns a job ID. Its result is `{candidate_take,approved_take,qc_error}`. The job keeps the active take, pinned take and approval. |
+| POST | /projects/{pid}/blocks/{bid}/director-review/candidate | Accepts `{check?,voice?,rate?}` and returns a job ID. `voice` names an alternate library reference. `rate` sets the opening pace from 0.7 to 1.3. Its result includes `candidate_take`, `approved_take`, `reference_take` and `qc_error`. The job keeps the active take, pinned take and approval. |
+| POST | /projects/{pid}/blocks/{bid}/director-review/pronunciation | Accepts `{take?}` (defaults to the active take) and returns a job ID. Reads saved QC and requests Jev clarity and perceived-accent hints on the first 24 seconds. Results include the assessed duration and explicit per-question or model errors. |
 | POST | /projects/{pid}/blocks/{bid}/director-review/compare | Accepts `{candidate_take,mode?,baseline_chapter?}`; `mode` is `line` or `neighbors`. The job returns two randomly ordered playback URLs, anchors, saved QC, and an acceptance token when applicable. If `can_accept` is false the comparison is for listening only. |
-| POST | /projects/{pid}/blocks/{bid}/director-review/accept | Accepts `{approved_take,candidate_take,mode,fingerprint,comparison}` from the comparison. On success updates active, approval, review and any pin together. A stale comparison returns HTTP 409. |
+| POST | /projects/{pid}/blocks/{bid}/director-review/accept | Accepts `{approved_take,candidate_take,mode,fingerprint,comparison}` from the comparison. Supply the `reference_take` number as `approved_take` for a current unapproved reference. On success updates active, approval, review and any pin together. A stale comparison returns HTTP 409. |
 
 Tempo is measured from complete words with ASR timings after trim and voice montage. The report gives words per minute of the effective clip and words per minute of speech after excluding interword gaps of at least 250 ms. Voice-only join previews cover up to two seconds on each side before master processing. The optional Jev response is attached to the measured join with a question version and is a hint for listening. The report, preview files and Jev responses are derived data. Saved approvals, marks, decisions and control versions are part of the project.
 
@@ -423,6 +424,8 @@ Tempo is measured from complete words with ASR timings after trim and voice mont
 | GET, POST | /voices/photo | router.rs |
 | POST | /voices/ref-apply | router.rs |
 | POST | /voices/ref-candidates | router.rs |
+| POST | /voices/ref-select | Starts an analyze job from `{name,source?:"auto"|"original"|"current",jev?:boolean}`. The result includes actual `source`, candidate ranges, transcripts, `selected` (a zero-based index or null), `method`, and `jev.status` plus per-candidate evidence. Defaults to `auto` and uses Jev when installed. |
+| POST | /voices/ref-keep | Saves a new voice variant from `{job_id,name,index?}`. It uses the recommended index when omitted, verifies that the recording still matches the selection, and returns `{voice}`. |
 | POST | /voices/rename | router.rs |
 | POST | /voices/restore | router.rs |
 | GET | /voices/sample | router.rs |

@@ -1,9 +1,10 @@
 import { BASE, apiFetch, coded } from "./api";
+import type { PaceChange } from "./directorReview";
 
 export type TempoMarkKind = "slow_down" | "build" | "pause_before_climax" | "note";
 export type TempoMarkInvalidReason = "boundary_missing" | "boundary_changed" | "reference_changed" | "join_required" | "join_changed";
 export type DirectorIssueKind = "tempo" | "qc" | "join";
-export type DirectorIssueRule = "tempo" | "qc" | "join_pause_heuristic" | "join_pause_jev" | "join_overlap_heuristic" | "join_overlap_jev";
+export type DirectorIssueRule = "tempo" | "qc" | "join_pace" | "join_pause_heuristic" | "join_pause_jev" | "join_overlap_heuristic" | "join_overlap_jev";
 export type TempoMark = {
   id: string; chapter: string; start_block: string; end_block: string; kind: TempoMarkKind; comment: string;
   min_wpm: number | null; max_wpm: number | null; reference_block: string | null; reference_take: number | null;
@@ -13,7 +14,7 @@ export type DirectorIssueStatus = "open" | "needs_review" | "accepted" | "fix" |
 export type DirectorIssue = {
   id: string; fingerprint: string; kind: DirectorIssueKind; rule: DirectorIssueRule; blocks: string[]; chapter: string; speaker: string;
   status: DirectorIssueStatus; remark: string; first_seen: number; last_seen: number;
-  details: { source?: "heuristic" | "jev"; gap?: number; position?: { time?: number | null; start?: number | null; end?: number | null }; [key: string]: unknown };
+  details: { source?: "heuristic" | "jev"; gap?: number; pace?: PaceChange; position?: { time?: number | null; start?: number | null; end?: number | null }; [key: string]: unknown };
   history: { status: string; fingerprint: string; remark: string; at: number }[];
 };
 export type DirectorAnnotationsPayload = { marks: TempoMark[]; issues: DirectorIssue[] };

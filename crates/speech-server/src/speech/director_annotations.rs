@@ -323,6 +323,9 @@ fn add_join_issues(
         if bool(join, "warning") {
             sources.push(("heuristic", format!("{base_rule}_heuristic")));
         }
+        if join.pointer("/pace/warning").and_then(Value::as_bool) == Some(true) {
+            sources.push(("heuristic", "join_pace".into()));
+        }
         if jev_problem {
             sources.push(("jev", format!("{base_rule}_jev")));
         } else if previous_jev.is_some() && !jev_natural {
@@ -354,7 +357,11 @@ fn add_join_issues(
             } else {
                 None
             };
-            let evidence = json!({"kind":join.get("kind"),"gap":join.get("gap"),"word_gap":join.get("word_gap"),"explicit_pause_ms":join.get("explicit_pause_ms"),"complex":join.get("complex"),"unchecked":join.get("unchecked"),"source":source,"jev_choice":choice,"local_context":context});
+            let evidence = if rule == "join_pace" {
+                json!({"pace":join.get("pace"),"source":source,"local_context":context})
+            } else {
+                json!({"kind":join.get("kind"),"gap":join.get("gap"),"word_gap":join.get("word_gap"),"explicit_pause_ms":join.get("explicit_pause_ms"),"complex":join.get("complex"),"unchecked":join.get("unchecked"),"source":source,"jev_choice":choice,"local_context":context})
+            };
             issues.push(observed(
                 "join",
                 &rule,

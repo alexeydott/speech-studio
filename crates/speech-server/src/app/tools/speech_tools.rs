@@ -42,7 +42,7 @@ pub(super) fn tools() -> Vec<Tool> {
         // ---------------------------------------------------------------- Speech projects
         Tool {
             name: "project_director_analyze",
-            description: "Analyze the voice montage. Returns a job ID for studio_wait. Reads saved takes and ASR timings, computes tempo and adjacent joins. Supply joins as [{left,right}] to render up to 16 previews and set jev:true to evaluate eligible joins with Qwen-Audio-Jev Tiny. The Jev answer is a listening hint. Example: {pid:'project',joins:[{left:'b1',right:'b2'}],jev:true}.",
+            description: "Analyze the voice montage. Returns a job ID for studio_wait. Reads saved takes and ASR timings, computes tempo and adjacent joins and flags tempo jumps between sufficiently long takes in the same speaker and language. Supply joins as [{left,right}] to render up to 16 previews and set jev:true to evaluate eligible joins with Qwen-Audio-Jev Tiny. The Jev answer is a listening hint. Example: {pid:'project',joins:[{left:'b1',right:'b2'}],jev:true}.",
             schema: || object(json!({"pid":pid(),"chapter":{"type":"string"},"ids":{"type":"array","items":{"type":"string"}},"tempo_threshold":{"type":"number","minimum":0,"maximum":100},"joins":{"type":"array","maxItems":16,"items":{"type":"object","properties":{"left":{"type":"string"},"right":{"type":"string"}},"required":["left","right"]}},"jev":{"type":"boolean"}}), &["pid"]),
             call: |args| post(project_path(args, "/director-review/analyze")?, body_without(args, &["pid"])),
         },
@@ -54,9 +54,15 @@ pub(super) fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "block_director_candidate",
-            description: "Synthesize and save a candidate beside the approved take, preserving active, pinned and review. Optionally run QC on the candidate. Follow with studio_wait. Example: {pid:'project',bid:'block',check:true}.",
-            schema: || object(json!({"pid":pid(),"bid":{"type":"string"},"check":{"type":"boolean"}}), &["pid","bid"]),
+            description: "Save a candidate beside the approved or current take without activating it. Optionally run QC, choose a library voice for a reference in the target language, or set the opening speaking rate from 0.7 to 1.3. Follow with studio_wait. Example: {pid:'project',bid:'block',voice:'Russian narrator',rate:0.9,check:true}.",
+            schema: || object(json!({"pid":pid(),"bid":{"type":"string"},"check":{"type":"boolean"},"voice":{"type":"string"},"rate":{"type":"number","minimum":0.7,"maximum":1.3}}), &["pid","bid"]),
             call: |args| post(director_block(args, "candidate")?, body_without(args, &["pid","bid"])),
+        },
+        Tool {
+            name: "block_director_pronunciation",
+            description: "Assess the first 24 seconds of the chosen saved take (default active) with local Jev for clarity and perceived accent in the project's language. Returns both distributions and saved recognition QC. Use the output as a listening hint and verify by ear. Follow with studio_wait. Example: {pid:'project',bid:'block',take:2}.",
+            schema: || object(json!({"pid":pid(),"bid":{"type":"string"},"take":{"type":"integer","minimum":1}}), &["pid","bid"]),
+            call: |args| post(director_block(args, "pronunciation")?, body_without(args, &["pid","bid"])),
         },
         Tool {
             name: "block_director_compare",
@@ -66,7 +72,7 @@ pub(super) fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "block_director_accept",
-            description: "Accept the candidate only after the user's explicit listening decision. Send approved_take, candidate_take, mode, fingerprint and comparison from the comparison job. Updates active, approved and pinned together. On HTTP 409 prepare A/B again. Keeping the approved take or declaring a tie needs no call.",
+            description: "Accept after the user's listening decision or a clear Jev winner in an explicitly delegated run of the jev-clone-selection guide. Send candidate_take, mode, fingerprint and comparison. Set approved_take to the comparison's approved_take, or reference_take when comparing against the current unapproved recording. Updates active, approved and pinned together. On conflict prepare A/B again. Keeping the reference or declaring a tie needs no call.",
             schema: || object(json!({"pid":pid(),"bid":{"type":"string"},"candidate_take":{"type":"integer","minimum":1},"approved_take":{"type":"integer","minimum":1},"fingerprint":{"type":"string"},"comparison":{"type":"string"},"mode":{"type":"string","enum":["line","neighbors"]}}), &["pid","bid","candidate_take","approved_take","fingerprint","comparison"]),
             call: |args| post(director_block(args, "accept")?, body_without(args, &["pid","bid"])),
         },

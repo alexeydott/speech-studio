@@ -18,6 +18,9 @@ Other clients: `{ "mcpServers": { "speech-studio": { "type": "streamable-http", 
 Only agents on this computer and the studio's own window may connect. Settings, **Agent (MCP)** shows whether an agent is
 connected and the address to paste.
 
+Read `result.structuredContent` for complete JSON from tools. This includes full chapter baselines and director reports
+when the text preview reaches its length limit.
+
 ## Ground rules
 
 - **Start with `studio_status`**: what runs now, what finished last, whether the required models are there.
@@ -57,13 +60,18 @@ connected and the address to paste.
   it. Cleaning a reference: `voice_clean` (voice from music, Roformer),
   `voice_denoise` (noise, DPDFNet, `db` limits how far), `voice_level` (its loudness; a quiet one, under -26 LUFS, is
   brought to -20 so its clones are not quiet), `voice_restore`; its best piece: `voice_ref_candidates`,
-  `voice_ref_apply`. A voice from a description: `voice_design` (description best in English or Chinese, a sample text,
+  `voice_ref_apply`, or the source-aware `voice_ref_select` workflow below. A voice from a description: `voice_design` (description best in English or Chinese, a sample text,
   1-6 candidates; a job), `voice_design_sample` (a candidate as a file), then `voice_design_keep` (one candidate into the
   library). `voice_sample` gives a voice's reference as a file (`original` - before cleaning), `voice_photo_get` its photo.
-  A character's variants (angry, whispering): another library voice whose card has `variant_of` (the main voice) and
-  `variant` (its name), set with `voice_card_set`; a block speaks a variant when its `voice` is that variant's name.
+  To offer another recording of the same speaker, set `variant_of` (the main library voice), `variant` (the display label)
+  and `lang` (the recording's language) with `voice_card_set`. The block panel promotes variants whose `lang` matches the
+  block language or its inherited project language. In automatic mode it offers the alternate references without ranking by language.
+  Choosing a variant sets the voice for subsequent synthesis. Existing takes retain their audio. In cross-language cloning the target
+  remains the block or project language. To test the effect on accent and clarity, use a candidate with another reference and compare it in A/B.
   Drama 3 clones only a reference with its text; the others take the text as a help. `engines_list` says it per
   engine (`ref_text_required`, `ref_max_secs`).
+- **Create a reference from a recording**. If needed, import the original with `voice_import`. Call `voice_ref_select` with `{"name":"Narrator","source":"auto","jev":true}` and wait with `studio_wait`. `auto` prefers the preserved original if the profile has one. Use `original` to require it or `current` to select from the edited reference. The job uses the chosen source's word timings, or recognizes that source if timings are missing, and shortlists up to five clips. Jev Tiny listens for a clear single voice and signs of background music, noise or overlapping voices when installed. Read `jev.status`, `method`, `selected` and candidate evidence. If Jev is absent or the evaluation is incomplete, the report states that the choice comes from audio measurements. Clips with clipping are excluded from the automatic recommendation. Play the selected range of the corresponding `voice_sample` when reviewing it manually.
+  Call `voice_ref_keep` with `{"job_id":"selection-job","name":"Narrator — reference"}` to save the recommended clip as a separate library variant. Pass `index` to choose a different returned candidate explicitly. If `selected` is null, review the candidates. The saved variant keeps the trimmed audio and matching transcript and word timings. Then use the variant as a clone reference and, when appropriate, compare the generated takes with `select_cloned_take_with_jev`.
 - **By link**: `url_probe` (title, length, qualities, the site's subtitles; `url_probe_cookies_text` with a cookies.txt
   given as text), `project_create_from_url` (downloads into a new Listening recording in the background),
   `url_fetches_list`, `url_fetch_get`, `url_fetch_cancel`, `url_fetch_resume`, `url_fetch_delete`, `url_tool_status`,
@@ -114,6 +122,31 @@ Check `models_status` for the optional Jev Tiny model. To install it, call `mode
 4. Use `project_director_issue_set` after a listening decision, for example `{"pid":"project","id":"issue","status":"accepted","remark":"Deliberate pause","expected_fingerprint":"from-report"}`. A conflict means the listener needs the updated analysis. The queue status is independent of block approval.
 5. Call `block_director_candidate` with `{"pid":"project","bid":"b2","check":true}` to save a new candidate with optional QC. Compare it or an existing take with `block_director_compare` and `{"pid":"project","bid":"b2","candidate_take":2,"mode":"neighbors"}`. Present the sides without revealing take numbers until the listener has heard them. After explicit acceptance, pass the returned `approved_take`, `candidate_take`, `mode`, `fingerprint`, and `comparison` with `pid` and `bid` to `block_director_accept`. Keeping the approval or declaring a tie requires no write. Run a new comparison if the acceptance conflicts.
 6. Read `project_director_baseline_get` with `{"pid":"project","chapter":"chapter"}` and pass its revision to `project_director_baseline_set`, for example `{"pid":"project","chapter":"chapter","name":"First edit","expected_revision":5,"allow_missing":true}`. Future reads compare the chapter by block ID. To hear a changed block against the saved chapter take, add `"baseline_chapter":"chapter"` to `block_director_compare`. Only a comparison with `can_accept:true` can be used to change approval.
+
+#### Correct a jump in pace or unclear pronunciation
+
+1. In `project_director_report`, inspect `joins[].pace` for the before and after rates. A large change between adjacent blocks of the same speaker and language enters the relisten queue. Play the join first to check whether the change fits the story.
+2. Call `block_director_pronunciation` with `{"pid":"project","bid":"b10"}`. Wait with `studio_wait`. Examine the saved recognized words and error rate separately from Jev's perceived accent and clarity labels. Correctly recognized words can still sound accented. Listen to confirm.
+3. Save a candidate with `block_director_candidate` and `{"pid":"project","bid":"b10","voice":"Gong Jun RU Narrator","rate":0.9,"check":true}`. Omit `voice` for a tempo-only experiment. Choose the library reference with speech in the target language and use `rate` for the opening pace. Existing inline rate tags continue to apply where they occur.
+4. Use `block_director_compare` with the new take and `"mode":"neighbors"`. You can assess the candidate again by passing its take number to `block_director_pronunciation`. Accept only after listening. For a current unapproved reference, pass `reference_take` from the comparison as `approved_take` in the accept call.
+
+#### Let Jev select a cloned take
+
+Use the MCP prompt `select_cloned_take_with_jev` or `studio_guide` with `{"topic":"jev-clone-selection"}`. Jev assesses the audio of each take separately with the same questions on perceived accent and clarity. Run the following steps when the user delegates listening to Jev. Keep `apply` off by default. Change the active take only when the user explicitly requests application and `apply:true` is set for this run.
+
+1. Read `project_get` and resolve the block and saved takes. Use the valid approved take as the reference, or the active take if none is approved. Compare only alternate takes of the same block and text. To prepare candidates, use `block_director_candidate` with `check:true` and a verified reference voice from `voices_list`. Keep rate, engine and wording consistent when testing a change of reference. Wait for each job with `studio_wait`. Use `project_check_takes` for an active reference without recognition QC.
+2. Call `block_director_pronunciation` with `{"pid":"project","bid":"b10","take":2}` separately for the reference and each candidate. Read the finished job's `result`, including `qc`, `audio_seconds`, `duration`, `lang`, `question_version` and both `jev.*.decision.probabilities` maps. Read complete MCP results from `structuredContent`. Require both decision maps, recognition QC with `text_checked:true` and `passed:true`, a finite WER and an assessment covering the whole take. This tool listens to at most the first 24 seconds. Use results from the same language and question version. If the reference cannot be assessed under these conditions, return `needs_review`.
+3. Read probabilities for the favorable labels. For Russian use `произношение близко к нейтральному русскому` and `слова произнесены отчётливо`. For other languages use `pronunciation close to native` and `words pronounced clearly`. The uncertainty label is `недостаточно данных` or `insufficient evidence`. For automatic choice, require its probability to be at most 0.25 on both questions on the reference and every candidate being ranked. Exclude candidates whose WER exceeds the reference by more than 0.05. If any requested take lacks usable Jev evidence, return `needs_review` and name the take.
+4. For `accent`, rank by the probability of pronunciation close to native and use clarity as the secondary metric. For `clarity`, swap the metrics. A candidate wins when its favorable primary label has the highest probability in its own decision, its primary score beats the reference by at least **0.12**, its secondary score is within **0.05** of the reference or better, and it leads the next eligible candidate by at least **0.05** on the primary metric. Return `keep_reference` when the reference leads or no candidate meets the margin. Return `needs_review` when two eligible candidates tie within the 0.05 margin. These are editorial margins on model outputs. Report the numbers and the selected take or reason for keeping the reference.
+5. For a winner run `block_director_compare` with `mode:"neighbors"` against the same reference. Require `can_accept:true`, `text_changed:false`, and matching reference and candidate take numbers. Keep the result as a recommendation unless this run explicitly delegates application. When applying, use the returned `mode`, `fingerprint` and `comparison` with `block_director_accept`, along with `candidate_take` and `approved_take` from the comparison. If there was no approved take, send the returned `reference_take` as `approved_take`. Read `project_get` to confirm activation. On a conflict, discard the result and reassess the refreshed takes before applying. Leave the active take, approval and pin alone for `keep_reference` or `needs_review`.
+
+Example MCP prompt parameters for a report on saved takes 2 and 3:
+
+```json
+{"name":"select_cloned_take_with_jev","arguments":{"pid":"project","bid":"b10","takes":"2,3","goal":"accent"}}
+```
+
+For a delegated selection and activation use the same call with `"apply":"true"`. Prompt arguments are strings. If `takes` is omitted, use the block's saved director candidates besides the reference.
 
 - **One call**: `speak_text` (text, voice, engine, lang, format, direction) gives an audio file; the same arguments
   again answer with the same file at once. Longer work answers `done: false` with its job: `studio_wait`, then call

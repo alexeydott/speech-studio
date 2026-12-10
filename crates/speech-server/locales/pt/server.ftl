@@ -966,6 +966,10 @@ voice-bad-audio = { $name } não é um arquivo de som aceito pelo estúdio: WAV,
 voice-default-name = Minha voz
 voice-lang-needs-whisper = { $name } está num idioma que o Parakeet não conhece ({ $lang }): o texto é reconhecido pelo CrisperWhisper. Baixe o CrisperWhisper em Configurações → Modelos → Reconhecimento de fala.
 voice-no-words = { $name } ainda não tem tempos de palavras: reconheça primeiro o texto de referência.
+voice-ref-original-missing = A gravação original desta voz não está disponível.
+voice-ref-source-changed = A gravação mudou. Procure novamente os trechos de referência.
+voice-ref-selection-missing = A seleção de referência está indisponível ou nenhum trecho foi escolhido.
+voice-ref-jev-progress = Jev está ouvindo o trecho { $current } de { $total }.
 
 ## Speech
 tts-defective = A voz saiu com defeito em todas as tentativas ({ $defects }): tente outra voz, um texto mais curto ou uma temperatura menor.

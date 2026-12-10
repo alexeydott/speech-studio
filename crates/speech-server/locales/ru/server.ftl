@@ -993,6 +993,10 @@ voice-bad-audio = «{ $name }» — не тот звуковой файл: ст�
 voice-default-name = Мой голос
 voice-lang-needs-whisper = «{ $name }» на языке, которого Parakeet не знает ({ $lang }): такой текст распознаёт CrisperWhisper. Скачайте CrisperWhisper в Настройки → Модели → Распознавание речи.
 voice-no-words = У «{ $name }» ещё нет таймингов слов: сначала распознайте текст рефа.
+voice-ref-original-missing = Для этого голоса исходная запись не сохранена.
+voice-ref-source-changed = Запись изменилась. Найдите фрагменты референса заново.
+voice-ref-selection-missing = Подбор референса недоступен или фрагмент не выбран.
+voice-ref-jev-progress = Jev прослушивает фрагмент { $current } из { $total }.
 
 ## Speech
 tts-defective = Голос выходил испорченным во всех попытках ({ $defects }): попробуйте другой голос, текст короче или температуру ниже.

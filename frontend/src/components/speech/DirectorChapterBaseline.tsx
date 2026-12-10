@@ -73,8 +73,8 @@ export default function DirectorChapterBaseline({ pid, chapters, onJump, onCompa
       <input className="min-w-28 rounded border border-[var(--color-border)] px-2 py-1" value={name} onChange={event => setName(event.target.value)}
         placeholder={t("directorBaseline.namePlaceholder")} aria-label={t("directorBaseline.name")} disabled={busy} />
       <label className="flex items-center gap-1"><input type="checkbox" checked={allowMissing} onChange={event => setAllowMissing(event.target.checked)} disabled={busy} />{t("directorBaseline.allowMissing")}</label>
-      {!report?.baseline ? <button className={button} onClick={() => void save(false)} disabled={busy || !report}>{t("directorBaseline.save")}</button> :
-        <button className={button} onClick={() => void save(true)} disabled={busy || !report}>{t("directorBaseline.replace")}</button>}
+      {!report?.baseline ? <button title={t("hint.directorSaveBaseline")} className={button} onClick={() => void save(false)} disabled={busy || !report}>{t("directorBaseline.save")}</button> :
+        <button title={t("hint.directorReplaceBaseline")} className={button} onClick={() => void save(true)} disabled={busy || !report}>{t("directorBaseline.replace")}</button>}
       {saved && <span role="status">{t("directorBaseline.saved")}</span>}
     </div>
     {error && <p role="alert" className="text-[var(--color-warn)]">{error}</p>}
@@ -96,18 +96,18 @@ export default function DirectorChapterBaseline({ pid, chapters, onJump, onCompa
           {delta(change.start_delta) && <span>{delta(change.start_delta)}</span>}
           {delta(change.end_delta) && <span>{delta(change.end_delta)}</span>}
           {isUnavailable && <span role="status" className="text-[var(--color-warn)]">{t("directorBaseline.baselineAudioUnavailable")}</span>}
-          <button className={button} onClick={() => onJump(change.block)}>{t("directorBaseline.openBlock")}</button>
-          {old?.take != null && current?.take != null && <button className={button} onClick={() => onCompare(change.block, chapterId)} disabled={!old.audio_available || isUnavailable}>{t("directorBaseline.listenBaseline")}</button>}
+          <button title={t("hint.directorOpenBlock")} className={button} onClick={() => onJump(change.block)}>{t("directorBaseline.openBlock")}</button>
+          {old?.take != null && current?.take != null && <button title={t("hint.directorHearBaseline")} className={button} onClick={() => onCompare(change.block, chapterId)} disabled={!old.audio_available || isUnavailable}>{t("directorBaseline.listenBaseline")}</button>}
         </div>;
       })}
       {report.shifts.map((shift, index) => <div key={`${shift.first}:${shift.last}:${index}`} className="flex flex-wrap items-center gap-2 rounded bg-[var(--color-panel)] px-2 py-1">
         <span>{t("directorBaseline.shift", { first: shift.first, last: shift.last, count: shift.count, delta: number(shift.start_delta) })}</span>
-        <button className={button} onClick={() => onJump(shift.first)}>{t("directorBaseline.openBlock")}</button>
+        <button title={t("hint.directorOpenBlock")} className={button} onClick={() => onJump(shift.first)}>{t("directorBaseline.openBlock")}</button>
       </div>)}
       {onJumpJoin && report.changes.filter(change => change.kinds.includes("montage")).map(change => {
         const index = report.current.findIndex(item => item.block === change.block);
         const previous = index > 0 ? report.current[index - 1] : undefined;
-        return previous && <button key={`join:${change.block}`} className={button} onClick={() => onJumpJoin(previous.block, change.block)}>{t("directorBaseline.change")}: {change.block}</button>;
+        return previous && <button title={t("hint.directorOpenJoin")} key={`join:${change.block}`} className={button} onClick={() => onJumpJoin(previous.block, change.block)}>{t("directorBaseline.change")}: {change.block}</button>;
       })}
     </div>}
     {report && !report.baseline && <p className="text-[var(--color-muted)]">{t("directorBaseline.noBaseline")}</p>}

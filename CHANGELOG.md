@@ -8,6 +8,12 @@ release notes on GitHub are taken from the release's section.
 
 ### Added
 
+- **Reference clip selection with Jev** finds timed clips in the original recording, checks them for a clear single voice when Jev is installed, and saves the chosen clip with its transcript as a new voice variant.
+
+- **Jev-led selection of a cloned take** gives agents a reusable workflow for ranking saved clones by accent or clarity and applying a clear winner when the user delegates the choice.
+
+- **Review of pace changes and pronunciation** flags jumps between adjacent lines, compares saved ASR evidence with Jev clarity and accent hints, and supports a different reference voice and reading rate on a manual A/B candidate.
+
 - **Director review on the timeline** gives editors a tempo map, persistent tempo marks, voice-only join playback, optional Jev Tiny hints, a relisten queue, and a chapter control version. Manual A/B compares a saved candidate with the approved take or chapter version. The director workflow is available to local MCP clients.
 
 - **Local Fish Audio and Jev tools**: Settings → Models downloads and configures two optional GGUF models. Fish Audio S2 Pro synthesizes up to four clips together on CUDA and can keep encoded voice references across sessions. Jev answers questions about a recording, chooses labels, or rates it. Its streaming mode reports decisions over consecutive 160 ms windows.
@@ -55,6 +61,8 @@ release notes on GitHub are taken from the release's section.
 
 ### Changed
 
+- **Voice reference choices follow the text language** and show the recording language. Other references remain available for deliberate cross-language cloning. The director tools and bulk editing controls include localized usage hints.
+
 - **Windows audio.cpp engine updated**: the installer downloads the CPU, Vulkan, CUDA 12.9, or CUDA 13.3 archive from the Speech Studio maintainer's audio.cpp fork and verifies its SHA-256 before installation.
 
 - **A large book saves without recounting the whole project**: the keys of every block were computed on every save and every read of a project (about a third of a second on 4500 blocks); now the keys of the blocks whose sound inputs did not change come from the last answer, while a changed setting, model choice or dictionary still recounts them (#47).
@@ -66,6 +74,10 @@ release notes on GitHub are taken from the release's section.
 - **A project with a huge pronunciation dictionary opens at once**: the dictionary lived inside `project.json`, so an imported list of a hundred thousand entries made the file 41 MB and every opening and every window read carried it — such a project took 16 to 23 seconds to open. The dictionary is now `workspace/<pid>/dictionary.json`, the window asks for it separately when the dictionary panel is opened, and the project payload stays tiny; the same project opens in about a fifth of a second, and the dictionary itself arrives in half a second. Packages and older projects still carry it inside `project.json`, and saving moves it out.
 
 ### Fixed
+
+- **Export actions on Windows** open the real export directory for filenames with spaces and punctuation. The share menu can reveal the export for attachment from Explorer.
+
+- **Long MCP reports** retain their complete structured JSON. Agents can read chapter baselines and director reports when the text preview reaches its length limit.
 
 - **Speech project packages preserve ready takes and their references**: importing a `.speechproj` keeps current takes ready when their synthesis inputs match, even if a library voice gets a new name. Packages also carry per-language voices, block recordings, track clips and the book cover.
 

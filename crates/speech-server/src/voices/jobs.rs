@@ -14,13 +14,13 @@ pub struct VoicePaths {
     pub voices_dir: PathBuf,
 }
 
-fn work_dir(voices: &Path, name: &str, what: &str) -> Result<tempfile::TempDir, String> {
+pub(super) fn work_dir(voices: &Path, name: &str, what: &str) -> Result<tempfile::TempDir, String> {
     let base = voices.join(".work");
     std::fs::create_dir_all(&base).map_err(|e| format!("{}: {e}", base.display()))?;
     tempfile::Builder::new().prefix(&format!("{what}-")).tempdir_in(&base).map_err(|e| format!("{name}: {e}"))
 }
 
-fn recognise_reference(p: &VoicePaths, audio: &Path, card_lang: &str, hint: &str, name: &str, progress: &dyn Fn(Value)) -> Result<crate::app::recognition::Heard, String> {
+pub(super) fn recognise_reference(p: &VoicePaths, audio: &Path, card_lang: &str, hint: &str, name: &str, progress: &dyn Fn(Value)) -> Result<crate::app::recognition::Heard, String> {
     let lang = reference_language(p, audio, card_lang, hint, progress);
     let engine = match crate::app::recognition::choice_of(&p.repo_root, &p.models_root, &lang, name, "")? {
         crate::engines::models::AsrChoice::CrisperWhisper { .. } => "whisper",
@@ -236,8 +236,7 @@ pub fn clean_ready(p: &VoicePaths) -> bool {
 pub fn ref_candidates(p: &VoicePaths, name: &str) -> Result<Value, String> {
     let audio = lib::audio_path(&p.voices_dir, name).ok_or_else(|| t!("voice-missing", name = name.to_string()))?;
     let words = lib::read_words(&p.voices_dir, name).ok_or_else(|| t!("voice-no-words", name = name.to_string()))?;
-    let sel = crate::engines::models::load_selection(&p.models_root);
-    let max_len = sel.get("higgs_ref_secs").and_then(Value::as_str).and_then(|v| v.parse::<f64>().ok()).unwrap_or(12.0);
+    let max_len = crate::speech::ref_limit(&p.models_root);
     let work = work_dir(&p.voices_dir, name, "pick")?;
     let wav = work.path().join("ref-16k.wav");
     crate::audio::media::to_16k_mono(&audio, &wav)?;

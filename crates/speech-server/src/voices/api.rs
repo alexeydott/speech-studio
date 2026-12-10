@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 
 use crate::voices::{jobs as voice_jobs, library as lib};
 use crate::voices::jobs::VoicePaths;
+use crate::voices::ref_selection;
 use crate::{jobs, AppState};
 
 fn refuse(status: StatusCode, code: &str, detail: impl Into<String>) -> Response {
@@ -657,14 +658,59 @@ pub async fn ref_candidates(State(st): State<AppState>, Json(body): Json<Value>)
     }
 }
 
+pub async fn ref_select(State(st): State<AppState>, Json(body): Json<Value>) -> Response {
+    let name = match exact_name(&body, "name") { Ok(name) => name, Err(error) => return bad(error) };
+    let p = paths(&st);
+    if lib::audio_path(&p.voices_dir, &name).is_none() {
+        return missing(&name);
+    }
+    let source = match body.get("source").cloned().map(serde_json::from_value::<ref_selection::Source>).transpose() {
+        Ok(source) => source.unwrap_or_default(),
+        Err(error) => return bad(error.to_string()),
+    };
+    let use_jev = body.get("jev").and_then(Value::as_bool).unwrap_or(true);
+    let key = format!("voice:{name}");
+    let job: jobs::JobFn = Box::new(move |progress| ref_selection::select(&p, &name, source, use_jev, progress.as_ref()));
+    match st.jobs.enqueue(jobs::JobMeta::new(jobs::JobKind::Analyze, Some(&key)), job).await {
+        Ok(id) => Json(json!({"job_id":id})).into_response(),
+        Err(error) => crate::app::enqueue_error(error),
+    }
+}
+
+pub async fn ref_keep(State(st): State<AppState>, Json(body): Json<Value>) -> Response {
+    let name = match new_name(&body, "name") { Ok(name) => name, Err(error) => return bad(error) };
+    let Some(id) = body["job_id"].as_str() else { return bad("job_id"); };
+    let index = match body.get("index").map(|value| value.as_u64().and_then(|index| usize::try_from(index).ok())) {
+        Some(None) => return bad("index"),
+        index => index.flatten(),
+    };
+    let Some(selection) = st.jobs.snapshot(id).await.filter(|job| job["status"] == "done").and_then(|mut job| job.as_object_mut()?.remove("result")) else {
+        return refuse(StatusCode::NOT_FOUND, "ref_selection_missing", t!("voice-ref-selection-missing"));
+    };
+    let p = paths(&st);
+    match joined(tokio::task::spawn_blocking(move || ref_selection::keep(&p, selection, index, &name)).await) {
+        Ok(Ok(voice)) => {
+            crate::app::publish(json!({"changed":"voices"}));
+            Json(json!({"voice":voice})).into_response()
+        }
+        Ok(Err(error)) => refuse(StatusCode::CONFLICT, "ref_keep_failed", error),
+        Err(response) => response,
+    }
+}
+
 /// POST /voices/ref-apply {name, start, end} — оставить от рефа этот кусок (исходник сохраняется).
 pub async fn ref_apply(State(st): State<AppState>, Json(body): Json<Value>) -> Response {
     let name = match exact_name(&body, "name") { Ok(n) => n, Err(e) => return bad(e) };
     let (Some(start), Some(end)) = (body.get("start").and_then(Value::as_f64), body.get("end").and_then(Value::as_f64)) else {
         return bad("start and end are seconds");
     };
-    let dir = st.voices_dir.clone();
-    match joined(tokio::task::spawn_blocking(move || lib::apply_ref(&dir, &name, start, end).and_then(|_| lib::get(&dir, &name))).await) {
+    let expected = body["source_hash"].as_str().map(str::to_owned);
+    let p = paths(&st);
+    match joined(tokio::task::spawn_blocking(move || {
+        if let Some(expected) = expected.as_deref() { ref_selection::verify_current(&p, &name, expected)?; }
+        lib::apply_ref(&p.voices_dir, &name, start, end)?;
+        lib::get(&p.voices_dir, &name)
+    }).await) {
         Ok(Ok(v)) => {
             crate::app::publish(json!({ "changed": "voices" }));
             Json(json!({ "voice": v })).into_response()

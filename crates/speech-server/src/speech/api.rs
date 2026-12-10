@@ -1530,10 +1530,10 @@ pub async fn renders(State(st): State<AppState>) -> Response {
 /// POST /projects/{pid}/exports/{file}/reveal — показать файл в проводнике.
 pub async fn export_reveal(State(st): State<AppState>, AxPath((pid, file)): AxPath<(String, String)>) -> Response {
     match export_path(&st, &pid, &file) {
-        Some(p) => {
-            crate::app::reveal_in_explorer(p.to_string_lossy().into_owned());
-            Json(json!({ "ok": true })).into_response()
-        }
+        Some(p) => match crate::app::reveal_in_explorer(&p) {
+            Ok(()) => Json(json!({ "ok": true })).into_response(),
+            Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, "io", format!("{}: {e}", p.display())),
+        },
         None => refuse(StatusCode::NOT_FOUND, "no_file", file),
     }
 }
@@ -1543,8 +1543,10 @@ pub async fn export_save_as(State(st): State<AppState>, AxPath((pid, file)): AxP
     let Some(src) = export_path(&st, &pid, &file) else { return refuse(StatusCode::NOT_FOUND, "no_file", file) };
     let ext = Path::new(&file).extension().and_then(|e| e.to_str()).unwrap_or("").to_string();
     let name = file.clone();
+    let start_dir = src.parent().map(Path::to_path_buf);
     let picked = tokio::task::spawn_blocking(move || {
         let mut dialog = rfd::FileDialog::new().set_title(t!("export-save-as")).set_file_name(&name);
+        if let Some(dir) = start_dir { dialog = dialog.set_directory(dir); }
         if !ext.is_empty() {
             dialog = dialog.add_filter(ext.to_uppercase(), &[ext.as_str()]);
         }

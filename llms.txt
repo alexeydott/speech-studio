@@ -24,7 +24,10 @@ For an agent given this repository: install the studio from the latest release, 
 - Read the [Director review workflow](docs/mcp-skill.md#director-review) for agent examples and the [HTTP contract](docs/PORT-CONTRACT.md#director-review) for request fields.
 - Use `project_director_analyze` and `project_director_report` for the tempo map and join measurements. Pass selected joins with `jev:true` for optional local Qwen-Audio-Jev Tiny hints. The returned previews are voice montage WAVs on the Studio's local origin.
 - Use `project_director_tempo_mark_set`, `project_director_tempo_mark_delete` and `project_director_issue_set` for the user's editing intent and relisten decisions. Use `project_director_baseline_get` and `project_director_baseline_set` to compare a chapter with its control version.
-- For manual A/B, use `block_director_candidate` to save a new take and `block_director_compare` to get blind playback sides. Call `block_director_accept` only after the user chooses the candidate and the comparison can be accepted. The agent should present Jev output as a listening hint.
+- For manual A/B, use `block_director_candidate` to save a new take and `block_director_compare` to get blind playback sides. Call `block_director_accept` after the user chooses the candidate and the comparison can be accepted. In manual review, present Jev output as a listening hint.
+- For a jump in pace or a cross-language reference, read `joins[].pace` and call `block_director_pronunciation` for acoustic hints and saved ASR QC. Use `voice` and `rate` in `block_director_candidate` to compare a target-language reference and a different opening pace without activating the take.
+- Use the `select_cloned_take_with_jev` MCP prompt or the `jev-clone-selection` guide for a [Jev-led clone selection](docs/mcp-skill.md#let-jev-select-a-cloned-take). It compares the full eligible takes for accent or clarity and applies a clear winner only when the user delegates activation for that run.
+- Before synthesizing candidates, use `voice_ref_select` to shortlist and optionally assess clips from the original recording with Jev Tiny. `voice_ref_keep` saves a chosen clip with its matching transcript as a new library voice variant.
 
 ## Optional
 

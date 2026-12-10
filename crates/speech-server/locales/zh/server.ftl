@@ -765,6 +765,10 @@ voice-bad-audio = { $name } 不是工作室支持的音频文件：WAV、MP3、F
 voice-default-name = 我的声音
 voice-lang-needs-whisper = { $name } 使用 Parakeet 不支持的语言（{ $lang }）：这类文本由 CrisperWhisper 识别。请在 设置 → 模型 → 语音识别 中下载 CrisperWhisper。
 voice-no-words = { $name } 还没有词级时间戳：请先识别其参考文本。
+voice-ref-original-missing = 没有此声音的原始录音。
+voice-ref-source-changed = 录音已更改，请重新查找参考片段。
+voice-ref-selection-missing = 找不到参考片段选择，或尚未选定片段。
+voice-ref-jev-progress = Jev 正在试听第 { $current } 个参考片段，共 { $total } 个。
 
 ## Speech
 tts-defective = 每次尝试生成的声音都有缺陷（{ $defects }）：请换个声音、缩短文本或降低温度。

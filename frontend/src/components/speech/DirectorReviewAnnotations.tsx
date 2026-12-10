@@ -18,9 +18,10 @@ const emptyMark = (): TempoMark => ({
 });
 const kindKey = { tempo: "directorAnnotations.issue_tempo", qc: "directorAnnotations.issue_qc", join: "directorAnnotations.issue_join" } as const;
 const statusKey = { open: "directorAnnotations.status_open", needs_review: "directorAnnotations.status_needs_review", accepted: "directorAnnotations.status_accepted", fix: "directorAnnotations.status_fix", closed: "directorAnnotations.status_closed" } as const;
-type RuleTranslationKey = "directorAnnotations.rule_tempo" | "directorAnnotations.rule_qc" | "directorAnnotations.rule_join_pause" | "directorAnnotations.rule_join_overlap";
+type RuleTranslationKey = "directorAnnotations.rule_tempo" | "directorAnnotations.rule_qc" | "directorAnnotations.rule_join_pause" | "directorAnnotations.rule_join_overlap" | "directorReview.paceJump";
 const ruleKey: Record<DirectorIssueRule, RuleTranslationKey> = {
   tempo: "directorAnnotations.rule_tempo", qc: "directorAnnotations.rule_qc",
+  join_pace: "directorReview.paceJump",
   join_pause_heuristic: "directorAnnotations.rule_join_pause", join_pause_jev: "directorAnnotations.rule_join_pause",
   join_overlap_heuristic: "directorAnnotations.rule_join_overlap", join_overlap_jev: "directorAnnotations.rule_join_overlap",
 };
@@ -100,7 +101,7 @@ export default function DirectorReviewAnnotations({ pid, report, annotations, on
   return <section className="space-y-2 rounded border border-[var(--color-border)] p-2 text-xs" aria-label={t("directorAnnotations.title")}>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="font-medium">{t("directorAnnotations.title")}</h3>
-      <button type="button" className={reviewButton} onClick={() => { setMark(emptyMark()); setEditingMark(true); }} disabled={busy}>{t("directorAnnotations.addMark")}</button>
+      <button title={t("hint.directorAddMark")} type="button" className={reviewButton} onClick={() => { setMark(emptyMark()); setEditingMark(true); }} disabled={busy}>{t("directorAnnotations.addMark")}</button>
     </div>
 
     <section className="space-y-2" aria-label={t("directorAnnotations.queue")}>
@@ -127,7 +128,7 @@ export default function DirectorReviewAnnotations({ pid, report, annotations, on
         <label>{t("directorAnnotations.speakerFilter")}{" "}<select className={reviewButton} value={speakerFilter} onChange={event => setSpeakerFilter(event.target.value)}>
           <option value="all">{t("directorAnnotations.all")}</option>{speakers.map(speaker => <option key={speaker} value={speaker}>{speaker}</option>)}
         </select></label>
-        {issues.length > 0 && <button type="button" className={reviewButton} onClick={() => {
+        {issues.length > 0 && <button title={t("hint.directorNextIssue")} type="button" className={reviewButton} onClick={() => {
           const index = issues.findIndex(issue => issue.id === selectedIssue?.id);
           const next = issues[(index + 1) % issues.length];
           setSelectedId(next.id); setRemarkDraft({ id: next.id, text: next.remark });
@@ -137,7 +138,7 @@ export default function DirectorReviewAnnotations({ pid, report, annotations, on
         <ul className="max-h-48 space-y-1 overflow-auto">
           {issues.map((issue, index) => <li key={issue.id}>
             {(index === 0 || issues[index - 1].blocks.at(-1) !== issue.blocks.at(-1)) && <h4 className="px-1 pt-1 font-medium">{t("directorAnnotations.anchor")}: {issue.blocks.at(-1)}</h4>}
-            <button type="button" className={`${reviewButton} w-full text-left ${issue.id === selectedIssue?.id ? "border-[var(--color-accent)]" : ""}`} onClick={() => { setSelectedId(issue.id); setRemarkDraft({ id: issue.id, text: issue.remark }); }}>
+            <button title={t("hint.directorSelectIssue")} type="button" className={`${reviewButton} w-full text-left ${issue.id === selectedIssue?.id ? "border-[var(--color-accent)]" : ""}`} onClick={() => { setSelectedId(issue.id); setRemarkDraft({ id: issue.id, text: issue.remark }); }}>
               {t(kindKey[issue.kind])} · {t(ruleKey[issue.rule])}
               {issue.details.source === "jev" ? ` · ${t("directorAnnotations.source_jev")}` : issue.details.source === "heuristic" ? ` · ${t("directorAnnotations.source_heuristic")}` : null} · {t(statusKey[issue.status])}
             </button>
@@ -145,21 +146,26 @@ export default function DirectorReviewAnnotations({ pid, report, annotations, on
         </ul>
         {selectedIssue && <article className="space-y-2 rounded border border-[var(--color-border)] p-2">
           <p>{t(kindKey[selectedIssue.kind])} · {t(statusKey[selectedIssue.status])}</p>
-          {selectedIssue.kind === "join" && <p>{t("directorAnnotations.gapValue", { value: new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 2 }).format(Number(selectedIssue.details.gap ?? 0)) })}</p>}
+          {selectedIssue.details.gap != null && <p>{t("directorAnnotations.gapValue", { value: new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 2 }).format(selectedIssue.details.gap) })}</p>}
+          {selectedIssue.details.pace && <p>{t("directorReview.paceChange", {
+            before: new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 1 }).format(selectedIssue.details.pace.before_wpm),
+            after: new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 1 }).format(selectedIssue.details.pace.after_wpm),
+            change: new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 1 }).format(selectedIssue.details.pace.change_pct),
+          })}</p>}
           <div className="flex flex-wrap gap-1.5">
-            <button type="button" className={reviewButton} onClick={() => onJump(selectedIssue.blocks.at(-1) ?? selectedIssue.blocks[0])}>{t("directorAnnotations.open")}</button>
-            <button type="button" className={reviewButton} onClick={() => onPlay(selectedIssue.blocks.at(-1) ?? selectedIssue.blocks[0])}>{t("directorReview.playBlock")}</button>
+            <button title={t("hint.directorOpenBlock")} type="button" className={reviewButton} onClick={() => onJump(selectedIssue.blocks.at(-1) ?? selectedIssue.blocks[0])}>{t("directorAnnotations.open")}</button>
+            <button title={t("hint.directorPlayBlock")} type="button" className={reviewButton} onClick={() => onPlay(selectedIssue.blocks.at(-1) ?? selectedIssue.blocks[0])}>{t("directorReview.playBlock")}</button>
             {selectedIssue.kind === "join" && selectedIssue.blocks.length > 1 &&
-              <button type="button" className={reviewButton} onClick={() => onPlayJoin?.(selectedIssue.blocks[0], selectedIssue.blocks[1])} disabled={!onPlayJoin}>{t("directorAnnotations.relisten")}</button>}
-            <button type="button" className={reviewButton} onClick={() => onCompare(selectedIssue.blocks.at(-1) ?? selectedIssue.blocks[0])}>{t("directorReview.compare")}</button>
+              <button title={t("hint.directorPlayJoin")} type="button" className={reviewButton} onClick={() => onPlayJoin?.(selectedIssue.blocks[0], selectedIssue.blocks[1])} disabled={!onPlayJoin}>{t("directorAnnotations.relisten")}</button>}
+            <button title={t("hint.directorOpenCompare")} type="button" className={reviewButton} onClick={() => onCompare(selectedIssue.blocks.at(-1) ?? selectedIssue.blocks[0])}>{t("directorReview.compare")}</button>
           </div>
           <label className="block">{t("directorAnnotations.remark")}
             <textarea className="mt-1 w-full rounded border border-[var(--color-border)] bg-transparent p-1" rows={2} value={remark} onChange={event => setRemarkDraft({ id: selectedIssue.id, text: event.target.value })} />
           </label>
           <div className="flex flex-wrap gap-1.5">
-            <button type="button" className={reviewButton} onClick={() => saveDecision("accepted")} disabled={busy || report?.stale}>{t("directorAnnotations.accept")}</button>
-            <button type="button" className={reviewButton} onClick={() => saveDecision("fix")} disabled={busy || report?.stale}>{t("directorAnnotations.fix")}</button>
-            {(selectedIssue.status === "accepted" || selectedIssue.status === "fix") && <button type="button" className={reviewButton} onClick={() => saveDecision("open")} disabled={busy || report?.stale}>{t("directorAnnotations.reopen")}</button>}
+            <button title={t("hint.directorAcceptIssue")} type="button" className={reviewButton} onClick={() => saveDecision("accepted")} disabled={busy || report?.stale}>{t("directorAnnotations.accept")}</button>
+            <button title={t("hint.directorFixIssue")} type="button" className={reviewButton} onClick={() => saveDecision("fix")} disabled={busy || report?.stale}>{t("directorAnnotations.fix")}</button>
+            {(selectedIssue.status === "accepted" || selectedIssue.status === "fix") && <button title={t("hint.directorReopenIssue")} type="button" className={reviewButton} onClick={() => saveDecision("open")} disabled={busy || report?.stale}>{t("directorAnnotations.reopen")}</button>}
           </div>
         </article>}
       </div>}
@@ -170,8 +176,8 @@ export default function DirectorReviewAnnotations({ pid, report, annotations, on
       <ul className="space-y-1">{annotations.marks.map(item => <li key={item.id} className="flex flex-wrap items-center gap-2 rounded border border-[var(--color-border)] p-1.5">
         <span>{t(markKey[item.kind])} · {item.start_block} → {item.end_block}{item.comment ? ` · ${item.comment}` : ""}</span>
         {item.invalid_reason && <span role="status" className="text-[var(--color-warn)]">{t("directorAnnotations.invalidMark")}: {t(invalidKey[item.invalid_reason])}</span>}
-        <button type="button" className={reviewButton} onClick={() => { setMark(item); setEditingMark(true); }}>{t("directorAnnotations.editMark")}</button>
-        <button type="button" className={reviewButton} disabled={busy} onClick={() => void run(() => directorAnnotationsApi.deleteMark(pid, item.id))}>{t("directorAnnotations.deleteMark")}</button>
+        <button title={t("hint.directorEditMark")} type="button" className={reviewButton} onClick={() => { setMark(item); setEditingMark(true); }}>{t("directorAnnotations.editMark")}</button>
+        <button title={t("hint.directorDeleteMark")} type="button" className={reviewButton} disabled={busy} onClick={() => void run(() => directorAnnotationsApi.deleteMark(pid, item.id))}>{t("directorAnnotations.deleteMark")}</button>
       </li>)}</ul>
     </section>}
 
@@ -218,8 +224,8 @@ export default function DirectorReviewAnnotations({ pid, report, annotations, on
         <textarea className="mt-1 w-full rounded border border-[var(--color-border)] bg-transparent p-1" rows={2} value={mark.comment} onChange={event => setMark(current => ({ ...current, comment: event.target.value }))} />
       </label>
       <div className="flex gap-1.5">
-        <button type="button" className={reviewButton} onClick={saveMark} disabled={busy || !mark.start_block || !mark.end_block}>{t("directorAnnotations.saveMark")}</button>
-        <button type="button" className={reviewButton} onClick={() => setEditingMark(false)} disabled={busy}>{t("audioTools.cancel")}</button>
+        <button title={t("hint.directorSaveMark")} type="button" className={reviewButton} onClick={saveMark} disabled={busy || !mark.start_block || !mark.end_block}>{t("directorAnnotations.saveMark")}</button>
+        <button title={t("hint.directorDiscardMark")} type="button" className={reviewButton} onClick={() => setEditingMark(false)} disabled={busy}>{t("audioTools.cancel")}</button>
       </div>
     </section>}
     {problem && <p role="alert" className="text-[var(--color-warn)]">{problem}</p>}

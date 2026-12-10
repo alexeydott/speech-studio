@@ -966,6 +966,10 @@ voice-bad-audio = { $name } n’est pas un fichier son pris en charge : WAV, MP3
 voice-default-name = Ma voix
 voice-lang-needs-whisper = { $name } est dans une langue que Parakeet ne connaît pas ({ $lang }) : son texte est reconnu par CrisperWhisper. Téléchargez CrisperWhisper dans Paramètres → Modèles → Reconnaissance vocale.
 voice-no-words = { $name } n’a pas encore de minutage des mots : reconnaissez d’abord son texte de référence.
+voice-ref-original-missing = L’enregistrement original de cette voix est indisponible.
+voice-ref-source-changed = L’enregistrement a changé. Relancez la recherche d’extraits.
+voice-ref-selection-missing = La sélection de référence est introuvable ou aucun extrait n’est choisi.
+voice-ref-jev-progress = Jev écoute l’extrait { $current } sur { $total }.
 
 ## Speech
 tts-defective = La voix est sortie abîmée à chaque essai ({ $defects }) : essayez une autre voix, un texte plus court ou une température plus basse.
