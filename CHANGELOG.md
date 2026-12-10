@@ -16,6 +16,8 @@ release notes on GitHub are taken from the release's section.
 
 - **Engine lifecycle** waits for model unloads, preserves streamed audio outside a retried phrase, and recognizes a block’s own reference when checking whether it is ready to voice.
 
+- **Long reference timing** frees the voicing model’s memory for recognition even when that model is kept loaded during normal book voicing.
+
 ## 0.5.2-preview — 2026-12-10
 
 ### Added
