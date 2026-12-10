@@ -163,6 +163,7 @@ pub fn is_selection_key(key: &str) -> bool {
             // (Nemotron 3 Diarization в audiocpp_server), asr=локальный ASR (transcribe.cpp / CrisperWhisper в audiocpp_server).
             | "local_backend" | "sep_backend" | "diar_backend" | "asr_backend"
             | "tts_backend"     // voicing engines in audiocpp_server (Higgs): auto|gpu|vulkan|cpu
+            | "fish_audio_backend" | "fish_audio_codec_window" | "fish_audio_cache" | "audio_jev_backend" | "audio_jev_context"
             | "gpu_index"       // карта NVIDIA по порядку PCI (как nvidia-smi); "auto" — как решит драйвер; со следующего запуска
             // Лимиты RAM (видимые контролы в настройках, НЕ авто-магия): против OOM на слабой памяти.
             | "cloud_daily_limit_usd" // дневной лимит облака для агентов и программ, USD; 0 — без лимита
@@ -223,6 +224,11 @@ pub fn is_selection_key(key: &str) -> bool {
 /// Допустимое значение слота, у которого значения — перечень. Для прочих слотов — любое непустое.
 pub fn is_selection_value(key: &str, value: &str) -> bool {
     match key {
+        "fish_audio_backend" => matches!(value, "auto" | "gpu"),
+        "fish_audio_codec_window" => matches!(value, "0" | "32" | "64"),
+        "fish_audio_cache" => matches!(value, "0" | "1"),
+        "audio_jev_backend" => matches!(value, "auto" | "gpu" | "vulkan" | "cpu"),
+        "audio_jev_context" => matches!(value, "2048" | "4096" | "8192"),
         "llm_provider" | "vision_provider" => LlmBackend::parse(value).is_some(),
         "tts_provider" => matches!(value, "local" | "openrouter" | "google"),
         "google_tts_mode" => matches!(value, "standard" | "batch" | "auto"),

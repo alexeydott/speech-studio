@@ -1,4 +1,32 @@
 {
+  "audioTools": {
+    "title": "Audio tools",
+    "fish": "Fish Audio batch synthesis",
+    "jev": "Analyze a recording with Jev",
+    "codecWindow": "Codec window (frames)",
+    "fullDecode": "Decode the whole take",
+    "referenceCache": "Keep encoded references on disk",
+    "context": "Context size (tokens)",
+    "batchText": "One to four texts, separated by blank lines",
+    "reference": "Voice reference",
+    "noReference": "Model voice",
+    "synthesize": "Synthesize batch",
+    "cancel": "Cancel",
+    "clip": "Clip {{index}}",
+    "saveClip": "Save clip {{index}}",
+    "recording": "Recording (up to 60 seconds)",
+    "question": "Question about the audio",
+    "mode": "Decision type",
+    "probability": "Yes/no probability",
+    "choice": "Choose a label",
+    "rating": "Rate on an ordered scale",
+    "criteria": "Labels or levels, one per line",
+    "stream": "Analyze successive 160 ms windows",
+    "analyze": "Analyze audio",
+    "score": "Rating: {{value}}",
+    "timestamp": "{{value}} s",
+    "incomplete": "The audio tool returned an incomplete result."
+  },
   "app": {
     "name": "Speech Studio",
     "tagline": "Voice text and recognise speech, on your own computer."

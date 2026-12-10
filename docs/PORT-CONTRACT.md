@@ -126,6 +126,15 @@ so the window must read it again before saving.
 | --- | --- | --- |
 | GET | /hw/snapshot | router.rs |
 
+### Audio tools
+
+| Method | Path | Request and response |
+| --- | --- | --- |
+| POST | /audio-tools/fish/batch | JSON `{requests:[{text,voice?,seed?}]}`. One to four texts, up to 1200 characters each. `voice` is a library name. Requires CUDA. Streams `task.batch.result` with the original `index` and Base64 WAV in `result.audio`, then `task.batch.done` and `[DONE]`. |
+| POST | /audio-tools/jev | Multipart `audio` (a recording up to 60 seconds) and `request` (JSON `{question,decision_type,criteria?,stream?}`). `decision_type` is `noul`, `choice`, or `score`. Choice and score require ordered `criteria`. In streaming mode, the uploaded recording feeds 160 ms windows and events include decision artifacts. Both modes end with `task.stream.done` and `[DONE]`. |
+
+Install the optional `fish-audio` and `qwen-audio-jev` components through `/setup/download`. Select the device and runtime options with `/engine/select` using `fish_audio_backend`, `fish_audio_codec_window`, `fish_audio_cache`, `audio_jev_backend`, or `audio_jev_context`. Inference failures after the event stream opens arrive as an `error` event with `error.message`.
+
 ### jobs
 
 | Method | Path | Declared in |

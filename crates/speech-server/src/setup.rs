@@ -1013,6 +1013,28 @@ pub fn manifest() -> Vec<Component> {
             external_url: None,
         },
         Component {
+            id: "fish-audio",
+            name: "Fish Audio S2 Pro (GGUF Q8_0)".into(),
+            purpose: t!("setup-comp-fish-audio-purpose"),
+            requirement: Requirement::Optional,
+            delivery: Delivery::Download,
+            size: FISH_AUDIO_FILE.size,
+            files: &[FISH_AUDIO_FILE],
+            markers: &[Marker { rel: FISH_AUDIO_FILE.dest_rel, expect: FISH_AUDIO_FILE.size }],
+            external_url: None,
+        },
+        Component {
+            id: "qwen-audio-jev",
+            name: "Qwen-Audio-Jev Tiny (GGUF Q8_0)".into(),
+            purpose: t!("setup-comp-qwen-audio-jev-purpose"),
+            requirement: Requirement::Optional,
+            delivery: Delivery::Download,
+            size: QWEN_AUDIO_JEV_FILE.size,
+            files: &[QWEN_AUDIO_JEV_FILE],
+            markers: &[Marker { rel: QWEN_AUDIO_JEV_FILE.dest_rel, expect: QWEN_AUDIO_JEV_FILE.size }],
+            external_url: None,
+        },
+        Component {
             id: "voxcpm2",
             name: "VoxCPM2 (Q8_0, 48 kHz)".into(),
             purpose: t!("setup-comp-voxcpm-purpose"),
@@ -1818,7 +1840,22 @@ pub fn windows_downloads() -> Vec<Download> {
 }
 
 /// The components only audiocpp_server runs: its program and the models no other engine of the studio reads.
-const SERVER_ONLY: &[&str] = &["higgs-engine", "higgs", "higgs-q6_k", "higgs-q4_k_m", "supertonic3", "audio8", "voxcpm2", "crisperwhisper-turbo"];
+const SERVER_ONLY: &[&str] = &["higgs-engine", "higgs", "higgs-q6_k", "higgs-q4_k_m", "supertonic3", "audio8", "voxcpm2", "fish-audio", "qwen-audio-jev", "crisperwhisper-turbo"];
+
+pub(crate) const FISH_AUDIO_FILE: FileSpec = FileSpec {
+    url: "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/6f45df32f8fb283e4cfce3d3e1cb7688986fcbe6/Fish-Audio-S2-Pro-GGUF/fish-audio-s2-pro-q8_0.gguf",
+    dest_rel: "models/fish-audio/fish-audio-s2-pro-q8_0.gguf",
+    size: 6_317_915_552,
+    sha256: "4f051347079cfb61f9ef2996f67057229e486fefce31374721b5690940dfc34a",
+    extract: Extract::None,
+};
+pub(crate) const QWEN_AUDIO_JEV_FILE: FileSpec = FileSpec {
+    url: "https://huggingface.co/audio-cpp/Audio-Decision/resolve/590a6f6a8291d3a6ee37fb05002cf2468c4f6421/qwen-audio-jev/qwen-audio-3.1-jev-tiny-q8_0.gguf",
+    dest_rel: "models/qwen-audio-jev/qwen-audio-3.1-jev-tiny-q8_0.gguf",
+    size: 1_259_948_768,
+    sha256: "14c2c22fdcb52592e4d417bc1f3ce30814d4263d201e22b063945b0c2779a4be",
+    extract: Extract::None,
+};
 
 // ── Статус одного компонента ────────────────────────────────────────────────
 

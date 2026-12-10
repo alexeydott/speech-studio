@@ -1,4 +1,5 @@
 mod chat;
+pub(crate) mod audio_tools;
 mod chat_api;
 mod cloud;
 mod cloud_api;

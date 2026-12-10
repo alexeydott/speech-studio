@@ -1,4 +1,32 @@
 {
+  "audioTools": {
+    "title": "音频工具",
+    "fish": "Fish Audio 批量合成",
+    "jev": "使用 Jev 分析录音",
+    "codecWindow": "解码窗口（帧）",
+    "fullDecode": "解码整段录音",
+    "referenceCache": "将参考编码保存在磁盘上",
+    "context": "上下文大小（词元）",
+    "batchText": "输入一至四段文本，用空行分隔",
+    "reference": "参考声音",
+    "noReference": "模型声音",
+    "synthesize": "批量合成",
+    "cancel": "取消",
+    "clip": "片段 {{index}}",
+    "saveClip": "保存片段 {{index}}",
+    "recording": "录音（最长 60 秒）",
+    "question": "关于音频的问题",
+    "mode": "回答类型",
+    "probability": "是或否的概率",
+    "choice": "选择标签",
+    "rating": "按有序等级评分",
+    "criteria": "每行一个标签或等级",
+    "stream": "按连续的 160 毫秒窗口分析",
+    "analyze": "分析音频",
+    "score": "评分：{{value}}",
+    "timestamp": "{{value}} 秒",
+    "incomplete": "音频工具返回的结果不完整。"
+  },
   "app": {
     "name": "Speech Studio",
     "tagline": "在你自己的电脑上为文本配音并识别语音。"

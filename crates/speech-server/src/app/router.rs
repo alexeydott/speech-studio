@@ -1,5 +1,6 @@
 use super::{capabilities_api::*, files::*, jobs_api::*, record_api::*, setup_api::*, ui_api::*};
 use crate::app::{
+    audio_tools,
     chat_api,
     cloud_api,
     diagnostics,
@@ -33,6 +34,8 @@ pub fn build_router(state: AppState) -> Router {
     tts_host::watch_idle(state.models_root.clone());
     let api = Router::new()
         .route("/health", get(service::health))
+        .route("/audio-tools/fish/batch", post(audio_tools::fish))
+        .route("/audio-tools/jev", post(audio_tools::jev).layer(axum::extract::DefaultBodyLimit::max(audio_tools::MAX_UPLOAD)))
         .route("/engine/capabilities", get(capabilities))
         .route(
             "/engine/server/key",

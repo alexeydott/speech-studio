@@ -301,8 +301,18 @@ fn config(repo_root: &Path, models_root: &Path, build: Build) -> ServerConfig {
 /// floor, the program or its CUDA libraries are missing, or `model` is not on disk.
 pub fn server(repo_root: &Path, models_root: &Path, build: Build, model: &str) -> Result<Arc<Server>, String> {
     let config = config(repo_root, models_root, build);
-    if !config.exe.is_file() {
-        return Err(t!("acpp-no-server", path = config.exe.display().to_string()));
+    check_executable(repo_root, build, &config.exe)?;
+    if !config.models.iter().any(|m| m.id == model) {
+        return Err(t!("acpp-no-model", model = model.to_string()));
+    }
+    let server = acpp_server::SERVERS.get(&config, READY_WITHIN, &|_| {}).map_err(|e| localize(&e))?;
+    tracing::info!("audiocpp_server {} ({build:?}) carries {:?}", server.pid(), config.models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>());
+    Ok(server)
+}
+
+fn check_executable(repo_root: &Path, build: Build, executable: &Path) -> Result<(), String> {
+    if !executable.is_file() {
+        return Err(t!("acpp-no-server", path = executable.display().to_string()));
     }
     if std::env::var_os("SPEECH_STUDIO_AUDIOCPP_SERVER").is_none() {
         let missing = missing_libraries(repo_root, build);
@@ -310,12 +320,28 @@ pub fn server(repo_root: &Path, models_root: &Path, build: Build, model: &str) -
             return Err(t!("acpp-no-libraries", files = missing.join(", ")));
         }
     }
-    if !config.models.iter().any(|m| m.id == model) {
-        return Err(t!("acpp-no-model", model = model.to_string()));
-    }
-    let server = acpp_server::SERVERS.get(&config, READY_WITHIN, &|_| {}).map_err(|e| localize(&e))?;
-    tracing::info!("audiocpp_server {} ({build:?}) carries {:?}", server.pid(), config.models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>());
-    Ok(server)
+    Ok(())
+}
+
+pub(crate) fn start_audio_tool(repo_root: &Path, build: Build, model: ModelEntry) -> Result<Server, String> {
+    let executable = exe(repo_root, build);
+    check_executable(repo_root, build, &executable)?;
+    let config = ServerConfig {
+        exe: executable, backend: build.backend(), device: 0,
+        threads: std::thread::available_parallelism().map(|n| n.get() as u32).unwrap_or(8).min(16),
+        data_dir: repo_root.join("logs").join("audio-tools").join(build.folder()),
+        models: vec![model], log: false,
+    };
+    Server::start(&config, READY_WITHIN, &|_| {}).map_err(|e| localize(&e))
+}
+
+pub(crate) fn loopback_base(server: &Server) -> Result<String, String> {
+    let path = server.config().config_path();
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let config: Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let port = config.get("port").and_then(Value::as_u64).and_then(|port| u16::try_from(port).ok()).filter(|port| *port != 0)
+        .ok_or_else(|| format!("{}: missing or invalid port", path.display()))?;
+    Ok(format!("http://127.0.0.1:{port}"))
 }
 
 /// Frees the memory of these models on every running server; their next request loads them again.

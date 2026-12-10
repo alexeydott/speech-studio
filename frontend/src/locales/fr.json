@@ -1,4 +1,32 @@
 {
+  "audioTools": {
+    "title": "Outils audio",
+    "fish": "Synthèse par lots Fish Audio",
+    "jev": "Analyser un enregistrement avec Jev",
+    "codecWindow": "Fenêtre de décodage (trames)",
+    "fullDecode": "Décoder la prise entière",
+    "referenceCache": "Conserver les références encodées sur disque",
+    "context": "Taille du contexte (jetons)",
+    "batchText": "Un à quatre textes séparés par des lignes vides",
+    "reference": "Référence vocale",
+    "noReference": "Voix du modèle",
+    "synthesize": "Synthétiser le lot",
+    "cancel": "Annuler",
+    "clip": "Extrait {{index}}",
+    "saveClip": "Enregistrer l’extrait {{index}}",
+    "recording": "Enregistrement de 60 secondes maximum",
+    "question": "Question sur l’audio",
+    "mode": "Type de réponse",
+    "probability": "Probabilité oui/non",
+    "choice": "Choisir un libellé",
+    "rating": "Noter sur une échelle ordonnée",
+    "criteria": "Libellés ou niveaux, un par ligne",
+    "stream": "Analyser par fenêtres successives de 160 ms",
+    "analyze": "Analyser l’audio",
+    "score": "Note : {{value}}",
+    "timestamp": "{{value}} secondes",
+    "incomplete": "L’outil audio a renvoyé un résultat incomplet."
+  },
   "app": {
     "name": "Speech Studio",
     "tagline": "Donner une voix à un texte et reconnaître la parole, sur votre ordinateur."

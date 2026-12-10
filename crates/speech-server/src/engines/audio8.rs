@@ -73,7 +73,7 @@ impl Model {
         let build = crate::engines::acpp::build_for(crate::engines::models::server_choice(models_root, "tts_backend"))?;
         let server = crate::engines::acpp::server(repo_root, models_root, build, crate::engines::acpp::AUDIO8)?;
         let rate = server.speech_rate(crate::engines::acpp::AUDIO8).map_err(|e| crate::engines::acpp::localize(&e))?;
-        let base = Self::base(&server)?;
+        let base = crate::engines::acpp::loopback_base(&server)?;
         let _gate = crate::engines::acpp::one_at_a_time(crate::engines::acpp::backend_key(build.backend()));
         let models: Value = reqwest::blocking::Client::builder().no_proxy().timeout(Duration::from_secs(10)).build()
             .and_then(|client| client.get(format!("{base}/v1/models?include_params=true")).send())
@@ -162,16 +162,6 @@ impl Model {
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Err(t!("render-synth-thread-ended")),
             }
         }
-    }
-
-    /// The server's address, from the port its config file carries (the client keeps it to itself).
-    fn base(server: &Server) -> Result<String, String> {
-        let path = server.config().config_path();
-        let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let config: Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-        let port = config.get("port").and_then(Value::as_u64)
-            .ok_or_else(|| format!("{}: no port", path.display()))?;
-        Ok(format!("http://127.0.0.1:{port}"))
     }
 
     fn ask_stream(server: &Server, request: &SpeechRequest, cancel: &AtomicBool, emit: &mut dyn FnMut(&[f32]) -> Flow) -> Result<(), String> {
