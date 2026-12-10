@@ -212,7 +212,7 @@ En un equipo con NVIDIA solo instalas a mano un **[controlador NVIDIA](https://w
 
 ## Inicio rápido
 
-El flujo **Windows release** compila para este fork el instalador firmado, el ZIP portátil y `speech-studio.exe`. La versión preliminar actual es [`0.5.2-preview.1`](https://github.com/alexeydott/speech-studio/releases/tag/v0.5.2-preview.1). Al subir una etiqueta de versión, el flujo publica la versión en GitHub y actualiza el canal de Windows. [Flujo de trabajo](.github/workflows/release-windows.yml) · [Instrucciones de compilación](desktop/src-tauri/STAGING.md#сборка-в-github-actions)
+El flujo **Windows release** compila para este fork el instalador firmado, el ZIP portátil y `speech-studio.exe`. La versión preliminar actual es [`0.5.2-preview.2`](https://github.com/alexeydott/speech-studio/releases/tag/v0.5.2-preview.2). Al subir una etiqueta de versión, el flujo publica la versión en GitHub y actualiza el canal de Windows. [Flujo de trabajo](.github/workflows/release-windows.yml) · [Instrucciones de compilación](desktop/src-tauri/STAGING.md#сборка-в-github-actions)
 
 1. [Compila este fork para Windows](desktop/src-tauri/STAGING.md).
 2. Ejecuta `speech-studio.exe` desde la raíz del repositorio.

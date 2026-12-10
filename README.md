@@ -217,7 +217,7 @@ On an NVIDIA machine the only thing you install by hand is a recent **[NVIDIA dr
 
 ## Quick start
 
-The **Windows release** workflow builds the signed installer, portable ZIP and `speech-studio.exe` for this fork. The current preview is [`0.5.2-preview.1`](https://github.com/alexeydott/speech-studio/releases/tag/v0.5.2-preview.1). Pushing a version tag publishes the release and advances the Windows update feed. [Windows release workflow](.github/workflows/release-windows.yml) · [Build instructions](desktop/src-tauri/STAGING.md#сборка-в-github-actions)
+The **Windows release** workflow builds the signed installer, portable ZIP and `speech-studio.exe` for this fork. The current preview is [`0.5.2-preview.2`](https://github.com/alexeydott/speech-studio/releases/tag/v0.5.2-preview.2). Pushing a version tag publishes the release and advances the Windows update feed. [Windows release workflow](.github/workflows/release-windows.yml) · [Build instructions](desktop/src-tauri/STAGING.md#сборка-в-github-actions)
 
 1. [Build this fork for Windows](desktop/src-tauri/STAGING.md).
 2. Run `speech-studio.exe` from the repository root.

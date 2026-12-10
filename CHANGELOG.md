@@ -6,6 +6,8 @@ release notes on GitHub are taken from the release's section.
 
 ## Unreleased
 
+## 0.5.2-preview.2 — 2026-12-10
+
 ### Added
 
 - **Keep an imported recording as a take** from the block's own reference controls. The recording's transcript becomes the editable block text.

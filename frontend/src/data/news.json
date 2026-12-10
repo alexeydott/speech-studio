@@ -1,5 +1,26 @@
 [
   {
+    "id": "speech-studio-0-5-2-preview-2",
+    "date": "2026-12-10",
+    "release": "https://github.com/alexeydott/speech-studio/releases/tag/v0.5.2-preview.2",
+    "title": {
+      "en": "Speech Studio 0.5.2-preview.2 for Windows",
+      "ru": "Speech Studio 0.5.2-preview.2 для Windows",
+      "zh": "Speech Studio 0.5.2-preview.2 Windows 版",
+      "es": "Speech Studio 0.5.2-preview.2 para Windows",
+      "fr": "Speech Studio 0.5.2-preview.2 pour Windows",
+      "pt": "Speech Studio 0.5.2-preview.2 para Windows"
+    },
+    "body": {
+      "en": "Large pronunciation dictionaries open in pages and search across every rule. Take checks respect written pauses and trims. You can replace a selected phrase in a take or keep an imported recording as the block’s own take.",
+      "ru": "Большие словари произношения открываются постранично, а поиск охватывает все правила. Контроль дублей учитывает заданные паузы и обрезку. Можно заменить выбранную фразу в дубле или сохранить импортированную запись как дубль блока.",
+      "zh": "大型发音词典按页打开，搜索涵盖所有规则。配音检查考虑文本中的停顿标记和剪裁范围。您可以替换配音版本中选定的短语，也可以将导入的录音保留为当前文本块的配音。",
+      "es": "Los diccionarios de pronunciación grandes se abren por páginas y la búsqueda abarca todas las reglas. La revisión de tomas respeta las pausas escritas y los recortes. Puedes reemplazar una frase de la toma o conservar una grabación importada como toma del bloque.",
+      "fr": "Les grands dictionnaires de prononciation s’ouvrent par pages et la recherche porte sur toutes les règles. La vérification tient compte des pauses indiquées et des coupes. Vous pouvez remplacer une phrase dans la prise ou conserver un enregistrement importé comme prise du bloc.",
+      "pt": "Dicionários de pronúncia grandes abrem em páginas e a busca abrange todas as regras. A verificação das tomadas considera as pausas indicadas no texto e os cortes. Você pode substituir uma frase da tomada ou manter uma gravação importada como tomada do bloco."
+    }
+  },
+  {
     "id": "speech-studio-0-5-2-preview-1",
     "date": "2026-12-10",
     "release": "https://github.com/alexeydott/speech-studio/releases/tag/v0.5.2-preview.1",
