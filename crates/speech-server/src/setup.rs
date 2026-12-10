@@ -286,30 +286,58 @@ mod platform {
     // GitHub: deno 2.9.8 (denoland/deno) — JS-рантайм, без которого yt-dlp не решает задачи YouTube (yt-dlp-ejs уже внутри
     // yt-dlp.exe; вики yt-dlp EJS: deno не ниже 2.3.0).
     const GH_DENO: &str = "https://github.com/denoland/deno/releases/download/v2.9.8/deno-x86_64-pc-windows-msvc.zip";
-    // audiocpp_server (timoncool/audio.cpp, branch studio; acpp_server::asset): Higgs, CrisperWhisper and Nemotron. One
+    // Windows audiocpp_server builds from alexeydott/audio.cpp. One
     // archive a build: the program with the VC++ runtime and vcomp140; the CUDA builds take cuBLAS and cuFFT from
     // cuda-runtime (CUDA 13) or cuda12-runtime (CUDA 12.9).
     const fn server_file(asset: acpp_server::asset::Asset, archive: &'static str) -> FileSpec {
         FileSpec { url: asset.url, dest_rel: archive, size: asset.size, sha256: asset.sha256, extract: Extract::Flat }
     }
+    const SERVER_WIN_CUDA13: acpp_server::asset::Asset = acpp_server::asset::Asset {
+        url: "https://github.com/alexeydott/audio.cpp/releases/download/server-a4a461ab/audiocpp-server-win-cuda13-x64.zip",
+        file: "audiocpp-server-win-cuda13-x64.zip",
+        size: 313_752_646,
+        sha256: "b4896a10bbedc2ae9885328b46abb8dae7161edfce9eeac21bbf1a947a0fb8c8",
+    };
+
+    const SERVER_WIN_CUDA12: acpp_server::asset::Asset = acpp_server::asset::Asset {
+        url: "https://github.com/alexeydott/audio.cpp/releases/download/server-a4a461ab/audiocpp-server-win-cuda12-x64.zip",
+        file: "audiocpp-server-win-cuda12-x64.zip",
+        size: 343_408_305,
+        sha256: "0a66ec2f3ae522a6bfdb43fc0f8247af9788aeb103f69d265e33adc999167ee7",
+    };
+
+    const SERVER_WIN_VULKAN: acpp_server::asset::Asset = acpp_server::asset::Asset {
+        url: "https://github.com/alexeydott/audio.cpp/releases/download/server-a4a461ab/audiocpp-server-win-vulkan-x64.zip",
+        file: "audiocpp-server-win-vulkan-x64.zip",
+        size: 41_245_817,
+        sha256: "00324969fef490bb8fe00877ac60e3e16696ac1808d9eaddb318c11f406c2daa",
+    };
+
+    const SERVER_WIN_CPU: acpp_server::asset::Asset = acpp_server::asset::Asset {
+        url: "https://github.com/alexeydott/audio.cpp/releases/download/server-a4a461ab/audiocpp-server-win-cpu-x64.zip",
+        file: "audiocpp-server-win-cpu-x64.zip",
+        size: 23_970_887,
+        sha256: "fdfc8458da40fbfc1d16836ff0c1680de591301ea0ab8bd3b9bd4cc6050f0fcd",
+    };
+
     pub const SERVER_CUDA13: Parts = Parts {
-        size: acpp_server::asset::SERVER_WIN_CUDA13.size,
-        files: &[server_file(acpp_server::asset::SERVER_WIN_CUDA13, "tools/audiocpp/_server.zip")],
+        size: SERVER_WIN_CUDA13.size,
+        files: &[server_file(SERVER_WIN_CUDA13, "tools/audiocpp/_server.zip")],
         markers: &[Marker { rel: "tools/audiocpp/audiocpp_server.exe", expect: 0 }],
     };
     pub const SERVER_CUDA12: Parts = Parts {
-        size: acpp_server::asset::SERVER_WIN_CUDA12.size,
-        files: &[server_file(acpp_server::asset::SERVER_WIN_CUDA12, "tools/audiocpp-cuda12/_server.zip")],
+        size: SERVER_WIN_CUDA12.size,
+        files: &[server_file(SERVER_WIN_CUDA12, "tools/audiocpp-cuda12/_server.zip")],
         markers: &[Marker { rel: "tools/audiocpp-cuda12/audiocpp_server.exe", expect: 0 }],
     };
     pub const SERVER_VULKAN: Parts = Parts {
-        size: acpp_server::asset::SERVER_WIN_VULKAN.size,
-        files: &[server_file(acpp_server::asset::SERVER_WIN_VULKAN, "tools/audiocpp-vulkan/_server.zip")],
+        size: SERVER_WIN_VULKAN.size,
+        files: &[server_file(SERVER_WIN_VULKAN, "tools/audiocpp-vulkan/_server.zip")],
         markers: &[Marker { rel: "tools/audiocpp-vulkan/audiocpp_server.exe", expect: 0 }],
     };
     pub const SERVER_CPU: Parts = Parts {
-        size: acpp_server::asset::SERVER_WIN_CPU.size,
-        files: &[server_file(acpp_server::asset::SERVER_WIN_CPU, "tools/audiocpp-cpu/_server.zip")],
+        size: SERVER_WIN_CPU.size,
+        files: &[server_file(SERVER_WIN_CPU, "tools/audiocpp-cpu/_server.zip")],
         markers: &[Marker { rel: "tools/audiocpp-cpu/audiocpp_server.exe", expect: 0 }],
     };
 
