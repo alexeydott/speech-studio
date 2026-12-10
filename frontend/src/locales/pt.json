@@ -1585,6 +1585,9 @@
     "expressive_low": "Mais neutro"
   },
   "dict": {
+    "previousPage": "Página anterior",
+    "nextPage": "Próxima página",
+    "pageRange": "{{from}}–{{to}} de {{total}}",
     "title": "Dicionário de pronúncia",
     "project": "Projeto",
     "global": "Todos os projetos",

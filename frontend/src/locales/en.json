@@ -1585,6 +1585,9 @@
     "expressive_low": "Flatter"
   },
   "dict": {
+    "previousPage": "Previous page",
+    "nextPage": "Next page",
+    "pageRange": "{{from}}–{{to}} of {{total}}",
     "title": "Pronunciation dictionary",
     "project": "Project",
     "global": "All projects",

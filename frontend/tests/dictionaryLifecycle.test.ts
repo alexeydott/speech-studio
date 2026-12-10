@@ -308,6 +308,22 @@ afterEach(() => {
 });
 
 describe("a dictionary panel and the server it talks to", () => {
+  it("mounts a bounded page of a large dictionary and searches the whole list", async () => {
+    const entries = Array.from({ length: 117_703 }, (_, i) => seams.entry(`word${i}`, `spoken${i}`));
+    seams.api.projectDictionary.mockResolvedValueOnce(listAnswer(entries, 1));
+    const panel = new Panel();
+    await panel.mount();
+    const fields = () => panel.inputs().filter((input) => input.getAttribute("aria-label") === "en:dict.find");
+    expect(fields()).toHaveLength(80);
+    expect(fields()[0].value).toBe("word0");
+    await panel.click(panel.host.querySelector<HTMLButtonElement>('button[aria-label="en:dict.nextPage"]')!);
+    expect(fields()[0].value).toBe("word80");
+    await panel.type(panel.host.querySelector<HTMLInputElement>('input[aria-label="en:dict.search"]')!, "word117702");
+    expect(fields().map((input) => input.value)).toEqual(["word117702"]);
+    expect(seams.api.saveProjectDictionary).not.toHaveBeenCalled();
+    await panel.unmount();
+  });
+
   it("waits for the stored rules before it lets an edit replace them", async () => {
     const panel = new Panel();
     const pending = answer();

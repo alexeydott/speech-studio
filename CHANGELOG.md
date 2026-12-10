@@ -16,6 +16,8 @@ release notes on GitHub are taken from the release's section.
 
 - **Dictionary revisions** tie each page and save to the version read by the editor or MCP client. A rejected project save leaves its dictionary intact, and word rules account for Unicode case folding.
 
+- **Large dictionaries** open with paged rows. Search and review filters still cover the whole dictionary, including entries outside the displayed page.
+
 - **Replacing a project's text** waits for local saves and reconciles edits made during the request. Listening asks for an explicit choice when a fresh transcription conflicts with local edits. Whitespace-only lines also split paragraphs as expected.
 
 ## 0.5.2-preview.1 — 2026-12-10

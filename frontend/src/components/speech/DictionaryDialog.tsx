@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, ArrowDown, ArrowUp, BookOpen, CheckCircle2, ChevronDown, Circle, Ear, FileUp, Loader2, Plus, SearchCheck, Trash2, X } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, BookOpen, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Circle, Ear, FileUp, Loader2, Plus, SearchCheck, Trash2, X } from "lucide-react";
 import { newEntry, speechApi, type DictEntry, type DictKind, type SpeechProject, type UnknownWord } from "../../lib/speech";
 import { ApiError, acceptDictionaryRevision, resetDictionaryRevisions } from "../../lib/api";
 import { errorText } from "../../lib/voices";
@@ -74,6 +74,7 @@ function TryByEar({ pid, project, entry }: { pid: string; project: SpeechProject
 
 type Tab = "project" | "global";
 const KINDS: DictKind[] = ["word", "regex", "phonemes"];
+const PAGE_SIZE = 80;
 const field = "bg-[var(--color-surface-2)] border border-[var(--color-border)] rounded-md px-2 py-1 text-[12px] focus:border-[var(--color-accent)] focus:outline-none";
 
 /** Pronunciation dictionary of the project and of the studio: order, kinds, scope, counts, Balabolka import, unknown words. */
@@ -84,7 +85,7 @@ export default function DictionaryDialog({ pid, project, onSaved, onClose }: {
   onSaved: () => void;
   onClose: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [tab, setTab] = useState<Tab>("project");
   const [global, setGlobal] = useState<DictEntry[] | null>(null);
   const [counts, setCounts] = useState<Record<string, number>>({});
@@ -93,6 +94,8 @@ export default function DictionaryDialog({ pid, project, onSaved, onClose }: {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [filter, setFilter] = useState("");
+  const [page, setPage] = useState(0);
+  const scroll = useRef<HTMLDivElement>(null);
   const [reviewShown, setReviewShown] = useState<"all" | "none" | "approved" | "fix">("all");
   const [open, setOpen] = useState<string | null>(null);
   const [unknown, setUnknown] = useState<UnknownWord[] | null>(null);
@@ -313,12 +316,28 @@ export default function DictionaryDialog({ pid, project, onSaved, onClose }: {
     setEntries((list) => [e, ...list], target);
     setOpen(e.id);
     setFilter("");
+    goToPage(0);
   };
   const shown = useMemo(() => {
     const q = filter.trim().toLowerCase();
     const byText = q ? entries.filter((e) => e.find.toLowerCase().includes(q) || e.say.toLowerCase().includes(q)) : entries;
     return reviewShown === "all" ? byText : byText.filter((e) => (e.review || "none") === reviewShown);
   }, [entries, filter, reviewShown]);
+  const reviewCounts = useMemo(() => {
+    const totals = { all: entries.length, none: 0, approved: 0, fix: 0 };
+    for (const entry of entries) totals[entry.review || "none"] += 1;
+    return totals;
+  }, [entries]);
+  const pageCount = Math.max(1, Math.ceil(shown.length / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount - 1);
+  const start = currentPage * PAGE_SIZE;
+  const pageEntries = shown.slice(start, start + PAGE_SIZE);
+  const number = new Intl.NumberFormat(i18n?.resolvedLanguage);
+
+  function goToPage(next: number) {
+    setPage(next);
+    if (scroll.current) scroll.current.scrollTop = 0;
+  }
 
   const importFile = async (f: File) => {
     // once closing began the window may unmount before a new import could be saved: its rules would be lost
@@ -363,9 +382,9 @@ export default function DictionaryDialog({ pid, project, onSaved, onClose }: {
   };
 
   const tabBtn = (id: Tab, label: string, n: number) => (
-    <button role="tab" aria-selected={tab === id} onClick={() => setTab(id)}
+    <button role="tab" aria-selected={tab === id} onClick={() => { setTab(id); goToPage(0); }}
       className={`px-3 py-1.5 rounded-md text-[12px] font-medium border transition-colors ${tab === id ? "border-[var(--color-accent)] bg-[color-mix(in_oklab,var(--color-accent)_14%,transparent)]" : "border-[var(--color-border)] text-[var(--color-muted)] hover:text-[var(--color-text)]"}`}>
-      {label} <span className="tabnum text-[var(--color-muted)]">{n}</span>
+      {label} <span className="tabnum text-[var(--color-muted)]">{number.format(n)}</span>
     </button>
   );
   return (
@@ -388,20 +407,30 @@ export default function DictionaryDialog({ pid, project, onSaved, onClose }: {
           <Tip text={t("dict.unknownHint")}><button onClick={() => void findUnknown()} disabled={looking} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--color-border)] text-[12px] hover:border-[var(--color-accent)] disabled:opacity-40" title={t("dict.unknownHint")}>
             {looking ? <Loader2 size={13} className="animate-spin" /> : <SearchCheck size={13} />}{t("dict.unknown")}
           </button></Tip>
-          <select value={reviewShown} onChange={(e) => setReviewShown(e.target.value as typeof reviewShown)} aria-label={t("dict.reviewShow")} className={`${field} ml-auto w-40`}>
-            {(["all", "none", "approved", "fix"] as const).map((r) => <option key={r} value={r}>{t(`dict.reviewShow_${r}`, { n: r === "all" ? entries.length : entries.filter((e) => (e.review || "none") === r).length })}</option>)}
+          <select value={reviewShown} onChange={(e) => { setReviewShown(e.target.value as typeof reviewShown); goToPage(0); }} aria-label={t("dict.reviewShow")} className={`${field} ml-auto w-40`}>
+            {(["all", "none", "approved", "fix"] as const).map((r) => <option key={r} value={r}>{t(`dict.reviewShow_${r}`, { n: number.format(reviewCounts[r]) })}</option>)}
           </select>
-          <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={t("dict.search")} aria-label={t("dict.search")} className={`${field} w-48`} />
+          <input value={filter} onChange={(e) => { setFilter(e.target.value); goToPage(0); }} placeholder={t("dict.search")} aria-label={t("dict.search")} className={`${field} w-48`} />
         </div>
+        {pageCount > 1 && <div className="flex items-center justify-end gap-2 px-5 pb-2 text-[12px]">
+          <button type="button" {...named(t("dict.previousPage"))} disabled={currentPage === 0}
+            onClick={() => goToPage(currentPage - 1)} className={`${field} disabled:opacity-40`}><ChevronLeft size={14} /></button>
+          <span className="tabnum" aria-live="polite">{t("dict.pageRange", {
+            from: number.format(start + 1), to: number.format(start + pageEntries.length), total: number.format(shown.length),
+          })}</span>
+          <button type="button" {...named(t("dict.nextPage"))} disabled={currentPage === pageCount - 1}
+            onClick={() => goToPage(currentPage + 1)} className={`${field} disabled:opacity-40`}><ChevronRight size={14} /></button>
+        </div>}
         {error && <p role="alert" className="mx-5 mb-2 px-3 py-2 rounded-lg border border-[var(--color-warn)]/40 text-[12px] text-[var(--color-warn)] break-words">{error}</p>}
         {countsError && <p role="alert" className="mx-5 mb-2 text-[11px] text-[var(--color-warn)] break-words">{t("dict.countsFailed", { cause: countsError })}</p>}
         <div className="flex-1 min-h-0 flex">
-          <div className="flex-1 min-w-0 overflow-y-auto px-5 pb-4">
+          <div ref={scroll} className="flex-1 min-w-0 overflow-y-auto px-5 pb-4">
             <p className="text-[11px] text-[var(--color-muted)] mb-2">{t(tab === "project" ? "dict.projectHint" : "dict.globalHint")}</p>
             {((tab === "project" && projectEntries === null) || (tab === "global" && global === null)) && <p className="py-10 text-center text-[13px] text-[var(--color-muted)]"><Loader2 size={14} className="animate-spin inline mr-1" />{t("dict.loading")}</p>}
             {ready && !shown.length && <p className="py-10 text-center text-[13px] text-[var(--color-muted)]">{filter ? t("dict.nothingFound") : t("dict.empty")}</p>}
             <ol className="space-y-1">
-              {shown.map((e, i) => {
+              {pageEntries.map((e, offset) => {
+                const i = start + offset;
                 const n = counts[e.id] ?? 0;
                 const expanded = open === e.id;
                 return (
