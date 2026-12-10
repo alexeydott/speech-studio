@@ -28,20 +28,39 @@ jobs:
             desktop/src-tauri -> target
       - name: Build workspace
         run: cargo build --workspace
-      - name: Install ffmpeg
-        uses: FedericoCarboni/setup-ffmpeg@v3
-        with:
-          ffmpeg-version: release
-      - name: ffmpeg is there
-        shell: bash
-        run: ffmpeg -hide_banner -version | head -n 1 && ffprobe -hide_banner -version | head -n 1
+      - name: Install pinned FFmpeg
+        shell: pwsh
+        env:
+          FFMPEG_ARCHIVE_URL: https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-09-30-13-08/ffmpeg-N-127021-ge0c94b2d1c-win64-gpl.zip
+          FFMPEG_ARCHIVE_SHA256: 85c4a4636b93d681a07588ffa6f1d8f5c064d9c3fb0622066662906b6fd718a1
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'speech-studio-ffmpeg.zip'
+          $destination = Join-Path $env:RUNNER_TEMP 'speech-studio-ffmpeg'
+          Invoke-WebRequest -Uri $env:FFMPEG_ARCHIVE_URL -OutFile $archive -MaximumRetryCount 3 -RetryIntervalSec 5
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $env:FFMPEG_ARCHIVE_SHA256) {
+            throw 'FFmpeg archive SHA-256 does not match'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $destination
+          $ffmpeg = Get-ChildItem -LiteralPath $destination -Recurse -File -Filter 'ffmpeg.exe' | Select-Object -First 1
+          if (!$ffmpeg -or !(Test-Path -LiteralPath (Join-Path $ffmpeg.Directory.FullName 'ffprobe.exe') -PathType Leaf)) {
+            throw 'FFmpeg archive must contain ffmpeg.exe and ffprobe.exe in the same directory'
+          }
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value $ffmpeg.Directory.FullName -Encoding utf8
+      - name: Verify FFmpeg and ffprobe
+        shell: pwsh
+        run: |
+          ffmpeg -hide_banner -version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ffprobe -hide_banner -version
+          exit $LASTEXITCODE
       - name: Test workspace
+        id: workspace_tests
         shell: bash
         run: |
           set -o pipefail
           cargo test --workspace --no-fail-fast 2>&1 | tee test.log
       - name: Failed tests
-        if: failure()
+        if: failure() && steps.workspace_tests.outcome == 'failure'
         shell: bash
         run: |
           grep -E "^test .* FAILED$|^error(\[|:)" test.log | head -40 | sed 's/^/::error::/'
