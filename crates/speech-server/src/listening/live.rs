@@ -427,7 +427,7 @@ pub fn finish() -> Result<Vec<Heard>, String> {
 fn listen(
     choice: crate::engines::models::AsrChoice,
     repo_root: &Path,
-    models_root: &Path, lang: &str, from: Receiver<Vec<f32>>, stop: &AtomicBool, rate: &dyn Fn() -> u32, at: f64) -> Result<(), String> {
+    models_root: &Path, lang: &str, from: Receiver<Vec<f32>>, stop: &Arc<AtomicBool>, rate: &dyn Fn() -> u32, at: f64) -> Result<(), String> {
     let label = choice.label();
     let lang = if lang == "auto" { "" } else { lang };
     // Nemotron 3.5 is a streaming model: a phrase is recognised as it is spoken instead of again from its start
@@ -451,7 +451,7 @@ fn listen(
     };
     // samples of `audio` the stream already has
     let mut streamed = 0usize;
-    let mut asr = crate::engines::asr::build_engine(&choice, None)?;
+    let mut asr = crate::engines::asr::build_engine_live(&choice, stop.clone())?;
     let work = tempfile::Builder::new().prefix("live-").tempdir().map_err(|e| e.to_string())?;
     let mut pending: Vec<f32> = Vec::new();
     let mut offset = at;
@@ -540,7 +540,7 @@ fn listen(
                 let piece = &audio[z.saturating_sub((TURN_HEARS_SECS * 16_000.0) as usize)..z.min(audio.len())];
                 let wav = work.path().join("turn.wav");
                 write_16k(&wav, piece)?;
-                crate::engines::acpp::turn_finished(repo_root, models_root, &wav, TURN_THRESHOLD).map(|(finished, _)| finished)
+                crate::engines::acpp::turn_finished(repo_root, models_root, &wav, TURN_THRESHOLD, stop).map(|(finished, _)| finished)
             };
             let ends = turn_end.ends(secs, last, hear, &mut failed);
             if let Some(e) = failed {
@@ -683,7 +683,7 @@ mod tests {
             }
             seen
         });
-        let stop = AtomicBool::new(false);
+        let stop = Arc::new(AtomicBool::new(false));
         listen(choice, &root, &models, &lang, from, &stop, &move || sr, 0.0).unwrap();
         feeder.join().unwrap();
         let seen = partials.join().unwrap();

@@ -95,7 +95,7 @@ impl Model {
         if reference.is_none() {
             return Err(t!("render-voxcpm-needs-voice"));
         }
-        let _speaking = crate::engines::acpp::one_at_a_time();
+        let _speaking = crate::engines::acpp::one_at_a_time(crate::engines::acpp::backend_key(self.backend()));
         self.cancel.store(false, Ordering::SeqCst);
         let prepared = reference.map(|r| crate::engines::acpp::prepared_reference(&crate::engines::acpp::reference_cache(&self.repo_root), r)).transpose()?;
         let told = reference_text.filter(|t| !t.trim().is_empty());

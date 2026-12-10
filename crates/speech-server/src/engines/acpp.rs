@@ -35,14 +35,65 @@ const READY_WITHIN: Duration = Duration::from_secs(60);
 const SPEECH_STALL: Duration = Duration::from_secs(120);
 
 /// The server serves one request at a time: a second one arriving while a phrase streams makes it drop the first, which
-/// reaches the window as «audiocpp_server stream: request or response body error». Every call into it — speech,
-/// recognition, a task, an unload — passes this gate, so a phrase keeps its stream while a take check runs beside it.
-/// The guard lives as long as the request does.
-static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// reaches the window as «audiocpp_server stream: request or response body error». Every call into one server — speech,
+/// recognition, a task, an unload — passes the gate of that server, so a phrase keeps its stream while a take check runs
+/// beside it, while a recognition on another server (another stage device) does not wait for the voicing. The guard
+/// lives as long as the request does.
+fn gates() -> &'static std::sync::Mutex<std::collections::HashMap<String, &'static std::sync::Mutex<()>>> {
+    static GATES: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, &'static std::sync::Mutex<()>>>> = std::sync::OnceLock::new();
+    GATES.get_or_init(|| {
+        // Every backend a server can run on gets its gate before the first request: an unload takes each running
+        // server's gate in turn and must not miss a server whose build made its gate after the unload looked around.
+        let mut gates = std::collections::HashMap::new();
+        for backend in [Backend::Cuda, Backend::Vulkan, Backend::Cpu, Backend::Metal] {
+            let gate: &'static std::sync::Mutex<()> = Box::leak(Box::new(std::sync::Mutex::new(())));
+            gates.insert(backend_key(backend).to_string(), gate);
+        }
+        std::sync::Mutex::new(gates)
+    })
+}
 
-/// Waits for the request in flight on the server, if any, and keeps the caller alone until the guard is dropped.
-pub(crate) fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
-    ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+/// The name of a backend's server gate: one process per backend, whatever build (`cuda13`/`cuda12`) started it.
+pub(crate) fn backend_key(backend: Backend) -> &'static str {
+    match backend {
+        Backend::Cuda => "cuda",
+        Backend::Vulkan => "vulkan",
+        Backend::Cpu => "cpu",
+        Backend::Metal => "metal",
+    }
+}
+
+fn gate(key: &str) -> &'static std::sync::Mutex<()> {
+    let mut gates = gates().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(gate) = gates.get(key) {
+        return gate;
+    }
+    let gate: &'static std::sync::Mutex<()> = Box::leak(Box::new(std::sync::Mutex::new(())));
+    gates.insert(key.to_string(), gate);
+    gate
+}
+
+/// Waits for the request in flight on the same server, if any, and keeps the caller alone until the guard is dropped.
+pub(crate) fn one_at_a_time(key: &str) -> std::sync::MutexGuard<'static, ()> {
+    gate(key).lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// The same, but a caller that is cancelled while the gate is held by someone else stops waiting instead of sitting
+/// through the 20 s the voicing guard gives a cancel: returning from `speak` is what tells the guard the phrase ended.
+pub(crate) fn one_at_a_time_or_cancel(key: &str, cancel: &AtomicBool) -> Result<std::sync::MutexGuard<'static, ()>, String> {
+    let gate = gate(key);
+    loop {
+        if cancel.load(Ordering::SeqCst) {
+            return Err(crate::jobs::CANCELLED.to_string());
+        }
+        match gate.try_lock() {
+            Ok(guard) => return Ok(guard),
+            // a panic while another call held the gate poisoned it: the mutex itself is free, take it as `lock` does
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => return Ok(poisoned.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) => {}
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
 }
 
 /// The build of the server a backend choice runs: `cpu`; `vulkan`; `gpu` (the card's CUDA build: 13, else 12.9); or
@@ -151,16 +202,15 @@ pub const SMART_TURN: &str = "smart-turn";
 pub fn smart_turn_gguf(models_root: &Path) -> PathBuf {
     models_root.join("smart-turn").join("smart-turn-v3.2-f32.gguf")
 }
-
 /// Whether the speech in `wav` (16 kHz mono, the phrase's last seconds up to its end) sounds like a finished turn, by
 /// Smart Turn v3.2 on the server the voicing engines use (the same build, no second copy for a 32 MB model): the
 /// model's probability, finished when it is over `threshold`.
-pub fn turn_finished(repo_root: &Path, models_root: &Path, wav: &Path, threshold: f64) -> Result<(bool, f64), String> {
+pub fn turn_finished(repo_root: &Path, models_root: &Path, wav: &Path, threshold: f64, stop: &AtomicBool) -> Result<(bool, f64), String> {
     let build = build_for(crate::engines::models::server_choice(models_root, "tts_backend"))?;
     let server = server(repo_root, models_root, build, SMART_TURN)?;
-    let _alone = one_at_a_time();
+    let _alone = one_at_a_time_or_cancel(backend_key(build.backend()), stop)?;
     let answer = server
-        .run_task(SMART_TURN, serde_json::json!({ "audio": wav, "options": { "threshold": threshold.to_string() } }), &AtomicBool::new(false))
+        .run_task(SMART_TURN, serde_json::json!({ "audio": wav, "options": { "threshold": threshold.to_string() } }), stop)
         .map_err(|e| localize(&e))?;
     let data = answer.get("custom_schema_output").or_else(|| answer.get("result").and_then(|r| r.get("custom_schema_output"))).and_then(|o| o.get("data"));
     let p = data.and_then(|d| d.get("probability")).and_then(Value::as_f64).ok_or_else(|| format!("Smart Turn answered without a probability: {answer}"))?;
@@ -270,10 +320,55 @@ pub fn server(repo_root: &Path, models_root: &Path, build: Build, model: &str) -
 
 /// Frees the memory of these models on every running server; their next request loads them again.
 pub fn unload(ids: &[&str]) {
-    // The unload is a request too: freeing a model while a phrase streams drops that phrase.
-    let _alone = one_at_a_time();
-    for (pid, e) in acpp_server::SERVERS.unload(ids) {
-        tracing::error!("[ERROR] audiocpp_server {pid} did not unload {ids:?}: {e}");
+    // The unload is a request to each running server: freeing a model while a phrase streams drops that phrase. Each
+    // server is unloaded under its own gate, which is released before the next one is waited for, so an idle card does
+    // not sit behind a busy processor.
+    for backend in [Backend::Cuda, Backend::Vulkan, Backend::Cpu, Backend::Metal] {
+        let Some(server) = acpp_server::SERVERS.running(backend) else { continue };
+        let present: Vec<&str> = ids.iter().copied().filter(|id| server.config().models.iter().any(|m| m.id == *id)).collect();
+        if present.is_empty() {
+            continue;
+        }
+        let _one = one_at_a_time(backend_key(backend));
+        if let Err(e) = server.unload(&present) {
+            tracing::error!("[ERROR] audiocpp_server {} did not unload {present:?}: {e}", server.pid());
+        }
+    }
+}
+
+/// Unloads these models in a thread of its own, so dropping a model while a detached request still holds the gate does
+/// not block the TTS host. The handles are kept: a load of another GPU model waits for the memory to be really freed.
+static PENDING_UNLOADS: std::sync::OnceLock<std::sync::Mutex<Vec<std::thread::JoinHandle<()>>>> = std::sync::OnceLock::new();
+
+fn pending_unloads() -> &'static std::sync::Mutex<Vec<std::thread::JoinHandle<()>>> {
+    PENDING_UNLOADS.get_or_init(|| std::sync::Mutex::new(Vec::new()))
+}
+
+pub(crate) fn defer_unload(server: Arc<Server>, ids: &'static [&'static str]) {
+    defer_unload_owned(server, ids.to_vec());
+}
+
+/// The same for one model: a recogniser let go on a Live stop knows only the id it was loaded with.
+pub(crate) fn defer_unload_one(server: Arc<Server>, id: &'static str) {
+    defer_unload_owned(server, vec![id]);
+}
+
+fn defer_unload_owned(server: Arc<Server>, ids: Vec<&'static str>) {
+    let pending = pending_unloads();
+    let backend = server.config().backend;
+    if let Ok(handle) = std::thread::Builder::new().name("acpp-unload".into()).spawn(move || {
+        let _one = one_at_a_time(backend_key(backend));
+        if let Err(e) = server.unload(&ids) {
+            tracing::error!("[ERROR] audiocpp_server {} did not unload {ids:?}: {e}", server.pid());
+        }
+    }) {
+        pending.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(handle);
+    }
+}
+pub(crate) fn wait_pending_unloads() {
+    let handles: Vec<std::thread::JoinHandle<()>> = pending_unloads().lock().unwrap_or_else(|poisoned| poisoned.into_inner()).drain(..).collect();
+    for handle in handles {
+        let _ = handle.join();
     }
 }
 
@@ -382,10 +477,11 @@ impl Higgs {
     /// model speaks in its own voice. The engine closes a stream at the end of a phrase without its terminator now and
     /// then, which reaches this side as a body error, so a phrase dropped that way is asked again from the start; a
     /// server that ended is started again first.
-    pub fn speak(&self, text: &str, reference: Option<&Path>, reference_text: Option<&str>, options: Map<String, Value>, piece: &mut dyn FnMut(&[f32])) -> Result<Vec<f32>, String> {
+    pub fn speak(&self, text: &str, reference: Option<&Path>, reference_text: Option<&str>, options: Map<String, Value>, piece: &mut dyn FnMut(&[f32]), aloud: bool) -> Result<Vec<f32>, String> {
         const ATTEMPTS: usize = 3;
-        let _speaking = one_at_a_time();
         self.cancel.store(false, Ordering::SeqCst);
+        // A cancel that arrives while the gate is held by someone else must not be thrown away when the gate opens.
+        let _speaking = one_at_a_time_or_cancel(backend_key(self.backend()), &self.cancel)?;
         let reference = reference.map(|r| prepared_reference(&reference_cache(&self.repo_root), r)).transpose()?;
         let req = SpeechRequest {
             model: HIGGS.to_string(),
@@ -414,6 +510,9 @@ impl Higgs {
             let heard = all.len();
             if heard == 0 {
                 tracing::warn!("audiocpp_server dropped the phrase before its first piece ({dropped}); attempt {attempt} of {ATTEMPTS}");
+            } else if aloud {
+                // the live player already has the prefix: a retry would speak the phrase again over it
+                return Err(localize(&dropped));
             } else {
                 tracing::warn!("audiocpp_server dropped the phrase after {heard} samples ({dropped}); attempt {attempt} of {ATTEMPTS} from the start");
                 all.clear();
@@ -437,7 +536,9 @@ impl Higgs {
 
 impl Drop for Higgs {
     fn drop(&mut self) {
-        unload(&[HIGGS]);
+        // Higgs is in the configuration of every build's server, but only the one it was loaded on carries its weights:
+        // unloading it everywhere would wait for another stage's gate while tts_host holds the model swap.
+        defer_unload(self.server(), &[HIGGS]);
     }
 }
 
@@ -524,12 +625,12 @@ mod tests {
         let raw = higgs.server().speech_stream(&req, &std::sync::atomic::AtomicBool::new(false), &mut |_| super::Flow::Continue);
         eprintln!("before: the 0.6 s reference as it is cut: {:?}", raw.as_ref().map(|d| d.samples).map_err(|e| e.to_string()));
         let started = std::time::Instant::now();
-        let prepared = higgs.speak(text, Some(&short), None, opts(), &mut |_| {});
+        let prepared = higgs.speak(text, Some(&short), None, opts(), &mut |_| {}, false);
         eprintln!("after: the same reference prepared: {:?} in {:.1} s", prepared.as_ref().map(Vec::len), started.elapsed().as_secs_f64());
         let pid = higgs.server().pid();
         higgs.server().kill();
         let started = std::time::Instant::now();
-        let again = higgs.speak(text, None, None, opts(), &mut |_| {});
+        let again = higgs.speak(text, None, None, opts(), &mut |_| {}, false);
         eprintln!("server {pid} killed before a phrase: {:?} in {:.1} s, server now {}", again.as_ref().map(Vec::len), started.elapsed().as_secs_f64(), higgs.server().pid());
         let started = std::time::Instant::now();
         let mut pieces = 0;
@@ -538,7 +639,7 @@ mod tests {
             if pieces == 3 {
                 higgs.cancel.store(true, Ordering::SeqCst);
             }
-        });
+        }, false);
         eprintln!("cancelled at the third piece: {:?} after {:.1} s", cancelled.as_ref().map(Vec::len), started.elapsed().as_secs_f64());
         assert!(prepared.is_ok() && again.is_ok());
     }
@@ -613,7 +714,7 @@ mod tests {
             let clip = work.path().join(format!("{k}.wav"));
             crate::audio::wavio::write_mono_f32(&clip, &x[end - 8 * 16_000..end], 16_000).unwrap();
             let started = std::time::Instant::now();
-            let (done, _) = super::turn_finished(&root, &models, &clip, 0.5).unwrap();
+            let (done, _) = super::turn_finished(&root, &models, &clip, 0.5, &std::sync::atomic::AtomicBool::new(false)).unwrap();
             if k > 0 {
                 ms.push(started.elapsed().as_secs_f64() * 1000.0);
             }
