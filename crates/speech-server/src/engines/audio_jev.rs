@@ -61,7 +61,10 @@ pub(crate) fn request(wav: &Path, question: &str, options: Value, streaming: boo
 pub(crate) fn offline_answer(response: impl Read) -> Result<Value, String> {
     let answer: Value =
         serde_json::from_reader(response.take(32 * 1024 * 1024)).map_err(|e| e.to_string())?;
-    if !answer["custom_schema_output"]["data"]["answers"].is_object() {
+    if answer["custom_schema_output"]["data"]["answers"]
+        .as_object()
+        .is_none_or(|answers| answers.is_empty() || answers.values().any(|answer| !answer.is_object()))
+    {
         return Err(t!("audio-tools-no-decision"));
     }
     Ok(answer)
@@ -101,4 +104,19 @@ pub(crate) fn with_offline<T>(
     drop(server);
     drop(tracked);
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::offline_answer;
+
+    #[test]
+    fn empty_or_malformed_decisions_cannot_be_reported_as_evaluated() {
+        for answers in ["{}", "{\"q1\":null}", "[]"] {
+            let body = format!(r#"{{"custom_schema_output":{{"data":{{"answers":{answers}}}}}}}"#);
+            assert!(offline_answer(body.as_bytes()).is_err(), "{body}");
+        }
+        let body = br#"{"custom_schema_output":{"data":{"answers":{"q1":{"choice":"clear"}}}}}"#;
+        assert!(offline_answer(body.as_slice()).is_ok());
+    }
 }

@@ -132,15 +132,13 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     setDirectorCompare({ block, ...(baselineChapter ? { baselineChapter } : {}) });
     setDirectorOpen(true);
   }, []);
-  const playDirectorJoin = useCallback((left: string, right: string) => {
-    const url = directorReport?.joins?.find((join) => join.left === left && join.right === right)?.audio_url;
-    if (!url) { setJobError(t("directorReview.previewUnavailable")); return; }
+  const playDirectorJoin = useCallback((url: string) => {
     directorPreview.current?.pause();
     const player = new Audio(BASE + url);
     player.volume = 1;
     directorPreview.current = player;
     void player.play().catch((e: unknown) => setJobError(errorText(e)));
-  }, [directorReport, t]);
+  }, []);
   const [musicOpen, setMusicOpen] = useState(false);
   const [history, setHistory] = useState(false);
   const [castOpen, setCastOpen] = useState(false);

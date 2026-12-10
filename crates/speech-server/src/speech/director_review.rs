@@ -688,10 +688,18 @@ fn assess_pronunciation(p: &SpeechPaths, pid: &str, bid: &str, request: Pronunci
             ("accent", call(&wav, &accent, options(if lang == "ru" { ["заметный иностранный акцент", "произношение близко к нейтральному русскому", "недостаточно данных"] } else { ["noticeable non-native accent", "pronunciation close to native", "insufficient evidence"] }))),
             ("clarity", call(&wav, &clarity, options(if lang == "ru" { ["слова произнесены отчётливо", "часть слов трудно разобрать", "недостаточно данных"] } else { ["words pronounced clearly", "some words hard to understand", "insufficient evidence"] }))),
         ];
-        Ok(answers.into_iter().map(|(key, answer)| (key, match answer {
-            Ok(value) => json!({"decision":value.pointer("/custom_schema_output/data/answers/q1")}),
-            Err(error) => json!({"error":error}),
-        })).collect::<BTreeMap<_, _>>())
+        Ok(answers.into_iter().map(|(key, answer)| {
+            let decision = match answer.and_then(|value| {
+                value.pointer("/custom_schema_output/data/answers/q1")
+                    .filter(|decision| decision["choice"].is_string() && decision["probabilities"].is_object())
+                    .cloned()
+                    .ok_or_else(|| t!("audio-tools-no-decision"))
+            }) {
+                Ok(decision) => json!({"decision":decision}),
+                Err(error) => json!({"error":error}),
+            };
+            (key, decision)
+        }).collect::<BTreeMap<_, _>>())
     });
     jobs::check_cancelled()?;
     let fresh = storage::load(&p.workspace, pid)?;

@@ -12,7 +12,7 @@ import { useDirectorJob } from "./useDirectorJob";
 export default function DirectorReviewPanel({ pid, report, onReport, tempo, onTempo, clock, onJump, onPlay, onPlayJoin, onCompare, flush, onRefresh, chapters, refresh }: {
   pid: string; report: DirectorReport | null; onReport: (report: DirectorReport) => void;
   tempo: string | null; onTempo: (block: string) => void; clock: (position: number) => string;
-  onJump: (block: string) => void; onPlay: (block: string) => void; onPlayJoin: (left: string, right: string) => void;
+  onJump: (block: string) => void; onPlay: (block: string) => void; onPlayJoin: (url: string) => void;
   onCompare: (block: string, baselineChapter?: string) => void;
   flush: () => Promise<void>; onRefresh: () => void; chapters: Chapter[]; refresh?: unknown;
 }) {
@@ -37,11 +37,17 @@ export default function DirectorReviewPanel({ pid, report, onReport, tempo, onTe
   const metric = (value: number | null | undefined, key: "directorReview.words" | "directorReview.seconds" | "directorReview.blockPace" | "directorReview.speechPace" | "directorReview.baseline" | "directorReview.deviation" | "directorReview.span" | "directorReview.wordGap" | "directorReview.explicit") => value == null ? null : t(key, { value: number(value) });
   const sourceKey = { asr: "directorReview.source_asr", needs_asr: "directorReview.source_needs_asr", skipped: "directorReview.source_skipped", unvoiced: "directorReview.source_unvoiced" } as const;
   const kindKey = { pause: "directorReview.kind_pause", overlap: "directorReview.kind_overlap", interrupt: "directorReview.kind_interrupt", chapter: "directorReview.kind_chapter" } as const;
-  const analyze = (pair?: Join, jev = false) => void job.run<DirectorReport>(async () => {
+  const analyze = (pair?: Join, jev = false, listen = false) => void job.run<DirectorReport>(async () => {
     await flush();
     const joins = pair ? [{ left: pair.left, right: pair.right }] : undefined;
     return directorApi.analyze(pid, { tempo_threshold: threshold, joins, jev });
-  }, "analyze", onReport);
+  }, "analyze", result => {
+    onReport(result);
+    if (!listen || !pair) return;
+    const preview = result.joins?.find(item => item.left === pair.left && item.right === pair.right)?.audio_url;
+    if (preview) onPlayJoin(preview);
+    else job.setError(t("directorReview.previewUnavailable"));
+  });
   const recognise = (item: TempoRow) => void job.run(async () => {
     await flush();
     return speechApi.check(pid, [item.block]);
@@ -58,8 +64,8 @@ export default function DirectorReviewPanel({ pid, report, onReport, tempo, onTe
     const selected = pairs.find((item) => item.left === left && item.right === right);
     if (!selected) { onJump(right); return; }
     selectJoin(left, right);
-    if (valid && selected.audio_url) onPlayJoin(left, right);
-    else analyze(selected);
+    if (valid && selected.audio_url) onPlayJoin(selected.audio_url);
+    else analyze(selected, false, true);
   };
   const decision = join?.jev && Object.values(join.jev.answer.answers)[0];
   return <div className="space-y-2 text-xs">

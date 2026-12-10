@@ -35,11 +35,12 @@ export default function DirectorCompare({ pid, block, voices, language, engine, 
     {voiceLabel(item)} · {referenceLanguage(item.card.lang).toUpperCase() || t("speech.referenceLanguageUnknown")}
   </option>;
   const [mode, setMode] = useState<CompareMode>("line");
-  const [candidate, setCandidate] = useState<number | null>(null);
+  const [candidate, setCandidate] = useState<number | null>(baselineChapter ? block.active ?? null : null);
   const [comparison, setComparison] = useState<Comparison | null>(null);
   const [sides, setSides] = useState<Side[]>([]);
   const [revealed, setRevealed] = useState(false);
   const [playing, setPlaying] = useState<number | null>(null);
+  const [position, setPosition] = useState(0);
   const [busy, setBusy] = useState(false);
   const [job, setJob] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -71,20 +72,31 @@ export default function DirectorCompare({ pid, block, voices, language, engine, 
   };
   const cancel = () => { if (job) void api.cancelJob(job).catch((e: unknown) => setError(errorText(e))); };
 
+  const resetComparison = () => {
+    audio.current?.pause();
+    lastSide.current = null;
+    pendingSeek.current = null;
+    setComparison(null);
+    setSides([]);
+    setRevealed(false);
+    setPlaying(null);
+    setPosition(0);
+  };
+
   const createCandidate = async () => {
     const result = await runJob<CandidateResult>(async () => { await flush(); return directorApi.candidate(pid, block.id, true, voice || undefined, rate === 1 ? undefined : rate); }, "synth");
     if (!result) return;
     setCandidate(result.candidate_take);
     setQcError(result.qc_error ?? "");
-    setComparison(null); setSides([]); setRevealed(false);
+    resetComparison();
     onRefresh();
   };
   const compare = async () => {
     if (candidate == null) return;
+    resetComparison();
     const result = await runJob<Comparison>(async () => { await flush(); return directorApi.compare(pid, block.id, candidate, mode, baselineChapter); }, "analyze");
     if (!result) return;
-    setComparison(result); setSides(blindOrder(result.sides)); setRevealed(false); lastSide.current = null;
-    audio.current?.pause(); setPlaying(null);
+    setComparison(result); setSides(blindOrder(result.sides));
   };
   const playSide = (side: Side, sideIndex: number) => {
     const player = audio.current;
@@ -93,7 +105,7 @@ export default function DirectorCompare({ pid, block, voices, language, engine, 
     const previous = lastSide.current;
     pendingSeek.current = previous === side
       ? player.currentTime >= side.playback_duration ? side.anchor : player.currentTime
-      : previous ? comparisonPosition(previous, side, player.currentTime) : side.anchor;
+      : previous ? comparisonPosition(previous, side, player.currentTime) : side.anchor + position;
     lastSide.current = side;
     if (player.src !== new URL(BASE + side.audio_url, window.location.href).href) player.src = BASE + side.audio_url;
     else if (player.readyState >= 1 && pendingSeek.current != null) { player.currentTime = pendingSeek.current; pendingSeek.current = null; }
@@ -108,7 +120,7 @@ export default function DirectorCompare({ pid, block, voices, language, engine, 
       onAccepted(accepted); onRefresh(); onClose();
     } catch (e) {
       if (e instanceof ApiError && e.code === "director_review_changed") {
-        setError(t("directorReview.conflict")); setComparison(null); setSides([]); setCandidate(null); setRevealed(false); onRefresh();
+        setError(t("directorReview.conflict")); resetComparison(); setCandidate(null); onRefresh();
       } else setError(errorText(e));
     } finally { setBusy(false); }
   };
@@ -116,7 +128,10 @@ export default function DirectorCompare({ pid, block, voices, language, engine, 
   const candidateReady = candidate != null && comparison?.candidate_take === candidate;
   const reference = block.approved_take ?? block.active;
   const hasReference = reference != null;
-  const savedCandidates = block.takes.filter((take) => take.source === "director_candidate" && take.n !== reference);
+  const savedCandidates = block.takes.filter((take) => baselineChapter || take.n !== reference);
+  const seekStart = Math.max(...sides.map(side => -side.anchor));
+  const seekEnd = Math.min(...sides.map(side => side.playback_duration - side.anchor));
+  const seekLabel = t("transport.position");
 
   return <div role="dialog" aria-modal="true" aria-labelledby="director-compare-title" className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-3" onMouseDown={(e) => { if (e.target === e.currentTarget && !busy) onClose(); }}>
     <section className="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 space-y-3 shadow-2xl">
@@ -137,12 +152,12 @@ export default function DirectorCompare({ pid, block, voices, language, engine, 
         <button title={t("hint.directorNewTake")} className={reviewButton} onClick={() => void createCandidate()}
           disabled={busy || !block.text.trim() || !hasReference || (!!voice && !references.some(item => item.name === voice))}>{t("directorReview.newCandidate")}</button>
         {savedCandidates.length > 0 && <label className="text-xs">{t("speech.takes")}
-          <select className={`${reviewButton} ml-1`} value={candidate ?? ""} onChange={(e) => { setCandidate(e.target.value ? Number(e.target.value) : null); setComparison(null); setSides([]); setRevealed(false); }} disabled={busy || !hasReference}>
-            <option value="">—</option>{savedCandidates.map((take) => <option key={take.n} value={take.n}>#{take.n} · {take.duration.toFixed(1)}{t("settings.sec")}</option>)}
+          <select title={t("hint.directorCompareTakes")} className={`${reviewButton} ml-1`} value={candidate ?? ""} onChange={(e) => { setCandidate(e.target.value ? Number(e.target.value) : null); resetComparison(); }} disabled={busy || !hasReference}>
+            <option value="">—</option>{savedCandidates.map((take) => <option key={take.n} value={take.n}>#{take.n} · {number(take.duration)}{t("settings.sec")}</option>)}
           </select>
         </label>}
         {candidate != null && <label className="text-xs">{t("directorReview.mode")}
-          <select title={t("hint.directorCompareMode")} className={`${reviewButton} ml-1`} value={mode} onChange={(e) => setMode(e.target.value as CompareMode)} disabled={busy}>
+          <select title={t("hint.directorCompareMode")} className={`${reviewButton} ml-1`} value={mode} onChange={(e) => { setMode(e.target.value as CompareMode); resetComparison(); }} disabled={busy}>
             <option value="line">{t("directorReview.modeLine")}</option><option value="neighbors">{t("directorReview.modeNeighbors")}</option>
           </select>
         </label>}
@@ -160,10 +175,34 @@ export default function DirectorCompare({ pid, block, voices, language, engine, 
               {revealed && <span className="text-xs text-[var(--color-muted)]">{t(side.reference ? (comparison.approved_take ? "directorReview.approved" : "directorReview.currentTake") : "directorReview.candidate")}</span>}
             </div>
             {side.qc && <p className="text-xs text-[var(--color-muted)]">{t("directorReview.qcSummary", { wer: Math.round(side.qc.wer * 100), passed: side.qc.passed ? t("directorReview.qcPassed") : t("directorReview.qcFailed") })}</p>}
-            {revealed && <DirectorPronunciation pid={pid} bid={block.id} take={side.take} flush={flush} />}
+            {revealed && !(side.reference && (comparison.baseline_chapter || comparison.text_changed)) && <DirectorPronunciation pid={pid} bid={block.id} take={side.take} flush={flush} />}
           </section>)}
         </div>
-        <audio ref={audio} className="hidden" onLoadedMetadata={() => { if (audio.current && pendingSeek.current != null) { audio.current.currentTime = pendingSeek.current; pendingSeek.current = null; void audio.current.play().catch((e: unknown) => { setPlaying(null); setError(errorText(e)); }); } }} onTimeUpdate={() => { const side = playing == null ? undefined : sides[playing]; if (audio.current && side && audio.current.currentTime >= side.playback_duration) { audio.current.pause(); setPlaying(null); } }} onEnded={() => setPlaying(null)} />
+        {seekStart < seekEnd && <label className="flex items-center gap-2 text-xs">
+          {seekLabel}
+          <input type="range" className="flex-1" title={seekLabel} min={seekStart} max={seekEnd} step={0.01}
+            value={Math.min(seekEnd, Math.max(seekStart, position))} onChange={event => {
+              const offset = Number(event.target.value);
+              setPosition(offset);
+              if (audio.current && lastSide.current) {
+                const at = lastSide.current.anchor + offset;
+                if (pendingSeek.current != null) pendingSeek.current = at;
+                else audio.current.currentTime = at;
+              }
+            }} />
+          <span>{number(position)} {t("settings.sec")}</span>
+        </label>}
+        <audio ref={audio} className="hidden" onLoadedMetadata={() => {
+          if (audio.current && pendingSeek.current != null) {
+            audio.current.currentTime = pendingSeek.current;
+            pendingSeek.current = null;
+          }
+        }} onTimeUpdate={() => {
+          const side = lastSide.current;
+          if (!audio.current || !side || pendingSeek.current != null) return;
+          setPosition(audio.current.currentTime - side.anchor);
+          if (audio.current.currentTime >= side.playback_duration) { audio.current.pause(); setPlaying(null); }
+        }} onEnded={() => setPlaying(null)} />
         <div className="flex flex-wrap items-center gap-2">
           {!revealed ? <button title={t("hint.directorReveal")} className={reviewButton} onClick={() => { setRevealed(true); audio.current?.pause(); setPlaying(null); }}>{t("directorReview.reveal")}</button> : <>
             <button title={t("hint.directorKeep")} className={reviewButton} onClick={() => { audio.current?.pause(); setPlaying(null); onClose(); }}>{t(comparison.approved_take ? "directorReview.keepApproved" : "directorReview.keepCurrent")}</button>

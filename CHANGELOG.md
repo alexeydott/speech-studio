@@ -6,6 +6,12 @@ release notes on GitHub are taken from the release's section.
 
 ## Unreleased
 
+### Fixed
+
+- **Director A/B** lists any saved alternate take, opens chapter comparisons with the current take selected, and lets listeners scrub both sides on a shared time scale. Changing takes or playback mode discards the old comparison.
+
+- **Join playback** starts when the preview is ready. Empty or invalid Jev decisions appear as errors in the review instead of as completed assessments.
+
 ## 0.5.2-preview — 2026-12-10
 
 ### Added
