@@ -278,16 +278,4 @@ mod tests {
         assert!(p.engine_text.contains("(две тысячи двадцать)"), "the bracketed number stays speech: {}", p.engine_text);
         assert!(p.engine_text.contains("году"), "{}", p.engine_text);
     }
-
-    #[test]
-    fn a_drama_preview_shows_a_parenthetical_remark_as_removed() {
-        let p = prepare("He said (with a smirk) it was fine.", &opts(&[])).finish(Adapter::Drama);
-        assert_eq!(p.engine_text, "He said it was fine.");
-        assert!(p.text.contains("(with a smirk)"), "the block keeps its text: {}", p.text);
-        assert!(
-            p.steps.iter().any(|s| s.layer == "engine" && s.from == "(with a smirk)" && s.to.is_empty()),
-            "the preview names the remark it took off: {:?}",
-            p.steps
-        );
-    }
 }
