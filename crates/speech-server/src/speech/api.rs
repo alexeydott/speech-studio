@@ -742,7 +742,7 @@ struct Imported {
 }
 
 fn remove_unreferenced_own_ref(p: &SpeechPaths, pid: &str, file: &str) -> Result<(), String> {
-    super::storage::with_writer(&p.workspace, pid, || {
+    super::storage::with_writer(pid, || {
         let project = crate::speech::load(&p.workspace, pid)?;
         if project.blocks().any(|block| block.own_ref.as_ref().is_some_and(|reference| reference.file == file)) { return Ok(()); }
         let path = p.workspace.join(pid).join("refs").join(file);
@@ -834,15 +834,15 @@ fn undo_keep_recording(p: &SpeechPaths, pid: &str, bid: &str, n: u32, before: &s
             let restored = before.active.filter(|old| block.takes.iter().any(|t| t.n == *old));
             let last = block.takes.iter().filter(|t| t.n != n).map(|t| t.n).max();
             let final_active = if untouched || block.active == Some(n) { restored.or(last) } else { block.active };
-            let final_text = if untouched { before.text.clone() } else { block.text.clone() };
-            let final_review = if untouched {
+            let final_text = if block.text == text { before.text.clone() } else { block.text.clone() };
+            let final_review = if block.review.is_empty() {
                 if final_active == before.active { before.review.clone() } else { String::new() }
             } else if block.active == Some(n) {
                 String::new()
             } else {
                 block.review.clone()
             };
-            let final_own_ref = if untouched { before.own_ref.clone() } else { block.own_ref.clone() };
+            let final_own_ref = if block.own_ref.as_ref().is_some_and(|r| r.file == ref_file && r.text == text && r.whole == whole) { before.own_ref.clone() } else { block.own_ref.clone() };
             (final_text, final_active, final_review, final_own_ref)
         };
         // the key and the block error of the state the rollback leaves: a fallback take whose saved check failed is not
@@ -1205,7 +1205,11 @@ mod take_tests {
         let take = block.takes.iter().find(|t| t.n == n).unwrap();
         assert!(take.fit_over, "three seconds do not fit a two second cue: {:?}", take.fit_lead);
         assert_eq!(take.duration, samples.len() as f64 / sr as f64, "the recording stays as it was made");
-        assert!(speech_jobs::export_check(&p, pid, &project).iter().any(|x| x["block"] == bid.as_str() && x["state"] == "duration"), "the export names the overflowing recording");
+        assert_ne!(block.active, Some(n), "the candidate is not selected before its check commits");
+        assert!(!speech_jobs::export_check(&p, pid, &project).iter().any(|x| x["block"] == bid.as_str() && x["state"] == "duration"), "an unchecked candidate does not alter export reporting");
+        let mut accepted = project.clone();
+        accepted.block_mut(&bid).unwrap().active = Some(n);
+        assert!(speech_jobs::export_check(&p, pid, &accepted).iter().any(|x| x["block"] == bid.as_str() && x["state"] == "duration"), "once selected after QC, the overlong take is reported");
     }
 
     /// The editor stays writable while a clip is extracted and recognised: an edit made meanwhile is not overwritten by the

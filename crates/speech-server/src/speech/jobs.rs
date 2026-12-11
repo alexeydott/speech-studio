@@ -25,6 +25,10 @@ fn same_take_check_source(snapshot: &Take, current: &Take) -> bool {
         && snapshot.voice == current.voice && snapshot.engine == current.engine && snapshot.bytes == current.bytes
 }
 
+fn may_adopt_check_result(pinned: Option<u32>, active: Option<u32>, checked_active: Option<u32>) -> bool {
+    pinned.is_none() && active == checked_active
+}
+
 #[derive(Clone)]
 pub struct SpeechPaths {
     pub repo_root: PathBuf,
@@ -1243,7 +1247,7 @@ pub(crate) fn check_takes(p: &SpeechPaths, pid: &str, made: &BTreeMap<String, Ve
             }
             let best = checks.iter().min_by(|a, b| rank(&a.1).partial_cmp(&rank(&b.1)).unwrap_or(std::cmp::Ordering::Equal))?;
             // a check that only reads timings must not choose the take: a selection made meanwhile stays the window's
-            if adopt && block.pinned.is_none() && block.active == b.active {
+            if adopt && may_adopt_check_result(block.pinned, block.active, b.active) {
                 block.active = Some(best.0);
                 if best.1.ok() {
                     if block.error.as_ref().is_some_and(|error| error.key == checked_key) { block.error = None; }
@@ -2998,6 +3002,13 @@ pub fn file_stem(project: &str, chapter: Option<&str>) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_late_check_cannot_change_selection_after_an_edit_or_pin() {
+        assert!(may_adopt_check_result(None, Some(2), Some(2)));
+        assert!(!may_adopt_check_result(None, Some(3), Some(2)), "a later user selection survives");
+        assert!(!may_adopt_check_result(Some(2), Some(2), Some(2)), "pinned blocks stay user-controlled");
+    }
 
     #[test]
     fn a_late_qc_result_cannot_match_a_different_take_source() {
