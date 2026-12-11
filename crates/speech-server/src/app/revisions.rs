@@ -24,10 +24,13 @@ fn stored_revision(dir: &Path) -> Result<u64, String> {
 }
 
 fn persist_revision(dir: &Path, revision: u64) -> Result<(), String> {
+    use std::io::Write;
     let file = revision_file(dir);
     let tmp = dir.join("project.rev.tmp");
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    std::fs::write(&tmp, revision.to_string()).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    let mut staged = std::fs::File::create(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    staged.write_all(revision.to_string().as_bytes()).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    staged.sync_all().map_err(|e| format!("{}: {e}", tmp.display()))?;
     replace_file(&tmp, &file).map_err(|e| format!("{}: {e}", file.display()))
 }
 
