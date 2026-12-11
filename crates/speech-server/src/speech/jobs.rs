@@ -2466,7 +2466,7 @@ pub fn check_ready(p: &SpeechPaths, pid: &str, ids: Option<&[String]>, progress:
             wanted.then(|| (b.id.clone(), vec![take.n]))
         })
         .collect();
-    let outcome = if made.is_empty() { CheckOutcome { failed: Vec::new(), skipped: Vec::new() } } else { check_takes(p, pid, &made, true, true, progress)? };
+    let outcome = if made.is_empty() { CheckOutcome { failed: Vec::new(), skipped: Vec::new(), checked: BTreeMap::new() } } else { check_takes(p, pid, &made, true, true, progress)? };
     let accepted = ready_check_ids(&made, &outcome.skipped);
     mark_checked(p, pid, &accepted, &outcome.failed)?;
     Ok(json!({ "checked": accepted.len(), "failed": outcome.failed, "skipped": outcome.skipped }))
