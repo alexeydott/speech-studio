@@ -504,10 +504,9 @@ describe("a dictionary panel and the server it talks to", () => {
     await panel.unmount();
   });
 
-  it("reloads the rules a foreign save changed instead of writing its stale list back", async () => {
+  it("preserves a draft and offers explicit recovery after a foreign save", async () => {
     const panel = new Panel();
     seams.api.projectDictionary.mockResolvedValueOnce(listAnswer([seams.entry("old", "pronounced")], 1));
-    seams.api.projectDictionary.mockResolvedValueOnce(listAnswer([seams.entry("remote", "server")], 2));
     await panel.mount();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
@@ -531,18 +530,21 @@ describe("a dictionary panel and the server it talks to", () => {
       stale.resolve({ entries: [seams.entry("edited", "edited")] });
       await stale.promise;
     });
-    expect(panel.findInput().value).toBe("foreign");
+    expect(panel.findInput().value).toBe("edited");
+    expect(panel.buttons().some((button) => (button.textContent ?? "").includes("en:dict.useServerVersion"))).toBe(true);
+    expect(panel.buttons().some((button) => (button.textContent ?? "").includes("en:dict.overwriteWithDraft"))).toBe(true);
+    await panel.click(panel.buttons().find((button) => (button.textContent ?? "").includes("en:dict.overwriteWithDraft"))!);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(600);
     });
-    expect(seams.api.saveProjectDictionary, "a reloaded list is not written back from the stale save").toHaveBeenCalledTimes(1);
+    expect(seams.api.saveProjectDictionary, "overwriting is an explicit retry of the retained draft").toHaveBeenCalledTimes(2);
+    expect((seams.api.saveProjectDictionary.mock.calls[1] as [string, DictEntry[]])[1][0].find).toBe("edited");
     await panel.unmount();
   });
 
-  it("reports a refused save and reads the accepted rules instead of discarding them silently", async () => {
+  it("keeps a refused-save draft until the user accepts the server version", async () => {
     const panel = new Panel();
     seams.api.projectDictionary.mockResolvedValueOnce(listAnswer([seams.entry("old", "pronounced")], 1));
-    seams.api.projectDictionary.mockResolvedValueOnce(listAnswer([seams.entry("remote", "server")], 2));
     await panel.mount();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
@@ -565,6 +567,9 @@ describe("a dictionary panel and the server it talks to", () => {
       reload.resolve(listAnswer([seams.entry("foreign", "чужой")], 2));
       await reload.promise;
     });
+    expect(panel.findInput().value).toBe("edited");
+    expect(panel.buttons().some((button) => (button.textContent ?? "").includes("en:dict.useServerVersion"))).toBe(true);
+    await panel.click(panel.buttons().find((button) => (button.textContent ?? "").includes("en:dict.useServerVersion"))!);
     expect(panel.findInput().value).toBe("foreign");
     await act(async () => {
       await vi.advanceTimersByTimeAsync(600);
