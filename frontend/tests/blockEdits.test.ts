@@ -25,6 +25,16 @@ describe("editing the voice of a chapter", () => {
     expect(setChapterVoice(chapter, null)).toBe(2);
     expect(chapter.blocks.map((b) => b.voice)).toEqual([null, null]);
   });
+
+  it("clears approval when a chapter voice changes, but preserves it for unchanged blocks", () => {
+    const edited = chapter([
+      { ...block("a", "Anna", "One"), voice: "New voice", review: "approved", approved_take: 1 },
+      { ...block("b", "Anna", "Two"), voice: "Old voice", review: "approved", approved_take: 2 },
+    ]);
+    expect(setChapterVoice(edited, "New voice")).toBe(1);
+    expect([edited.blocks[0].review, edited.blocks[0].approved_take]).toEqual(["approved", 1]);
+    expect([edited.blocks[1].review, edited.blocks[1].approved_take]).toEqual([undefined, undefined]);
+  });
 });
 
 describe("offering a voice for a whole chapter", () => {

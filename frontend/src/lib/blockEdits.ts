@@ -24,7 +24,11 @@ export function chapterVoiceEngine(project: SpeechProject, chapter: Chapter): st
 export function setChapterVoice(chapter: Chapter, voice: string | null): number {
   let changed = 0;
   for (const block of chapter.blocks) {
-    if ((block.voice ?? null) !== voice) changed++;
+    if ((block.voice ?? null) !== voice) {
+      changed++;
+      block.review = undefined;
+      block.approved_take = undefined;
+    }
     block.voice = voice;
   }
   return changed;

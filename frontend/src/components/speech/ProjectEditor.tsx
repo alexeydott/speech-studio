@@ -877,7 +877,8 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
                       <span className="text-[11px] text-[var(--color-muted)]">{t("speech.chapterVoice")} <Hint text={t("speech.chapterVoiceHint")} /></span>
                       <VoicePicker engine={chapterVoice} value={chapterVoiceOf(c)}
                         onChange={(v) => edit((p) => { const chapter = p.chapters.find((x) => x.id === c.id); if (chapter) setChapterVoice(chapter, v); return p; })}
-                        inherit={t("speech.voiceAsCast")} label={t("speech.chapterVoice")}
+                        inherit={t("speech.voiceAsCast")} inheritVoices={c.blocks.map((block) => voiceOf(project, { ...block, voice: null }))}
+                        mixed={t("speech.chapterVoiceMixed")} label={t("speech.chapterVoice")}
                         className="w-52 bg-[var(--color-surface-2)] border border-[var(--color-border)] rounded-lg px-2 py-1 text-[11px]" />
                     </>
                   )}
