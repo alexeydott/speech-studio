@@ -66,7 +66,24 @@ fn find_word_ci(source: &str, cursor: usize, word: &str) -> Option<(usize, usize
     if wanted.is_empty() {
         return None;
     }
-    token.find_iter(&source[cursor..]).find_map(|found| (said(found.as_str()) == wanted).then_some((cursor + found.start(), cursor + found.end())))
+    token.find_iter(&source[cursor..]).find_map(|found| {
+        let start = cursor + found.start();
+        let before = &source[..start];
+        let inside_markup = before.rfind('[').is_some_and(|open| before.rfind(']').is_none_or(|close| open > close));
+        if inside_markup {
+            return None;
+        }
+        let candidate = said(found.as_str());
+        if candidate == wanted {
+            return Some((start, cursor + found.end()));
+        }
+        let han = word.chars().any(|c| c as u32 >= 0x3400 && c as u32 <= 0x9fff);
+        if han {
+            found.as_str().find(word).map(|at| (start + at, start + at + word.len()))
+        } else {
+            None
+        }
+    })
 }
 /// The inserted silence the written text asks for between two adjacent expected words: the markup between them is read as
 /// a small two-sided phrase, so an inserted `[pause 3s]` counts and text without a pause asks for nothing.
@@ -744,6 +761,21 @@ mod tests {
         assert_eq!(expected_spans("你好"), vec![("你".into(), 0, 1), ("好".into(), 1, 2)]);
         // the check compares the prepared text, where a Russian date is read out as words: here it stays one number
         assert_eq!(expected_spans("12:00"), vec![("1200".into(), 0, 5)]);
+    }
+
+    #[test]
+    fn pause_boundaries_follow_cjk_tokens_and_skip_removed_square_notes() {
+        let cjk = "你好 [pause 3s] 世界";
+        let cjk_words = vec![("你".into(), 0), ("好".into(), 1), ("世".into(), 2), ("界".into(), 3)];
+        let positions = source_positions(cjk, &cjk_words);
+        assert_eq!(positions, vec![Some((0, 3)), Some((3, 6)), Some((18, 21)), Some((21, 24))]);
+        assert_eq!(asked_between(cjk, &positions, 1, 2), 3.0);
+
+        let annotated = "Go [south] [pause 3s] south. Turn right.";
+        let words = ["Go", "south", "Turn", "right"].map(|word| (word.to_string(), 0));
+        let positions = source_positions(annotated, &words);
+        assert_eq!(positions[1], Some((22, 27)), "the spoken south is after the removed note");
+        assert_eq!(asked_between(annotated, &positions, 0, 1), 3.0, "the pause is attached to the word after the note");
     }
 
     #[test]

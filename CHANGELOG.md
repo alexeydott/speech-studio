@@ -10,6 +10,8 @@ release notes on GitHub are taken from the release's section.
 
 - **Continuous playback** stops and reports media failures instead of skipping the failed passage.
 - **Dictionary edits** keep unsaved rules visible when another window changes the list, and queued global saves use the latest content token.
+- **Chapter voice edits and per chapter exports** keep approvals and pinned takes tied to the voice that was reviewed, retain chapter boundaries in files that use lone carriage returns, include a single chapter's title in its export name and avoid replacing files when chapter names collide.
+- **Text cleanup and take repairs** remove short author labels after valid chat timestamps, keep ordinary text after invalid clock-like notes, and record the pauses actually present in repaired audio after tempo fitting.
 
 ## 0.5.2-preview.3 — 2026-12-11
 

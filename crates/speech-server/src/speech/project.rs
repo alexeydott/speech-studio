@@ -859,6 +859,7 @@ fn blocks_by_split(text: &str, split: &str, narrator: &str) -> Vec<Block> {
 /// line, a line of `---` opens an unnamed one; the text between markers is cut into blocks as a plain text is. A text
 /// with no marker is one chapter, as `from_text` makes it; markers with no text under them open no chapter.
 pub fn from_marked_text(name: &str, text: &str, narrator: &str) -> SpeechProject {
+    let text = lf(text);
     let mut chapters: Vec<Chapter> = Vec::new();
     let mut title = String::new();
     let mut body = String::new();
@@ -920,13 +921,14 @@ pub fn continuation_source<'a>(project: &'a SpeechProject, b: &Block) -> Option<
     let voice = project.voice_of(b);
     let blocks: Vec<&Block> = project.blocks().collect();
     let at = blocks.iter().position(|x| x.id == b.id)?;
-    let src = blocks[..at]
+    blocks[..at]
         .iter()
         .rev()
-        .filter(|x| !x.hidden && !says_nothing_in(project, x))
-        .find(|x| project.voice_of(x) == voice)?;
-    let take = src.active.and_then(|n| src.takes.iter().find(|t| t.n == n))?;
-    (!take.spoken.trim().is_empty()).then_some((*src, take))
+        .filter(|x| !x.hidden && !says_nothing_in(project, x) && project.voice_of(x) == voice)
+        .find_map(|src| {
+            let take = src.active.and_then(|n| src.takes.iter().find(|t| t.n == n))?;
+            (take.voice == voice.clone().unwrap_or_default() && !take.spoken.trim().is_empty()).then_some((*src, take))
+        })
 }
 
 /// Ключ синтеза блока: всё, от чего зависит звук. `engine` — движок и его модель с квантом.
@@ -1369,6 +1371,16 @@ mod tests {
         assert_eq!(project.chapters[0].blocks.len(), 2);
         assert_eq!(project.chapters[1].title, "");
         assert_eq!(project.chapters[1].blocks[0].text, "Третий абзац.");
+    }
+
+    #[test]
+    fn a_marked_text_with_bare_cr_line_endings_keeps_chapters_and_blocks() {
+        let project = from_marked_text("Книга", "# Первая\rТекст.\r---\rПродолжение.", "Рассказчик");
+        assert_eq!(project.chapters.len(), 2);
+        assert_eq!(project.chapters[0].title, "Первая");
+        assert_eq!(project.chapters[0].blocks[0].text, "Текст.");
+        assert_eq!(project.chapters[1].title, "");
+        assert_eq!(project.chapters[1].blocks[0].text, "Продолжение.");
     }
 
     #[test]

@@ -33,9 +33,11 @@ export function cloneProject(project: SpeechProject): SpeechProject {
 
 /** The voice every block of a chapter speaks with, or null when they differ (or inherit from the cast): what the chapter
  * picker shows. */
+export const MIXED_CHAPTER_VOICE = "\u0000mixed";
+
 export function chapterVoiceOf(chapter: Chapter): string | null {
   const first = chapter.blocks[0]?.voice ?? null;
-  return chapter.blocks.every((b) => (b.voice ?? null) === first) ? first : null;
+  return chapter.blocks.every((b) => (b.voice ?? null) === first) ? first : MIXED_CHAPTER_VOICE;
 }
 
 /** The engine a whole-chapter voice would apply to, or null when no single voice fits the chapter: its blocks do not all
@@ -54,6 +56,7 @@ export function chapterVoiceEngine(project: SpeechProject, chapter: Chapter): st
 export function setChapterVoice(chapter: Chapter, voice: string | null): number {
   let changed = 0;
   for (const block of chapter.blocks) {
+    if (block.pinned != null) continue;
     if ((block.voice ?? null) !== voice) {
       changed++;
       block.review = undefined;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chapterVoiceEngine, chapterVoiceOf, cloneProject, duplicateBlocks, emptyBlock, insertBlock, removeBlocks, setChapterVoice } from "../src/lib/blockEdits";
+import { chapterVoiceEngine, chapterVoiceOf, cloneProject, duplicateBlocks, emptyBlock, insertBlock, MIXED_CHAPTER_VOICE, removeBlocks, setChapterVoice } from "../src/lib/blockEdits";
 import type { Block, SpeechProject } from "../src/lib/speech";
 
 const project = (blocks: Block[]): SpeechProject => ({
@@ -66,20 +66,31 @@ describe("editing the blocks of a project", () => {
     expect(chapter.blocks.map((b) => b.voice)).toEqual(["Пётр", "Пётр"]);
     expect(chapterVoiceOf(chapter)).toBe("Пётр");
     chapter.blocks[1].voice = "Анна";
-    expect(chapterVoiceOf(chapter)).toBeNull();
+    expect(chapterVoiceOf(chapter)).toBe(MIXED_CHAPTER_VOICE);
     expect(setChapterVoice(chapter, null)).toBe(2);
     expect(chapter.blocks.map((b) => b.voice)).toEqual([null, null]);
   });
 
   it("clears approval when a chapter voice changes, but preserves it for unchanged blocks", () => {
     const p = project([
-      { ...emptyBlock("a", "����", "���"), voice: "����", review: "approved", approved_take: 1 },
-      { ...emptyBlock("b", "����", "���"), voice: "����", review: "approved", approved_take: 2 },
+      { ...emptyBlock("a", "Speaker", "One"), voice: "Old voice", review: "approved", approved_take: 1 },
+      { ...emptyBlock("b", "Speaker", "Two"), voice: "New voice", review: "approved", approved_take: 2 },
     ]);
 
-    expect(setChapterVoice(p.chapters[0], "����")).toBe(1);
+    expect(setChapterVoice(p.chapters[0], "New voice")).toBe(1);
     expect([p.chapters[0].blocks[0].review, p.chapters[0].blocks[0].approved_take]).toEqual(["approved", 1]);
     expect([p.chapters[0].blocks[1].review, p.chapters[0].blocks[1].approved_take]).toEqual([undefined, undefined]);
+  });
+
+  it("keeps pinned takes and their voice when setting a chapter voice", () => {
+    const p = project([
+      { ...emptyBlock("pinned", "Speaker", "One"), voice: "Old voice", pinned: 3, active: 3, review: "approved", approved_take: 3 },
+      { ...emptyBlock("free", "Speaker", "Two"), voice: "Old voice" },
+    ]);
+
+    expect(setChapterVoice(p.chapters[0], "New voice")).toBe(1);
+    expect([p.chapters[0].blocks[0].voice, p.chapters[0].blocks[0].pinned, p.chapters[0].blocks[0].review]).toEqual(["Old voice", 3, "approved"]);
+    expect(p.chapters[0].blocks[1].voice).toBe("New voice");
   });
 
   it("duplicates a block after its original without its takes or review", () => {

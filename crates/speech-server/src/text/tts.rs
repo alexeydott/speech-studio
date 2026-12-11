@@ -137,11 +137,24 @@ fn is_chat_timestamp(note: &str) -> bool {
     let inner = note.trim_start_matches(['[', '【']).trim_end_matches([']', '】']).trim();
     // a chat insert is a whole clock time or a whole date (optionally with its time): a direction like `[volume 0.75]` or a
     // bare `[2026]` is prose, and the label after it must be read aloud
-    static CLOCK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d{1,2}[:.]\d{2}(?:[:.]\d{2})?$").expect("a chat clock"));
+    static CLOCK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?$").expect("a chat clock"));
     static DATE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^\d{1,2}\s*[./-]\s*\d{1,2}\s*[./-]\s*\d{2,4}(?:\s*,?\s+\d{1,2}[:.]\d{2}(?:[:.]\d{2})?)?$").expect("a chat date")
+        Regex::new(r"^(\d{1,2})\s*[./-]\s*(\d{1,2})\s*[./-]\s*(\d{2,4})(?:\s*,?\s+(\d{1,2}[:.]\d{2}(?:[:.]\d{2})?))?$").expect("a chat date")
     });
-    CLOCK.is_match(inner) || DATE.is_match(inner)
+    let valid_clock = |clock: &str| {
+        let parts: Vec<_> = clock.split([':', '.']).collect();
+        let parsed: Option<Vec<u32>> = parts.iter().map(|part| part.parse().ok()).collect();
+        parsed.is_some_and(|parts| parts.len() >= 2 && parts[0] <= 23 && parts[1] <= 59 && parts.get(2).is_none_or(|second| *second <= 59))
+    };
+    if let Some(c) = CLOCK.captures(inner) {
+        return valid_clock(c.get(0).unwrap().as_str());
+    }
+    DATE.captures(inner).is_some_and(|c| {
+        let a: u32 = c[1].parse().unwrap_or_default();
+        let b: u32 = c[2].parse().unwrap_or_default();
+        let date = ((1..=31).contains(&a) && (1..=12).contains(&b)) || ((1..=12).contains(&a) && (1..=31).contains(&b));
+        date && c.get(4).is_none_or(|time| valid_clock(time.as_str()))
+    })
 }
 
 /// Текст без того, что движок не прочтёт: разметки HTML/ASS, квадратных вставок (режиссура, таймкоды и метки,
@@ -161,14 +174,16 @@ fn without_notes(text: &str) -> String {
     let t = ASTERISK.replace_all(&t, |c: &regex::Captures| {
         if is_sound_tag(&c[1]) { " ".to_string() } else { c[1].to_string() }
     });
-    let speaker_label_at_start = SPEAKER.find(&t).is_some_and(|m| m.start() == 0);
+    let speaker_label_removed = SPEAKER.captures(&t).filter(|c| c.get(0).is_some_and(|m| m.start() == 0)).is_some_and(|c| {
+        c.get(1).is_none_or(|label| label.as_str().chars().filter(|ch| ch.is_alphabetic()).count() >= 3)
+    });
     let t = SPEAKER.replace_all(&t, |c: &regex::Captures| match c.get(1) {
         Some(label) if label.as_str().chars().filter(|ch| ch.is_alphabetic()).count() < 3 => c[0].to_string(),
         _ => String::new(),
     });
     // the author label pasted with a timestamp is one: when the speaker rule has already taken it, a colon after it is
     // the speech's own (`[09.12.2026 20:11] JOHN: Look: here`)
-    let t = if chat_prefix && !speaker_label_at_start { LEADING_LABEL.replace(&t, "") } else { t };
+    let t = if chat_prefix && !speaker_label_removed { LEADING_LABEL.replace(&t, "") } else { t };
     t.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -241,6 +256,8 @@ mod tests {
             "Look: here",
             "one author label is taken off, not a colon in the speech"
         );
+        assert_eq!(clean("[09.12.2026 20:11] AL: Hello").text, "Hello", "a two-letter author label is removed after a timestamp");
+        assert_eq!(clean("[0.75] Top speed: one hundred.").text, "Top speed: one hundred.", "an impossible clock is prose");
         assert_eq!(tts_text("— Куда?\\N— Сюда.", "", "ru", &[]).text, "Куда? Сюда.");
         assert_eq!(clean("<i>Hello</i> {\\an8}world").text, "Hello world");
         assert_eq!(clean("Look: here").text, "Look: here", "a colon in speech stays");
