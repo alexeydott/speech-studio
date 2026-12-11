@@ -827,7 +827,7 @@ pub fn continuation_source<'a>(project: &'a SpeechProject, b: &Block) -> Option<
         .filter(|x| !x.hidden && !says_nothing(&x.text) && project.voice_of(x) == voice)
         .find_map(|src| {
             let take = src.active.and_then(|n| src.takes.iter().find(|t| t.n == n))?;
-            (take.voice == voice.clone().unwrap_or_default() && !take.spoken.trim().is_empty()).then_some((*src, take))
+            (take.voice == voice.clone().unwrap_or_default()).then_some((*src, take))
         })
 }
 
@@ -1215,7 +1215,7 @@ mod tests {
         project.settings.voice = Some("Current".into());
         let next = project.chapters[0].blocks[1].clone();
         let first = &mut project.chapters[0].blocks[0];
-        first.takes.push(Take { n: 1, voice: "Old".into(), spoken: "First.".into(), ..Default::default() });
+        first.takes.push(Take { n: 1, voice: "Old".into(), ..Default::default() });
         first.active = Some(1);
         assert!(continuation_source(&project, &next).is_none());
         project.chapters[0].blocks[0].takes[0].voice = "Current".into();
