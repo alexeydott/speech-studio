@@ -1472,6 +1472,9 @@
     "expressive_low": "Ровнее"
   },
   "dict": {
+    "nextPage": "Следующая страница",
+    "pageRange": "{{from}}–{{to}} из {{total}}",
+    "previousPage": "Предыдущая страница",
     "title": "Словарь произношения",
     "project": "Проект",
     "global": "Все проекты",

@@ -1472,6 +1472,9 @@
     "expressive_low": "更平稳"
   },
   "dict": {
+    "nextPage": "下一页",
+    "pageRange": "第 {{from}}–{{to}} 条，共 {{total}} 条",
+    "previousPage": "上一页",
     "title": "发音词典",
     "project": "本项目",
     "global": "所有项目",
