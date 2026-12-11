@@ -26,6 +26,9 @@ jobs:
           workspaces: |
             . -> target
             desktop/src-tauri -> target
+      - name: Check ONNX Runtime environment ownership
+        shell: pwsh
+        run: ./scripts/check-dub-core-single-owner.ps1
       - name: Build workspace
         run: cargo build --workspace
       - name: Install pinned FFmpeg
