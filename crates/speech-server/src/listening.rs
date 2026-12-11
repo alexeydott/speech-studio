@@ -2,6 +2,8 @@ mod api;
 mod export;
 mod jobs;
 mod live;
+#[cfg(test)]
+pub(crate) use live::turn_failure;
 mod project;
 mod recording;
 mod source;
@@ -12,8 +14,6 @@ mod transcript;
 mod watch;
 
 pub(crate) use jobs::ListenPaths;
-#[cfg(test)]
-pub(crate) use live::turn_failure;
 pub(crate) use project::{summary, ListenProject, KIND};
 #[cfg(test)]
 pub(crate) use project::{Line, Word};

@@ -5040,6 +5040,41 @@ mod tests {
         assert_eq!(sp::continuation_source(&project, &project.chapters[0].blocks[1]), None, "a matching block override cannot make an old-voice take a valid clone reference");
     }
 
+    #[test]
+    fn a_continuation_uses_the_source_take_projection_after_the_block_engine_changes() {
+        let root = tempfile::tempdir().unwrap();
+        let p = SpeechPaths { repo_root: root.path().into(), workspace: root.path().join("ws"), voices_dir: root.path().join("voices"), models_root: root.path().join("models") };
+        let text = "He said (with a smirk) it was fine.";
+        let mut project = sp::from_text("Book", text, "Narrator");
+        project.settings.lang = "en".into();
+        project.settings.continuation = true;
+        let target = Block { id: "next".into(), text: "The next sentence.".into(), ..Default::default() };
+        project.chapters[0].blocks.push(target);
+
+        let drama = preparation::prepare(
+            text,
+            &prep_opts(&p, &project, "en", crate::engines::models::DRAMA_TTS, None, &[], false),
+        ).unwrap();
+        let drama_spoken = expected_spoken(&drama);
+        assert_eq!(drama_spoken, "He said it was fine.");
+        let higgs = preparation::prepare(text, &prep_opts(&p, &project, "en", "higgs", None, &[], false)).unwrap();
+        let higgs_spoken = expected_spoken(&higgs);
+        assert!(higgs_spoken.contains("(with a smirk)"), "the Higgs projection keeps its spoken parenthetical: {higgs_spoken}");
+
+        let source = &mut project.chapters[0].blocks[0];
+        source.active = Some(1);
+        source.takes.push(Take { n: 1, text: text.into(), engine: crate::engines::models::DRAMA_TTS.into(), spoken: drama_spoken.clone(), ..Default::default() });
+        project.settings.engine = "higgs".into();
+        let (_, take) = sp::continuation_source(&project, &project.chapters[0].blocks[1]).unwrap();
+        assert_eq!(take.spoken, drama_spoken, "continuation uses the text saved with the Drama take, not today's engine projection");
+
+        project.chapters[0].blocks[0].takes[0].engine = "higgs".into();
+        project.chapters[0].blocks[0].takes[0].spoken = higgs_spoken.clone();
+        project.settings.engine = crate::engines::models::DRAMA_TTS.into();
+        let (_, take) = sp::continuation_source(&project, &project.chapters[0].blocks[1]).unwrap();
+        assert_eq!(take.spoken, higgs_spoken, "a Higgs take keeps its spoken parenthetical even when the block now uses Drama");
+    }
+
     /// A Drama take voiced before the adapter revision no longer matches its block's key: the remark the adapter now
     /// takes off made another sound, so the take is stale and is voiced again.
     #[test]

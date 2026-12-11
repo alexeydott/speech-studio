@@ -913,6 +913,7 @@ mod asr_variant_tests {
         assert!(!is_selection_value("higgs_model", "higgs-lora"), "a relative path would point into the server's folder");
         set_selection(&models, "higgs_model", &model.display().to_string()).unwrap();
         assert_eq!(higgs_custom(&models), Some(model.join("merged-q8_0.gguf")));
+        assert_eq!(crate::engines::acpp::higgs_gguf(&models), model.join("merged-q8_0.gguf"));
         set_selection(&models, "higgs_model", "none").unwrap();
         assert_eq!(higgs_custom(&models), None);
         assert_eq!(higgs_custom_chosen(&models), None);

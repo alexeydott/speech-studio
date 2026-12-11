@@ -832,11 +832,8 @@ pub async fn own_ref(State(st): State<AppState>, AxPath((pid, bid)): AxPath<(Str
     let (p3, pid3, bid3, file3, text3) = (p_after.clone(), pid_after.clone(), bid_after.clone(), imported.file.clone(), imported.text.clone());
     let res = joined(tokio::task::spawn_blocking(crate::app::carry(move || -> Result<Value, String> {
         super::storage::edit_checked(&p3.workspace, &pid3, |project| {
-            let Some(block) = project.block_mut(&bid3) else {
-                return Err(format!("{}: {}", crate::app::PROJECT_CHANGED, t!("speech-recording-edited")));
-            };
-            block.own_ref = Some(sp::OwnRef { file: file3.clone(), text: text3.clone(), whole });
-            Ok(())
+            put_own_ref(project, &bid3, sp::OwnRef { file: file3.clone(), text: text3.clone(), whole })
+                .map_err(|error| format!("{}: {error}", crate::app::PROJECT_CHANGED))
         })?;
         let project = crate::speech::load(&p3.workspace, &pid3)?;
         Ok(shown(&p3, &project))
@@ -873,6 +870,14 @@ fn remove_unreferenced_own_ref(p: &SpeechPaths, pid: &str, file: &str) -> Result
             Err(error) => Err(format!("{}: {error}", path.display())),
         }
     })
+}
+
+fn put_own_ref(project: &mut SpeechProject, bid: &str, reference: sp::OwnRef) -> Result<(), String> {
+    let Some(block) = project.block_mut(bid) else {
+        return Err(t!("speech-no-block", id = bid.to_string()));
+    };
+    block.own_ref = Some(reference);
+    Ok(())
 }
 
 /// The imported recording kept as the block's own take: the recording's text becomes the block's text and the file is
@@ -1074,6 +1079,20 @@ fn take_as_played(samples: Vec<f32>, sr: u32, fx: Option<&str>, mix: &sp::Mix, c
 mod take_tests {
     use super::*;
 
+    #[test]
+    fn an_own_reference_cannot_be_attached_to_a_deleted_block() {
+        let mut project = sp::from_text("Book", "Old text.", "Narrator");
+        let bid = project.chapters[0].blocks[0].id.clone();
+        project.chapters[0].blocks.clear();
+        let error = put_own_ref(
+            &mut project,
+            &bid,
+            sp::OwnRef { file: "reference.wav".into(), text: "New text.".into(), whole: false },
+        )
+        .unwrap_err();
+        assert_eq!(error, t!("speech-no-block", id = bid));
+    }
+
     fn quiet_speech(sr: u32) -> Vec<f32> {
         (0..sr as usize * 3)
             .map(|i| {
@@ -1184,6 +1203,33 @@ mod take_tests {
         assert_ne!(block.active, Some(n), "the unchecked take is not made active before QC commits");
         assert_ne!(sp::status(&project, block, &take.key), "ready", "an unchecked recording cannot become exportable after a restart");
         assert!(!speech_jobs::export_check(&p, pid, &project).is_empty(), "the unchecked recording must block export");
+    }
+
+    #[test]
+    fn a_kept_recording_is_exportable_after_a_passing_check_is_committed() {
+        let root = tempfile::tempdir().unwrap();
+        let p = SpeechPaths { repo_root: root.path().into(), workspace: root.path().join("ws"), voices_dir: root.path().join("voices"), models_root: root.path().join("models") };
+        let pid = "pid";
+        let project = sp::from_text("Book", "The old text.", "Voice");
+        let bid = project.chapters[0].blocks[0].id.clone();
+        crate::speech::save(&p.workspace, pid, &project).unwrap();
+        let (expected, expected_key) = expected_block(&p, pid, &bid);
+        let text = "The recording says this.";
+        let n = keep_recording(&p, pid, &bid, "rec.wav", text, false, &quiet_speech(24_000), 24_000, &expected, &expected_key).unwrap().0;
+        let before = crate::speech::load(&p.workspace, pid).unwrap();
+        assert!(!speech_jobs::export_check(&p, pid, &before).is_empty(), "the unchecked own take cannot export");
+
+        crate::speech::edit(&p.workspace, pid, |project| {
+            let block = project.block_mut(&bid).unwrap();
+            let take = block.takes.iter_mut().find(|take| take.n == n).unwrap();
+            take.qc = Some(crate::audio::qc::Check { text_checked: true, passed: true, heard: text.into(), ..Default::default() });
+            block.active = Some(n);
+        }).unwrap();
+        let after = crate::speech::load(&p.workspace, pid).unwrap();
+        let block = after.blocks().find(|block| block.id == bid).unwrap();
+        let key = speech_jobs::keys(&p, &after)[&bid].clone();
+        assert_eq!(sp::status(&after, block, &key), "ready");
+        assert!(speech_jobs::export_check(&p, pid, &after).is_empty(), "the passing checked recording can export");
     }
 
     #[test]

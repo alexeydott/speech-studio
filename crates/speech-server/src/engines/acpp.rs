@@ -114,6 +114,9 @@ pub fn diar_onnx(models_root: &Path) -> PathBuf {
 
 /// The Higgs GGUF of the quantization the settings pick.
 pub fn higgs_gguf(models_root: &Path) -> PathBuf {
+    if let Some(custom) = crate::engines::models::higgs_custom(models_root) {
+        return custom;
+    }
     let (dir, quant) = crate::engines::models::resolve_tts(models_root, &crate::engines::models::load_selection(models_root));
     dir.join(format!("{quant}.gguf"))
 }
@@ -726,8 +729,8 @@ mod tests {
             assert!(Instant::now() < deadline, "a waiter did not return after the unload ended");
             std::thread::sleep(Duration::from_millis(1));
         }
-        first.join().expect("the first waiter panicked");
-        second.join().expect("the second waiter panicked");
+        first.join().expect("the first waiter panicked").expect("the first barrier failed");
+        second.join().expect("the second waiter panicked").expect("the second barrier failed");
         assert!(pending.queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).is_empty(), "the queue keeps a joined thread");
     }
 

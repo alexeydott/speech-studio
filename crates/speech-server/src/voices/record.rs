@@ -292,8 +292,8 @@ fn revision_of(dataset: &serde_json::Value) -> Option<String> {
 }
 
 /// Ревизия датасета из ответа HF: закреплённый коммит может быть переписан, поэтому ревизия спрашивается у HF.
-fn current_revision(client: &reqwest::blocking::Client) -> Result<String, String> {
-    let url = format!("https://{}/api/datasets/{VOICES_DATASET}", hf_api());
+fn current_revision(client: &reqwest::blocking::Client, api: &str) -> Result<String, String> {
+    let url = format!("{api}/api/datasets/{VOICES_DATASET}");
     let resp = client.get(&url).send().and_then(|r| r.error_for_status()).map_err(|e| format!("{url}: {e}"))?;
     let v: serde_json::Value = resp.json().map_err(|e| format!("{url}: {e}"))?;
     revision_of(&v).ok_or_else(|| format!("{url}: no commit in the answer"))
@@ -301,7 +301,11 @@ fn current_revision(client: &reqwest::blocking::Client) -> Result<String, String
 
 /// Файл датасета по ревизии, с которой собран каталог.
 fn file_url(path: &str, revision: &str) -> String {
-    format!("https://{}/datasets/{VOICES_DATASET}/resolve/{revision}/{path}", hf_api())
+    file_url_at(&format!("https://{}", hf_api()), path, revision)
+}
+
+fn file_url_at(api: &str, path: &str, revision: &str) -> String {
+    format!("{api}/datasets/{VOICES_DATASET}/resolve/{revision}/{path}")
 }
 
 /// Следующая страница списка файлов HF: заголовок `Link: <…>; rel="next"`.
@@ -376,7 +380,7 @@ fn lower_field(value: Option<&str>) -> serde_json::Value {
         .map_or(serde_json::Value::Null, |s| serde_json::Value::String(s.to_ascii_lowercase()))
 }
 
-fn voices_of(items: &[serde_json::Value], meta: &[VoiceMetadata], revision: &str) -> Vec<serde_json::Value> {
+fn voices_of_at(items: &[serde_json::Value], meta: &[VoiceMetadata], api: &str, revision: &str) -> Vec<serde_json::Value> {
     let files = files_of(items);
     let mut voices: Vec<serde_json::Value> = meta.iter().filter_map(|row| {
         let file = row.file.trim();
@@ -393,17 +397,21 @@ fn voices_of(items: &[serde_json::Value], meta: &[VoiceMetadata], revision: &str
             "description": text_field(row.description.as_deref()),
             "duration_s": row.duration_s.filter(|d| d.is_finite() && *d >= 0.0),
             "birth_year": row.birth_year,
-            "url": file_url(file, revision), "revision": revision,
+            "url": file_url_at(api, file, revision), "revision": revision,
             "size": size, "sha256": sha256, "txt_size": txt_size,
         }))
     }).collect();
     voices.sort_by(|a, b| a["displayName"].as_str().cmp(&b["displayName"].as_str()));
     voices
 }
+
+fn voices_of(items: &[serde_json::Value], meta: &[VoiceMetadata], revision: &str) -> Vec<serde_json::Value> {
+    voices_of_at(items, meta, &format!("https://{}", hf_api()), revision)
+}
 /// Строки metadata.jsonl датасета (обычный файл git): по строке на голос. Битые строки пропускаются (ревизия
 /// закреплена, но лучше отдать остальной каталог, чем уронить весь).
-fn fetch_metadata(client: &reqwest::blocking::Client, revision: &str) -> Result<Vec<VoiceMetadata>, String> {
-    let url = file_url("metadata.jsonl", revision);
+fn fetch_metadata_at(client: &reqwest::blocking::Client, api: &str, revision: &str) -> Result<Vec<VoiceMetadata>, String> {
+    let url = file_url_at(api, "metadata.jsonl", revision);
     let text = client
         .get(&url)
         .send()
@@ -489,7 +497,17 @@ fn catalog_with_revision() -> Result<(serde_json::Value, String), String> {
         }
     }
     let client = dub_llm::net::builder().timeout(std::time::Duration::from_secs(15)).build().map_err(|e| format!("http: {e}"))?;
-    let (revision, cause) = match current_revision(&client) {
+    let (voices, revision, fallback) = fetch_catalog_at(&client, &format!("https://{}", hf_api()), started)?;
+    *cache = Some(CachedCatalog { voices: voices.clone(), revision: revision.clone(), fetched_at: started, fallback });
+    Ok((voices, revision))
+}
+
+fn fetch_catalog_at(
+    client: &reqwest::blocking::Client,
+    api: &str,
+    started: std::time::Instant,
+) -> Result<(serde_json::Value, String, bool), String> {
+    let (revision, cause) = match current_revision(client, api) {
         Ok(revision) => (revision, None),
         Err(e) => {
             tracing::warn!("voices: the dataset revision is not asked for ({e}); the pinned commit is tried");
@@ -501,7 +519,7 @@ fn catalog_with_revision() -> Result<(serde_json::Value, String), String> {
         Some(cause) => format!("{error}; the dataset revision was not read: {cause}"),
         None => error,
     };
-    let mut url = Some(format!("https://{}/api/datasets/{VOICES_DATASET}/tree/{revision}?recursive=1", hf_api()));
+    let mut url = Some(format!("{api}/api/datasets/{VOICES_DATASET}/tree/{revision}?recursive=1"));
     let mut items: Vec<serde_json::Value> = Vec::new();
     while let Some(page) = url.take() {
         if started.elapsed() >= std::time::Duration::from_secs(45) { return Err(note(format!("{page}: catalogue deadline exceeded"))); }
@@ -514,14 +532,13 @@ fn catalog_with_revision() -> Result<(serde_json::Value, String), String> {
         }
     }
     if started.elapsed() >= std::time::Duration::from_secs(45) { return Err(note("catalogue deadline exceeded before metadata read".into())); }
-    let meta = fetch_metadata(&client, &revision).map_err(note)?;
-    let voices = voices_of(&items, &meta, &revision);
+    let meta = fetch_metadata_at(client, api, &revision).map_err(note)?;
+    let voices = voices_of_at(&items, &meta, api, &revision);
     if meta.is_empty() || voices.is_empty() {
         return Err(note(t!("voices-not-file-list", page = "metadata.jsonl", error = "catalog contains no usable audio rows".to_string())));
     }
     let v = serde_json::json!({ "revision": revision.clone(), "voices": voices });
-    *cache = Some(CachedCatalog { voices: v.clone(), revision: revision.clone(), fetched_at: started, fallback: cause.is_some() });
-    Ok((v, revision))
+    Ok((v, revision, cause.is_some()))
 }
 
 fn invalidate_catalog_revision(revision: &str) {
@@ -658,6 +675,54 @@ fn discard_obsolete_partials(dest: &std::path::Path, current: &std::path::Path) 
     Ok(())
 }
 
+/// Drop only pre-revision voice partials. Current downloads include a commit in their name; the archive has its own
+/// stable resume name and is preserved so an interrupted pack download can continue.
+fn sweep_legacy_parts(dir: &std::path::Path) -> Result<(), String> {
+    let entries = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    for item in entries {
+        let item = item.map_err(|e| format!("{}: {e}", dir.display()))?;
+        let name = item.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let Some(stem) = name.strip_suffix(".part") else { continue };
+        if stem == "_voice-pack.zip" { continue; }
+        let current = stem.rsplit('.').next().is_some_and(|revision| {
+            revision == "pinned" || (revision.len() == 40 && revision.bytes().all(|b| b.is_ascii_hexdigit()))
+        });
+        let file_type = match item.file_type() {
+            Ok(kind) => kind,
+            // Another downloader may have completed its cleanup after read_dir returned this entry.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(format!("{}: {error}", item.path().display())),
+        };
+        if file_type.is_file() && !current {
+            let path = item.path();
+            if let Err(error) = std::fs::remove_file(&path) {
+                if error.kind() == std::io::ErrorKind::NotFound {
+                    continue;
+                }
+                // An older process may still have an unversioned partial open; on Windows its open handle prevents
+                // deletion. Leave it for a later sweep rather than failing an unrelated install or voice fetch.
+                if is_file_busy(&error) {
+                    tracing::warn!("{}: legacy partial is still in use and was not removed: {error}", path.display());
+                    continue;
+                }
+                return Err(format!("{}: {error}", path.display()));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn is_file_busy(error: &std::io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(32) | Some(33))
+}
+
+#[cfg(not(windows))]
+fn is_file_busy(_: &std::io::Error) -> bool {
+    false
+}
+
 /// How many times a download that broke off is taken up again before it is given up.
 const FETCH_TRIES: u32 = 3;
 
@@ -694,6 +759,7 @@ fn fetch_voice_locked(
     // mp3 lives in LFS and carries a SHA-256; the few wav do too; a file without one is checked by size alone
     let sha256 = entry["sha256"].as_str();
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    sweep_legacy_parts(dir)?;
     let client = hf_client()?;
     let base = std::path::Path::new(name).file_name().and_then(|s| s.to_str()).unwrap_or(name);
     let ext = std::path::Path::new(file).extension().and_then(|e| e.to_str()).unwrap_or("mp3");
@@ -805,6 +871,7 @@ fn rollback_voice_files(backups: &[(std::path::PathBuf, std::path::PathBuf)], in
 /// пары). Прогресс -> cb. Пак, который уже лежит у другой программы timoncool (Dub Studio), берётся у неё без закачки.
 pub fn download_pack(dir: &std::path::Path, cb: &dyn Fn(serde_json::Value)) -> Result<serde_json::Value, String> {
     std::fs::create_dir_all(dir).map_err(|e| t!("common-create-dir", path = dir.display().to_string(), error = e.to_string()))?;
+    sweep_legacy_parts(dir)?;
     if let Some(app) = take_pack_from_neighbor(dir) {
         let count = pack_files().count();
         let msg = if app.is_empty() { t!("voices-pack-done", count = count) } else { t!("voices-pack-taken", count = count, app = crate::setup::program_name(&app).to_string()) };
@@ -1005,6 +1072,95 @@ mod tests {
         // the pinned commit is the fallback when HF is not asked: it must be a commit, not a branch
         assert!(VOICES_REVISION.len() == 40 && VOICES_REVISION.bytes().all(|b| b.is_ascii_hexdigit()), "{VOICES_REVISION}");
         assert!(file_url("RU_Female_x.mp3", VOICES_REVISION).contains(VOICES_REVISION));
+    }
+
+    #[test]
+    fn catalog_files_keep_the_revision_returned_by_the_api() {
+        use dub_llm::test_http::{serve, Reply};
+        let revision = "c".repeat(40);
+        let info = serde_json::json!({"id": VOICES_DATASET, "sha": revision}).to_string();
+        let tree = serde_json::json!([
+            {"type":"file","size":11,"path":"RU_X.mp3"},
+            {"type":"file","size":5,"path":"RU_X.txt"}
+        ]).to_string();
+        let metadata = "{\"file\":\"RU_X.mp3\",\"name\":\"X\",\"gender\":\"female\",\"language\":\"ru\"}\n";
+        let server = serve(vec![
+            Reply::json(200, &info),
+            Reply::json(200, &tree),
+            Reply::bytes(200, "text/plain", metadata.as_bytes().to_vec()),
+        ]);
+        let client = reqwest::blocking::Client::builder().no_proxy().build().unwrap();
+        let base = server.base();
+        let (catalog, found_revision, fallback) = fetch_catalog_at(&client, &base, std::time::Instant::now()).unwrap();
+        assert_eq!(found_revision, revision);
+        assert!(!fallback);
+        assert_eq!(catalog["revision"].as_str(), Some(revision.as_str()));
+        assert!(catalog["voices"][0]["url"].as_str().unwrap().contains(&format!("/resolve/{revision}/")));
+        assert!(server.request(0).contains(&format!("/api/datasets/{VOICES_DATASET}")));
+        assert!(server.request(1).contains(&format!("/tree/{revision}?recursive=1")));
+        assert!(server.request(2).contains(&format!("/resolve/{revision}/metadata.jsonl")));
+    }
+
+    #[test]
+    fn a_failed_revision_lookup_uses_the_pinned_catalog_and_keeps_the_lookup_cause() {
+        use dub_llm::test_http::{serve, Reply};
+        let tree = serde_json::json!([{"type":"file","size":4,"path":"RU_Y.mp3"}]).to_string();
+        let metadata = "{\"file\":\"RU_Y.mp3\",\"name\":\"Y\"}\n";
+        let server = serve(vec![
+            Reply::json(500, "{\"error\":\"unavailable\"}"),
+            Reply::json(200, &tree),
+            Reply::bytes(200, "text/plain", metadata.as_bytes().to_vec()),
+        ]);
+        let client = reqwest::blocking::Client::builder().no_proxy().build().unwrap();
+        let (catalog, revision, fallback) = fetch_catalog_at(&client, &server.base(), std::time::Instant::now()).unwrap();
+        assert!(fallback);
+        assert_eq!(revision, VOICES_REVISION);
+        assert_eq!(catalog["revision"].as_str(), Some(VOICES_REVISION));
+        assert!(catalog["voices"][0]["url"].as_str().unwrap().contains(VOICES_REVISION));
+        assert!(server.request(1).contains(&format!("/tree/{VOICES_REVISION}?recursive=1")));
+        assert!(server.request(2).contains(&format!("/resolve/{VOICES_REVISION}/metadata.jsonl")));
+
+        let unavailable = serve(vec![Reply::json(500, "{}"), Reply::json(500, "{}")]);
+        let error = fetch_catalog_at(&client, &unavailable.base(), std::time::Instant::now()).unwrap_err();
+        assert!(error.contains("the dataset revision was not read"), "{error}");
+    }
+
+    #[test]
+    fn legacy_partial_sweep_keeps_revisioned_and_pack_resume_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let revision = "d".repeat(40);
+        let active_name = format!("active.mp3.{revision}.part");
+        for (name, data) in [
+            ("old.mp3.part", b"old".as_slice()),
+            (active_name.as_str(), b"active".as_slice()),
+            ("pinned.wav.pinned.part", b"pinned".as_slice()),
+            ("_voice-pack.zip.part", b"archive resume".as_slice()),
+            ("metadata.txt", b"unrelated".as_slice()),
+        ] {
+            std::fs::write(dir.path().join(name), data).unwrap();
+        }
+        std::fs::create_dir(dir.path().join("directory.part")).unwrap();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
+        let workers: Vec<_> = (0..2)
+            .map(|_| {
+                let root = dir.path().to_path_buf();
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    sweep_legacy_parts(&root)
+                })
+            })
+            .collect();
+        barrier.wait();
+        for worker in workers {
+            worker.join().unwrap().unwrap();
+        }
+        assert!(!dir.path().join("old.mp3.part").exists());
+        assert!(dir.path().join("directory.part").is_dir());
+        assert!(dir.path().join(format!("active.mp3.{revision}.part")).exists());
+        assert!(dir.path().join("pinned.wav.pinned.part").exists());
+        assert!(dir.path().join("_voice-pack.zip.part").exists());
+        assert!(dir.path().join("metadata.txt").exists());
     }
 
     #[test]

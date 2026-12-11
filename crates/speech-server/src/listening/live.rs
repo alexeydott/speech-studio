@@ -900,6 +900,15 @@ mod tests {
         assert_eq!(failed.as_deref(), Some("the server is gone"));
     }
 
+    #[test]
+    fn smart_turn_suppresses_cancellation_and_stopped_session_failures() {
+        let running = AtomicBool::new(false);
+        assert!(turn_failure(crate::jobs::CANCELLED, &running).is_none());
+        assert!(turn_failure("the model broke", &running).is_some());
+        let stopping = AtomicBool::new(true);
+        assert!(turn_failure("the model broke", &stopping).is_none());
+    }
+
     /// The owner's voice gate hears the phrase's speech only: the pieces the half-duplex held back (silence put in
     /// their place) are left out, as silence was left out of the owner's print.
     #[test]

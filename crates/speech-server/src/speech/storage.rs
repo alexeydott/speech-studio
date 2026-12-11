@@ -94,13 +94,6 @@ static CACHE: std::sync::Mutex<Vec<Cached>> = std::sync::Mutex::new(Vec::new());
 /// One publication at a time: a dictionary read must not see the staged rules of a project save that has not committed.
 static PUBLISH: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn read_dictionary(dir: &Path) -> Result<Option<Vec<Entry>>, String> {
-    // wait for a save that is publishing its project and dictionary together: its rules are not current until it commits
-    let _publishing = PUBLISH.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    recover_publication(dir)?;
-    read_dictionary_locked(dir)
-}
-
 /// The dictionary read by a caller that already holds `PUBLISH`: the rules are then the committed ones of that instant.
 fn read_dictionary_locked(dir: &Path) -> Result<Option<Vec<Entry>>, String> {
     const KEPT: usize = 4;
