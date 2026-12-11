@@ -71,6 +71,17 @@ describe("editing the blocks of a project", () => {
     expect(chapter.blocks.map((b) => b.voice)).toEqual([null, null]);
   });
 
+  it("clears approval when a chapter voice changes, but preserves it for unchanged blocks", () => {
+    const p = project([
+      { ...emptyBlock("a", "����", "���"), voice: "����", review: "approved", approved_take: 1 },
+      { ...emptyBlock("b", "����", "���"), voice: "����", review: "approved", approved_take: 2 },
+    ]);
+
+    expect(setChapterVoice(p.chapters[0], "����")).toBe(1);
+    expect([p.chapters[0].blocks[0].review, p.chapters[0].blocks[0].approved_take]).toEqual(["approved", 1]);
+    expect([p.chapters[0].blocks[1].review, p.chapters[0].blocks[1].approved_take]).toEqual([undefined, undefined]);
+  });
+
   it("duplicates a block after its original without its takes or review", () => {
     const src = { ...emptyBlock("a", "Анна", "Раз"), voice: "Анна", takes: [{ n: 1 } as never], active: 1, approved_take: 1, review: "approved" as const };
     const p = project([src, emptyBlock("b", "Анна", "Два")]);
