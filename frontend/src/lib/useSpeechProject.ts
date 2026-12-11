@@ -355,6 +355,9 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
             failure.current = null;
           }
         } catch (e) {
+          // An edit, reload or job notice may already have started a newer save/rebase while this request was pending.
+          // Its late failure must not mark that newer state failed or prevent the queued read from reconciling it.
+          if (generation !== epoch.current) return;
           if (e instanceof ApiError && e.code === "project_changed") {
             epoch.current += 1;
             // the rebase is abandoned: the conflict reload replaces its merged state, and no request is left to clear it
