@@ -701,10 +701,10 @@ fn sweep_legacy_parts(dir: &std::path::Path) -> Result<(), String> {
                 if error.kind() == std::io::ErrorKind::NotFound {
                     continue;
                 }
-                // An older process may still have an unversioned partial open; on Windows its open handle prevents
-                // deletion. Leave it for a later sweep rather than failing an unrelated install or voice fetch.
-                if is_file_busy(&error) {
-                    tracing::warn!("{}: legacy partial is still in use and was not removed: {error}", path.display());
+                // Windows can report ACCESS_DENIED while a concurrent unlink is pending. A read-only or
+                // locked legacy partial can also remain until a later sweep without affecting the download.
+                if can_defer_legacy_cleanup(&error) {
+                    tracing::warn!("{}: deferring cleanup of legacy partial: {error}", path.display());
                     continue;
                 }
                 return Err(format!("{}: {error}", path.display()));
@@ -715,12 +715,12 @@ fn sweep_legacy_parts(dir: &std::path::Path) -> Result<(), String> {
 }
 
 #[cfg(windows)]
-fn is_file_busy(error: &std::io::Error) -> bool {
-    matches!(error.raw_os_error(), Some(32) | Some(33))
+fn can_defer_legacy_cleanup(error: &std::io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(5) | Some(32) | Some(33))
 }
 
 #[cfg(not(windows))]
-fn is_file_busy(_: &std::io::Error) -> bool {
+fn can_defer_legacy_cleanup(_: &std::io::Error) -> bool {
     false
 }
 
