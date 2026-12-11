@@ -90,6 +90,7 @@ fn route_of(pattern: &str, path: &str) -> bool {
 
 /// Routes an agent is not given, and why.
 const NOT_TOOLS: &[(&str, &str, &str)] = &[
+    ("POST", "/books/imports/{id}/cancel", "the window owns the operation ID for its book transfer"),
     ("GET", "/projects/{pid}/director-review/audio/{token}", "audio/WAV response for the playback URLs returned by the director-review tools"),
     ("POST", "/audio-tools/fish/batch", "the audio tool streams WAV payloads directly to the window for playback and saving"),
     ("POST", "/audio-tools/jev", "the audio tool accepts an audio upload and streams decisions to the window"),
