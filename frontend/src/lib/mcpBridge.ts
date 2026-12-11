@@ -11,7 +11,7 @@
  */
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { domToJpeg } from "modern-screenshot";
-import { BASE, WINDOW_ID, resetDictionaryRevisions } from "./api";
+import { BASE, WINDOW_ID, resetDictionaryRevisions, resetProjectRevisions } from "./api";
 
 export type BridgeArgs = Record<string, unknown>;
 type Handler = (args: BridgeArgs) => unknown;
@@ -605,6 +605,7 @@ export function startBridge(): void {
           // the service restarted and begins its revisions again: a dictionary list accepted from the old sequence no
           // longer names the new one, whether or not the dictionary panel is open to hear the notice itself
           resetDictionaryRevisions();
+          resetProjectRevisions();
           changed({ changed: "everything" });
         }
         return;

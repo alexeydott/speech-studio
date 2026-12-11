@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { WINDOW_ID, acceptDictionaryRevision } from "../src/lib/api";
+import { WINDOW_ID, acceptDictionaryRevision, getCoded, projectRev } from "../src/lib/api";
 import { PROJECT_CHANGED, SETTINGS_CHANGED, maskSecret, readPage, showChosenOptions, startBridge, takeArgs } from "../src/lib/mcpBridge";
 
 /** The stream the studio opens to the page, driven by the test. */
@@ -196,7 +196,10 @@ describe("what the agent reads of the page", () => {
 
 describe("the window meeting a restarted service", () => {
   it("forgets the dictionary revisions the old service sequence named", async () => {
-    expect(acceptDictionaryRevision("p-restart", 7)).toBe(true);
+    expect(acceptDictionaryRevision("prestart", 7)).toBe(true);
+    vi.mocked(globalThis.fetch).mockImplementationOnce(async () => new Response("{}", { headers: { "x-project-rev": "7" } }));
+    await getCoded("/projects/prestart");
+    expect(projectRev("prestart")).toBe(7);
     // the service restarts: the open stream closes and the page subscribes again
     const before = FakeStream.last!;
     vi.useFakeTimers();
@@ -206,7 +209,11 @@ describe("the window meeting a restarted service", () => {
     const reconnected = FakeStream.last!;
     expect(reconnected).not.toBe(before);
     await reconnected.send({ window: 7 });
+    expect(projectRev("prestart")).toBeUndefined();
     // the new service begins its revisions at zero, and the window accepts a list read from it
-    expect(acceptDictionaryRevision("p-restart", 0)).toBe(true);
+    expect(acceptDictionaryRevision("prestart", 0)).toBe(true);
+    vi.mocked(globalThis.fetch).mockImplementationOnce(async () => new Response("{}", { headers: { "x-project-rev": "0" } }));
+    await getCoded("/projects/prestart");
+    expect(projectRev("prestart")).toBe(0);
   });
 });

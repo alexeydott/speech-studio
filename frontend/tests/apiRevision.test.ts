@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { getCoded, getCodedPeek, projectRev } from "../src/lib/api";
+import { getCoded, getCodedPeek, projectRev, resetProjectRevisions } from "../src/lib/api";
 
 const answer = (rev: number) => new Response("{}", { headers: { "x-project-rev": String(rev) } });
 
@@ -28,5 +28,38 @@ describe("the revision a project read leaves the window at", () => {
     });
     await getCodedPeek("/projects/looked");
     expect(sent).toEqual([null]);
+  });
+
+  it("accepts a lower revision after the service revision sequence is reset", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(answer(8)).mockResolvedValueOnce(answer(1));
+    await getCoded("/projects/restored");
+    expect(projectRev("restored")).toBe(8);
+    resetProjectRevisions();
+    expect(projectRev("restored")).toBeUndefined();
+    await getCoded("/projects/restored");
+    expect(projectRev("restored")).toBe(1);
+  });
+
+  it("does not let a delayed response replace a newer revision", async () => {
+    let resolveOld!: (response: Response) => void;
+    const oldResponse = new Promise<Response>((resolve) => { resolveOld = resolve; });
+    vi.spyOn(globalThis, "fetch").mockReturnValueOnce(oldResponse).mockResolvedValueOnce(answer(1));
+    const oldRead = getCoded("/projects/racing");
+    const restartedRead = getCoded("/projects/racing");
+    await restartedRead;
+    expect(projectRev("racing")).toBe(1);
+    resolveOld(answer(9));
+    await oldRead;
+    expect(projectRev("racing")).toBe(1);
+  });
+
+  it("ignores malformed and unsafe revision headers", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { headers: { "x-project-rev": "NaN" } }));
+    await getCoded("/projects/malformed");
+    expect(projectRev("malformed")).toBeUndefined();
+    vi.restoreAllMocks();
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { headers: { "x-project-rev": "9007199254740992" } }));
+    await getCoded("/projects/unsafe");
+    expect(projectRev("unsafe")).toBeUndefined();
   });
 });

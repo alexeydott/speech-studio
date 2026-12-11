@@ -11,6 +11,8 @@ export const WINDOW_ID = crypto.randomUUID();
 // проекта, чей снимок ещё старый, иначе PUT проекта обойдёт проверку и затрёт чужое сохранение.
 const revisions = new Map<string, number>();
 const dictionaryRevisions = new Map<string, number>();
+const projectRequestIds = new Map<string, number>();
+const dictionaryRequestIds = new Map<string, number>();
 const REV_HEADER = "x-project-rev";
 const PROJECT_ROUTE = /^\/(?:projects|listen)\/([A-Za-z0-9]+)(\/|$)/;
 /** A read the window only looks at — it decides what to play — and must not install as its copy: what it saw does not
@@ -21,6 +23,12 @@ const PEEK = { "x-speech-peek": "1" };
 export function projectRev(pid: string): number | undefined {
   return revisions.get(pid);
 }
+
+/** The service restarted and began a new process-local project revision sequence. */
+export const resetProjectRevisions = (): void => {
+  for (const pid of projectRequestIds.keys()) projectRequestIds.set(pid, (projectRequestIds.get(pid) ?? 0) + 1);
+  revisions.clear();
+};
 
 /** The revision an answer named, captured with its own response: the shared cache may already be at a newer one. */
 const responseRevisions = new WeakMap<Response, number>();
@@ -44,18 +52,32 @@ function fetch(input: string, init: RequestInit = {}): Promise<Response> {
   const path = new URL(input, window.location.href).pathname;
   const pid = PROJECT_ROUTE.exec(path)?.[1];
   const dictionary = pid !== undefined && path === `/projects/${pid}/dictionary`;
+  const projectRevisionRoute = pid !== undefined && (path === `/projects/${pid}` || path === `/listen/${pid}` || path === `/projects/${pid}/text`);
+  const revisionRoute = dictionary || projectRevisionRoute;
+  const requestIds = dictionary ? dictionaryRequestIds : projectRequestIds;
+  const requestId = !revisionRoute || pid === undefined ? undefined : (requestIds.set(pid, (requestIds.get(pid) ?? 0) + 1), requestIds.get(pid));
   const known = pid === undefined ? undefined : (dictionary ? dictionaryRevisions : revisions).get(pid);
   // the whole project and its dictionary are replaced as a whole: each carries the revision its own state was read at
   const replacing = init.method === "PUT" && pid !== undefined && (path === `/projects/${pid}` || path === `/listen/${pid}` || dictionary);
   if (replacing && known !== undefined && !headers.has(REV_HEADER)) headers.set(REV_HEADER, String(known));
+  const invalidate = (): void => {
+    if (pid === undefined || !revisionRoute) return;
+    revisions.delete(pid);
+    dictionaryRevisions.delete(pid);
+    projectRequestIds.set(pid, (projectRequestIds.get(pid) ?? 0) + 1);
+    dictionaryRequestIds.set(pid, (dictionaryRequestIds.get(pid) ?? 0) + 1);
+  };
   return globalThis.fetch(input, { ...init, headers }).then((r) => {
     // the global dictionary names the content a page and its save are bound to, whichever route answered
     const token = r.headers.get("x-dictionary-rev");
     if (r.ok && token !== null) responseDictionaryTokens.set(r, token);
+    if (r.status === 409) invalidate();
     const rev = r.headers.get(REV_HEADER);
     if (peek || pid === undefined || !r.ok || rev === null) return r;
     const revision = Number(rev);
+    if (!Number.isSafeInteger(revision) || revision < 0) return r;
     responseRevisions.set(r, revision);
+    if (requestId !== requestIds.get(pid)) return r;
     const mutation = init.method !== undefined && init.method !== "GET";
     if (dictionary) {
       // a read is installed by whoever accepts its list, together with this revision (the dialog accepts them in one step);
@@ -66,12 +88,15 @@ function fetch(input: string, init: RequestInit = {}): Promise<Response> {
       if (current === undefined || revision >= current) dictionaryRevisions.set(pid, revision);
       // the dictionary save writes the whole project too: a project copy that was at the save's base is at this revision
       if (known !== undefined && revisions.get(pid) === known) revisions.set(pid, revision);
-    } else if (path === `/projects/${pid}` || path === `/listen/${pid}` || path === `/projects/${pid}/text`) {
+    } else if (projectRevisionRoute) {
       revisions.set(pid, revision);
       // only a project save preserves the dictionary under the new revision: a read leaves the dictionary's own revision
       if (mutation && known !== undefined && dictionaryRevisions.get(pid) === known) dictionaryRevisions.set(pid, revision);
     }
     return r;
+  }).catch((error: unknown) => {
+    invalidate();
+    throw error;
   });
 }
 
@@ -85,7 +110,10 @@ export const acceptDictionaryRevision = (pid: string, revision: number): boolean
   return true;
 };
 /** The studio restarted and begins its revisions again: nothing cached names the new sequence. */
-export const resetDictionaryRevisions = (): void => dictionaryRevisions.clear();
+export const resetDictionaryRevisions = (): void => {
+  for (const pid of dictionaryRequestIds.keys()) dictionaryRequestIds.set(pid, (dictionaryRequestIds.get(pid) ?? 0) + 1);
+  dictionaryRevisions.clear();
+};
 export type SubStyle = {
   color: string; outline: string; italic: boolean; bold: boolean; uppercase: boolean;
   font?: string | null; scene_color?: string | null; scene_flat: boolean;
