@@ -101,10 +101,36 @@ pub fn keys(p: &SpeechPaths, project: &SpeechProject) -> BTreeMap<String, String
                     None => crate::speech::voice_tag(&p.voices_dir, voice.as_deref()),
                 })
                 .clone();
-            let prep = preparation::fingerprint(&b.text, &prep_opts(p, project, project.lang_of(b), own, voice.as_deref(), &entries, project.settings.auto_stress), &compiled);
-            (b.id.clone(), sp::synth_key(project, b, &tag, &engine, limit, &prep))
+            let opts = prep_opts(p, project, project.lang_of(b), own, voice.as_deref(), &entries, project.settings.auto_stress);
+            let prep = preparation::fingerprint(&b.text, &opts, &compiled);
+            let current = sp::synth_key(project, b, &tag, &engine, limit, &prep);
+            let key = preserved_legacy_key(project, b, &tag, &engine, limit, &prep, &opts).unwrap_or(current);
+            (b.id.clone(), key)
         })
         .collect()
+}
+
+fn preserved_legacy_key(
+    project: &SpeechProject,
+    block: &Block,
+    tag: &str,
+    engine: &str,
+    limit: f64,
+    prep: &str,
+    opts: &preparation::Opts<'_>,
+) -> Option<String> {
+    let take = block.active.and_then(|n| block.takes.iter().find(|take| take.n == n))?;
+    let qc = take.qc.as_ref()?;
+    if !qc.text_checked || !qc.ok() || !qc.off.is_empty() {
+        return None;
+    }
+    let legacy = sp::synth_key_v1(project, block, tag, engine, limit, prep);
+    if take.key != legacy {
+        return None;
+    }
+    let prepared = preparation::prepare(&block.text, opts).ok()?;
+    let expected = stx::visible(&prepared.text);
+    (!expected.trim().is_empty() && crate::audio::qc::normalize(&qc.heard) == crate::audio::qc::normalize(&expected)).then_some(legacy)
 }
 
 /// Renames a library voice (`rename` moves its files) and the Speech projects that speak with it follow: they name
@@ -2785,6 +2811,39 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn legacy_keys_survive_only_when_checked_words_match_the_current_surface() {
+        let root = tempfile::tempdir().unwrap();
+        let p = SpeechPaths { repo_root: root.path().into(), workspace: root.path().join("ws"), voices_dir: root.path().join("voices"), models_root: root.path().join("models") };
+        let mut project = sp::from_text("Book", "Hello.", "Narrator");
+        project.settings.lang = "en".into();
+        project.settings.auto_stress = false;
+        let mut block = project.chapters[0].blocks[0].clone();
+        let (legacy, heard) = {
+            let voice = project.voice_of(&block);
+            let own = project.engine_of(&block);
+            let engine = engine_tag(&p, &project, own);
+            let tag = crate::speech::voice_tag(&p.voices_dir, voice.as_deref());
+            let entries = dictionary(&p, &project);
+            let opts = prep_opts(&p, &project, project.lang_of(&block), own, voice.as_deref(), &entries, false);
+            let prep = preparation::fingerprint(&block.text, &opts, &crate::text::prep::compile_all(&entries));
+            let legacy = sp::synth_key_v1(&project, &block, &tag, &engine, ref_limit(&p.models_root), &prep);
+            let heard = stx::visible(&preparation::prepare(&block.text, &opts).unwrap().text);
+            (legacy, heard)
+        };
+        block.takes.push(Take {
+            n: 1,
+            key: legacy.clone(),
+            qc: Some(crate::audio::qc::Check { text_checked: true, passed: true, heard: heard.clone(), ..Default::default() }),
+            ..Default::default()
+        });
+        block.active = Some(1);
+        project.chapters[0].blocks[0] = block.clone();
+        assert_eq!(keys(&p, &project)[&block.id], legacy, "checked words equal to the current prepared surface preserve a compatible key");
+        project.chapters[0].blocks[0].takes[0].qc.as_mut().unwrap().heard = "a different projection".into();
+        assert_ne!(keys(&p, &project)[&block.id], legacy, "different or unverified checked words stay stale under v2");
+    }
 
     #[test]
     fn a_short_overlap_is_trimmed_and_an_interruption_stays() {

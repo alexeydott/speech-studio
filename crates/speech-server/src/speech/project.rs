@@ -21,6 +21,7 @@ pub const KIND: &str = "speech";
 /// v2: движок больше не читает режиссёрские вставки, теги и метки автора, которые старая проекция отдавала в речь —
 /// дубли, озвученные под ней, устарели, и сверять их с новыми словами нельзя.
 const KEY_VERSION: &str = "speech-key-v2";
+const LEGACY_KEY_VERSION: &str = "speech-key-v1";
 
 #[cfg(test)]
 mod boundary_tests;
@@ -783,11 +784,19 @@ pub fn continuation_source<'a>(project: &'a SpeechProject, b: &Block) -> Option<
 
 /// Ключ синтеза блока: всё, от чего зависит звук. `engine` — движок и его модель с квантом.
 pub fn synth_key(project: &SpeechProject, b: &Block, voice_tag: &str, engine: &str, ref_limit: f64, prep: &str) -> String {
+    synth_key_with_version(project, b, voice_tag, engine, ref_limit, prep, KEY_VERSION)
+}
+
+pub(crate) fn synth_key_v1(project: &SpeechProject, b: &Block, voice_tag: &str, engine: &str, ref_limit: f64, prep: &str) -> String {
+    synth_key_with_version(project, b, voice_tag, engine, ref_limit, prep, LEGACY_KEY_VERSION)
+}
+
+fn synth_key_with_version(project: &SpeechProject, b: &Block, voice_tag: &str, engine: &str, ref_limit: f64, prep: &str, version: &str) -> String {
     let p = project.params_of(b);
     let seed = if p.seed_mode == "fixed" { p.seed.to_string() } else { "random".into() };
     let mut h = blake3::Hasher::new();
     for part in [
-        KEY_VERSION,
+        version,
         b.text.trim(),
         b.direction.trim(),
         voice_tag,
