@@ -1017,6 +1017,10 @@ pub(crate) struct CheckOutcome {
     pub skipped: Vec<String>,
 }
 
+fn ready_check_ids(made: &BTreeMap<String, Vec<u32>>, skipped: &[String]) -> Vec<String> {
+    made.keys().filter(|id| !skipped.iter().any(|stale| stale == *id)).cloned().collect()
+}
+
 /// `recognise` checks the text by recognition whatever the project's settings say.
 fn check_takes(p: &SpeechPaths, pid: &str, made: &BTreeMap<String, Vec<u32>>, recognise: bool, adopt: bool, progress: &dyn Fn(Value)) -> Result<CheckOutcome, String> {
     tts_host::make_room();
@@ -1173,10 +1177,7 @@ fn check_takes(p: &SpeechPaths, pid: &str, made: &BTreeMap<String, Vec<u32>>, re
         })?;
         match outcome {
             Some((true, _)) => failed.push(id.clone()),
-            Some((_, true)) => {
-                skipped.push(id.clone());
-                checked.remove(id);
-            }
+            Some((_, true)) => skipped.push(id.clone()),
             _ => {}
         }
     }
@@ -2115,7 +2116,7 @@ fn rollback_fragment_candidate(
     made_key: &str,
     new_text: &str,
     origin_text: &str,
-    review: &(String, Option<u32>, bool),
+    review: &str,
 ) -> Result<(), String> {
     crate::speech::edit(&p.workspace, pid, |fresh| {
         let candidate_is_current = fresh.blocks().find(|block| block.id == id).is_some_and(|block| {
@@ -2133,12 +2134,10 @@ fn rollback_fragment_candidate(
                 && block.text == new_text
                 && block.pinned.is_none()
                 && block.review.is_empty()
-                && block.approved_take.is_none()
-                && !block.approved_take_inferred
             {
                 block.active = Some(old.n);
                 block.text = origin_text.to_string();
-                (block.review, block.approved_take, block.approved_take_inferred) = review.clone();
+                block.review = review.to_string();
             }
         }
     })
@@ -2313,8 +2312,8 @@ pub fn check_ready(p: &SpeechPaths, pid: &str, ids: Option<&[String]>, progress:
             wanted.then(|| (b.id.clone(), vec![take.n]))
         })
         .collect();
-    let outcome = if made.is_empty() { CheckOutcome { failed: Vec::new(), skipped: Vec::new(), checked: BTreeMap::new() } } else { check_takes(p, pid, &made, true, true, progress)? };
-    let accepted: Vec<String> = outcome.checked.keys().cloned().collect();
+    let outcome = if made.is_empty() { CheckOutcome { failed: Vec::new(), skipped: Vec::new() } } else { check_takes(p, pid, &made, true, true, progress)? };
+    let accepted = ready_check_ids(&made, &outcome.skipped);
     mark_checked(p, pid, &accepted, &outcome.failed)?;
     Ok(json!({ "checked": accepted.len(), "failed": outcome.failed, "skipped": outcome.skipped }))
 }
@@ -2964,6 +2963,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ready_checks_count_only_blocks_with_saved_verdicts() {
+        let made = BTreeMap::from([("checked".into(), vec![1]), ("skipped".into(), vec![1])]);
+        assert_eq!(ready_check_ids(&made, &["skipped".into()]), vec!["checked"]);
+    }
+
+    #[test]
     fn a_fragment_is_committed_only_on_the_text_and_take_it_was_cut_from() {
         let old = Take { n: 2, key: "k".into(), ..Default::default() };
         let mut block = Block { id: "b".into(), text: "Привет мир".into(), active: Some(2), takes: vec![old.clone()], ..Default::default() };
@@ -3002,37 +3007,36 @@ mod tests {
             Take { n: 2, file: format!("{bid}-2.flac"), key: "new".into(), text: "The dog.".into(), source: "fragment".into(), ..Default::default() },
         ];
         block.review.clear();
-        block.approved_take = None;
         crate::speech::save(&p.workspace, pid, &project).unwrap();
-        rollback_fragment_candidate(&p, pid, &bid, 2, &Take { n: 1, file: format!("{bid}-1.flac"), key: "old".into(), ..Default::default() }, "new", "The dog.", "The cat.", &("approved".into(), Some(1), false)).unwrap();
+        rollback_fragment_candidate(&p, pid, &bid, 2, &Take { n: 1, file: format!("{bid}-1.flac"), key: "old".into(), ..Default::default() }, "new", "The dog.", "The cat.", "approved").unwrap();
         let restored = crate::speech::load(&p.workspace, pid).unwrap();
         let block = restored.blocks().find(|b| b.id == bid).unwrap();
         assert_eq!((block.text.as_str(), block.active), ("The cat.", Some(1)));
-        assert_eq!((block.review.as_str(), block.approved_take), ("approved", Some(1)));
+        assert_eq!(block.review, "approved");
 
         crate::speech::edit(&p.workspace, pid, |fresh| {
             let block = fresh.block_mut(&bid).unwrap();
             block.text = "The dog.".into();
             block.active = Some(2);
             block.review = "approved".into();
-            block.approved_take = Some(2);
         }).unwrap();
-        rollback_fragment_candidate(&p, pid, &bid, 2, &Take { n: 1, file: format!("{bid}-1.flac"), key: "old".into(), ..Default::default() }, "new", "The dog.", "The cat.", &("approved".into(), Some(1), false)).unwrap();
+        rollback_fragment_candidate(&p, pid, &bid, 2, &Take { n: 1, file: format!("{bid}-1.flac"), key: "old".into(), ..Default::default() }, "new", "The dog.", "The cat.", "approved").unwrap();
         let approval = crate::speech::load(&p.workspace, pid).unwrap();
         let block = approval.blocks().find(|b| b.id == bid).unwrap();
-        assert_eq!((block.text.as_str(), block.active, block.review.as_str(), block.approved_take), ("The dog.", Some(2), "approved", Some(2)), "rollback preserves an approval made during QC");
+        assert_eq!((block.text.as_str(), block.active, block.review.as_str()), ("The dog.", Some(2), "approved"), "rollback preserves an approval made during QC");
 
         crate::speech::edit(&p.workspace, pid, |fresh| {
             let block = fresh.block_mut(&bid).unwrap();
             block.text = "Concurrent edit.".into();
         }).unwrap();
-        rollback_fragment_candidate(&p, pid, &bid, 2, &Take { n: 1, file: format!("{bid}-1.flac"), key: "old".into(), ..Default::default() }, "new", "The dog.", "The cat.", &("approved".into(), Some(1), false)).unwrap();
+        rollback_fragment_candidate(&p, pid, &bid, 2, &Take { n: 1, file: format!("{bid}-1.flac"), key: "old".into(), ..Default::default() }, "new", "The dog.", "The cat.", "approved").unwrap();
         let concurrent = crate::speech::load(&p.workspace, pid).unwrap();
         let block = concurrent.blocks().find(|b| b.id == bid).unwrap();
         assert_eq!((block.text.as_str(), block.active), ("Concurrent edit.", Some(2)), "rollback leaves a later edit alone");
-        assert_eq!((block.review.as_str(), block.approved_take), ("approved", Some(2)), "rollback leaves a later approval alone");
+        assert_eq!(block.review, "approved", "rollback leaves a later approval alone");
     }
 
+    #[test]
     fn a_fragment_whose_block_changed_while_it_waited_for_the_worker_is_refused() {
         let root = tempfile::tempdir().unwrap();
         let p = SpeechPaths { repo_root: root.path().into(), workspace: root.path().join("ws"), voices_dir: root.path().join("voices"), models_root: root.path().join("models") };
