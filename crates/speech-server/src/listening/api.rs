@@ -209,19 +209,8 @@ pub async fn put(State(st): State<AppState>, AxPath(pid): AxPath<String>, Json(b
     let ws = st.workspace.clone();
     let res = joined(tokio::task::spawn_blocking(crate::app::carry(move || -> Result<Value, String> {
         let mut project: ListenProject = serde_json::from_value(body).map_err(|e| e.to_string())?;
-        let was = crate::listening::load(&ws, &pid)?;
-        // line ids name the lines of one recognition run: an edit of the old transcript cannot be written over a newer run
-        if project.recognition != was.recognition {
-            return Err(format!(
-                "{}: the recording was recognised again ({} -> {}): read the transcript again",
-                crate::app::PROJECT_CHANGED,
-                was.recognition,
-                project.recognition
-            ));
-        }
-        project.kind = lp::KIND.into();
-        project.source = was.source;
-        crate::listening::save(&ws, &pid, &project)?;
+        let expected_recognition = project.recognition;
+        crate::listening::save_if_recognition(&ws, &pid, &mut project, expected_recognition)?;
         Ok(json!(project))
     }))
     .await);

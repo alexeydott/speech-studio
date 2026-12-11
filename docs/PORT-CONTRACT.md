@@ -12,9 +12,9 @@ document is kept in step by hand, with that list as the reference when it is unc
 ## Access
 
 The studio listens on `127.0.0.1` only. Every request must carry a local `Host` (`localhost`, `127.0.0.1`, `[::1]`,
-`tauri.localhost`); a request with a foreign `Origin` is refused unless it is an `application/json` request or carries
-the token from `SPEECH_STUDIO_API_TOKEN`. A refusal is the plain text "This studio answers only its own window and
-agents on this computer." with status 403.
+`tauri.localhost`); a request with a foreign `Origin` is refused unless it is an `application/json` request. This
+origin check does not use `SPEECH_STUDIO_API_TOKEN`. A refusal is the plain text "This studio answers only its own window
+and agents on this computer." with status 403.
 
 Errors are JSON in every route: {"error": "<code>", "detail": "<human text>"} with 400, 404, 409 or 500. A stale
 save answers 409 with `error` = `project_changed`: a whole-project PUT and the project dictionary PUT carry

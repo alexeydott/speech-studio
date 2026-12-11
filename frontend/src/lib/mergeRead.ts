@@ -9,7 +9,7 @@
  * entry and a server one are both kept. Primitives changed on both sides are local.
  */
 export function mergeRead<T>(before: T, cur: T, read: T): T {
-  const context: MergeContext = { before: byId(before), cur: byId(cur), read: byId(read), destination: blockDestination(before, cur, read) };
+  const context: MergeContext = { before: byId(before), cur: byId(cur), read: byId(read), destination: blockDestination(before, cur, read), current: cur };
   return mergeValue(before, cur, read, context) as T;
 }
 
@@ -20,6 +20,12 @@ function idOf(value: unknown): string | null {
   if (!objectLike(value)) return null;
   const id = value.id;
   return typeof id === "string" && id ? id : null;
+}
+
+function entityKey(value: unknown): string | null {
+  const id = idOf(value);
+  if (!id) return null;
+  return objectLike(value) && Array.isArray(value.blocks) ? `chapter:${id}` : `id:${id}`;
 }
 
 function keyOf(value: unknown): string | null {
@@ -40,8 +46,8 @@ function byId(document: unknown): Map<string, unknown> {
       return;
     }
     if (!objectLike(value)) return;
-    const id = idOf(value);
-    if (id && !out.has(id)) out.set(id, value);
+    const key = entityKey(value);
+    if (key && !out.has(key)) out.set(key, value);
     for (const child of Object.values(value)) walk(child);
   };
   walk(document);
@@ -85,11 +91,22 @@ function blockDestination(before: unknown, cur: unknown, read: unknown): Map<str
     const destination = server !== undefined && server !== here ? server : local !== undefined && local !== here ? local : server ?? local ?? here;
     if (destination !== undefined) out.set(block, destination);
   }
+  const rebuilt = new Map<string, Set<string>>();
+  for (const [block, originalChapter] of was) {
+    const currentChapter = served.get(block);
+    if (currentChapter === undefined || currentChapter === originalChapter || !present.has(currentChapter)) continue;
+    const targets = rebuilt.get(originalChapter) ?? new Set<string>();
+    targets.add(currentChapter);
+    rebuilt.set(originalChapter, targets);
+  }
   for (const [block, destination] of out) {
     if (present.has(destination)) continue;
     const server = served.get(block);
-    if (server === undefined) out.delete(block);
-    else out.set(block, server);
+    if (server !== undefined) { out.set(block, server); continue; }
+    const sourceChapter = now.get(block) ?? was.get(block);
+    const replacement = sourceChapter ? rebuilt.get(sourceChapter) : undefined;
+    if (replacement?.size === 1) out.set(block, replacement.values().next().value!);
+    else out.delete(block);
   }
   return out;
 }
@@ -130,64 +147,76 @@ function mergeArray(before: readonly unknown[], cur: readonly unknown[], read: r
     if (localItem === undefined) return undefined;
     const id = idOf(localItem);
     if (!belongsHere(id)) return undefined;
-    const beforeItem = old.get(key) ?? (id ? context.before.get(id) : undefined);
+    const beforeItem = old.get(key) ?? (id ? context.before.get(`id:${id}`) : undefined);
     const serverItem = server.get(key);
     if (serverItem === undefined) {
-      const image = id ? context.read.get(id) : undefined;
+      const image = id ? context.read.get(`id:${id}`) : undefined;
       if (image !== undefined) return mergeValue(beforeItem, localItem, image, context);
       return beforeItem !== undefined && same(localItem, beforeItem) ? undefined : localItem;
     }
     return mergeValue(beforeItem, localItem, serverItem, context);
   };
-  const out: unknown[] = [];
+  type Node = { key: string | null; value: unknown; previous: Node | null; next: Node | null };
+  const root: Node = { key: null, value: null, previous: null, next: null };
+  let tail = root;
+  const positions = new Map<string, Node>();
+  const insertAfter = (anchor: Node, value: unknown): Node => {
+    const key = keyOf(value);
+    const node: Node = { key, value, previous: anchor, next: anchor.next };
+    if (anchor.next) anchor.next.previous = node;
+    else tail = node;
+    anchor.next = node;
+    if (key !== null) positions.set(key, node);
+    return node;
+  };
+  const append = (value: unknown) => insertAfter(tail, value);
   // a reordered array keeps the local order: a drag or a split by the person is newer than the server's order
   if (!sameOrder([...old.keys()], [...local.keys()])) {
     for (const key of local.keys()) {
       const item = merged(key);
-      if (item !== undefined) out.push(item);
+      if (item !== undefined) append(item);
     }
   } else {
     // the person did not reorder it: the server's order wins (another window may have dragged a block)
     for (const key of server.keys()) {
       const item = merged(key);
-      if (item !== undefined) out.push(item);
+      if (item !== undefined) append(item);
     }
   }
-  const place = () => new Map(out.map((item, at) => [keyOf(item) ?? `${at}`, at]));
-  const afterNeighbour = (list: readonly unknown[], item: unknown): number => {
-    const positions = place();
-    for (let at = list.indexOf(item) - 1; at >= 0; at--) {
-      const previous = keyOf(list[at]);
-      if (previous !== null && positions.has(previous)) return positions.get(previous)!;
-    }
-    return -1;
-  };
   // additions only the person made keep their place after the element they follow locally
+  let localAnchor = root;
   for (const [key, item] of local) {
+    const existing = positions.get(key);
+    if (existing) { localAnchor = existing; continue; }
     if (old.has(key) || server.has(key)) continue;
     // one the read already placed here (a block the server moved in) or that the reordered branch above emitted
-    if (out.some((present) => keyOf(present) === key)) continue;
     const id = idOf(item);
     if (!belongsHere(id)) continue;
-    const image = id ? context.read.get(id) : undefined;
-    const value = image === undefined ? item : mergeValue(id ? context.before.get(id) : undefined, item, image, context);
-    out.splice(afterNeighbour(cur, item) + 1, 0, value);
+    const image = id ? context.read.get(`id:${id}`) : undefined;
+    const value = image === undefined ? item : mergeValue(id ? context.before.get(`id:${id}`) : undefined, item, image, context);
+    localAnchor = insertAfter(localAnchor, value);
   }
   // a block the person changed while the server dropped it: the correction is newer than the deletion, keep it rather than
   // dropping it silently just because the server order did not visit it
+  localAnchor = root;
   for (const [key, item] of local) {
+    const existing = positions.get(key);
+    if (existing) { localAnchor = existing; continue; }
     if (!old.has(key) || server.has(key)) continue;
     // a whole chapter the server dropped goes with it; only a block the person changed is kept
     if (objectLike(item) && Array.isArray(item.blocks)) continue;
     if (same(item, old.get(key))) continue;
-    if (out.some((present) => keyOf(present) === key)) continue;
     if (!belongsHere(idOf(item))) continue;
-    out.splice(afterNeighbour(cur, item) + 1, 0, item);
+    localAnchor = insertAfter(localAnchor, item);
   }
   // additions only the server made go after the read element they follow
+  let serverAnchor = root;
   for (const item of read) {
     const key = keyOf(item);
-    if (!key || old.has(key) || local.has(key) || out.some((present) => keyOf(present) === key)) continue;
+    if (!key) continue;
+    const existing = positions.get(key);
+    if (existing) { serverAnchor = existing; continue; }
+    if (old.has(key) || local.has(key)) continue;
     if (!belongsHere(idOf(item))) continue;
     // a chapter the server added anew may keep the blocks of a chapter it replaced (a rebuilt book): their identities
     // still name the locally edited blocks, so they are merged before the chapter is copied
@@ -195,27 +224,43 @@ function mergeArray(before: readonly unknown[], cur: readonly unknown[], read: r
       const chapter = idOf(item)!;
       const blocks = item.blocks.map((block) => {
         const id = idOf(block);
-        const localBlock = id ? context.cur.get(id) : undefined;
+        const localBlock = id ? context.cur.get(`id:${id}`) : undefined;
         if (!id || localBlock === undefined || context.destination.get(id) !== chapter) return block;
-        return mergeValue(context.before.get(id), localBlock, block, context);
+        return mergeValue(context.before.get(`id:${id}`), localBlock, block, context);
       });
-      out.splice(afterNeighbour(read, item) + 1, 0, { ...item, blocks });
+      const included = new Set(blocks.map(idOf).filter((id): id is string => id !== null));
+      for (const localBlock of blocksOf(context.current)) {
+        const id = idOf(localBlock);
+        if (!id || included.has(id) || context.destination.get(id) !== chapter) continue;
+        const image = context.read.get(`id:${id}`);
+        blocks.push(image === undefined ? localBlock : mergeValue(context.before.get(`id:${id}`), localBlock, image, context));
+        included.add(id);
+      }
+      serverAnchor = insertAfter(serverAnchor, { ...item, blocks });
       continue;
     }
-    out.splice(afterNeighbour(read, item) + 1, 0, item);
+    serverAnchor = insertAfter(serverAnchor, item);
   }
+  const out: unknown[] = [];
+  for (let node = root.next; node; node = node.next) out.push(node.value);
   return out;
 }
 
-type MergeContext = { before: Map<string, unknown>; cur: Map<string, unknown>; read: Map<string, unknown>; destination: Map<string, string> };
+type MergeContext = { before: Map<string, unknown>; cur: Map<string, unknown>; read: Map<string, unknown>; destination: Map<string, string>; current: unknown };
+
+function blocksOf(document: unknown): unknown[] {
+  const chapters = (objectLike(document) ? (document as Chaptered).chapters : undefined) ?? [];
+  return chapters.flatMap((chapter) => chapter.blocks ?? []);
+}
 
 function mergeValue(before: unknown, cur: unknown, read: unknown, context: MergeContext, owner?: string): unknown {
   // an object with an id is merged with its own counterpart wherever it sits: a block moved to another chapter still gets
   // the server's takes
   const id = idOf(cur);
   if (id) {
-    before = context.before.get(id) ?? before;
-    read = context.read.get(id) ?? read;
+    const key = entityKey(cur)!;
+    before = context.before.get(key) ?? before;
+    read = context.read.get(key) ?? read;
   }
   // nothing local changed since the read started: the server's value is the newer one - but a chapter copied as it is may
   // hold a block the server moved into it that the person edited, so its blocks are merged before the copy

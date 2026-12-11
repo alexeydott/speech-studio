@@ -15,6 +15,7 @@ release notes on GitHub are taken from the release's section.
 - **Dictionary edits** keep drafts after conflicts and offer explicit server or draft resolution; queued global saves use the latest content token.
 - **Kept recordings wait for quality checks before activation**, respect pinned takes, use the block language for transcription, and retain unique waveform identities across rollback.
 - **Cloud voice catalog downloads** use the selected catalog revision and keep the installed audio, transcript, and card consistent when a replacement fails.
+- **Concurrent edits** preserve Listening transcripts, split blocks, server approvals and audio trims when recognition or a rebuilt chapter is saved at the same time.
 
 ## 0.5.2-preview.3 — 2026-12-11
 

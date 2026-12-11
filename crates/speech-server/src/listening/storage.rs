@@ -53,12 +53,39 @@ pub fn load_value_with_revision(workspace: &Path, pid: &str) -> Result<(Value, u
 }
 
 pub fn save(workspace: &Path, pid: &str, project: &ListenProject) -> Result<(), String> {
+    let _publishing = PUBLISH.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    save_published(workspace, pid, project)
+}
+
+/// Publish an edit only when it was based on the current recognition run. The generation check
+/// and publication share the same guard as recognition saves, so a completed run cannot be lost.
+pub fn save_if_recognition(
+    workspace: &Path,
+    pid: &str,
+    project: &mut ListenProject,
+    expected_recognition: u64,
+) -> Result<(), String> {
+    let _publishing = PUBLISH.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let was = load(workspace, pid)?;
+    if was.recognition != expected_recognition {
+        return Err(format!(
+            "{}: the recording was recognised again ({} -> {}): read the transcript again",
+            crate::app::PROJECT_CHANGED,
+            expected_recognition,
+            was.recognition
+        ));
+    }
+    project.kind = KIND.into();
+    project.source = was.source;
+    save_published(workspace, pid, project)
+}
+
+fn save_published(workspace: &Path, pid: &str, project: &ListenProject) -> Result<(), String> {
     project.validate()?;
     let dir = project_dir(workspace, pid);
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let text = serde_json::to_string_pretty(project).map_err(|e| e.to_string())?;
     // a reader of the project and its revision waits for the publication, as a reader of a Speech project does
-    let _publishing = PUBLISH.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     crate::app::save_with_revision(&dir, || {
         crate::platform::fs::write_atomic(&dir.join("project.json"), text.as_bytes())
     })
@@ -91,5 +118,27 @@ mod tests {
         let (body, rev) = load_value_with_revision(ws, "listen1").unwrap();
         assert_eq!(rev, 2, "the revision and the body advance together");
         assert_eq!(body["name"], "Renamed");
+    }
+
+    #[test]
+    fn stale_recognition_edits_cannot_replace_a_newer_transcript() {
+        let root = tempfile::tempdir().unwrap();
+        let ws = root.path();
+        let mut original = ListenProject::new("Recording", "in.wav", "file");
+        save(ws, "listen1", &original).unwrap();
+        let mut stale_edit = original.clone();
+        stale_edit.name = "Edited".into();
+
+        let mut recognized = original;
+        recognized.recognition += 1;
+        recognized.lines.push(super::super::project::Line::default());
+        save(ws, "listen1", &recognized).unwrap();
+
+        let error = save_if_recognition(ws, "listen1", &mut stale_edit, 0).unwrap_err();
+        assert!(error.starts_with(crate::app::PROJECT_CHANGED));
+        let saved = load(ws, "listen1").unwrap();
+        assert_eq!(saved.recognition, 1);
+        assert_eq!(saved.lines.len(), 1);
+        assert_eq!(saved.name, "Recording");
     }
 }
