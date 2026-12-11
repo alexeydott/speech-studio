@@ -88,6 +88,15 @@ function deferred<T>() {
 }
 
 describe("saves of the window", () => {
+  it("strict flush rejects a failed save so a dependent recording import can stop", async () => {
+    const base = project([block("a", "one", [take(1)])]);
+    speech.get.mockResolvedValue(base);
+    speech.put.mockRejectedValueOnce(new Error("the studio did not answer"));
+    await render();
+    await act(async () => { api!.edit((p) => ({ ...p, chapters: [{ id: "c", title: "", blocks: [block("a", "two", [take(1)])] }] })); });
+    await expect(act(async () => { await api!.flushStrict(); })).rejects.toThrow("the studio did not answer");
+  });
+
   it("a flush waits for the save on its way and for the one queued behind it", async () => {
     const base = project([block("a", "one", [take(1)])]);
     speech.get.mockResolvedValue(base);

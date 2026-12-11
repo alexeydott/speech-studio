@@ -1620,6 +1620,23 @@ fn judged_takes<'a>(b: &'a Block, takes: &'a [u32], current_key: &'a str) -> imp
     takes.iter().filter_map(move |n| b.takes.iter().find(|t| t.n == *n)).filter(move |t| !stale(t, current_key))
 }
 
+fn same_take_check_source(snapshot: &Take, current: &Take) -> bool {
+    snapshot.n == current.n
+        && snapshot.file == current.file
+        && snapshot.cut == current.cut
+        && snapshot.key == current.key
+        && snapshot.text == current.text
+        && snapshot.source == current.source
+        && snapshot.direction == current.direction
+        && snapshot.voice == current.voice
+        && snapshot.engine == current.engine
+        && snapshot.bytes == current.bytes
+}
+
+fn may_adopt_check_result(block: &Block, active_at_check_start: Option<u32>) -> bool {
+    block.pinned.is_none() && block.active == active_at_check_start
+}
+
 /// How the check ranks a take: one that passed beats one that did not, then fewer word errors, then the voice closer to
 /// the reference.
 fn check_rank(c: &crate::audio::qc::Check) -> (bool, f64, f64) {
@@ -1868,7 +1885,7 @@ pub(crate) fn check_takes(p: &SpeechPaths, pid: &str, made: &BTreeMap<String, Ve
             let mut saved = Vec::new();
             for (n, c) in &checks {
                 if let Some(t) = block.takes.iter_mut().find(|t| t.n == *n) {
-                    if !b.takes.iter().any(|old| old.n == *n && old.file == t.file && old.cut == t.cut && old.key == t.key) {
+                    if !b.takes.iter().find(|old| old.n == *n).is_some_and(|old| same_take_check_source(old, t)) {
                         continue;
                     }
                     t.qc = marked(Some(c.clone()), &t.flawed);
@@ -1878,8 +1895,15 @@ pub(crate) fn check_takes(p: &SpeechPaths, pid: &str, made: &BTreeMap<String, Ve
                 }
             }
             let Some(best) = best_checked(&saved) else { return Some((false, true)) };
-            if adopt && block.pinned.is_none() {
+            if adopt && may_adopt_check_result(block, b.active) {
                 block.active = Some(best.0);
+                if best.1.ok() {
+                    if block.error.as_ref().is_some_and(|error| error.key == checked_key) {
+                        block.error = None;
+                    }
+                } else {
+                    block.error = Some(sp::BlockError { key: checked_key.clone(), text: check_error_text(&best.1) });
+                }
             }
             Some((!best.1.ok(), false))
         })?;
@@ -3841,6 +3865,26 @@ mod take_check_matrix;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_check_cannot_commit_to_a_take_whose_transcript_changed() {
+        let snapshot = Take { n: 3, file: "b-3.flac".into(), key: "k".into(), text: "The cat.".into(), source: "own".into(), ..Default::default() };
+        let mut current = snapshot.clone();
+        current.text = "The dog.".into();
+        assert!(!same_take_check_source(&snapshot, &current));
+        current = snapshot.clone();
+        current.source = "synth".into();
+        assert!(!same_take_check_source(&snapshot, &current));
+        assert!(same_take_check_source(&snapshot, &snapshot));
+    }
+
+    #[test]
+    fn a_late_check_does_not_override_a_take_selected_while_it_ran() {
+        let mut block = Block { active: None, ..Default::default() };
+        assert!(may_adopt_check_result(&block, None), "an unchanged choice may adopt the checked take");
+        block.active = Some(7);
+        assert!(!may_adopt_check_result(&block, None), "a user selection made while QC ran wins over its late answer");
+    }
 
     #[test]
     fn a_long_book_is_cut_at_chapters_then_blocks() {

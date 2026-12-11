@@ -1437,7 +1437,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     // The row is released when the reader leaves it, unless its side panel is open: the panel is a window of its own and
     // keeps the row drawn while it is open, whatever filter the block then falls out of.
     release: () => { if (panel !== b.id) releaseRow(b.id); },
-    ownRef: async (file, whole, keep) => { await flush(); await speechApi.setOwnRef(pid, b.id, file, whole, keep).catch((e: unknown) => { throw new Error(errorText(e)); }); reload(); },
+    ownRef: async (file, whole, keep) => { await flushStrict(); await speechApi.setOwnRef(pid, b.id, file, whole, keep).catch((e: unknown) => { throw new Error(errorText(e)); }); reload(); },
     setText: (text) => edit((p) => { const at = locate(p, b.id); if (at) p.chapters[at[0]].blocks[at[1]].text = text; return p; }),
     fragment: () => void flush().then(() => setFragment(b.id)).catch((error: unknown) => setJobError(errorText(error))),
     patch: (change) => edit((p) => {

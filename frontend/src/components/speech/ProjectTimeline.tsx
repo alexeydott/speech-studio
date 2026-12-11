@@ -35,9 +35,8 @@ export type ClipChange = { start?: number; cut?: [number, number] | null; mix?: 
 const trackLane = (id: string) => `\u0000track:${id}`;
 /** The take file (or a track's media file) whose waveform the editor draws, as the peaks endpoint names it. */
 const peakFile = (r: Row) => (r.track ? (r.file ? `media:${r.file}` : null) : r.take);
-/** The cache identity of that waveform. A rolled-back kept recording frees its take number, so a later take reuses the
- * same file name for different audio; the file's length (`take_secs`) is part of the key, so the old peaks are fetched
- * again instead of staying drawn over the new sound. A track's media file name is already a content hash. */
+/** The cache identity of that waveform. Kept takes include an audio digest in their file name, so a rollback and take
+ * number reuse cannot carry the old waveform over new audio. A track's media file name is already a content hash. */
 const peakKey = (r: Row) => {
   const file = peakFile(r);
   return file && !r.track ? `${file}:${r.take_secs ?? 0}` : file;
