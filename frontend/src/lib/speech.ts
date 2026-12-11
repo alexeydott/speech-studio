@@ -24,7 +24,7 @@ export const SOUND_CHECKS = ["defect", "clipping", "length", "edge", "long_pause
 export const COSTLY_SOUND_CHECKS: readonly string[] = ["audio_repeat", "whistle"];
 export type Block = {
   id: string; speaker: string; voice: string | null; text: string; direction: string; pause_ms: number | null; cut_previous?: boolean; engine?: string | null;
-  hidden: boolean; takes: Take[]; active: number | null; pinned: number | null; error: { key: string; text: string } | null;
+  hidden: boolean; takes: Take[]; active: number | null; pinned: number | null; approved_take?: number | null; approved_take_inferred?: boolean; error: { key: string; text: string } | null;
   note: string; marker: Marker | ""; start: number | null; end: number | null;
   /** Blind comparisons of engines on this block. */
   ab?: AbVote[];
