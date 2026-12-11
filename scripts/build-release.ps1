@@ -188,7 +188,12 @@ try {
     Write-Host "[OK] bundle staged in $stagingRoot"
     $env:SPEECH_RELEASE_STAGING = $stagingRoot
     try {
-        Invoke-Step 'bundle check against the manifest' { cargo test --locked -p speech-setup --lib tests::the_release_staging_carries_every_bundled_file -- --exact --ignored }
+        $manifestTest = 'tests::the_release_staging_carries_every_bundled_file'
+        $listed = cargo test --locked -p speech-setup --lib $manifestTest -- --exact --ignored --list
+        if ($LASTEXITCODE -ne 0 -or $listed -notcontains ("${manifestTest}: test")) {
+            Fail "The release bundle validation test is missing: $manifestTest"
+        }
+        Invoke-Step 'bundle check against the manifest' { cargo test --locked -p speech-setup --lib $manifestTest -- --exact --ignored }
     }
     finally {
         Remove-Item Env:SPEECH_RELEASE_STAGING

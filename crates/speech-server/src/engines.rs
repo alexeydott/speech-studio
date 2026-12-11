@@ -95,8 +95,14 @@ pub fn for_window(models_root: &std::path::Path) -> Vec<Engine> {
             e.unavailable = Some(t!("render-qwen-missing"));
         } else if e.id == crate::engines::qwen_tts::ENGINE_STRESS && !crate::engines::qwen_tts::installed(models_root, &crate::engines::models::qwen_quant(models_root), true, true) {
             e.unavailable = Some(t!("render-qwen-stress-missing"));
-        } else if e.id == voxcpm::ENGINE && !voxcpm::installed(models_root) {
-            e.unavailable = Some(t!("render-voxcpm-missing"));
+        } else if e.id == voxcpm::ENGINE {
+            if !voxcpm::installed(models_root) {
+                e.unavailable = Some(t!("render-voxcpm-missing"));
+            } else if let Some(path) = models::voxcpm_lora_chosen(models_root) {
+                if models::voxcpm_lora(models_root).is_none() {
+                    e.unavailable = Some(t!("render-voxcpm-lora-missing", path = path));
+                }
+            }
         }
     }
     all

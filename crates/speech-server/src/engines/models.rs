@@ -950,6 +950,12 @@ mod asr_variant_tests {
         set_selection(&models, "voxcpm_lora", &adapters.display().to_string()).unwrap();
         assert_eq!(voxcpm_lora(&models), None, "an adapter without its config is none");
         assert_eq!(voxcpm_lora_chosen(&models), Some(adapters.display().to_string()), "but the person's choice is known");
+        let gguf = crate::engines::voxcpm::gguf(&models);
+        std::fs::create_dir_all(gguf.parent().unwrap()).unwrap();
+        std::fs::write(gguf, b"fixture").unwrap();
+        let engine = crate::engines::for_window(&models).into_iter()
+            .find(|engine| engine.id == crate::engines::voxcpm::ENGINE).unwrap();
+        assert!(engine.unavailable.unwrap().contains(&adapters.display().to_string()));
     }
     #[test]
     fn each_selected_variant_resolves_to_its_model() {

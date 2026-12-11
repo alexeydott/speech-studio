@@ -495,6 +495,48 @@ fn after_drop(heard: usize, aloud: bool) -> AfterDrop {
     }
 }
 
+/// Retries a phrase dropped by audio.cpp. A render can rewind pieces already queued; a live player cannot safely hear
+/// the same prefix again, so it gives up once any samples reached it.
+pub(crate) fn stream_phrase(
+    mut ask: impl FnMut(&mut dyn FnMut(&[f32])) -> Result<(), String>,
+    mut again: impl FnMut() -> Result<(), String>,
+    mut alive: impl FnMut() -> Result<(), String>,
+    aloud: bool,
+    rewind: &dyn Fn(),
+) -> Result<Vec<f32>, String> {
+    const ATTEMPTS: usize = 3;
+    let mut all = Vec::new();
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        let dropped = match ask(&mut |piece| all.extend_from_slice(piece)) {
+            Ok(()) => return Ok(all),
+            Err(error) => error,
+        };
+        let heard = all.len();
+        match after_drop(heard, aloud) {
+            AfterDrop::Stop => return Err(dropped),
+            AfterDrop::Again if heard == 0 => {
+                tracing::warn!("audiocpp_server dropped the phrase before its first piece ({dropped}); attempt {attempt} of {ATTEMPTS}");
+            }
+            AfterDrop::Again => {
+                tracing::warn!("audiocpp_server dropped the phrase after {heard} samples ({dropped}); attempt {attempt} of {ATTEMPTS} from the start");
+                all.clear();
+                rewind();
+            }
+        }
+        match alive() {
+            Err(died) if attempt >= ATTEMPTS => return Err(died),
+            Err(died) => {
+                tracing::warn!("audiocpp_server ended ({died}); started again for another try");
+                again()?;
+            }
+            Ok(()) if attempt >= ATTEMPTS => return Err(dropped),
+            Ok(()) => {}
+        }
+    }
+}
+
 impl Higgs {
     /// On the build of the voicing device chosen in the settings (`tts_backend`, else `local_backend`; «auto» — see
     /// [`build_for`]).
@@ -534,7 +576,6 @@ impl Higgs {
     /// and a server that ended is started again. A phrase played aloud as it comes is given up instead once a piece of
     /// it reached a live player: it has heard that prefix, and a second take would say the phrase again over it.
     pub fn speak(&self, text: &str, reference: Option<&Path>, reference_text: Option<&str>, options: Map<String, Value>, piece: &mut dyn FnMut(&[f32]), aloud: bool, rewind: &dyn Fn()) -> Result<Vec<f32>, String> {
-        const ATTEMPTS: usize = 3;
         self.cancel.store(false, Ordering::SeqCst);
         // A cancel that arrives while the gate is held by someone else must not be thrown away when the gate opens.
         let _speaking = one_at_a_time_or_cancel(backend_key(self.backend()), &self.cancel)?;
@@ -548,48 +589,21 @@ impl Higgs {
             options,
             stall: SPEECH_STALL,
         };
-        let mut all = Vec::new();
-        let mut ask = |server: &Server, all: &mut Vec<f32>| {
-            server.speech_stream(&req, &self.cancel, &mut |d| {
+        let cancel = &self.cancel;
+        let mut ask = |deliver: &mut dyn FnMut(&[f32])| {
+            self.server().speech_stream(&req, cancel, &mut |d| {
                 piece(d);
-                all.extend_from_slice(d);
+                deliver(d);
                 Flow::Continue
-            })
+            }).map(|_| ()).map_err(|e| localize(&e))
         };
-        let mut attempt = 0;
-        loop {
-            attempt += 1;
-            let dropped = match ask(&self.server(), &mut all) {
-                Ok(_) => return Ok(all),
-                Err(e) => e,
-            };
-            let heard = all.len();
-            match after_drop(heard, aloud) {
-                AfterDrop::Stop => return Err(localize(&dropped)),
-                AfterDrop::Again if heard == 0 => {
-                    tracing::warn!("audiocpp_server dropped the phrase before its first piece ({dropped}); attempt {attempt} of {ATTEMPTS}");
-                }
-                AfterDrop::Again => {
-                    tracing::warn!("audiocpp_server dropped the phrase after {heard} samples ({dropped}); attempt {attempt} of {ATTEMPTS} from the start");
-                    // the consumer's player keeps the dropped take's prefix until it is taken back, or the replay sounds twice
-                    all.clear();
-                    rewind();
-                }
-            }
-            match self.server().check_alive() {
-                // The server is gone: the next attempt needs it back, and its weights load again.
-                Err(died) => {
-                    if attempt >= ATTEMPTS {
-                        return Err(localize(&died));
-                    }
-                    tracing::warn!("audiocpp_server ended ({died}); started again for another try");
-                    let fresh = server(&self.repo_root, &self.models_root, self.build, HIGGS)?;
-                    *self.server.lock().unwrap_or_else(|p| p.into_inner()) = fresh;
-                }
-                Ok(()) if attempt >= ATTEMPTS => return Err(localize(&dropped)),
-                Ok(()) => {}
-            }
-        }
+        let mut again = || -> Result<(), String> {
+            let fresh = server(&self.repo_root, &self.models_root, self.build, HIGGS)?;
+            *self.server.lock().unwrap_or_else(|p| p.into_inner()) = fresh;
+            Ok(())
+        };
+        let mut alive = || self.server().check_alive().map_err(|e| localize(&e));
+        stream_phrase(&mut ask, &mut again, &mut alive, aloud, rewind)
     }
 }
 

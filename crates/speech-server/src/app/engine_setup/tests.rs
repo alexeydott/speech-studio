@@ -225,13 +225,25 @@ fn an_incomplete_installation_does_not_activate_a_variant() {
 fn voice_downloads_include_the_selected_device_and_quant() {
     let root = tempfile::tempdir().unwrap();
     selection(root.path(), json!({"tts_backend":"cpu", "qwen_tts_quant":"Q8_0"}));
+    let cpu_server = crate::engines::acpp::component(acpp_server::asset::Build::Cpu).to_string();
+    let selected_build = [cpu_server, "qwen3-tts-engine".to_string()];
     let plan = download_plan(root.path(), &["qwen3-tts-ru-stress".into()]).unwrap();
-    assert_eq!(plan, ["qwen3-tts-ru-stress", "qwen3-tts-engine", "qwen3-tts-q8_0"]);
+    let mut expected = vec!["qwen3-tts-ru-stress".to_string()];
+    expected.extend(selected_build.iter().map(|id| (*id).to_string()));
+    expected.push("qwen3-tts-q8_0".into());
+    assert_eq!(plan, expected);
+    assert!(!plan.iter().any(|id| matches!(id.as_str(), "qwen3-tts-vulkan" | "qwen3-tts-cuda" | "cuda-runtime" | "cuda12-runtime")));
     let plan = download_plan(root.path(), &["qwen3-tts-ru-stress".into(), "qwen3-tts".into()]).unwrap();
-    assert_eq!(plan, ["qwen3-tts", "qwen3-tts-ru-stress", "qwen3-tts-engine"]);
+    let mut expected = vec!["qwen3-tts".to_string(), "qwen3-tts-ru-stress".to_string()];
+    expected.extend(selected_build.iter().map(|id| (*id).to_string()));
+    assert_eq!(plan, expected);
+    assert!(!plan.iter().any(|id| matches!(id.as_str(), "qwen3-tts-vulkan" | "qwen3-tts-cuda" | "cuda-runtime" | "cuda12-runtime")));
     install_files(root.path(), "qwen3-tts-q8_0");
     let plan = download_plan(root.path(), &["qwen3-tts-ru-stress".into()]).unwrap();
-    assert_eq!(plan, ["qwen3-tts-ru-stress", "qwen3-tts-engine"]);
+    let mut expected = vec!["qwen3-tts-ru-stress".to_string()];
+    expected.extend(selected_build.iter().map(|id| (*id).to_string()));
+    assert_eq!(plan, expected);
+    assert!(!plan.iter().any(|id| matches!(id.as_str(), "qwen3-tts-vulkan" | "qwen3-tts-cuda" | "cuda-runtime" | "cuda12-runtime")));
 }
 
 #[test]
