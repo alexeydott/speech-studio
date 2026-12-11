@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use axum::http::Method;
 use serde_json::{json, Value};
 
-use super::{body_without, get, object, pid, post, project_only, project_path, segment, send, text, with_rev, Call, Payload, Tool};
+use super::{body_without, dictionary_page_path, get, object, pid, post, project_only, project_path, segment, send, text, with_rev, Call, Payload, Tool};
 
 fn listen_pid() -> Value {
     json!({ "type": "string", "description": "recording id (listen_create_from_file, projects_list with kind listening)" })
@@ -195,9 +195,9 @@ pub(super) fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "dictionary_get",
-            description: "The global pronunciation dictionary: entries (word, regex or phonemes) with what to find, what to say and where they apply. A large dictionary comes in pages: total is how many entries there are, rev is the token of the content the page was read from, next where the following page starts (from) and more whether there is one - read every page, passing the rev of the first page to the next, before saving, since dictionary_set replaces the whole list.",
-            schema: || object(json!({ "from": { "type": "integer", "minimum": 0, "description": "the entry to start the page at: next of the previous page, 0 for the first" }, "limit": { "type": "integer", "minimum": 1, "description": "how many entries the page takes at most (it also stops at about 40 KB)" }, "rev": { "type": "string", "description": "the token the previous page was read at (its rev): pass it to the next page and to dictionary_set, so pages read after another change are refused" } }), &[]),
-            call: |args| get(with_rev("/dictionary".into(), args)),
+            description: "The global pronunciation dictionary. Read pages with from/limit and keep the same rev. If a page returns oversized, fetch that entry by entry_id in chunks: pass offset 0 then each next_offset, concatenate decoded data_base64 bytes and parse the JSON entry; pass the same rev on every request. The final chunk is at most 16 KiB before base64 encoding. Continue at next after all entries are retrieved. dictionary_set replaces the whole list, so read every entry first.",
+            schema: || object(json!({ "from": { "type": "integer", "minimum": 0 }, "limit": { "type": "integer", "minimum": 1 }, "entry_id": { "type": "string", "description": "oversized.entry_id: retrieve one serialized entry in bounded chunks" }, "offset": { "type": "integer", "minimum": 0, "description": "0 initially; then next_offset from the previous chunk" }, "chunk_bytes": { "type": "integer", "minimum": 1, "maximum": 16384, "description": "maximum raw JSON bytes, at most 16384" }, "rev": { "type": "string", "description": "token of the first page; pass it to subsequent pages, chunks, and dictionary_set" } }), &[]),
+            call: |args| get(dictionary_page_path("/dictionary".into(), args)),
         },
         Tool {
             name: "dictionary_set",

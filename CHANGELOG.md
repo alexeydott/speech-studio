@@ -6,6 +6,121 @@ release notes on GitHub are taken from the release's section.
 
 ## Unreleased
 
+### Fixed
+
+- **Dictionary edits** keep drafts after conflicts and offer explicit server or draft resolution; queued global saves use the latest content token.
+
+## 0.5.2-preview.3 — 2026-12-11
+
+### Added
+
+- **Book import progress** stays visible while reading a file or preparing a project, with cancellation available before saving starts.
+
+### Fixed
+
+- **Opening large projects** reuses the indexed pronunciation dictionary across blocks. The project list computes audio keys only for active takes whose readiness depends on them.
+- **Supertonic 3 and Qwen3-TTS downloads** include missing components for the selected device. The downloader and the engines use the same model folder, and a failed installation or model selection is reported in the download status.
+- **EPUB and FB2 import** reads XHTML with self-closing titles, keeps chapters that share an EPUB file separate, and retains FB2 epigraphs and subsection headings.
+- **Book rebuilds** keep duplicate passages with their original chapter's takes and pauses when chapters are moved or added.
+- **Drama 3 timeouts** report the time actually spent waiting and prevent another Drama 3 call while a stuck native synthesis is still running.
+
+## 0.5.2-preview.2 — 2026-12-10
+
+### Added
+
+- **Keep an imported recording as a take** from the block's own reference controls. The recording's transcript becomes the editable block text.
+- **Replace a phrase in a take** from the editor or through MCP. Word timings locate the selected phrase, and the replacement keeps the source pace and the surrounding audio.
+
+### Fixed
+
+- **Checking and repairing takes** accounts for pauses at their written boundaries, checks the retained audio after trimming, and rejects repairs if their source take or synthesis settings changed.
+- **Text copied from chat** removes timestamp and author labels while keeping dialogue that follows a stage direction.
+
+- **Editing under a block filter** keeps the focused field mounted when a save changes its status. Keyboard navigation and the block menu preserve the current selection and return focus when the menu closes.
+
+- **Autoplay after voicing** uses fresh takes for untouched blocks and respects edits made during the run. The transport tracks pauses and cuts on the continuous scale, and previewing another take uses its own time scale.
+
+- **Edits during voicing** are saved in order and merged with new takes, chapter moves and concurrent settings changes. Director approvals stay linked to the reviewed take.
+
+- **Dictionary revisions** tie each page and save to the version read by the editor or MCP client. A rejected project save leaves its dictionary intact, and word rules account for Unicode case folding.
+
+- **Large dictionaries** open with paged rows. Search and review filters still cover the whole dictionary, including entries outside the displayed page.
+
+- **Replacing a project's text** waits for local saves and reconciles edits made during the request. Listening asks for an explicit choice when a fresh transcription conflicts with local edits. Whitespace-only lines also split paragraphs as expected.
+
+## 0.5.2-preview.1 — 2026-12-10
+
+### Fixed
+
+- **Director A/B** lists any saved alternate take, opens chapter comparisons with the current take selected, and lets listeners scrub both sides on a shared time scale. Changing takes or playback mode discards the old comparison.
+
+- **Join playback** starts when the preview is ready. Empty or invalid Jev decisions appear as errors in the review instead of as completed assessments.
+
+- **Drama 3 directions** stay out of spoken-text checks and continuation transcripts. The timeline and director review skip blocks made only of directions.
+
+- **Engine lifecycle** waits for model unloads, preserves streamed audio outside a retried phrase, and recognizes a block’s own reference when checking whether it is ready to voice.
+
+- **Long reference timing** frees the voicing model’s memory for recognition even when that model is kept loaded during normal book voicing.
+
+- **Chapter controls** keep the chapter title visible and offer a shared voice only where one local engine can apply it. File imports keep their own split mode, and a text of chapter markers alone opens as an empty project.
+
+## 0.5.2-preview — 2026-12-10
+
+### Added
+
+
+- **Windows preview builds** are available through GitHub Actions as `speech-studio.exe`, a portable ZIP and a signed NSIS installer. Windows uses the fork’s update feed.
+
+- **Reference clip selection with Jev** finds timed clips in the original recording, checks them for a clear single voice when Jev is installed, and saves the chosen clip with its transcript as a new voice variant.
+
+- **Jev-led selection of a cloned take** gives agents a reusable workflow for ranking saved clones by accent or clarity and applying a clear winner when the user delegates the choice.
+
+- **Review of pace changes and pronunciation** flags jumps between adjacent lines, compares saved ASR evidence with Jev clarity and accent hints, and supports a different reference voice and reading rate on a manual A/B candidate.
+
+- **Director review on the timeline** gives editors a tempo map, persistent tempo marks, voice-only join playback, optional Jev Tiny hints, a relisten queue, and a chapter control version. Manual A/B compares a saved candidate with the approved take or chapter version. The director workflow is available to local MCP clients.
+
+- **Local Fish Audio and Jev tools**: Settings → Models downloads and configures two optional GGUF models. Fish Audio S2 Pro synthesizes up to four clips together on CUDA and can keep encoded voice references across sessions. Jev answers questions about a recording, chooses labels, or rates it. Its streaming mode reports decisions over consecutive 160 ms windows.
+
+- **Audio8 can play a phrase while it is being generated**: supported audio.cpp builds stream short audio pieces and remove the terminal click from each text chunk.
+
+- **A Higgs with a LoRA merged offline**: Settings → Models → Voicing takes a folder of one's own Higgs model (one `.gguf` with the adapter already merged in, `config.json` and `tokenizer.json` beside it) and voices with it instead of the downloaded quantisation; an unusable folder is named, never silently replaced by the download, and «back to the download» clears it. Higgs cannot merge an adapter at run time — this and the VoxCPM2 LoRA are what #25 gets in the fork.
+
+- **Chapters can be marked in the text**: the new «by chapter marks» split opens a chapter at a line starting with `#` (the rest of the line is its title) or at a line of `---`; an export by chapters gives a file per chapter, with the chapter titles in the names, so one big text becomes the audio files of a book (#55).
+
+- **A chapter speaks with its own voice**: the heading of each chapter of a multi-chapter book has a voice picker that sets that voice on all the blocks of the chapter at once (or back to the cast's), so chapters can have different narrators without recreating the project; a single block can still be given its own voice (#55).
+
+- **Each imported file is a chapter**: a project made from files keeps one chapter per file (named by the file), its text cut by the chosen split mode; an export by chapters now gives a file per source file, so a book imported from separate chapters exports as separate audio files (#55).
+
+- **An own recording becomes a block and its text can be corrected**: importing a clip as a block's own reference now can keep the clip as the block's take ("keep the recording as the block's take"): its recognised text is the block's text, and a phrase voiced again replaces those words in the recording, the rest of the recording staying (#36.4.5).
+
+
+- **Work goes on while the project is voiced**: edits made during a voicing run are no longer thrown away with «the project was changed elsewhere» - the window saves its copy on top of the job's answer: what it changed (texts, speakers, takes it chose, settings, the dictionary) wins, the job's takes and statuses come from the server, and the save is retried on a fresh answer instead of failing (#37).
+
+- **A LoRA adapter for VoxCPM2**: the folder with `lora_weights.safetensors` and `lora_config.json` (and its strength) is chosen in Settings → Models → Voicing; the audio.cpp session merges it when the model loads, so the cloned voice carries the timbre the adapter was trained for. An unusable adapter is named, not skipped; Higgs has no LoRA in the engine it runs on (#25).
+
+- **VoxCPM2 is a voicing engine**: a tokenizer-free multilingual voice (30 languages, 48 kHz) that clones from a short reference and its transcript, through the audio.cpp build the app already carries; the model is a 2.9 GB Q8_0 download offered in Models like Audio8, with the GPU memory it needs (about 5.4 GB) counted in the fit (#38).
+
+- **The player runs the whole project as one**: «Непрерывное воспроизведение» plays the blocks one after another with the project's pauses (a block's own pause after it wins) and puts the whole book on one scale — a position and a length, and a seek that starts the block holding that moment; off, the bar stays the block's own (#36).
+
+- **A project's text is replaced or cleared whole**: «Текст проекта» pastes a new text with the same split modes as creation, or clears the project keeping its name, settings and cast - the «clear the project and paste the text again» of #36; the takes of the removed blocks stay on disk.
+
+- **The voicing model can be kept in memory while a book is voiced**: «Держать модель озвучки в памяти» in Settings → quality stops recognition, separation and the director from unloading it to make room, so blocks do not pay for its weights again between them (the ask of #47 and the busy VRAM of #37); off by default, where a small card still gives the room away.
+
+- **A finished voicing plays by itself when the project asks for it**: «Включать прослушивание после озвучки» in the project settings plays the voiced block once its run ends, or the whole project from the first voiced block - the autoplay of #47 and #36.
+
+- **A block is ticked by its empty space and has a context menu**: a click on the row's free area selects it (Ctrl, Cmd or Shift adds another), a right-click gives play, voice, duplicate, add above, add below, approve, mark to fix and delete, and Delete removes the selection — the block management of #36.
+
+- **A long book is filtered by block status and searched**: from twenty blocks a project shows a filter — all blocks, the ones that need work (not voiced, out of date, failed), one state, or a search over the text and the speaker — with the number of matches and arrows that bring the next match into view; a 4500-block book is where finding the last few defective blocks hurt (#47, #37).
+
+- **The agent panel shows the steps of connecting an agent**: it listed the address, the `claude mcp add` command and the client config block, but not what to do with them — «не могу подключить агента» (#51). The panel now names the three steps: copy, paste into the client (Claude Code command, or `%APPDATA%\Claude\claude_desktop_config.json` for Claude Desktop) and write in the agent's own window.
+- **A user guide tells how a book is voiced**: `docs/USER-GUIDE.md` walks from a text file to the exported parts, with the split modes, the speed and memory a long voicing really takes, and the way an agent is connected (#44, #51); the export dialog's own hints already follow it.
+
+- **Every file of an export goes to a folder at once**: «Сохранить все файлы в папку» appears for the parts of a long voicing, their subtitles and timings, chapters, stems and the rest — not only for the clips of «Каждый блок — клип».
+
+- **Several voices are deleted at once**: the library takes a selection of voices and deletes it after one confirmation — the same for one voice or fifty, which closes the request of #52 and #53.
+
+- **A text can be split so that each paragraph between blank lines is one block**: the split choice offered «By paragraphs» (a long paragraph is cut at sentences) and «Each line is a clip»; a third one keeps a paragraph whole, which is how a text whose paragraphs are items reads best.
+
 ### Changed
 
 - **A project with a huge pronunciation dictionary opens at once**: the dictionary lived inside `project.json`, so an imported list of a hundred thousand entries made the file 41 MB and every opening and every window read carried it — such a project took 16 to 23 seconds to open. The dictionary is now `workspace/<pid>/dictionary.json`, the window asks for it separately when the dictionary panel is opened, and the project payload stays tiny; the same project opens in about a fifth of a second, and the dictionary itself arrives in half a second. Packages and older projects still carry it inside `project.json`, and saving moves it out.
