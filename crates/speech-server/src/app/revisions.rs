@@ -219,7 +219,7 @@ mod tests {
     async fn failed_writes_do_not_advance_the_revision_or_mark_the_request_saved() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join(uuid::Uuid::new_v4().simple().to_string());
-        let pid = dir.to_str().unwrap();
+        let pid = dir.file_name().unwrap().to_str().unwrap();
         let request = context::RequestContext::new("api".into(), None);
         let outcome = request.outcome();
         request
@@ -242,7 +242,8 @@ mod tests {
         context::RequestContext::new("agent".into(), None)
             .run(async { save_with_revision(&dir, || Ok(())).unwrap() })
             .await;
-        let base = revision(dir.to_str().unwrap());
+        let pid = dir.file_name().unwrap().to_str().unwrap();
+        let base = revision(pid);
         // another save by the same author, as a second tool call would make
         context::RequestContext::new("agent".into(), None)
             .run(async { save_with_revision(&dir, || Ok(())).unwrap() })
@@ -270,6 +271,7 @@ mod tests {
                 save_with_revision(&dir, || Ok(())).unwrap();
             })
             .await;
+        let pid = dir.file_name().unwrap().to_str().unwrap();
         let request = context::RequestContext::new("window:one".into(), Some(0));
         let outcome = request.outcome();
         let called = std::cell::Cell::new(false);
@@ -285,14 +287,14 @@ mod tests {
         assert!(!called.get());
         assert!(outcome.conflicted());
         assert_eq!(outcome.saved_revision(), None);
-        assert_eq!(revision(dir.to_str().unwrap()), 1);
+        assert_eq!(revision(pid), 1);
     }
 
     #[tokio::test]
     async fn a_job_save_counts_as_another_author_so_the_window_rebases_on_its_takes() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join(uuid::Uuid::new_v4().simple().to_string());
-        let pid = dir.to_str().unwrap();
+        let pid = dir.file_name().unwrap().to_str().unwrap();
         // the window saves the project it has read
         context::RequestContext::new("window:one".into(), Some(0))
             .run(async {
