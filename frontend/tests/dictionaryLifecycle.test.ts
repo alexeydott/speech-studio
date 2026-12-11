@@ -520,73 +520,44 @@ describe("a dictionary panel and the server it talks to", () => {
     await panel.unmount();
   });
 
-  it("reloads the rules a foreign save changed instead of writing its stale list back", async () => {
+  it("keeps a dirty rules draft when a foreign save changes the project", async () => {
     const panel = new Panel();
-    seams.api.projectDictionary.mockResolvedValueOnce(listAnswer([seams.entry("old", "старый")], 1));
+    seams.api.projectDictionary.mockResolvedValueOnce(listAnswer([seams.entry("old", "pronounced")], 1));
     await panel.mount();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(0);
-    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     await panel.type(panel.findInput(), "edited");
     const stale = answer();
     seams.api.saveProjectDictionary.mockReturnValueOnce(stale.promise);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(600);
-    });
-    const reload = answer();
-    seams.api.projectDictionary.mockReturnValueOnce(reload.promise);
+    await act(async () => { await vi.advanceTimersByTimeAsync(600); });
     await panel.foreignChange();
     expect(panel.text()).toContain("en:dict.changedElsewhere");
-    await act(async () => {
-      reload.resolve(listAnswer([seams.entry("foreign", "чужой")], 2));
-      await reload.promise;
-    });
-    // the stale save that was already on its way cannot clear the foreign list
+    expect(seams.api.projectDictionary).toHaveBeenCalledTimes(1);
     await act(async () => {
       stale.resolve({ entries: [seams.entry("edited", "edited")] });
       await stale.promise;
     });
-    expect(panel.findInput().value).toBe("foreign");
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(600);
-    });
-    expect(seams.api.saveProjectDictionary, "a reloaded list is not written back from the stale save").toHaveBeenCalledTimes(1);
+    expect(panel.findInput().value).toBe("edited");
     await panel.unmount();
   });
 
-  it("reports a refused save and reads the accepted rules instead of discarding them silently", async () => {
+  it("reports a refused save and keeps the draft for conflict recovery", async () => {
     const panel = new Panel();
-    seams.api.projectDictionary.mockResolvedValueOnce(listAnswer([seams.entry("old", "старый")], 1));
+    seams.api.projectDictionary.mockResolvedValueOnce(listAnswer([seams.entry("old", "pronounced")], 1));
     await panel.mount();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(0);
-    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     await panel.type(panel.findInput(), "edited");
     const refused = answer();
     seams.api.saveProjectDictionary.mockReturnValueOnce(refused.promise);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(600);
-    });
-    const reload = answer();
-    seams.api.projectDictionary.mockReturnValueOnce(reload.promise);
+    await act(async () => { await vi.advanceTimersByTimeAsync(600); });
     await act(async () => {
       refused.reject(new ApiError("project_changed", "someone else saved it"));
       await Promise.resolve();
     });
-    expect(seams.api.projectDictionary, "a refused save reads the accepted rules again").toHaveBeenCalledTimes(2);
+    expect(seams.api.projectDictionary).toHaveBeenCalledTimes(1);
     expect(panel.text()).toContain("someone else saved it");
-    await act(async () => {
-      reload.resolve(listAnswer([seams.entry("foreign", "чужой")], 2));
-      await reload.promise;
-    });
-    expect(panel.findInput().value).toBe("foreign");
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(600);
-    });
-    expect(seams.api.saveProjectDictionary).toHaveBeenCalledTimes(1);
+    expect(panel.findInput().value).toBe("edited");
     await panel.unmount();
   });
-
   it("saves every rule of a large list, not a page of it", async () => {
     const panel = new Panel();
     const large = Array.from({ length: 500 }, (_, index) => seams.entry(`word${index}`, `say${index}`));
@@ -699,6 +670,31 @@ describe("a dictionary panel and the server it talks to", () => {
       second.resolve({ entries: [global], token: "token-c" });
       await second.promise;
     });
+    await panel.unmount();
+  });
+
+  it("uses the preceding response token for a global save queued while another save is running", async () => {
+    const panel = new Panel();
+    seams.api.dictionaryWithRev.mockResolvedValueOnce({ entries: [seams.entry("global", "globally")], token: "token-a" });
+    seams.api.projectDictionary.mockResolvedValueOnce(listAnswer([], 1));
+    await panel.mount();
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    await panel.click(panel.buttons().find((button) => (button.textContent ?? "").includes("en:dict.global"))!);
+    await panel.type(panel.findInput(), "first edit");
+    const first = answer();
+    seams.api.saveDictionary.mockReturnValueOnce(first.promise);
+    await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+    expect(seams.api.saveDictionary).toHaveBeenCalledTimes(1);
+    await panel.type(panel.findInput(), "second edit while first PUT is pending");
+    await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+    expect(seams.api.saveDictionary).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      first.resolve({ entries: [], token: "token-b" });
+      await first.promise;
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(seams.api.saveDictionary).toHaveBeenCalledTimes(2);
+    expect((seams.api.saveDictionary.mock.calls[1] as [DictEntry[], string])[1]).toBe("token-b");
     await panel.unmount();
   });
 

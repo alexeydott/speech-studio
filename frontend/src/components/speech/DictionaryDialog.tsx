@@ -106,6 +106,7 @@ export default function DictionaryDialog({ pid, project, onSaved, onClose }: {
   // and the accepted list read again, as the project tab does with its revision.
   const globalToken = useRef<string | undefined>(undefined);
   const globalAttempt = useRef(0);
+  const globalLoad = useRef(0);
   // Отложенное сохранение: правка запускает ожидание заново, а закрытие окна сохраняет то, что ждёт, вместо того
   // чтобы бросить последнюю правку вместе с таймером.
   const projectSave = useRef(deferredSave(600));
@@ -126,6 +127,7 @@ export default function DictionaryDialog({ pid, project, onSaved, onClose }: {
   const globalRequest = useRef(0);
   // Сохранение меняет встреченность правил: счётчики надо перечитать, хотя список окна тот же.
   const [countsEpoch, setCountsEpoch] = useState(0);
+  const countsRequest = useRef(0);
   // Текущие списки окон: успех сохранения чистит пометку «не сохранено» только у того снимка, который сохранили.
   const projectEntriesNow = useRef<DictEntry[] | null>(null);
   const globalNow = useRef<DictEntry[] | null>(null);
@@ -156,10 +158,11 @@ export default function DictionaryDialog({ pid, project, onSaved, onClose }: {
   // The global list is accepted with the content token its answer named, so a save from it cannot replace rules another
   // window or an agent changed meanwhile: that save is refused and the accepted list is read again.
   const loadGlobal = useCallback(() => {
+    const load = ++globalLoad.current;
     const request = ++globalRequest.current;
     const read = async (): Promise<void> => {
       const { entries, token } = await speechApi.dictionaryWithRev();
-      if (request !== globalRequest.current) return;
+      if (request !== globalRequest.current || load !== globalLoad.current) return;
       globalToken.current = token;
       globalNow.current = entries;
       setGlobal(entries);
@@ -197,13 +200,15 @@ export default function DictionaryDialog({ pid, project, onSaved, onClose }: {
     // accepted from the old service is read again for the same reason
     if ((notice as { changed?: string }).changed === "everything") {
       resetDictionaryRevisions();
-      reloadProject();
-      reloadGlobal();
+      if (dirtyProject.current) setError(t("dict.changedElsewhere"));
+      else reloadProject();
+      if (dirtyGlobal.current) setError(t("dict.changedElsewhere"));
+      else reloadGlobal();
       return;
     }
     if (notice.pid !== pid || notice.deleted || isMine(notice)) return;
     if (dirtyProject.current) setError(t("dict.changedElsewhere"));
-    reloadProject();
+    else reloadProject();
   });
   useEffect(() => {
     if (!dirtyProject.current || !projectEntries) return;
@@ -226,31 +231,34 @@ export default function DictionaryDialog({ pid, project, onSaved, onClose }: {
         // replaced
         if (attempt === saveAttempt.current) {
           setError(errorText(e));
-          if (e instanceof ApiError && e.code === "project_changed") reloadProject();
+          if (e instanceof ApiError && e.code === "project_changed" && !dirtyProject.current) reloadProject();
         }
         throw e;
       } finally { setSaving(false); }
     });
   }, [pid, projectEntries, reloadProject]);
   useEffect(() => {
+    const request = ++countsRequest.current;
     const timer = window.setTimeout(() => {
       speechApi.dictionaryCounts(pid).then(
-        (r) => { setCounts(r.counts); setCountsError(null); },
-        (e: unknown) => setCountsError(errorText(e)),
+        (r) => { if (request === countsRequest.current) { setCounts(r.counts); setCountsError(null); } },
+        (e: unknown) => { if (request === countsRequest.current) setCountsError(errorText(e)); },
       );
     }, 400);
-    return () => window.clearTimeout(timer);
+    return () => { window.clearTimeout(timer); countsRequest.current += 1; };
   }, [pid, projectEntries, global, countsEpoch]);
   useEffect(() => {
     if (!global || !dirtyGlobal.current) return;
     const saved = global;
-    const token = globalToken.current;
     const attempt = ++globalAttempt.current;
+    const load = globalLoad.current;
     globalSave.current.schedule(async () => {
       setSaving(true);
       try {
+        // A queued write uses the token issued by the preceding write, not the token current when it was queued.
+        const token = globalToken.current;
         const answer = await speechApi.saveDictionary(saved, token);
-        globalToken.current = answer.token ?? token;
+        if (load === globalLoad.current) globalToken.current = answer.token ?? token;
         if (globalNow.current === saved) {
           dirtyGlobal.current = false;
           setError(null);
@@ -260,7 +268,7 @@ export default function DictionaryDialog({ pid, project, onSaved, onClose }: {
         // a save a newer attempt superseded cannot reload over it: its conflict is about the list that attempt replaced
         if (attempt === globalAttempt.current) {
           setError(errorText(e));
-          if (e instanceof ApiError && e.code === "project_changed") reloadGlobal();
+          if (e instanceof ApiError && e.code === "project_changed" && !dirtyGlobal.current) reloadGlobal();
         }
         throw e;
       } finally { setSaving(false); }
