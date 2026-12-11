@@ -321,7 +321,7 @@ pub(crate) async fn track(request: Request<Body>, next: Next) -> Response {
     if method == Method::GET {
         // a page read after someone else saved would page the new list from the old offset: read the list again
         if let (Some(expected), Some(before)) = (expected, before) {
-            if expected != before {
+            if before > 0 && expected != before {
                 let detail = format!("the project was saved by someone else after revision {expected} (it is at {before}): read it again");
                 return (StatusCode::CONFLICT, Json(json!({ "error": PROJECT_CHANGED, "detail": detail }))).into_response();
             }
@@ -345,7 +345,7 @@ pub(crate) async fn track(request: Request<Body>, next: Next) -> Response {
         return (StatusCode::CONFLICT, Json(json!({ "error": PROJECT_CHANGED, "detail": detail }))).into_response();
     }
     if (whole_project || dictionary) && response.status().is_success() {
-        let shown = if method == Method::GET { before } else { outcome.saved_revision() };
+        let shown = if method == Method::GET { pid.as_deref().map(revision) } else { outcome.saved_revision() };
         // a read answers with the revision it read the project or its dictionary at, captured with the content as one
         // snapshot; only an answer that names none is given the revision seen before the request
         if let Some(rev) = shown {

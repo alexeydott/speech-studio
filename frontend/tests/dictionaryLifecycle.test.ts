@@ -523,6 +523,7 @@ describe("a dictionary panel and the server it talks to", () => {
   it("keeps a dirty rules draft when a foreign save changes the project", async () => {
     const panel = new Panel();
     seams.api.projectDictionary.mockResolvedValueOnce(listAnswer([seams.entry("old", "pronounced")], 1));
+    seams.api.projectDictionary.mockResolvedValueOnce(listAnswer([seams.entry("remote", "server")], 2));
     await panel.mount();
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     await panel.type(panel.findInput(), "edited");
@@ -531,7 +532,7 @@ describe("a dictionary panel and the server it talks to", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(600); });
     await panel.foreignChange();
     expect(panel.text()).toContain("en:dict.changedElsewhere");
-    expect(seams.api.projectDictionary).toHaveBeenCalledTimes(1);
+    expect(seams.api.projectDictionary).toHaveBeenCalledTimes(2);
     await act(async () => {
       stale.resolve({ entries: [seams.entry("edited", "edited")] });
       await stale.promise;
@@ -543,6 +544,7 @@ describe("a dictionary panel and the server it talks to", () => {
   it("reports a refused save and keeps the draft for conflict recovery", async () => {
     const panel = new Panel();
     seams.api.projectDictionary.mockResolvedValueOnce(listAnswer([seams.entry("old", "pronounced")], 1));
+    seams.api.projectDictionary.mockResolvedValueOnce(listAnswer([seams.entry("remote", "server")], 2));
     await panel.mount();
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     await panel.type(panel.findInput(), "edited");
@@ -553,7 +555,7 @@ describe("a dictionary panel and the server it talks to", () => {
       refused.reject(new ApiError("project_changed", "someone else saved it"));
       await Promise.resolve();
     });
-    expect(seams.api.projectDictionary).toHaveBeenCalledTimes(1);
+    expect(seams.api.projectDictionary).toHaveBeenCalledTimes(2);
     expect(panel.text()).toContain("someone else saved it");
     expect(panel.findInput().value).toBe("edited");
     await panel.unmount();
