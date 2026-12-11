@@ -464,6 +464,8 @@ engine; the POST answers when that job is done, and a failed keep answers `bad_r
 
 ### voices
 
+`GET /voices/catalog` returns a `revision` and entries tagged with that same revision. `POST /voices/get` accepts `{name, revision?}`; older clients may omit `revision`. When a supplied revision is no longer current, the response includes `refresh_catalog: true` and leaves installed files unchanged.
+
 | Method | Path | Declared in |
 | --- | --- | --- |
 | GET | /voices | router.rs |

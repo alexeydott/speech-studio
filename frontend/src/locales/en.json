@@ -75,7 +75,8 @@
     "errNoLines": "Speaker {{spk}} has no lines to make a voice from",
     "errFailed": "Couldn't make a voice from speaker {{spk}}: {{detail}}",
     "catalogFailed": "Couldn't load the voice list: {{error}}",
-    "getFailed": "Couldn't download the voice {{name}}: {{error}}"
+    "getFailed": "Couldn't download the voice {{name}}: {{error}}",
+    "catalogStale": "The voice catalog changed and was refreshed. Select the voice again to download it."
   },
   "nav": {
     "more": "More",

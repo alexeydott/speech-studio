@@ -14,6 +14,7 @@ release notes on GitHub are taken from the release's section.
 - **Text cleanup and take repairs** remove short author labels after valid chat timestamps, keep ordinary text after invalid clock-like notes, and record the pauses actually present in repaired audio after tempo fitting.
 - **Dictionary edits** keep drafts after conflicts and offer explicit server or draft resolution; queued global saves use the latest content token.
 - **Kept recordings wait for quality checks before activation**, respect pinned takes, use the block language for transcription, and retain unique waveform identities across rollback.
+- **Cloud voice catalog downloads** use the selected catalog revision and keep the installed audio, transcript, and card consistent when a replacement fails.
 
 ## 0.5.2-preview.3 — 2026-12-11
 

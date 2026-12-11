@@ -75,7 +75,8 @@
     "errNoLines": "O falante {{spk}} não tem falas para criar uma voz",
     "errFailed": "Não foi possível criar uma voz do falante {{spk}}: {{detail}}",
     "catalogFailed": "Não foi possível carregar a lista de vozes: {{error}}",
-    "getFailed": "Não foi possível baixar a voz {{name}}: {{error}}"
+    "getFailed": "Não foi possível baixar a voz {{name}}: {{error}}",
+    "catalogStale": "O catálogo de vozes foi atualizado. Selecione a voz novamente para baixá-la."
   },
   "nav": {
     "more": "Mais",
