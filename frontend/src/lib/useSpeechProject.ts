@@ -67,6 +67,9 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
   const busy = useRef(0);
   /** A change notice that came while the saves were busy: the project is read again once the chain is done. */
   const missed = useRef(false);
+  const manualReloadMissed = useRef(false);
+  /** A foreign change notice received during a save: its read is still required after the write is acknowledged. */
+  const externalMissed = useRef(false);
   /**
    * The save generation: a revision conflict drops the saves still queued for a state the server no longer has, and a
    * whole-text replacement drops the ones queued for the old text.
@@ -146,6 +149,11 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
         if (disposed.current) return;
         // a replacement or a newer read has answered since this one started: its project is the one to keep
         if (at !== epoch.current || started !== read.current) return;
+        if (manualReloadMissed.current) {
+          manualReloadMissed.current = false;
+          if ((rev !== undefined && baseRev.current !== undefined && rev < baseRev.current) ||
+              (lastSaved.current !== null && JSON.stringify(p) !== JSON.stringify(lastSaved.current))) return;
+        }
         // an edit made while the read was on its way is newer than the read, but the read may carry this window's own
         // job's result (a take, a rewritten chapter, a transcript): merge it into the edited state rather than dropping
         // it, or the next save (accepted over the job's, same window) would write the old result back
@@ -188,6 +196,7 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
         failure.current = null;
         writeBlocked.current = false;
         unknown.current = false;
+        externalMissed.current = false;
         forgetConflict();
         baseRev.current = rev;
         lastSaved.current = p;
@@ -383,12 +392,17 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
         // a failed PUT must not block the merged read that preserves its dirty state: only a plain read has to wait for a
         // successful save
         if (busy.current === 0 && timer.current === null && (mergeMissed.current || (missed.current && !failed.current))) {
-          missed.current = false;
           if (mergeMissed.current) {
+            missed.current = false;
             failed.current = false;
             failure.current = null;
             reloadMerged();
-          } else load();
+          } else {
+            missed.current = false;
+            // The acknowledged PUT answer satisfies a manual reload deferred behind it. A foreign notice still needs
+            // a read because that change may have landed after this PUT's snapshot.
+            if (externalMissed.current || unknown.current || manualReloadMissed.current) load();
+          }
         }
       }
     });
@@ -399,20 +413,24 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
   useEffect(() => { reloadRef.current = reloadMerged; }, [reloadMerged]);
 
   const flush = useCallback(async () => {
+    let waitedSave = save();
+    let waitedRead: Promise<void> | null = null;
     for (;;) {
-      await save();
+      await waitedSave;
+      if (failure.current) return;
       const reading = rebaseRead.current;
-      if (reading) await reading;
-      const queued = pending.current;
-      await queued;
-      if (queued !== pending.current || timer.current !== null || busy.current > 0) continue;
-      if (rebase.current || rebaseWanted.current || mergeMissed.current) {
-        if (!rebase.current && rebaseWanted.current) reloadRef.current();
-        const nextRead = rebaseRead.current;
-        if (nextRead) await nextRead;
-        else await new Promise<void>((resolve) => { window.setTimeout(resolve, 0); });
+      if (reading && reading !== waitedRead) {
+        waitedRead = reading;
+        await reading;
+        if (failure.current) return;
         continue;
       }
+      const queued = pending.current;
+      if (queued !== waitedSave) {
+        waitedSave = queued;
+        continue;
+      }
+      if (rebase.current || rebaseWanted.current || mergeMissed.current) return;
       return;
     }
   }, [save]);
@@ -528,6 +546,7 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
     failure.current = null;
     writeBlocked.current = false;
     unknown.current = false;
+    externalMissed.current = false;
     baseRev.current = rev ?? projectRev(pid);
     lastSaved.current = fresh;
   }, [pid, clearHistory, forgetConflict]);
@@ -627,6 +646,7 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
       rebaseWanted.current = false;
       writeBlocked.current = false;
       unknown.current = false;
+      externalMissed.current = false;
       forgetConflict();
       if (rebaseTimer.current) { window.clearTimeout(rebaseTimer.current); rebaseTimer.current = null; }
       setProject(null);
@@ -659,11 +679,19 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
     // deferred reload below, and before a pending rebase's early return, which reason is why they are dropped here
     if (!isMine(n)) { past.current = []; future.current = []; counted(); }
     // a pending or needed rebase keeps the local state: a read must wait for it and the save of its merged state
-    if (rebase.current || rebaseWanted.current) { missed.current = true; return; }
+    if (rebase.current || rebaseWanted.current) {
+      if (!isMine(n)) externalMissed.current = true;
+      missed.current = true;
+      return;
+    }
     // Пока сохранения ждут очереди или идут, их снимки новее прочитанного с сервера: перечитывание откладывается до
     // конца цепочки, иначе оно подменит ещё не сохранённую правку. Правка, чьё сохранение не удалось, — тоже: пока
     // удачное сохранение не сменит её, чтение стёрло бы её и спрятало причину отказа.
-    if (timer.current || busy.current > 0 || failed.current) { missed.current = true; return; }
+    if (timer.current || busy.current > 0 || failed.current) {
+      if (!isMine(n)) externalMissed.current = true;
+      missed.current = true;
+      return;
+    }
     load();
   });
 
@@ -674,5 +702,9 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
     }
     void load();
   }, [load]);
-  return { project, error, saving, conflict, resolveConflict, edit, undo, redo, canUndo: history.undo > 0, canRedo: history.redo > 0, reload: load, refresh, pending: () => timer.current !== null || busy.current > 0, clearHistory, install, replace, flush, flushStrict };
+  const reload = useCallback(() => {
+    if (timer.current !== null || busy.current > 0) manualReloadMissed.current = true;
+    return load();
+  }, [load]);
+  return { project, error, saving, conflict, resolveConflict, edit, undo, redo, canUndo: history.undo > 0, canRedo: history.redo > 0, reload, refresh, pending: () => timer.current !== null || busy.current > 0, clearHistory, install, replace, flush, flushStrict };
 }
