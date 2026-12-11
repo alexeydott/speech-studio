@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chapterVoiceEngine, chapterVoiceOf, setChapterVoice } from "../src/lib/blockEdits";
+import { chapterVoiceEngine, chapterVoiceOf, MIXED_CHAPTER_VOICE, setChapterVoice } from "../src/lib/blockEdits";
 import type { Block, Chapter, SpeechProject } from "../src/lib/speech";
 
 const block = (id: string, speaker: string, text: string, engine?: string): Block => ({
@@ -21,9 +21,30 @@ describe("editing the voice of a chapter", () => {
     expect(chapter.blocks.map((b) => b.voice)).toEqual(["Пётр", "Пётр"]);
     expect(chapterVoiceOf(chapter)).toBe("Пётр");
     chapter.blocks[1].voice = "Анна";
-    expect(chapterVoiceOf(chapter)).toBeNull();
+    expect(chapterVoiceOf(chapter)).toBe(MIXED_CHAPTER_VOICE);
     expect(setChapterVoice(chapter, null)).toBe(2);
     expect(chapter.blocks.map((b) => b.voice)).toEqual([null, null]);
+    expect(chapterVoiceOf(chapter)).toBeNull();
+  });
+
+  it("clears approval when a chapter voice changes, but preserves it for unchanged blocks", () => {
+    const edited = chapter([
+      { ...block("a", "Anna", "One"), voice: "New voice", review: "approved", approved_take: 1 },
+      { ...block("b", "Anna", "Two"), voice: "Old voice", review: "approved", approved_take: 2 },
+    ]);
+    expect(setChapterVoice(edited, "New voice")).toBe(1);
+    expect([edited.blocks[0].review, edited.blocks[0].approved_take]).toEqual(["approved", 1]);
+    expect([edited.blocks[1].review, edited.blocks[1].approved_take]).toEqual([undefined, undefined]);
+  });
+
+  it("keeps pinned blocks on their pinned voice during a chapter voice change", () => {
+    const edited = chapter([
+      { ...block("a", "Anna", "One"), voice: "Pinned voice", pinned: 2, review: "approved", approved_take: 2 },
+      { ...block("b", "Anna", "Two"), voice: "Old voice" },
+    ]);
+    expect(setChapterVoice(edited, "New voice")).toBe(1);
+    expect([edited.blocks[0].voice, edited.blocks[0].review, edited.blocks[0].approved_take]).toEqual(["Pinned voice", "approved", 2]);
+    expect(edited.blocks[1].voice).toBe("New voice");
   });
 });
 
