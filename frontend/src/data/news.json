@@ -1,5 +1,26 @@
 [
   {
+    "id": "speech-studio-0-6-1-preview-1",
+    "date": "2026-12-11",
+    "release": "https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.1",
+    "title": {
+      "en": "Speech Studio 0.6.1-preview.1",
+      "ru": "Speech Studio 0.6.1-preview.1",
+      "zh": "Speech Studio 0.6.1-preview.1",
+      "es": "Speech Studio 0.6.1-preview.1",
+      "fr": "Speech Studio 0.6.1-preview.1",
+      "pt": "Speech Studio 0.6.1-preview.1"
+    },
+    "body": {
+      "en": "This preview combines upstream 0.6 with the fork’s editor and voice tools. You can spell out numbers and dates in selected blocks and undo the conversion in one step. Dictionary conflicts now let you choose between keeping your draft and loading the saved version.",
+      "ru": "В эту версию вошли обновления upstream 0.6 и инструменты форка для редактирования текста и работы с голосами. Числа и даты в выбранных блоках можно записать словами и отменить преобразование одним действием. При конфликте словаря можно сохранить свой черновик или загрузить версию с сервера.",
+      "zh": "此预览版整合了上游 0.6 的更新以及本分支的文本编辑和语音工具。可将选中块中的数字和日期转换为文字，并一步撤销。词典发生冲突时，可以保留草稿或载入服务器上保存的版本。",
+      "es": "Esta versión combina las novedades de 0.6 con las herramientas de edición y voz de esta rama. Puedes escribir con palabras los números y las fechas de los bloques seleccionados y deshacer la conversión en un paso. Si hay un conflicto en el diccionario, puedes conservar el borrador o cargar la versión guardada.",
+      "fr": "Cette version réunit les nouveautés de la version 0.6 et les outils de texte et de voix de cette branche. Vous pouvez écrire en toutes lettres les nombres et les dates des blocs sélectionnés, puis annuler en une seule opération. En cas de conflit dans le dictionnaire, vous pouvez conserver le brouillon ou charger la version enregistrée.",
+      "pt": "Esta versão reúne as novidades da versão 0.6 e as ferramentas de edição e voz desta variante. Pode escrever por extenso os números e as datas dos blocos selecionados e desfazer a conversão numa só operação. Em caso de conflito no dicionário, pode manter o rascunho ou carregar a versão guardada."
+    }
+  },
+  {
     "id": "speech-studio-0-5-2-preview-3",
     "date": "2026-12-11",
     "release": "https://github.com/alexeydott/speech-studio/releases/tag/v0.5.2-preview.3",
