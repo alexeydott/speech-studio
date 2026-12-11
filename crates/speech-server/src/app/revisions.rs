@@ -11,7 +11,10 @@ use super::{context, events};
 pub(crate) const PROJECT_CHANGED: &str = "project_changed";
 const MAX_SAFE_REVISION: u64 = 9_007_199_254_740_991;
 
-fn revision_file(dir: &Path) -> PathBuf { dir.join("project.rev") }
+fn revision_file(dir: &Path) -> PathBuf {
+    let pid = dir.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
+    dir.parent().unwrap_or(dir).join(".speech-revisions").join(format!("{pid}.revision"))
+}
 
 fn stored_revision(dir: &Path) -> Result<u64, String> {
     let file = revision_file(dir);
@@ -26,8 +29,8 @@ fn stored_revision(dir: &Path) -> Result<u64, String> {
 fn persist_revision(dir: &Path, revision: u64) -> Result<(), String> {
     use std::io::Write;
     let file = revision_file(dir);
-    let tmp = dir.join("project.rev.tmp");
-    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let tmp = file.with_extension("revision.tmp");
+    std::fs::create_dir_all(file.parent().unwrap_or(dir)).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut staged = std::fs::File::create(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
     staged.write_all(revision.to_string().as_bytes()).map_err(|e| format!("{}: {e}", tmp.display()))?;
     staged.sync_all().map_err(|e| format!("{}: {e}", tmp.display()))?;
@@ -214,7 +217,8 @@ mod tests {
 
     #[tokio::test]
     async fn failed_writes_do_not_advance_the_revision_or_mark_the_request_saved() {
-        let dir = std::path::PathBuf::from(uuid::Uuid::new_v4().simple().to_string());
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join(uuid::Uuid::new_v4().simple().to_string());
         let pid = dir.to_str().unwrap();
         let request = context::RequestContext::new("api".into(), None);
         let outcome = request.outcome();
@@ -233,7 +237,8 @@ mod tests {
 
     #[tokio::test]
     async fn an_exact_revision_refuses_even_the_same_author_s_save_over_it() {
-        let dir = std::path::PathBuf::from(uuid::Uuid::new_v4().simple().to_string());
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join(uuid::Uuid::new_v4().simple().to_string());
         context::RequestContext::new("agent".into(), None)
             .run(async { save_with_revision(&dir, || Ok(())).unwrap() })
             .await;
@@ -258,7 +263,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_conflict_never_calls_the_writer_and_marks_the_request_outcome() {
-        let dir = std::path::PathBuf::from(uuid::Uuid::new_v4().simple().to_string());
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join(uuid::Uuid::new_v4().simple().to_string());
         context::RequestContext::new("agent".into(), None)
             .run(async {
                 save_with_revision(&dir, || Ok(())).unwrap();
@@ -284,7 +290,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_job_save_counts_as_another_author_so_the_window_rebases_on_its_takes() {
-        let dir = std::path::PathBuf::from(uuid::Uuid::new_v4().simple().to_string());
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join(uuid::Uuid::new_v4().simple().to_string());
         let pid = dir.to_str().unwrap();
         // the window saves the project it has read
         context::RequestContext::new("window:one".into(), Some(0))
