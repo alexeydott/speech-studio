@@ -7,8 +7,11 @@ import type { Block, QcSettings, SpeechParams, SpeechProject, SpeechSettings, Ta
 import { useSpeechProject } from "../src/lib/useSpeechProject";
 
 /** The saves of the window, driven by the test: `get` answers with the server's copy, `put` records what was sent. */
-const speech = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }));
-vi.mock("../src/lib/speech", () => ({ speechApi: { getWithRev: async (pid: string) => ({ project: await speech.get(pid) }), putWithRev: async (pid: string, project: unknown) => ({ project: await speech.put(pid, project) }) }, engineOf: () => "higgs" }));
+const speech = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), rev: undefined as number | undefined }));
+vi.mock("../src/lib/speech", () => ({ speechApi: {
+  getWithRev: async (pid: string) => { const rev = speech.rev; return { project: await speech.get(pid), rev }; },
+  putWithRev: async (pid: string, project: unknown) => { const rev = speech.rev; return { project: await speech.put(pid, project), rev }; },
+}, engineOf: () => "higgs" }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -60,6 +63,7 @@ let container: HTMLElement;
 beforeEach(() => {
   speech.get.mockReset();
   speech.put.mockReset();
+  speech.rev = undefined;
   api = null;
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -217,6 +221,25 @@ describe("saves of the window", () => {
     await tick();
     expect(speech.get).toHaveBeenCalledTimes(1);
     expect(firstText(api!.project!)).toBe("two");
+  });
+
+  it("accepts a newer revision returned by a reload deferred behind a save", async () => {
+    const base = project([block("a", "one", [take(1)])]);
+    speech.get.mockResolvedValue(base);
+    const write = deferred<SpeechProject>();
+    speech.rev = 1;
+    speech.put.mockImplementationOnce(() => write.promise);
+    await render();
+    await act(async () => { api!.edit((p) => ({ ...p, chapters: [{ id: "c", title: "", blocks: [block("a", "two", [take(1)])] }] })); });
+    let flushing!: Promise<void>;
+    await act(async () => { flushing = api!.flush(); });
+    speech.get.mockResolvedValue(project([block("a", "server update", [take(1), take(2)])]));
+    speech.rev = 2;
+    await act(async () => { await api!.reload(); });
+    await act(async () => { write.resolve(project([block("a", "two", [take(1)])])); await flushing; });
+    await tick();
+    expect(speech.get).toHaveBeenCalledTimes(2);
+    expect(firstText(api!.project!)).toBe("server update");
   });
 
   it("puts the kept copy on the answer a partial recovery saved before it failed", async () => {

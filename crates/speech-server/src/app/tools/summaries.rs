@@ -137,6 +137,13 @@ pub(super) fn paged(args: &Value, value: &Value, field: &str, rev: Option<Value>
     if value.get("error").is_some() {
         return value.clone();
     }
+    if value.get("entry_id").is_some() && value.get("data_base64").is_some() {
+        let mut chunk = value.clone();
+        if let Some(rev) = rev {
+            chunk["rev"] = rev;
+        }
+        return chunk;
+    }
     if value.get("total").and_then(Value::as_u64).is_some()
         && value.get("from").and_then(Value::as_u64).is_some()
         && value.get("next").and_then(Value::as_u64).is_some()

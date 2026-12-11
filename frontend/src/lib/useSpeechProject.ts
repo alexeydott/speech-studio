@@ -85,6 +85,8 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
   const read = useRef(0);
   /** The failure the last save chain ended with, for an action that must not go on after a failed save. */
   const failure = useRef<string | null>(null);
+  /** Identifies the newest queued save so an older failure cannot own a later snapshot's error state. */
+  const saveAttempt = useRef(0);
   /** The last state the server answered with: the base a read after a job of this window is merged against. */
   const lastSaved = useRef<T | null>(null);
   /** A job of this window saved while saves were queued: the queued snapshots are older than the job and must not be
@@ -151,8 +153,13 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
         if (at !== epoch.current || started !== read.current) return;
         if (manualReloadMissed.current) {
           manualReloadMissed.current = false;
-          if ((rev !== undefined && baseRev.current !== undefined && rev < baseRev.current) ||
-              (lastSaved.current !== null && JSON.stringify(p) !== JSON.stringify(lastSaved.current))) return;
+          const differsFromAcknowledgedWrite = lastSaved.current !== null &&
+            JSON.stringify(p) !== JSON.stringify(lastSaved.current);
+          const olderRevision = differsFromAcknowledgedWrite && rev !== undefined &&
+            baseRev.current !== undefined && rev <= baseRev.current;
+          const unversionedStaleAnswer = differsFromAcknowledgedWrite &&
+            (rev === undefined || baseRev.current === undefined);
+          if (olderRevision || unversionedStaleAnswer) return;
         }
         // an edit made while the read was on its way is newer than the read, but the read may carry this window's own
         // job's result (a take, a rewritten chapter, a transcript): merge it into the edited state rather than dropping
@@ -303,6 +310,7 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
     // должно подменить latest.current более старым снимком и увести в PUT не ту правку.
     const snapshot = latest.current;
     const generation = epoch.current;
+    const attempt = ++saveAttempt.current;
     busy.current += 1;
     // Сохранения этого окна идут по одному: следующее начинается, когда ответило предыдущее. Flush ждёт всю очередь,
     // поэтому замена текста не может обогнать уже начатое сохранение и быть им перезаписанной.
@@ -364,6 +372,7 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
             failure.current = null;
           }
         } catch (e) {
+          if (attempt !== saveAttempt.current) return;
           // An edit, reload or job notice may already have started a newer save/rebase while this request was pending.
           // Its late failure must not mark that newer state failed or prevent the queued read from reconciling it.
           if (generation !== epoch.current) return;
@@ -398,10 +407,12 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
             failure.current = null;
             reloadMerged();
           } else {
+            const shouldRead = missed.current || externalMissed.current || unknown.current || manualReloadMissed.current;
             missed.current = false;
             // The acknowledged PUT answer satisfies a manual reload deferred behind it. A foreign notice still needs
             // a read because that change may have landed after this PUT's snapshot.
-            if (externalMissed.current || unknown.current || manualReloadMissed.current) load();
+            // A stale manual-reload answer is discarded while a newer revision is accepted.
+            if (shouldRead) load();
           }
         }
       }

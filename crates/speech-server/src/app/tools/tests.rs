@@ -402,10 +402,14 @@ fn a_dictionary_page_names_its_revision_and_the_save_carries_it_back() {
     let tool = |name: &str| super::tools().iter().find(|tool| tool.name == name).unwrap();
     let read = (tool("project_dictionary_get").call)(&json!({ "pid": "p1", "rev": 7 })).unwrap();
     assert_eq!(read.path, "/projects/p1/dictionary?from=0&limit=200&rev=7");
+    let chunk = (tool("project_dictionary_get").call)(&json!({ "pid": "p1", "entry_id": "large", "offset": 16384, "chunk_bytes": 4096, "rev": 7 })).unwrap();
+    assert_eq!(chunk.path, "/projects/p1/dictionary?entry_id=large&offset=16384&chunk_bytes=4096&rev=7");
     let save = (tool("project_dictionary_set").call)(&json!({ "pid": "p1", "entries": [], "rev": 7 })).unwrap();
     assert_eq!((save.method, save.path.as_str()), (Method::PUT, "/projects/p1/dictionary?rev=7"));
     let global_read = (tool("dictionary_get").call)(&json!({ "rev": "abc" })).unwrap();
     assert_eq!(global_read.path, "/dictionary?from=0&limit=200&rev=abc");
+    let global_chunk = (tool("dictionary_get").call)(&json!({ "entry_id": "large", "offset": 0, "rev": "abc" })).unwrap();
+    assert_eq!(global_chunk.path, "/dictionary?entry_id=large&offset=0&rev=abc");
     let global_save = (tool("dictionary_set").call)(&json!({ "entries": [], "rev": "abc" })).unwrap();
     assert_eq!(global_save.path, "/dictionary?rev=abc");
 }
@@ -419,6 +423,15 @@ fn a_server_paged_dictionary_answer_is_not_sliced_a_second_time() {
     assert_eq!(ids, ["e5", "e6"]);
     assert_eq!((shaped["from"].as_u64(), shaped["next"].as_u64(), shaped["total"].as_u64()), (Some(5), Some(7), Some(500)));
     assert_eq!(shaped["rev"].as_u64(), Some(7));
+}
+
+#[test]
+fn a_dictionary_chunk_passes_through_with_its_revision() {
+    let value = json!({ "entry_id": "large", "offset": 0, "next_offset": 10, "total_bytes": 20, "data_base64": "e30=", "complete": false });
+    let shaped = super::summaries::shape("dictionary_get", &json!({ "entry_id": "large" }), value, None, Some("token".into()));
+    assert_eq!(shaped["entry_id"], "large");
+    assert_eq!(shaped["next_offset"], 10);
+    assert_eq!(shaped["rev"], "token");
 }
 
 #[test]

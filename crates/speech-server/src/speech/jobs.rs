@@ -211,7 +211,7 @@ pub fn keys_cached(p: &SpeechPaths, project: &SpeechProject) -> BTreeMap<String,
     let stress_model = crate::engines::stress::omograph_model(&p.models_root);
     let settings_sig = format!("{selection}\u{1f}{stress_model}\u{1f}{}", serde_json::to_string(&project.settings).unwrap_or_default());
     let compiled = crate::text::pron_dict::compiled(&entries);
-    let entries_sig = compiled.content_key;
+    let entries_sig = compiled.content_key();
     let id = format!("{}|{}|{}|{}", p.workspace.display(), project.kind, project.created, project.name);
     let known = {
         let cache = keys_cache().lock().unwrap_or_else(|poisoned| poisoned.into_inner());

@@ -1186,6 +1186,14 @@ mod tests {
         ]);
         assert!(blocks[1].pause_ms.unwrap_or_default() >= SCENE_BREAK_MS);
     }
+
+    #[test]
+    fn blank_paragraphs_with_clear_speaker_labels_store_the_labels_as_speakers() {
+        let project = from_blank_lines("Book", "Anna: Hello.\n\nBob: Hi.", "Narrator");
+        let blocks: Vec<_> = project.blocks().collect();
+        assert_eq!(blocks.iter().map(|block| block.speaker.as_str()).collect::<Vec<_>>(), vec!["Anna", "Bob"]);
+        assert_eq!(blocks.iter().map(|block| block.text.as_str()).collect::<Vec<_>>(), vec!["Hello.", "Hi."]);
+    }
     #[test]
     fn one_voice_speaks_every_block_with_the_project_s_and_keeps_the_cast() {
         let mut p = SpeechProject::default();

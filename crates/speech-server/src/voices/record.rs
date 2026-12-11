@@ -332,44 +332,75 @@ fn files_of(items: &[serde_json::Value]) -> std::collections::HashMap<&str, (u64
 
 /// Голоса каталога: строки metadata.jsonl, обогащённые списком файлов датасета — размер и SHA-256 аудио (mp3 или wav)
 /// и размер txt рядом. Строка без своего аудиофайла в датасете в каталог не попадает.
-fn voices_of(items: &[serde_json::Value], meta: &[serde_json::Value], revision: &str) -> Vec<serde_json::Value> {
-    let files = files_of(items);
-    let mut voices: Vec<serde_json::Value> = meta
-        .iter()
-        .filter_map(|row| {
-            let file = row.get("file")?.as_str()?;
-            if file.contains('/') || file.contains('\\') || file.contains("..") {
-                return None;
-            }
-            let (size, sha256) = files.get(file).copied()?;
-            let name = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
-            let txt_size = files.get(format!("{name}.txt").as_str()).map(|(s, _)| *s);
-            let field = |k: &str| row.get(k).cloned().unwrap_or(serde_json::Value::Null);
-            Some(serde_json::json!({
-                "name": name,
-                "file": file,
-                "displayName": row.get("name").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or(name),
-                "gender": field("gender"),
-                "age_group": field("age_group"),
-                "language": field("language"),
-                "description": field("description"),
-                "duration_s": field("duration_s"),
-                "birth_year": field("birth_year"),
-                "url": file_url(file, revision),
-                "revision": revision,
-                "size": size,
-                "sha256": sha256,
-                "txt_size": txt_size,
-            }))
+#[derive(Debug)]
+struct VoiceMetadata {
+    file: String,
+    name: Option<String>,
+    gender: Option<String>,
+    age_group: Option<String>,
+    language: Option<String>,
+    description: Option<String>,
+    duration_s: Option<f64>,
+    birth_year: Option<u32>,
+}
+
+impl VoiceMetadata {
+    fn from_json(row: &serde_json::Value) -> Option<Self> {
+        let file = row.get("file")?.as_str()?.trim().to_string();
+        let text = |key: &str| row.get(key).and_then(|v| v.as_str()).map(str::to_string);
+        let number = |key: &str| match row.get(key) {
+            Some(serde_json::Value::Number(n)) => n.as_f64(),
+            Some(serde_json::Value::String(s)) => s.trim().parse::<f64>().ok(),
+            _ => None,
+        };
+        let birth_year = number("birth_year").and_then(|n| {
+            (n.fract() == 0.0 && n >= 0.0 && n <= u32::MAX as f64).then_some(n as u32)
+        });
+        Some(Self {
+            file, name: text("name"), gender: text("gender"), age_group: text("age_group"),
+            language: text("language"), description: text("description"),
+            duration_s: number("duration_s"), birth_year,
         })
-        .collect();
+    }
+}
+
+fn text_field(value: Option<&str>) -> serde_json::Value {
+    value.map(str::trim).filter(|s| !s.is_empty())
+        .map_or(serde_json::Value::Null, |s| serde_json::Value::String(s.to_string()))
+}
+
+fn lower_field(value: Option<&str>) -> serde_json::Value {
+    value.map(str::trim).filter(|s| !s.is_empty())
+        .map_or(serde_json::Value::Null, |s| serde_json::Value::String(s.to_ascii_lowercase()))
+}
+
+fn voices_of(items: &[serde_json::Value], meta: &[VoiceMetadata], revision: &str) -> Vec<serde_json::Value> {
+    let files = files_of(items);
+    let mut voices: Vec<serde_json::Value> = meta.iter().filter_map(|row| {
+        let file = row.file.trim();
+        if file.contains('/') || file.contains('\\') || file.contains("..") { return None; }
+        let (size, sha256) = files.get(file).copied()?;
+        let name = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
+        let txt_size = files.get(format!("{name}.txt").as_str()).map(|(s, _)| *s);
+        let display_name = row.name.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or(name);
+        Some(serde_json::json!({
+            "name": name, "file": file, "displayName": display_name,
+            "gender": lower_field(row.gender.as_deref()),
+            "age_group": lower_field(row.age_group.as_deref()),
+            "language": lower_field(row.language.as_deref()),
+            "description": text_field(row.description.as_deref()),
+            "duration_s": row.duration_s.filter(|d| d.is_finite() && *d >= 0.0),
+            "birth_year": row.birth_year,
+            "url": file_url(file, revision), "revision": revision,
+            "size": size, "sha256": sha256, "txt_size": txt_size,
+        }))
+    }).collect();
     voices.sort_by(|a, b| a["displayName"].as_str().cmp(&b["displayName"].as_str()));
     voices
 }
-
 /// Строки metadata.jsonl датасета (обычный файл git): по строке на голос. Битые строки пропускаются (ревизия
 /// закреплена, но лучше отдать остальной каталог, чем уронить весь).
-fn fetch_metadata(client: &reqwest::blocking::Client, revision: &str) -> Result<Vec<serde_json::Value>, String> {
+fn fetch_metadata(client: &reqwest::blocking::Client, revision: &str) -> Result<Vec<VoiceMetadata>, String> {
     let url = file_url("metadata.jsonl", revision);
     let text = client
         .get(&url)
@@ -381,18 +412,16 @@ fn fetch_metadata(client: &reqwest::blocking::Client, revision: &str) -> Result<
     Ok(metadata_rows(&text))
 }
 
-fn metadata_rows(text: &str) -> Vec<serde_json::Value> {
-    text.lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .filter_map(|line| match serde_json::from_str::<serde_json::Value>(line) {
-            Ok(v) => Some(v),
+fn metadata_rows(text: &str) -> Vec<VoiceMetadata> {
+    text.lines().map(str::trim).filter(|line| !line.is_empty()).filter_map(|line| {
+        match serde_json::from_str::<serde_json::Value>(line) {
+            Ok(v) => VoiceMetadata::from_json(&v),
             Err(e) => {
                 tracing::warn!("voices catalog: a metadata line is not JSON, skipped: {e}");
                 None
             }
-        })
-        .collect()
+        }
+    }).collect()
 }
 
 /// Фильтры каталога голосов (окно и MCP отдают один и тот же отбор): пол, возраст (adult/child), язык (ISO 639-1),
@@ -997,6 +1026,23 @@ mod tests {
         assert_eq!(next_page(&reqwest::header::HeaderMap::new()), None);
     }
 
+    #[test]
+    fn metadata_rows_reject_bad_types_and_normalize_optional_values() {
+        let rows = metadata_rows(concat!(
+            "{\"file\":\" A.mp3 \",\"name\":\"  Anna  \",\"gender\":4,\"age_group\":null,\"language\":\" RU \",\"description\":\"  Voice  \",\"duration_s\":\"NaN\",\"birth_year\":-1}\n",
+            "{\"file\":17,\"name\":\"bad file\"}\n",
+            "{\"file\":\"b.mp3\",\"duration_s\":-2,\"birth_year\":\"2001\"}\n",
+        ));
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].file, "A.mp3");
+        assert_eq!(rows[0].name.as_deref(), Some("  Anna  "));
+        assert!(rows[0].gender.is_none() && rows[0].age_group.is_none());
+        assert_eq!(rows[0].language.as_deref(), Some(" RU "));
+        assert!(rows[0].duration_s.unwrap().is_nan());
+        assert_eq!(rows[0].birth_year, None);
+        assert_eq!(rows[1].duration_s, Some(-2.0));
+        assert_eq!(rows[1].birth_year, Some(2001));
+    }
     #[test]
     fn the_catalog_filters_by_the_metadata_fields() {
         let meta = metadata_rows(concat!(
