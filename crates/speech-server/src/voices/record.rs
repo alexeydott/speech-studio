@@ -675,8 +675,10 @@ fn fetch_voice_locked(
     let card_ok = card.source_revision == revision
         && crate::voices::library::read_card(dir, base).is_ok_and(|current| current == card);
     if audio_ok && text_ok && card_ok { return Ok(entry); }
-    let stage = tempfile::Builder::new().prefix("voice-stage-").tempdir_in(dir).map_err(|e| e.to_string())?;
-    let staged_audio = stage.path().join(format!("{base}.{ext}"));
+    let stage = dir.join(format!(".{base}.cloud-stage"));
+    std::fs::create_dir_all(&stage).map_err(|e| format!("{}: {e}", stage.display()))?;
+    let staged_audio = stage.join(format!("{base}.{ext}"));
+    if staged_audio.exists() { std::fs::remove_file(&staged_audio).map_err(|e| format!("{}: {e}", staged_audio.display()))?; }
     fetch_checked(&client, &audio, &staged_audio, size, sha256, &|_| {}).map_err(|e| {
         if e.contains("404") { invalidate_catalog_revision(&revision); }
         e
@@ -686,14 +688,17 @@ fn fetch_voice_locked(
         if txt > VOICE_FILE_LIMIT {
             return Err(t!("voices-bad-size", name = format!("{name}.txt")));
         }
-        let staged_text = stage.path().join(format!("{base}.txt"));
+        let staged_text = stage.join(format!("{base}.txt"));
+        if staged_text.exists() { std::fs::remove_file(&staged_text).map_err(|e| format!("{}: {e}", staged_text.display()))?; }
         fetch_checked(&client, &file_url(&format!("{name}.txt"), &revision), &staged_text, txt, None, &|_| {}).map_err(|e| {
             if e.contains("404") { invalidate_catalog_revision(&revision); }
             e
         })?;
         staged.push((staged_text, dir.join(format!("{base}.txt"))));
+    } else {
+        discard_obsolete_partials(&stage.join(format!("{base}.txt")), std::path::Path::new(""))?;
     }
-    let card_path = stage.path().join(format!("{base}.json"));
+    let card_path = stage.join(format!("{base}.json"));
     std::fs::write(&card_path, serde_json::to_vec_pretty(&card).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     staged.push((card_path, dir.join(format!("{base}.json"))));
     for ext in crate::voices::library::AUDIO_EXTS {
@@ -704,35 +709,61 @@ fn fetch_voice_locked(
         let path = dir.join(format!("{base}.{ext}"));
         if !staged.iter().any(|(_, target)| *target == path) && path.exists() { staged.push((std::path::PathBuf::new(), path)); }
     }
-    publish_voice_files(stage.path(), &staged)?;
+    publish_voice_files(&stage, &staged)?;
     Ok(entry)
 }
 
 fn publish_voice_files(stage: &std::path::Path, staged: &[(std::path::PathBuf, std::path::PathBuf)]) -> Result<(), String> {
+    let backup_dir = stage.join(format!("backup-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&backup_dir).map_err(|e| format!("{}: {e}", backup_dir.display()))?;
     let mut backed_up = Vec::new();
     let mut installed = Vec::new();
     for (index, (source, target)) in staged.iter().enumerate() {
-        let backup = stage.join(format!("backup-{index}"));
+        let backup = backup_dir.join(format!("{index}"));
         if target.exists() {
             if let Err(e) = std::fs::rename(target, &backup) {
-                rollback_voice_files(&backed_up, &installed);
-                return Err(format!("{}: {e}", target.display()));
+                let cause = format!("{}: {e}", target.display());
+                return Err(match rollback_voice_files(&backed_up, &installed) {
+                    Ok(()) => { remove_empty_stage_dir(&backup_dir); cause }
+                    Err(rollback) => format!("voice_rollback_failed: {cause}; {rollback}; recovery files are in {}", backup_dir.display()),
+                });
             }
             backed_up.push((backup, target.clone()));
         }
         if source.as_os_str().is_empty() { continue; }
         if let Err(e) = std::fs::rename(source, target) {
-            rollback_voice_files(&backed_up, &installed);
-            return Err(format!("{}: {e}", target.display()));
+            let cause = format!("{}: {e}", target.display());
+            return Err(match rollback_voice_files(&backed_up, &installed) {
+                Ok(()) => { remove_empty_stage_dir(&backup_dir); cause }
+                Err(rollback) => format!("voice_rollback_failed: {cause}; {rollback}; recovery files are in {}", backup_dir.display()),
+            });
         }
         installed.push(target.clone());
     }
+    remove_empty_stage_dir(&backup_dir);
+    remove_empty_stage_dir(stage);
     Ok(())
 }
 
-fn rollback_voice_files(backups: &[(std::path::PathBuf, std::path::PathBuf)], installed: &[std::path::PathBuf]) {
-    for target in installed { let _ = std::fs::remove_file(target); }
-    for (backup, target) in backups.iter().rev() { let _ = std::fs::rename(backup, target); }
+fn remove_empty_stage_dir(path: &std::path::Path) {
+    if let Err(e) = std::fs::remove_dir(path) {
+        if !matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::DirectoryNotEmpty) {
+            tracing::warn!("{}: the empty voice staging directory was kept: {e}", path.display());
+        }
+    }
+}
+
+fn rollback_voice_files(backups: &[(std::path::PathBuf, std::path::PathBuf)], installed: &[std::path::PathBuf]) -> Result<(), String> {
+    let mut errors = Vec::new();
+    for target in installed {
+        if let Err(e) = std::fs::remove_file(target) { errors.push(format!("remove {}: {e}", target.display())); }
+    }
+    for (backup, target) in backups.iter().rev() {
+        if backup.exists() {
+            if let Err(e) = std::fs::rename(backup, target) { errors.push(format!("restore {} from {}: {e}", target.display(), backup.display())); }
+        }
+    }
+    if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
 }
 
 /// Скачать пак голосов (VibeVoice) закреплённой ревизии, сверить SHA-256 и распаковать в `dir` (плоско, .mp3+.txt
@@ -875,6 +906,18 @@ mod tests {
     }
 
     #[test]
+    fn a_rollback_failure_is_reported_and_keeps_its_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let backup = dir.path().join("backup-audio");
+        let target = dir.path().join("voice.mp3");
+        std::fs::write(&backup, b"previous audio").unwrap();
+        std::fs::create_dir(&target).unwrap();
+        let error = rollback_voice_files(&[(backup.clone(), target)], &[]).unwrap_err();
+        assert!(error.contains("restore"));
+        assert_eq!(std::fs::read(backup).unwrap(), b"previous audio");
+    }
+
+    #[test]
     fn voice_downloads_are_pinned_to_a_commit() {
         // The urls of a process that has not asked HF yet use the pinned commit: no branch name, always a commit.
         for url in [VOICE_PACK_URL.to_string(), file_url("RU_Female_x.mp3", VOICES_REVISION)] {
@@ -891,6 +934,19 @@ mod tests {
         assert_eq!(partial_path(dest, VOICE_PACK_URL), std::path::PathBuf::from("_voice-pack.zip.part"));
         let revision = "a".repeat(40);
         assert_eq!(partial_path(dest, &file_url("pack.zip", &revision)), std::path::PathBuf::from(format!("_voice-pack.zip.{revision}.part")));
+    }
+
+    #[test]
+    fn cloud_downloads_keep_the_current_resume_part_and_drop_obsolete_revisions() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("voice.mp3");
+        let old = dest.with_extension("mp3.old.part");
+        let current = dest.with_extension("mp3.current.part");
+        std::fs::write(&old, b"obsolete").unwrap();
+        std::fs::write(&current, b"resume me").unwrap();
+        discard_obsolete_partials(&dest, &current).unwrap();
+        assert!(!old.exists());
+        assert_eq!(std::fs::read(current).unwrap(), b"resume me");
     }
 
     #[test]
