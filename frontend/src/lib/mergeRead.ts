@@ -143,7 +143,7 @@ function mergeArray(before: readonly unknown[], cur: readonly unknown[], read: r
   const merged = (key: string) => {
     // a block the person moved to another chapter is gone from this array but still itself in the document: merge it with
     // its own before/read image wherever the server has it
-    const localItem = local.get(key) ?? (key.startsWith("id:") ? context.cur.get(key.slice(3)) : undefined);
+    const localItem = local.get(key) ?? (key.startsWith("id:") ? context.cur.get(key) : undefined);
     if (localItem === undefined) return undefined;
     const id = idOf(localItem);
     if (!belongsHere(id)) return undefined;
