@@ -219,7 +219,7 @@ mod tests {
     async fn failed_writes_do_not_advance_the_revision_or_mark_the_request_saved() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join(uuid::Uuid::new_v4().simple().to_string());
-        let pid = dir.to_str().unwrap();
+        let pid = dir.file_name().unwrap().to_str().unwrap();
         let request = context::RequestContext::new("api".into(), None);
         let outcome = request.outcome();
         request

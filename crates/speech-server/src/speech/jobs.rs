@@ -112,6 +112,9 @@ pub fn rename_voice(p: &SpeechPaths, from: &str, to: &str, rename: impl FnOnce()
     let mut using: Vec<(String, BTreeMap<String, String>)> = Vec::new();
     for entry in std::fs::read_dir(&p.workspace).into_iter().flatten().flatten() {
         let pid = entry.file_name().to_string_lossy().into_owned();
+        if !crate::platform::workspace::is_pid(&pid) {
+            continue;
+        }
         if !crate::speech::project_path(&p.workspace, &pid).is_file() {
             continue;
         }

@@ -589,7 +589,20 @@ mod tests {
         let (status, saved) = send(&app, request).await;
         assert_eq!((status, saved["entries"][0]["id"].as_str()), (StatusCode::OK, Some("e1")));
         // сохранение словаря принадлежит окну, а не студии: иначе окно считает собственную правку чужой
-        let notice: Value = serde_json::from_str(&events.try_recv().expect("a project change was published")).unwrap();
+        let notice = loop {
+            let raw = match events.try_recv() {
+                Ok(raw) => raw,
+                Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => continue,
+                Err(error) => panic!("the window dictionary save should publish its project event: {error}"),
+            };
+            let notice: Value = serde_json::from_str(&raw).unwrap();
+            if notice["changed"] == "project"
+                && notice["pid"] == "dict1"
+                && notice["by"] == "window:window-one"
+            {
+                break notice;
+            }
+        };
         assert_eq!((notice["changed"].as_str(), notice["pid"].as_str(), notice["by"].as_str()), (Some("project"), Some("dict1"), Some("window:window-one")));
     }
 

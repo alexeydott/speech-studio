@@ -80,7 +80,7 @@ pub async fn list(State(st): State<AppState>) -> Response {
     let p = paths(&st);
     let res = joined(tokio::task::spawn_blocking(move || {
         let mut out: Vec<Value> = std::fs::read_dir(&p.workspace)
-            .map(|rd| rd.flatten().map(|e| e.path()).filter(|d| d.join("project.json").is_file()).filter_map(|d| summary(&p, &d)).collect())
+            .map(|rd| rd.flatten().filter(|e| crate::platform::workspace::is_pid(&e.file_name().to_string_lossy())).map(|e| e.path()).filter(|d| d.join("project.json").is_file()).filter_map(|d| summary(&p, &d)).collect())
             .unwrap_or_default();
         out.sort_by_key(|v| std::cmp::Reverse(v["mtime"].as_u64().unwrap_or(0)));
         out
@@ -96,6 +96,9 @@ pub async fn list(State(st): State<AppState>) -> Response {
 fn keyed_project(workspace: &Path, key: &str) -> Option<(String, SpeechProject)> {
     std::fs::read_dir(workspace).ok()?.flatten().find_map(|e| {
         let pid = e.file_name().to_string_lossy().into_owned();
+        if !crate::platform::workspace::is_pid(&pid) {
+            return None;
+        }
         let project = crate::speech::load(workspace, &pid).ok()?;
         (project.key == key).then_some((pid, project))
     })
@@ -1585,6 +1588,36 @@ pub async fn exports_to_folder(State(st): State<AppState>, AxPath(pid): AxPath<S
         copied += 1;
     }
     Json(json!({ "folder": folder.to_string_lossy(), "copied": copied })).into_response()
+}
+
+#[cfg(test)]
+mod workspace_scan_tests {
+    use super::*;
+    use axum::body::{to_bytes, Body};
+    use axum::http::{header, Request};
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn workspace_listing_ignores_durable_revision_metadata() {
+        let root = tempfile::tempdir().unwrap();
+        let state = crate::AppState::new(root.path());
+        let ws = state.workspace.clone();
+        crate::speech::save(&ws, "scan1", &crate::speech::from_text("P", "Hello", "Narrator")).unwrap();
+        std::fs::create_dir_all(ws.join(".speech-revisions")).unwrap();
+        std::fs::write(ws.join(".speech-revisions/scan1.revision"), "1").unwrap();
+        let app = crate::build_router(state);
+        let request = Request::builder()
+            .method("GET")
+            .uri("/projects")
+            .header(header::HOST, "127.0.0.1:8797")
+            .body(Body::empty())
+            .unwrap();
+        let response = app.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap();
+        assert_eq!(body["projects"].as_array().unwrap().len(), 1);
+        assert_eq!(body["projects"][0]["pid"], "scan1");
+    }
 }
 
 #[cfg(test)]
