@@ -102,16 +102,6 @@ impl dub_asr::AsrEngine for Unloading {
     }
 }
 
-/// Waits for a recogniser's server gate, or gives up when the Live conversation that owns it was stopped (or its
-/// recogniser switched) while it waited: `live::finish` and `live::switch` join this thread and must not wait for the
-/// other stage's synthesis. None means the conversation stopped; the phrase is then not recognised.
-pub(crate) fn live_gate(gate: &'static str, stop: Option<&AtomicBool>) -> Option<std::sync::MutexGuard<'static, ()>> {
-    match stop {
-        Some(stop) => crate::engines::acpp::one_at_a_time_or_cancel(gate, stop).ok(),
-        None => Some(crate::engines::acpp::one_at_a_time(gate)),
-    }
-}
-
 /// A recogniser in the server of a job: its weights leave the card when the job lets it go, the server stays.
 struct ServerUnloading {
     engine: dub_asr::acpp::AcppAsr,
@@ -140,18 +130,9 @@ impl Drop for ServerUnloading {
     }
 }
 
-impl ServerUnloading {
-    /// The server's gate, letting go when the conversation was stopped while it was waited for.
-    fn alone(&self) -> Option<std::sync::MutexGuard<'static, ()>> {
-        live_gate(self.gate, self.stop.as_deref())
-    }
-}
-
 impl dub_asr::AsrEngine for ServerUnloading {
     fn transcribe(&mut self, wav: &Path, lang: &str) -> Result<Vec<dub_asr::Segment>, dub_asr::AsrError> {
-        // A stop while the phrase waits is not a failure of the recogniser: nothing is heard of it, and the listener
-        // ends on the stop flag.
-        let Some(_alone) = self.alone() else { return Ok(Vec::new()) };
+        let _alone = crate::engines::acpp::one_at_a_time(self.gate);
         match self.engine.transcribe(wav, lang) {
             // The request that makes the server load the model is answered with a dropped connection now and then; the
             // same phrase asked again finds the weights in memory. Anything the server heard and refused is not asked
@@ -164,7 +145,7 @@ impl dub_asr::AsrEngine for ServerUnloading {
         }
     }
     fn transcribe_turns(&mut self, wav: &Path, turns: &[dub_asr::Turn], lang: &str) -> Result<Vec<dub_asr::SpeakerSegment>, dub_asr::AsrError> {
-        let Some(_alone) = self.alone() else { return Ok(Vec::new()) };
+        let _alone = crate::engines::acpp::one_at_a_time(self.gate);
         match self.engine.transcribe_turns(wav, turns, lang) {
             Err(e) if dropped(&e) => {
                 tracing::warn!("audiocpp_server dropped the recognition ({e}); asking once more");
@@ -223,8 +204,8 @@ fn build(choice: &AsrChoice, prompt: Option<String>, stop: Option<Arc<AtomicBool
         }
         AsrChoice::Server { repo_root, models_root, choice, model, .. } => {
             let id = model.id;
-            // Nemotron is told the language; Parakeet finds it itself
-            let language = if id == crate::engines::acpp::NEMOTRON { dub_asr::acpp::Language::Told } else { dub_asr::acpp::Language::Own };
+            // Nemotron and GigaAM Multilingual are told the language; Parakeet and GigaAM v4 find it themselves
+            let language = if matches!(id, crate::engines::acpp::NEMOTRON | crate::engines::acpp::GIGAAM_MULTILINGUAL) { dub_asr::acpp::Language::Told } else { dub_asr::acpp::Language::Own };
             let acpp_build = crate::engines::acpp::build_for(choice)?;
             let gate = crate::engines::acpp::backend_key(acpp_build.backend());
             let server = crate::engines::acpp::server(repo_root, models_root, acpp_build, id)?;
@@ -348,7 +329,7 @@ mod tests {
         let _servers = StopServers;
         let root = PathBuf::from(std::env::var("SPEECH_STUDIO_ROOT").expect("SPEECH_STUDIO_ROOT"));
         let models = root.join("models");
-        crate::set_ort_dylib_env(&root, &root).unwrap();
+        crate::set_ort_dylib_env(&root);
         std::env::set_var("DUB_ASR_BACKEND", crate::engines::models::stage_backend(&models, "asr_backend"));
         let choice = crate::app::recognition::choice(&root, &models, "auto", "test").unwrap();
         let mut asr = build_engine(&choice, None).unwrap();

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { audibleHead, dropSkipped, handlePlaybackFailure, pauseRemaining, queueMove } from "../src/lib/playbackQueue";
-import type { BlockState } from "../src/lib/speech";
+import { audibleHead, dropSkipped, handlePlaybackFailure, pauseRemaining, playbackModel, queueMove, runCovers, skipTarget } from "../src/lib/playbackQueue";
+import type { Block, BlockState } from "../src/lib/speech";
 
 const pending: BlockState = "pending";
 const ready: BlockState = "ready";
@@ -88,5 +88,69 @@ describe("playback failure ownership", () => {
     handlePlaybackFailure(player, player, new DOMException("paused", "AbortError"), unexpected, unexpected);
     handlePlaybackFailure(player, {}, new Error("late rejection"), unexpected, unexpected);
     handlePlaybackFailure(player, null, new Error("already stopped"), unexpected, unexpected);
+  });
+});
+
+describe("the playback session's own model", () => {
+  it("skips within the autoplay snapshot's order, not the editor's", () => {
+    const snapshotOrder = ["b", "c"];
+    const editorOrder = ["a", "b", "c"];
+    expect(skipTarget(snapshotOrder, "b", 1)).toBe("c");
+    expect(skipTarget(snapshotOrder, "b", -1)).toBeNull();
+    expect(skipTarget(editorOrder, "b", -1)).toBe("a");
+  });
+
+  it("lands at the ends of the order when nothing sounds or the step leaves it", () => {
+    expect(skipTarget(["a", "b"], null, 1)).toBe("a");
+    expect(skipTarget(["a", "b"], null, -1)).toBe("b");
+    expect(skipTarget(["a", "b"], "a", -1)).toBeNull();
+    expect(skipTarget([], "a", 1)).toBeNull();
+  });
+
+  it("hands the model back to the editor when the run ends", () => {
+    const snapshot = { status: { b: { state: "ready" } } };
+    const editor = { status: {} };
+    expect(playbackModel(snapshot, editor)).toBe(snapshot);
+    expect(playbackModel(null, editor)).toBe(editor);
+    expect(playbackModel(null, null)).toBeNull();
+  });
+});
+
+const at = (id: string, review: Block["review"] = ""): Pick<Block, "id" | "review"> => ({ id, review });
+
+describe("which blocks a voicing run covers", () => {
+  it("covers every ready block a forced whole-project run re-voices", () => {
+    expect(runCovers({ ids: null, forced: true }, at("b"), ready)).toBe(true);
+    expect(runCovers({ ids: null, forced: true }, at("b"), pending)).toBe(true);
+    expect(runCovers({ ids: null, forced: true }, at("b"), "skipped")).toBe(false);
+  });
+
+  it("leaves approved blocks out of a forced whole-project run", () => {
+    expect(runCovers({ ids: null, forced: true }, at("b", "approved"), ready)).toBe(false);
+    expect(runCovers({ ids: null, forced: true }, at("b", "approved"), pending)).toBe(true);
+    expect(runCovers({ ids: null, suffix: ["b"], forced: true }, at("b", "approved"), ready)).toBe(false);
+    expect(runCovers({ ids: ["b"], forced: true }, at("b", "approved"), ready)).toBe(true);
+  });
+
+  it("covers only the blocks still to voice when a whole-project run is not forced", () => {
+    expect(runCovers({ ids: null }, at("b"), ready)).toBe(false);
+    expect(runCovers({ ids: null }, at("b"), pending)).toBe(true);
+    expect(runCovers({ ids: null }, at("b"), "stale")).toBe(true);
+    expect(runCovers({ ids: null }, at("b"), "failed")).toBe(true);
+    expect(runCovers({ ids: null }, at("b"), "skipped")).toBe(false);
+  });
+
+  it("covers only the requested suffix of a Listen-from-here run", () => {
+    const suffix = ["b", "c"];
+    expect(runCovers({ ids: null, suffix }, at("b"), pending)).toBe(true);
+    expect(runCovers({ ids: null, suffix }, at("b"), ready)).toBe(false);
+    expect(runCovers({ ids: null, suffix }, at("a"), pending)).toBe(false);
+    expect(runCovers({ ids: null, suffix, forced: true }, at("b"), ready)).toBe(true);
+  });
+
+  it("covers the listed blocks for a scoped run, forced or not", () => {
+    expect(runCovers({ ids: ["a", "b"], forced: true }, at("b"), ready)).toBe(true);
+    expect(runCovers({ ids: ["a", "b"] }, at("b"), ready)).toBe(true);
+    expect(runCovers({ ids: ["a"], forced: true }, at("b"), ready)).toBe(false);
   });
 });

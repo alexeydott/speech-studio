@@ -343,6 +343,9 @@ pub async fn put(State(st): State<AppState>, AxPath(pid): AxPath<String>, Json(b
 /// POST /projects/{pid}/text {text, split?, narrator?} — заменить весь текст проекта (пустой текст очищает проект): блоки
 /// старого текста убираются, имя, настройки, роли и метаданные книги остаются; дубли убранных блоков остаются на диске.
 pub async fn replace_text(State(st): State<AppState>, AxPath(pid): AxPath<String>, Json(body): Json<Value>) -> Response {
+    if !sp::is_pid(&pid) {
+        return refuse(StatusCode::BAD_REQUEST, "bad_request", format!("bad project id {pid}"));
+    }
     let Some(text) = body.get("text").and_then(Value::as_str) else {
         return refuse(StatusCode::BAD_REQUEST, "bad_project", t!("speech-text-required"));
     };
@@ -366,7 +369,8 @@ pub async fn replace_text(State(st): State<AppState>, AxPath(pid): AxPath<String
         // персонаж, а не рассказчик.
         crate::speech::edit(&p.workspace, &pid, |project| {
             let narrator = given_narrator.clone().unwrap_or_else(|| t!("speech-narrator"));
-            project.chapters = sp::chapters_from_text(&text, &split, &narrator, "");
+            let title = project.chapters.first().map(|chapter| chapter.title.clone()).unwrap_or_default();
+            project.chapters = sp::chapters_from_text(&text, &split, &narrator, &title);
             shown(&p, project)
         })
     }))
@@ -832,6 +836,7 @@ pub async fn own_ref(State(st): State<AppState>, AxPath((pid, bid)): AxPath<(Str
                 for b in c.blocks.iter_mut().filter(|b| b.id == bid3) {
                     b.own_ref = Some(sp::OwnRef { file: file3.clone(), text: text3.clone(), whole });
                 }
+                return Err(e);
             }
         })?;
         let project = crate::speech::load(&p3.workspace, &pid3)?;
@@ -2769,7 +2774,8 @@ mod route_tests {
         let narrator = t!("speech-narrator");
         let pid = sp::new_id();
         // первый блок — реплика персонажа, проза рассказчика идёт дальше
-        let project = sp::from_lines("Книга", "Анна: Ты опоздал.\nОлег: Автобус.\nОна вздохнула.", &narrator);
+        let mut project = sp::from_lines("Книга", "Анна: Ты опоздал.\nОлег: Автобус.\nОна вздохнула.", &narrator);
+        project.chapters[0].title = "Book chapter title".into();
         assert_eq!(project.blocks().next().map(|b| b.speaker.as_str()), Some("Анна"), "the first block is a character's line");
         crate::speech::save(&ws, &pid, &project).unwrap();
         let app = crate::build_router(crate::AppState::new(root.path()));
@@ -2780,6 +2786,7 @@ mod route_tests {
             let (status, replaced) = send(&app, request("POST", &format!("/projects/{pid}/text"), body.clone())).await;
             assert_eq!(status, StatusCode::OK, "{body}: {replaced}");
             let expected = body["narrator"].as_str().map(str::to_string).unwrap_or_else(|| narrator.clone());
+            assert_eq!(replaced["chapters"][0]["title"].as_str(), Some("Book chapter title"), "full replacement preserves the chapter title");
             assert_eq!(
                 blocks(&replaced),
                 vec![(expected, "Новый текст.".to_string())],

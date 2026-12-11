@@ -273,6 +273,10 @@ const VOICES_REVISION: &str = "343e91b68909798d799133dadd00a016b2c0cd5d";
 /// Больше этого голос датасета не бывает (самый крупный ~10 МБ).
 const VOICE_FILE_LIMIT: u64 = 64 * 1024 * 1024;
 
+fn hf_api() -> &'static str {
+    if crate::setup::hf_mirror_on() { crate::setup::HF_MIRROR_HOST } else { "huggingface.co" }
+}
+
 fn hf_client() -> Result<reqwest::blocking::Client, String> {
     dub_llm::net::builder()
         .timeout(std::time::Duration::from_secs(60))
@@ -287,7 +291,7 @@ fn revision_of(dataset: &serde_json::Value) -> Option<String> {
 
 /// Ревизия датасета из ответа HF: закреплённый коммит может быть переписан, поэтому ревизия спрашивается у HF.
 fn current_revision(client: &reqwest::blocking::Client) -> Result<String, String> {
-    let url = format!("https://huggingface.co/api/datasets/{VOICES_DATASET}");
+    let url = format!("https://{}/api/datasets/{VOICES_DATASET}", hf_api());
     let resp = client.get(&url).send().and_then(|r| r.error_for_status()).map_err(|e| format!("{url}: {e}"))?;
     let v: serde_json::Value = resp.json().map_err(|e| format!("{url}: {e}"))?;
     revision_of(&v).ok_or_else(|| format!("{url}: no commit in the answer"))
@@ -295,7 +299,7 @@ fn current_revision(client: &reqwest::blocking::Client) -> Result<String, String
 
 /// Файл датасета по ревизии, с которой собран каталог.
 fn file_url(path: &str, revision: &str) -> String {
-    format!("https://huggingface.co/datasets/{VOICES_DATASET}/resolve/{revision}/{path}")
+    format!("https://{}/datasets/{VOICES_DATASET}/resolve/{revision}/{path}", hf_api())
 }
 
 /// Следующая страница списка файлов HF: заголовок `Link: <…>; rel="next"`.
@@ -466,7 +470,7 @@ fn catalog_with_revision() -> Result<(serde_json::Value, String), String> {
         Some(cause) => format!("{error}; the dataset revision was not read: {cause}"),
         None => error,
     };
-    let mut url = Some(format!("https://huggingface.co/api/datasets/{VOICES_DATASET}/tree/{revision}?recursive=1"));
+    let mut url = Some(format!("https://{}/api/datasets/{VOICES_DATASET}/tree/{revision}?recursive=1", hf_api()));
     let mut items: Vec<serde_json::Value> = Vec::new();
     while let Some(page) = url.take() {
         if started.elapsed() >= std::time::Duration::from_secs(45) { return Err(note(format!("{page}: catalogue deadline exceeded"))); }

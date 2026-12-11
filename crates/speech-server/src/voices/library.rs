@@ -190,6 +190,10 @@ pub fn write_card(dir: &Path, name: &str, card: &VoiceCard) -> Result<(), String
     write_atomic(&dir.join(format!("{name}.json")), text.as_bytes())
 }
 
+pub(super) fn normalize_reference(src: &Path, dst: &Path) -> Result<(), String> {
+    crate::audio::media::loudnorm(src, dst, -20.0, -2.0, 11.0)
+}
+
 fn one_of(field: &str, value: &Value, allowed: &[&str]) -> Result<String, String> {
     let v = value.as_str().ok_or_else(|| format!("{field} must be a string"))?;
     if allowed.contains(&v) {

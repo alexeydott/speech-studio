@@ -3,6 +3,7 @@
 //! синтеза (текст для синтеза, голос и его файлы, движок, квант, параметры, язык) сравнивается с ключом выбранного
 //! дубля — совпал `ready`, нет `stale`, дублей нет `pending`, последняя ошибка на этом ключе `failed`.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
@@ -65,7 +66,7 @@ pub struct Take {
     /// The tempo the engine wrote this take at, a multiple of the normal one (`fit_stretch` measures only the stretching
     /// applied after synthesis): a fragment spliced into the take is voiced at this tempo too, so it does not sound slow
     /// beside the retained audio.
-    #[serde(default = "speed_default")]
+    #[serde(default = "speed_default", skip_serializing_if = "native_speed_is_one")]
     pub native_speed: f64,
     /// Цена облачного дубля из ответа провайдера (USD), если он её назвал.
     pub cost: Option<f64>,
@@ -107,6 +108,10 @@ fn is_zero(n: &u64) -> bool {
 
 fn speed_default() -> f64 {
     1.0
+}
+
+fn native_speed_is_one(n: &f64) -> bool {
+    (*n - 1.0).abs() < 1e-9
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -725,6 +730,22 @@ fn blank_lines_empty(text: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(text.lines().map(|line| if line.trim().is_empty() { "" } else { line }).collect::<Vec<_>>().join("\n"))
 }
 
+fn normalize_pasted_text(text: &str) -> Cow<'_, str> {
+    const ESCAPED_SPACE: &str = "&#x20;";
+    // An escaped blank line distinguishes copied Markdown from literal backslashes in a plain-text script.
+    if !text.lines().any(|line| line.trim().strip_suffix('\\').is_some_and(|s| s.trim_end() == ESCAPED_SPACE)) {
+        return Cow::Borrowed(text);
+    }
+    let lines = text.lines().map(|line| {
+        let line = line.trim_start().trim_start_matches(ESCAPED_SPACE).trim();
+        if line == "\\" {
+            return "";
+        }
+        line.strip_suffix(" \\").unwrap_or(line).trim_end()
+    });
+    Cow::Owned(lines.collect::<Vec<_>>().join("\n"))
+}
+
 /// `split_text`, and with `lines` the direct speech of each narrator paragraph (`direct_speech`) goes to that speaker,
 /// the author's words staying the narrator's.
 pub fn split_text_lines(text: &str, narrator: &str, lines: Option<&str>) -> Vec<(String, String)> {
@@ -787,7 +808,7 @@ pub fn from_text(name: &str, text: &str, narrator: &str) -> SpeechProject {
     SpeechProject {
         name: name.to_string(),
         created: now(),
-        chapters: vec![Chapter { id: new_id(), title: String::new(), blocks: blocks_of(text, narrator, None) }],
+        chapters: vec![Chapter { id: new_id(), title: String::new(), blocks: blocks_of(&normalize_pasted_text(text), narrator, None) }],
         ..Default::default()
     }
 }
@@ -808,10 +829,38 @@ pub fn chapters_from_text(text: &str, split: &str, narrator: &str, title: &str) 
 
 /// Пакет: каждый абзац между пустыми строками — один блок целиком, без нарезки длинного абзаца по предложениям.
 pub fn from_blank_lines(name: &str, text: &str, narrator: &str) -> SpeechProject {
-    let text = lf(text);
+    let normalized = normalize_pasted_text(text);
+    let text = lf(&normalized);
     let text = blank_lines_empty(&text);
+    let tags = dialog_tags(&text);
+    let speaker_of = |line: &str| tags.as_ref().and_then(|t| t.get(line).cloned().flatten());
     let mut blocks: Vec<Block> = Vec::new();
-    for p in text.split("\n\n").map(|p| p.split_whitespace().collect::<Vec<_>>().join(" ")) {
+    for paragraph in text.split("\n\n") {
+        let lines: Vec<&str> = paragraph.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+        let p = lines.join(" ");
+        if lines.iter().any(|line| speaker_of(line).is_some()) {
+            let mut last: Option<usize> = None;
+            for line in lines {
+                match speaker_of(line) {
+                    Some((speaker, said)) => {
+                        blocks.push(Block { id: new_id(), speaker, text: said, ..Default::default() });
+                        last = Some(blocks.len() - 1);
+                    }
+                    None => match last {
+                        Some(i) => {
+                            blocks[i].text.push(' ');
+                            blocks[i].text.push_str(line);
+                        }
+                        None => {
+                            blocks.push(Block { id: new_id(), speaker: narrator.to_string(), text: line.to_string(), ..Default::default() });
+                            last = Some(blocks.len() - 1);
+                        }
+                    },
+                }
+            }
+            continue;
+        }
+        let p = p.split_whitespace().collect::<Vec<_>>().join(" ");
         // a surplus blank line is no paragraph at all: only a paragraph that says nothing (a scene break marker) spaces blocks
         if p.is_empty() {
             continue;
@@ -831,6 +880,7 @@ pub fn from_blank_lines(name: &str, text: &str, narrator: &str) -> SpeechProject
 /// Пакет: каждая непустая строка — отдельный клип (блок), без нарезки; в диалоге строка `Имя: …` — реплика этого
 /// спикера, как в разборе по абзацам.
 pub fn from_lines(name: &str, text: &str, narrator: &str) -> SpeechProject {
+    let text = normalize_pasted_text(text);
     let tags = dialog_tags(text);
     let blocks = text
         .lines()
@@ -937,6 +987,11 @@ pub fn synth_key(project: &SpeechProject, b: &Block, voice_tag: &str, engine: &s
     synth_key_with_version(project, b, voice_tag, engine, ref_limit, prep, KEY_VERSION)
 }
 
+/// Whether automatic stress changes synthesis for this block's effective language.
+pub fn stress_applies(project: &SpeechProject, b: &Block, text: &str) -> bool {
+    project.settings.auto_stress && crate::text::stress::is_russian(text, project.lang_of(b))
+}
+
 pub(crate) fn synth_key_v1(project: &SpeechProject, b: &Block, voice_tag: &str, engine: &str, ref_limit: f64, prep: &str) -> String {
     synth_key_with_version(project, b, voice_tag, engine, ref_limit, prep, LEGACY_KEY_VERSION)
 }
@@ -957,7 +1012,7 @@ fn synth_key_with_version(project: &SpeechProject, b: &Block, voice_tag: &str, e
         h.update(part.as_bytes());
         h.update(b"\x1f");
     }
-    if project.settings.auto_stress && crate::text::stress::is_russian(&b.text, &project.settings.lang) {
+    if stress_applies(project, b, &b.text) {
         h.update(b"auto-stress\x1f");
     }
     if let Some(r) = &b.own_ref {
@@ -1110,6 +1165,26 @@ mod tests {
         assert!(whole.blocks().next().unwrap().text.chars().count() > crate::speech::project::BLOCK_CHARS, "the long paragraph is not cut");
         let split = from_text("Book", &text, "Narrator");
         assert!(split.blocks().count() > 2, "the default split cuts the long paragraph");
+    }
+
+    #[test]
+    fn copied_markdown_blank_line_markers_split_paragraphs() {
+        let project = from_text("Book", "First line \\\n&#x20; \\\nSecond line", "Narrator");
+        let texts: Vec<_> = project.blocks().map(|block| block.text.as_str()).collect();
+        assert_eq!(texts, ["First line", "Second line"]);
+    }
+
+    #[test]
+    fn blank_line_import_keeps_dialogue_speakers_and_scene_breaks() {
+        let project = from_blank_lines("Book", "Alice: Hello.\nBob: Good morning.\n\n* * *\n\nAlice: Goodbye.\nBob: Bye.", "Narrator");
+        let blocks: Vec<_> = project.blocks().collect();
+        assert_eq!(blocks.iter().map(|block| (block.speaker.as_str(), block.text.as_str())).collect::<Vec<_>>(), [
+            ("Alice", "Hello."),
+            ("Bob", "Good morning."),
+            ("Alice", "Goodbye."),
+            ("Bob", "Bye."),
+        ]);
+        assert!(blocks[1].pause_ms.unwrap_or_default() >= SCENE_BREAK_MS);
     }
     #[test]
     fn one_voice_speaks_every_block_with_the_project_s_and_keeps_the_cast() {

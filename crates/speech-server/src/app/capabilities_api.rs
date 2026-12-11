@@ -1,7 +1,10 @@
 use crate::engines::{hw, models};
+use crate::app::bootstrap::hf_mirror_saved;
 use crate::{setup, AppState};
 use axum::extract::State;
 use axum::Json;
+use axum::http::StatusCode;
+use axum::response::IntoResponse;
 use serde_json::json;
 use serde_json::Value;
 
@@ -45,9 +48,9 @@ pub(super) async fn capabilities(State(st): State<AppState>) -> Json<Value> {
         "ffmpeg": ffmpeg,
         "languages": langs,
         "modes": ["speech","listening"],
-        // ASR: parakeet | nemotron | whisper (CrisperWhisper 2.0 turbo).
+        // ASR: parakeet | nemotron | gigaam | whisper (CrisperWhisper 2.0 turbo).
         "selection": sel,
-        "asr_engines": ["parakeet","nemotron","whisper"],
+        "asr_engines": ["parakeet","nemotron","gigaam","whisper"],
         // Видимые лимиты RAM (настройки, не авто-магия): против OOM на слабой памяти. "0" = авто (дефолт).
         "llama_ubatches": ["0","512","256","128"],      // prefill-батч Gemma (меньше = меньше RAM)
         "higgs_ref_secs_opts": ["12","8","6","4"],       // длина реф-клипа клона (сек; <12 спасает 32ГБ)
@@ -56,6 +59,20 @@ pub(super) async fn capabilities(State(st): State<AppState>) -> Json<Value> {
 
 pub(super) fn which_ffmpeg() -> bool {
     setup::ffmpeg_on_path()
+}
+
+/// PUT /settings/hf-mirror {"source":"official"|"mirror"}: where huggingface.co downloads go (official host or
+/// hf-mirror.com). Persisted in active.json and applied at once to the downloader; HF_ENDPOINT always wins over it.
+pub(super) async fn set_hf_mirror_source(State(st): State<AppState>, Json(body): Json<Value>) -> impl IntoResponse {
+    let source = body.get("source").and_then(Value::as_str).unwrap_or("");
+    if !matches!(source, "official" | "mirror") {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "invalid_hf_mirror", "detail": "source must be official or mirror" })));
+    }
+    if let Err(e) = models::set_selection(&st.models_root, "hf_mirror", source) {
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "store_failed", "detail": format!("{e}") })));
+    }
+    setup::set_hf_mirror(source == "mirror" || std::env::var_os("HF_ENDPOINT").is_some());
+    (StatusCode::OK, Json(json!({ "hf_mirror": hf_mirror_saved(&st.models_root), "applied": setup::hf_mirror_on() })))
 }
 
 /// GET /hw/snapshot — снимок GPU/VRAM/темп/мощность + RAM для монитора ресурсов.

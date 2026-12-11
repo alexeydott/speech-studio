@@ -95,6 +95,36 @@ const NOT_TOOLS: &[(&str, &str, &str)] = &[
     ("POST", "/audio-tools/fish/batch", "the audio tool streams WAV payloads directly to the window for playback and saving"),
     ("POST", "/audio-tools/jev", "the audio tool accepts an audio upload and streams decisions to the window"),
     (
+        "GET",
+        "/setup/catalogue",
+        "the component catalogue is maintained by the studio's signed update channel, not chosen by an agent",
+    ),
+    (
+        "POST",
+        "/setup/catalogue/refresh",
+        "refreshing the signed component catalogue changes the studio's pinned engine and model downloads, so it is not an agent action",
+    ),
+    (
+        "POST",
+        "/setup/catalogue/rollback",
+        "rolling back the signed component catalogue changes the studio's pinned engine and model downloads, so it is not an agent action",
+    ),
+    (
+        "PUT",
+        "/settings/hf-mirror",
+        "choosing the Hugging Face download mirror is a network setting changed by the user in Settings",
+    ),
+    (
+        "GET",
+        "/setup/storage",
+        "inspecting the models folder relocation state is a Settings -> Storage UI view",
+    ),
+    (
+        "POST",
+        "/setup/storage/move",
+        "moving the models folder across disks changes local storage layout and is only started by the user in Settings",
+    ),
+    (
         "POST",
         "/record/start",
         "the microphone is turned on only by the person, with their button in the window",
@@ -108,6 +138,21 @@ const NOT_TOOLS: &[(&str, &str, &str)] = &[
         "POST",
         "/listen/record/start",
         "the microphone is turned on only by the person, with their button in the window",
+    ),
+    (
+        "POST",
+        "/voices/transfer",
+        "a voice transfer is an interactive window flow: the person picks the voices and listens before keeping anything",
+    ),
+    (
+        "GET",
+        "/voices/transfer/sample",
+        "the transfer sample is audio for the person's ears in the window, not a result an agent can judge",
+    ),
+    (
+        "POST",
+        "/voices/transfer/keep",
+        "keeping a transferred voice is the person's decision in the window after they have listened",
     ),
 ];
 

@@ -204,6 +204,7 @@ pub fn is_selection_key(key: &str) -> bool {
             | "live_interrupt"  // кто обрывает речь студии, когда человек говорит поверх: always | agent | never
             | "live_interrupt_ms" // сколько ждать решения агента, мс, прежде чем студия замолчит сама
             | "live_echo_guard" // как Live не слышит саму студию: gate | duplex | text
+            | "live_turn"       // как Live слышит конец фразы: timer (пауза) | smart_turn (пауза и Smart Turn)
             | "qwen_tts_quant"  // квант Qwen3-TTS CustomVoice: Q4_K_M или Q8_0
             | "higgs_model"    // своя модель Higgs (GGUF с влитым LoRA): папка с *.gguf, config.json и tokenizer.json, или "none"
             | "voxcpm_lora"    // LoRA-адаптер VoxCPM2 (папка с lora_weights.safetensors и lora_config.json) или "none"
@@ -750,7 +751,7 @@ pub fn resolve_tts(mroot: &Path, sel: &Value) -> (PathBuf, String) {
 }
 
 /// Папка весов Drama 3 (apiplant/drama-q4) в каталоге моделей и id движка в проекте.
-pub const DRAMA_TTS: &str = "drama3";
+pub use speech_engines::catalog::DRAMA_TTS;
 
 /// Видеопамять, в которую Drama 3 входит целиком: карты «24 ГБ» проходят, 20-гиговые — нет. На меньшей карте эксперты
 /// модели (18 ГБ из 21) живут в оперативной памяти, а видеокарта держит кэш нужных сейчас (движок engine-0.1.3+).

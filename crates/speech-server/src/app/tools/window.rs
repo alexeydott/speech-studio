@@ -285,9 +285,12 @@ pub(crate) async fn track(request: Request<Body>, next: Next) -> Response {
     let path = request.uri().path().to_string();
     let actor = actor_of(request.headers());
     let pid = project_of(&path);
-    let depth = path.trim_matches('/').split('/').count();
+    let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+    let depth = parts.len();
     // the answers that are the project itself: read, edited, replaced
-    let whole_project = pid.is_some() && (depth == 2 || (method == Method::POST && depth == 3 && path.starts_with("/projects/") && path.trim_end_matches('/').ends_with("/text")));
+    let whole_project = pid.is_some()
+        && (depth == 2
+            || (method == Method::POST && matches!(parts.as_slice(), ["projects", _, "text"])));
     // the project's dictionary is read and replaced whole too: its answers name the revision they were read at
     let dictionary = pid.is_some() && depth == 3 && path.trim_end_matches('/').ends_with("/dictionary");
     // the revision an answer is asked to be based on: the header a window sends, or the `rev` of a paged read

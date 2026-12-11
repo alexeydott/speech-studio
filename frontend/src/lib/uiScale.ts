@@ -66,6 +66,11 @@ export function currentUiZoom(): number {
   return Number.isFinite(factor) && factor > 0 ? factor : 1;
 }
 
+/** The page's own scale: pointer and bounding-rectangle values are screen pixels; layout values are CSS pixels. */
+export function pageZoom(): number {
+  return Number(document.documentElement.style.zoom) || 1;
+}
+
 /**
  * Where a fixed menu opened at a pointer goes: the zoomed page takes the menu's own coordinates, while the pointer and
  * the window are measured as drawn, so both are divided by the scale before the menu is clamped inside the window.

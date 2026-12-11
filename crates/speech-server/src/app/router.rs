@@ -30,13 +30,16 @@ use axum::Router;
 mod tests;
 
 pub fn build_router(state: AppState) -> Router {
+    crate::components::load_downloaded(&state.repo_root);
     journal::open(&state.repo_root);
     tts_host::watch_idle(state.models_root.clone());
+    hub::note_backend();
     let api = Router::new()
         .route("/health", get(service::health))
         .route("/audio-tools/fish/batch", post(audio_tools::fish))
         .route("/audio-tools/jev", post(audio_tools::jev).layer(axum::extract::DefaultBodyLimit::max(audio_tools::MAX_UPLOAD)))
         .route("/engine/capabilities", get(capabilities))
+        .route("/settings/hf-mirror", axum::routing::put(set_hf_mirror_source))
         .route(
             "/engine/server/key",
             get(secrets_api::server_key_settings)
@@ -71,6 +74,9 @@ pub fn build_router(state: AppState) -> Router {
         .route("/engine/openrouter/catalog/refresh", post(endpoints::openrouter_catalog_refresh))
         .route("/engine/server/models", get(endpoints::server_models))
         .route("/setup/status", get(setup_status))
+        .route("/setup/catalogue", get(crate::components::catalogue_status))
+        .route("/setup/catalogue/refresh", post(crate::components::catalogue_refresh))
+        .route("/setup/catalogue/rollback", post(crate::components::catalogue_rollback))
         .route("/setup/download", post(setup_download))
         .route("/setup/cancel", post(setup_cancel))
         .route("/setup/remove", post(setup_remove))
@@ -78,6 +84,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/setup/browse", post(setup_browse))
         .route("/pick-folder", post(pick_folder))
         .route("/setup/import", post(setup_import))
+        .route("/setup/storage", get(setup_storage))
+        .route("/setup/storage/move", post(setup_storage_move))
         .route("/hw/snapshot", get(hw_snapshot))
         .route("/record/devices", get(record_devices))
         .route("/record/level", get(record_level))
@@ -106,6 +114,9 @@ pub fn build_router(state: AppState) -> Router {
         .route("/voices/design", post(voice_api::design))
         .route("/voices/design/sample", get(voice_api::design_sample))
         .route("/voices/design/keep", post(voice_api::design_keep))
+        .route("/voices/transfer", post(voice_api::transfer))
+        .route("/voices/transfer/sample", get(voice_api::transfer_sample))
+        .route("/voices/transfer/keep", post(voice_api::transfer_keep))
         .route("/voices/restore", post(voice_api::restore))
         .route("/voices/import", post(voice_api::import))
         .route("/voices/import-zip", post(voice_api::import_zip_route))

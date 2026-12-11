@@ -3,7 +3,7 @@
 //! FLAC в `takes/`. Экспорт склеивает выбранные дубли с паузами (отрицательная — перекрытие), ставит громкость
 //! пресета в два прохода и кодирует в нужный формат; блоки без звука или устаревшие экспорт не пропускает.
 
-use super::naming::{name_keys, EXPORT_NAME_KEYS};
+use super::naming::{name_keys, sequence_width, EXPORT_NAME_KEYS};
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -520,7 +520,7 @@ fn google_prefetch(p: &SpeechPaths, pid: &str, ids: &[String], force: bool, take
         if state == "skipped" || (!force && state == "ready") {
             continue;
         }
-        let stress = project.settings.auto_stress && crate::engines::stress::is_russian(&b.text, project.lang_of(b));
+        let stress = sp::stress_applies(&project, b, &b.text);
         let prepared = preparation::prepare(&b.text, &prep_opts(p, &project, project.lang_of(b), project.engine_of(b), Some(g.voice.as_str()), &entries, stress)).map_err(|e| t!("stress-failed", detail = e))?;
         let lang = crate::text::prep::block_lang(&b.text, project.lang_of(&b));
         let first = b.takes.iter().map(|t| t.n).max().unwrap_or(0) + 1;
@@ -597,6 +597,7 @@ fn synth_block_with(p: &SpeechPaths, pid: &str, project: &SpeechProject, b: &Blo
             None => t!("render-drama-no-ref-text"),
         });
     }
+    crate::jobs::check_cancelled()?;
     let engine = if drama {
         tts_host::drama(&p.models_root)?
     } else if own == crate::engines::supertonic::ENGINE {
@@ -608,6 +609,7 @@ fn synth_block_with(p: &SpeechPaths, pid: &str, project: &SpeechProject, b: &Blo
     } else {
         tts_host::higgs(&p.repo_root, &p.models_root)?
     };
+    crate::jobs::check_cancelled()?;
     let lang = match project.lang_of(b) {
         "auto" => "",
         own => own,
@@ -799,7 +801,7 @@ fn synth_block_with(p: &SpeechPaths, pid: &str, project: &SpeechProject, b: &Blo
     };
     time_aloud(&live, &take);
     live.end(true);
-    Ok((out, serde_json::to_value(&ignored).unwrap_or(Value::Null), take))
+    Ok((out, prepared.as_ref().map(|p| serde_json::to_value(&p.ignored).unwrap_or(Value::Null)).unwrap_or_else(|| serde_json::to_value(&ignored).unwrap_or(Value::Null)), take))
 }
 
 struct Fitted {
@@ -991,7 +993,7 @@ pub fn try_rule(p: &SpeechPaths, pid: &str, phrase: &str, rule: crate::text::pro
     let voice_of = project.voice_of(&b).unwrap_or_default();
     let mut out = json!({});
     for (name, entries) in [("before", Vec::new()), ("after", vec![rule])] {
-        let stress = project.settings.auto_stress && crate::engines::stress::is_russian(&b.text, project.lang_of(&b));
+        let stress = sp::stress_applies(&project, &b, &b.text);
         let read = preparation::prepare(&b.text, &prep_opts(p, &project, project.lang_of(&b), project.engine_of(&b), Some(voice_of.as_str()).filter(|v| !v.is_empty()), &entries, stress)).map_err(|e| t!("stress-failed", detail = e))?.text;
         let made_of = format!("{read}|{voice_of}|{}|{}|{}", project.engine_of(&b), higgs_quant(p), serde_json::to_string(project.params_of(&b)).unwrap_or_default());
         let file = format!("{}.flac", &blake3::hash(made_of.as_bytes()).to_hex()[..20]);
@@ -1074,9 +1076,7 @@ thread_local! {
 fn voice_block(p: &SpeechPaths, pid: &str, id: &str, count: u32, source: &str, progress: &dyn Fn(Value)) -> Result<Vec<u32>, String> {
     let mut made = Vec::new();
     for _ in 0..count {
-        if crate::jobs::current().is_some_and(|c| c.is_cancelled()) {
-            return Err(crate::jobs::CANCELLED.to_string());
-        }
+        crate::jobs::check_cancelled()?;
         let project = crate::speech::load(&p.workspace, pid)?;
         let Some(b) = project.blocks().find(|b| b.id == id).cloned() else { return Ok(made) };
         let key = keys(p, &project).remove(id).unwrap_or_default();
@@ -1726,6 +1726,8 @@ pub(crate) fn check_takes(p: &SpeechPaths, pid: &str, made: &BTreeMap<String, Ve
                 files.push((takes_dir(p, pid).join(&take.file), take_language(&project, b), b.id.clone()));
             }
         }
+        crate::jobs::check_cancelled()?;
+        progress(json!({ "type": "progress", "stage": "speech_qc", "msg": t!("render-qc-start", count = files.len() as i64) }));
         crate::app::recognition::transcribe_many(&p.repo_root, &p.models_root, &files)?
     } else {
         Default::default()
@@ -1737,6 +1739,7 @@ pub(crate) fn check_takes(p: &SpeechPaths, pid: &str, made: &BTreeMap<String, Ve
     let mut skipped = Vec::new();
     let mut checked = BTreeMap::new();
     for (i, (id, takes)) in made.iter().enumerate() {
+        crate::jobs::check_cancelled()?;
         progress(json!({ "type": "progress", "stage": "speech_qc", "msg": t!("speech-qc-block", n = (i + 1) as i64, total = made.len() as i64), "pct": (i * 100 / made.len().max(1)) as i64 }));
         let project = crate::speech::load(&p.workspace, pid)?;
         let Some(b) = project.blocks().find(|b| &b.id == id).cloned() else { continue };
@@ -1876,11 +1879,13 @@ pub(crate) fn check_takes(p: &SpeechPaths, pid: &str, made: &BTreeMap<String, Ve
                     }
                 }
             }
-            if let (Some(emb), Some(r)) = (&mut embedder, &reference) {
-                let e = voice_embedding(emb, &file)?;
-                let cos: f64 = e.iter().zip(r).map(|(a, b)| (*a as f64) * (*b as f64)).sum();
-                check.similarity = Some(cos);
-                check.similar = Some(cos >= threshold);
+            if take.source != "own" {
+                if let (Some(emb), Some(r)) = (&mut embedder, &reference) {
+                    let e = voice_embedding(emb, &file)?;
+                    let cos: f64 = e.iter().zip(r).map(|(a, b)| (*a as f64) * (*b as f64)).sum();
+                    check.similarity = Some(cos);
+                    check.similar = Some(cos >= threshold);
+                }
             }
             checks.push((take.n, check));
         }
@@ -2053,6 +2058,7 @@ pub(crate) fn not_ready(p: &SpeechPaths, project: &SpeechProject, wanted: &[Stri
 }
 
 fn synth_scope(p: &SpeechPaths, pid: &str, scope: &Scope, progress: &dyn Fn(Value)) -> Result<Value, String> {
+    crate::jobs::check_cancelled()?;
     REPEAT_SEED.with(|s| s.set(scope.seed));
     let project = crate::speech::load(&p.workspace, pid)?;
     let qc = project.settings.qc.clone();
@@ -2124,7 +2130,7 @@ fn synth_scope(p: &SpeechPaths, pid: &str, scope: &Scope, progress: &dyn Fn(Valu
     if !builds.is_empty() {
         crate::app::ensure_components(&p.repo_root, &builds, &|ev| progress(ev))?;
     }
-    if project.settings.auto_stress && wanted.iter().any(|id| project.blocks().any(|b| &b.id == id && crate::engines::stress::is_russian(&b.text, project.lang_of(b)))) {
+    if wanted.iter().any(|id| project.blocks().any(|b| &b.id == id && sp::stress_applies(&project, b, &b.text))) {
         crate::app::ensure_components(&p.repo_root, &[crate::engines::stress::COMPONENT, "onnxruntime"], &|ev| progress(ev))?;
     }
     if project.blocks().any(|b| wanted.contains(&b.id) && project.engine_of(b) == "google") {
@@ -2135,6 +2141,7 @@ fn synth_scope(p: &SpeechPaths, pid: &str, scope: &Scope, progress: &dyn Fn(Valu
     let mut made: BTreeMap<String, Vec<u32>> = BTreeMap::new();
     let total = wanted.len();
     for (i, id) in wanted.iter().enumerate() {
+        crate::jobs::check_cancelled()?;
         let project = crate::speech::load(&p.workspace, pid)?;
         let Some(b) = project.blocks().find(|b| &b.id == id).cloned() else { continue };
         let key = keys(p, &project).remove(id).unwrap_or_default();
@@ -2150,10 +2157,11 @@ fn synth_scope(p: &SpeechPaths, pid: &str, scope: &Scope, progress: &dyn Fn(Valu
                 done += 1;
                 made.insert(id.clone(), ns);
             }
-            Err(e) if e.starts_with(tts_host::ENGINE_STUCK) || e == crate::jobs::CANCELLED => return Err(e),
+            Err(e) if e.starts_with(crate::jobs::ENGINE_STUCK) || e == crate::jobs::CANCELLED => return Err(e),
             Err(e) => failed.push(json!({ "block": id, "error": e })),
         }
     }
+    crate::jobs::check_cancelled()?;
     if let Err(e) = report_speed(p, pid, &made) {
         tracing::warn!("hub: the voicing speed of project {pid} was not reported: {e}");
     }
@@ -2163,8 +2171,10 @@ fn synth_scope(p: &SpeechPaths, pid: &str, scope: &Scope, progress: &dyn Fn(Valu
         if random_seed && !qc_failed.is_empty() {
             let mut again: BTreeMap<String, Vec<u32>> = BTreeMap::new();
             for id in &qc_failed {
-                if let Ok(ns) = voice_block(p, pid, id, 1, "retry", progress) {
-                    again.insert(id.clone(), ns);
+                match voice_block(p, pid, id, 1, "retry", progress) {
+                    Ok(ns) => { again.insert(id.clone(), ns); }
+                    Err(e) if e.starts_with(crate::jobs::ENGINE_STUCK) || e == crate::jobs::CANCELLED => return Err(e),
+                    Err(e) => tracing::warn!("voicing retry for block {id} failed: {e}"),
                 }
             }
             if !again.is_empty() {
@@ -2173,6 +2183,7 @@ fn synth_scope(p: &SpeechPaths, pid: &str, scope: &Scope, progress: &dyn Fn(Valu
         }
         mark_checked(p, pid, &qc_failed, &qc_failed)?;
     }
+    crate::jobs::check_cancelled()?;
     if done == 0 && !failed.is_empty() {
         return Err(t!("speech-synth-all-failed", error = failed[0]["error"].as_str().unwrap_or("").to_string()));
     }
@@ -3583,7 +3594,8 @@ pub fn export(p: &SpeechPaths, pid: &str, opts: &ExportOpts, progress: &dyn Fn(V
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     if bounds.len() > 1 && !project.settings.export_name.is_empty() {
         let keys = name_keys(&project.settings.export_name, &EXPORT_NAME_KEYS)?;
-        if !keys.contains(&"n") && !(opts.per_chapter && keys.contains(&"chapter")) {
+        let numbered = keys.iter().any(|key| *key == "n" || sequence_width(key).is_some());
+        if !numbered && !(opts.per_chapter && keys.contains(&"chapter")) {
             return Err(t!("speech-name-template-same", template = project.settings.export_name.clone(), count = bounds.len() as i64));
         }
     }
@@ -3892,7 +3904,25 @@ const SUBTITLE_OVERLAP_TRIM: f64 = 0.5;
 
 /// A file name by a template: each `{key}` takes its value, the result made safe for file systems as `file_stem`.
 pub fn fill_name(template: &str, values: &[(&str, &str)]) -> String {
-    let filled = values.iter().fold(template.to_string(), |name, (key, value)| name.replace(&format!("{{{key}}}"), value));
+    let sequence = values.iter().find(|(key, _)| *key == "n")
+        .and_then(|(_, value)| value.parse::<usize>().ok());
+    let mut filled = String::new();
+    let mut rest = template;
+    while let Some((head, tail)) = rest.split_once('{') {
+        let Some((key, next)) = tail.split_once('}') else { break };
+        filled.push_str(head);
+        if let Some((_, value)) = values.iter().find(|(name, _)| *name == key) {
+            filled.push_str(value);
+        } else if let Some((width, number)) = sequence_width(key).zip(sequence) {
+            filled.push_str(&format!("{number:0width$}"));
+        } else {
+            filled.push('{');
+            filled.push_str(key);
+            filled.push('}');
+        }
+        rest = next;
+    }
+    filled.push_str(rest);
     file_stem(&filled, None)
 }
 

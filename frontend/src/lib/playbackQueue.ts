@@ -1,4 +1,4 @@
-import type { BlockState } from "./speech";
+import type { Block, BlockState } from "./speech";
 
 /** What the queue does with the block at its head when nothing is sounding. */
 export type QueueMove = "play" | "skip" | "wait" | "stop";
@@ -64,4 +64,37 @@ export function handlePlaybackFailure<T>(
   if (player !== active || (reason instanceof DOMException && reason.name === "AbortError")) return;
   stop();
   report(reason);
+}
+
+/** The project the transport and its scale describe: the autoplay run's read snapshot while it runs, the editor's copy
+ * otherwise. When the run ends (or an edit to a covered take drops the snapshot), the editor's copy takes over again. */
+export function playbackModel<T>(snapshot: T | null, editor: T | null): T | null {
+  return snapshot ?? editor;
+}
+
+/** The block a skip step lands on within a session's own block order: the snapshot's order while an autoplay run owns
+ * playback, so Next/Previous never jump into the editor's older copy. */
+export function skipTarget(order: readonly string[], playing: string | null, step: 1 | -1): string | null {
+  if (!order.length) return null;
+  const at = playing ? order.indexOf(playing) : -1;
+  const from = at < 0 ? (step === 1 ? -1 : order.length) : at;
+  return order[from + step] ?? null;
+}
+
+/** A voicing run the editor follows: `ids` is the explicit scope it asked for, `suffix` the blocks from a Listen-from-here
+ * boundary on, and `forced` re-voices blocks that are already ready instead of only those still to voice. */
+export type SynthRun = { ids?: readonly string[] | null; suffix?: readonly string[] | null; forced?: boolean };
+
+/** Whether `block` is part of the run: the scope the run asked for, narrowed to the blocks still to voice unless it is
+ * forced. A forced run still leaves an approved block alone — the backend protects the approved take — so its row must not
+ * offer to cancel a job that does not voice it. */
+export function runCovers(run: SynthRun, block: Pick<Block, "id" | "review">, state: BlockState): boolean {
+  const unvoiced = state === "pending" || state === "stale" || state === "failed";
+  // The backend protects an approved take only while its block is ready: an approval given before voicing does not stop
+  // a forced run from voicing the pending block. A skipped block is not voiced by any run.
+  const approved = block.review === "approved" && state === "ready";
+  if (state === "skipped") return false;
+  if (run.ids != null) return run.ids.includes(block.id);
+  if (run.suffix != null) return run.suffix.includes(block.id) && (run.forced ? !approved : unvoiced);
+  return run.forced ? !approved : unvoiced;
 }

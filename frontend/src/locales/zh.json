@@ -149,7 +149,8 @@
     "keepTtsHint": "当识别、分离或导演需要显存空间时不要卸载配音模型：长书配音更快，但在小显卡上这些阶段可能等待或失败。",
     "idleUnloadHint": "为其他程序释放显卡；下次配音会重新加载模型（几秒钟）。",
     "idleNever": "从不",
-    "idleMinutes": "{{n}} 分钟"
+    "idleMinutes": "{{n}} 分钟",
+    "reportProblem": "反馈问题"
   },
   "offline": {
     "title": "工作室服务没有响应",
@@ -257,7 +258,14 @@
     "proxyNotReachable": "无法访问",
     "proxyUrlRequired": "自定义代理需要填写地址",
     "proxyInvalid": "无法识别代理地址：{{detail}}",
-    "proxyProblem": "已保存的地址无法识别（{{detail}}）——修正之前请求将直连"
+    "proxyProblem": "已保存的地址无法识别（{{detail}}）——修正之前请求将直连",
+    "hfMirrorTitle": "Hugging Face 下载",
+    "hfMirrorOfficial": "官方 (huggingface.co)",
+    "hfMirrorMirror": "镜像 HF · hf-mirror.com",
+    "hfMirrorHint": "模型与语音的下载来源。hf-mirror.com 是 Hugging Face 的中国镜像，无需 VPN。设置了环境变量 HF_ENDPOINT 时始终优先于这里的选项。",
+    "hfMirrorSaved": "已保存——下载立即切换",
+    "hfMirrorSavedEnv": "已保存。已设置 HF_ENDPOINT，因此会一直用镜像，直到移除该变量",
+    "hfMirrorSaveFailed": "无法保存来源：{{detail}}"
   },
   "providers": {
     "translate": "脚本助手",
@@ -342,7 +350,18 @@
     "boostySub": "Boosty 订阅",
     "copy": "复制地址",
     "madeBy": "作者",
-    "founder": "创始人"
+    "founder": "创始人",
+    "lava": "通过 lava.top 捐助（任何国家）",
+    "lavaMonthly": "lava.top 每月支持",
+    "donateAnyCountry": "全球（包括中国）",
+    "donateAnyCountryMeta": "单次或按月支持",
+    "donateAnyCountryMethods": "Visa · Mastercard · Apple Pay · PayPal · JCB · Diners Club · Discover · PIX · SEPA · iDEAL / Wero · Bancontact · MB WAY · Mir · SBP",
+    "donateRussiaCis": "俄罗斯、白俄罗斯及独联体",
+    "donateRussiaCisMeta": "按月订阅",
+    "donateRussiaCisMethods": "Visa / Mastercard，任何国家（美元 USD、欧元 EUR）· RUB：俄罗斯银行卡（Mir）· SBP · SberPay",
+    "supportLine": "没有支持，这些应用不会一夜之间消失，但会慢慢黯淡下去：更新变少，bug 迟迟修不好，新模型也来得更晚。有了支持，情况就正好相反。",
+    "supportThanks": "谢谢。每一个 star、每一次分享、每一美元，都让这一切得以继续。",
+    "supportPageButton": "全部支持方式及说明"
   },
   "common": {
     "undo": "撤销",
@@ -433,7 +452,25 @@
     "noVram": "此显卡的显存放不下它，无需下载。",
     "noVramShort": "显存放不下",
     "noVramGroup": "没有任何变体能放进此显卡的显存：请用上方预设在服务器或云端运行此阶段。",
-    "cloudHint": "选择了<b>云端</b>并填写了密钥？下方的大型本地模型可以不下载：配音和识别将通过 OpenRouter 进行。"
+    "cloudHint": "选择了<b>云端</b>并填写了密钥？下方的大型本地模型可以不下载：配音和识别将通过 OpenRouter 进行。",
+    "catalogTitle": "引擎与模型目录",
+    "catalogHint": "本版本附带的签名模型与引擎列表：其修订版本、更新通道是否可达以及是否可以回滚。",
+    "catalogCheck": "检查更新",
+    "catalogCheckHint": "重新获取签名目录；它解锁的组件会立即在下方标出。",
+    "catalogRollback": "回滚",
+    "catalogRollbackHint": "更新后返回上一个目录修订版本。",
+    "catalogUpToDate": "已是最新",
+    "catalogUpdated": "已更新",
+    "catalogOffline": "通道离线",
+    "catalogUnavailable": "目录不可用",
+    "catalogError": "目录加载失败",
+    "catalogCheckError": "目录更新检查失败",
+    "catalogRollbackError": "目录回滚失败",
+    "storageMoveTitle": "将模型移动到其他文件夹",
+    "storageMoveHint": "将 models 文件夹移动到其他磁盘并在原位置保留链接，下载和引擎均可继续正常工作。",
+    "storageMovePlaceholder": "目标文件夹的完整路径",
+    "storageMoveBtn": "移动文件夹",
+    "storageMoveBack": "移回工作室文件夹"
   },
   "downloads": {
     "errDiskSpace": "模型文件夹所在磁盘空间不足",
@@ -505,7 +542,11 @@
     "int8": "v3 · Q8_0",
     "int8Hint": "NVIDIA 基础模型，Q8_0 量化——快速轻量（约 0.7 GB）",
     "ultraInt8": "Ultra · Q8_0",
-    "ultraInt8Hint": "Moondream 在基础模型上微调并量化的版本：识别错误更少，同样支持 25 种语言 · Q8_0 约 0.7 GB"
+    "ultraInt8Hint": "Moondream 在基础模型上微调并量化的版本：识别错误更少，同样支持 25 种语言 · Q8_0 约 0.7 GB",
+    "gigaamV4": "v4 · Q6_K",
+    "gigaamV4Hint": "带标点的俄语，俄语语音最准确（Sber）· Q6_K 约 0.2 GB",
+    "gigaamMultilingual": "Multilingual v2 · Q4_K_M",
+    "gigaamMultilingualHint": "21 种带标点的语言，包括俄语、中亚和高加索语言（Sber）· Q4_K_M 约 0.5 GB"
   },
   "units": {
     "gb": "GB",
@@ -649,7 +690,8 @@
       "export": "导出",
       "write": "脚本",
       "cast": "说话人标注",
-      "enrich": "导演修改"
+      "enrich": "导演修改",
+      "voice_transfer": "音色迁移"
     },
     "error": {
       "failed": "任务执行出错",
@@ -1029,7 +1071,15 @@
     "licenseHint": "CC-BY-4.0 或文字说明：“仅限个人使用”",
     "rotate": "每个版本使用不同的参考片段",
     "rotateHint": "参考音频长于 {{s}} 秒时，每个新版本依次使用四个最佳片段中的下一个：版本更多样，声音不依赖单一片段。",
-    "trimReset": "恢复完整"
+    "trimReset": "恢复完整",
+    "transfer": "快速迁移音色",
+    "transferHint": "使用本机的 Qwen3-TTS Base，让「{{name}}」朗读另一种语言，生成新的参考音频。",
+    "transferLanguage": "目标语言",
+    "transferGenerate": "生成试听",
+    "transferWorking": "正在准备试听…",
+    "transferPreview": "迁移音色试听",
+    "transferPlaybackError": "无法播放试听音频，请重新生成。",
+    "src_transfer": "音色迁移"
   },
   "speech": {
     "playbackError": "音频播放失败（错误代码 {{code}}）。",
@@ -1505,7 +1555,8 @@
     "way_book": "书籍",
     "way_subs": "字幕",
     "way_podcast": "播客",
-    "way_more": "更多"
+    "way_more": "更多",
+    "castWithCount": "角色表（{{n, number}}）"
   },
   "tags": {
     "emotion": "情绪",
@@ -1939,7 +1990,9 @@
     "source_file": "文件",
     "source_link": "链接",
     "source_mic": "麦克风",
-    "source_folder": "文件夹"
+    "source_folder": "文件夹",
+    "engine_gigaam": "GigaAM（显卡，俄语）",
+    "engineHint_gigaam": "Sber 的 GigaAM：在显卡上运行，俄语语音最准确，带标点；v4 为俄语，Multilingual v2 另支持 20 种语言（在“设置 → 模型”中选择）。首次使用时会自动下载。"
   },
   "podcast": {
     "open": "播客脚本",
@@ -2430,7 +2483,14 @@
     "local": "本机",
     "cloud": "云端",
     "anyLang": "无列表",
-    "modelLangs": "取决于模型"
+    "modelLangs": "取决于模型",
+    "pageTitle": "模型与引擎",
+    "modelsByTask": "按任务的模型",
+    "engines": "引擎",
+    "storage": "存储",
+    "engineComponents": "引擎组件",
+    "runtimeLibraries": "运行时库",
+    "download": "下载"
   },
   "simple": {
     "title": "简易模式",
@@ -2940,7 +3000,6 @@
     "listenOnly": "仅供聆听",
     "openCompare": "审核配音"
   },
-
   "directorBaseline": {
     "title": "章节基准版本",
     "chapter": "章节",
@@ -2972,5 +3031,49 @@
     "revisionConflict": "项目已更改。请刷新后重新固定版本。",
     "secondsDelta": "{{sign}}{{value}} 秒"
   },
-  "bookProgress": { "processing": "正在解析书籍…", "cancel": "取消", "canceling": "正在取消…", "cancelled": "已取消导入。", "cancelNotAccepted": "服务器未接受取消请求。", "uploadFailed": "无法将图书上传到 Speech Studio。" }
+  "bookProgress": {
+    "processing": "正在解析书籍…",
+    "cancel": "取消",
+    "canceling": "正在取消…",
+    "cancelled": "已取消导入。",
+    "cancelNotAccepted": "服务器未接受取消请求。",
+    "uploadFailed": "无法将图书上传到 Speech Studio。"
+  },
+  "report": {
+    "title": "反馈问题",
+    "intro": "反馈经工作室 hub 提交，并自动在 GitHub 上创建 issue，无需账号。",
+    "kindLabel": "反馈类型",
+    "kind": {
+      "bug": "缺陷",
+      "idea": "想法",
+      "question": "提问"
+    },
+    "whatLabel": "发生了什么",
+    "whatPlaceholder": "描述问题：做了什么、发生了什么、看到了什么",
+    "stepsLabel": "复现步骤",
+    "stepsPlaceholder": "1. 打开……  2. 点击……  3. 看到……",
+    "expectedLabel": "你期望的结果",
+    "expectedPlaceholder": "本来应该发生什么",
+    "ideaWhatLabel": "你希望有什么",
+    "ideaWhatPlaceholder": "描述你想要的功能或改动",
+    "howLabel": "它应该怎么工作",
+    "howPlaceholder": "用你自己的话描述它应有的行为",
+    "examplesLabel": "示例",
+    "examplesPlaceholder": "链接、截图，或把这个做得好的其他程序",
+    "questionLabel": "你的问题",
+    "questionPlaceholder": "关于 Speech Studio 你想了解什么",
+    "tooShort": "请至少写 {{min}} 个字符，issue 才有用",
+    "submit": "发送反馈",
+    "githubFallback": "改到 GitHub 上提交",
+    "successTitle": "反馈已提交",
+    "successBody": "已在仓库创建 issue #{{number}}：",
+    "error": {
+      "refused": "反馈被拒绝：请检查内容或必填字段。",
+      "rateLimited": "反馈太频繁——请 {{minutes}} 分钟后再试。",
+      "hubNotConfigured": "此服务器未配置工作室 hub，无法提交反馈。",
+      "hubBusy": "工作室 hub 正忙，请稍后再试。",
+      "hubUnreachable": "无法连接工作室 hub，请检查网络。",
+      "unknown": "反馈发送失败（{{code}}）。"
+    }
+  }
 }

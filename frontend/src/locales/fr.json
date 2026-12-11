@@ -149,7 +149,8 @@
     "keepTtsHint": "Ne pas décharger le modèle de doublage quand la reconnaissance, la séparation ou le directeur a besoin de sa place en VRAM : un long livre est doublé plus vite, mais sur une petite carte ces étapes peuvent attendre ou échouer.",
     "idleUnloadHint": "Libère la carte graphique pour d’autres programmes ; la voix suivante recharge le modèle (quelques secondes).",
     "idleNever": "Jamais",
-    "idleMinutes": "{{n}} min"
+    "idleMinutes": "{{n}} min",
+    "reportProblem": "Signaler un problème"
   },
   "offline": {
     "title": "Le service du studio ne répond pas",
@@ -257,7 +258,14 @@
     "proxyNotReachable": "injoignable",
     "proxyUrlRequired": "Votre propre proxy a besoin d'une adresse",
     "proxyInvalid": "L'adresse du proxy est illisible : {{detail}}",
-    "proxyProblem": "L'adresse enregistrée est illisible ({{detail}}) — les requêtes passent en direct tant qu'elle n'est pas corrigée"
+    "proxyProblem": "L'adresse enregistrée est illisible ({{detail}}) — les requêtes passent en direct tant qu'elle n'est pas corrigée",
+    "hfMirrorTitle": "Téléchargements Hugging Face",
+    "hfMirrorOfficial": "Officiel (huggingface.co)",
+    "hfMirrorMirror": "Miroir HF · hf-mirror.com",
+    "hfMirrorHint": "D'où proviennent les modèles et les voix. hf-mirror.com est le miroir chinois de Hugging Face, accessible sans VPN. Une variable d'environnement HF_ENDPOINT définie prime toujours sur ce choix.",
+    "hfMirrorSaved": "Enregistré — les téléchargements passent au miroir aussitôt",
+    "hfMirrorSavedEnv": "Enregistré. HF_ENDPOINT est défini, le miroir est donc utilisé tant que cette variable n'est pas retirée",
+    "hfMirrorSaveFailed": "Impossible d'enregistrer la source : {{detail}}"
   },
   "providers": {
     "translate": "Assistant de script",
@@ -342,7 +350,18 @@
     "boostySub": "Abonnement Boosty",
     "copy": "Copier l'adresse",
     "madeBy": "Réalisé par",
-    "founder": "fondateur de"
+    "founder": "fondateur de",
+    "lava": "Don via lava.top (tout pays)",
+    "lavaMonthly": "Mensuel via lava.top",
+    "donateAnyCountry": "Monde entier, Chine incluse",
+    "donateAnyCountryMeta": "Ponctuel ou mensuel",
+    "donateAnyCountryMethods": "Visa · Mastercard · Apple Pay · PayPal · JCB · Diners Club · Discover · PIX · SEPA · iDEAL / Wero · Bancontact · MB WAY · Mir · SBP",
+    "donateRussiaCis": "Russie, Biélorussie et CEI",
+    "donateRussiaCisMeta": "Abonnement mensuel",
+    "donateRussiaCisMethods": "Visa / Mastercard de tout pays (USD, EUR) · RUB — cartes russes (Mir) · SBP · SberPay",
+    "supportLine": "Sans soutien, les applications ne disparaîtront pas du jour au lendemain, mais elles s'essouffleront peu à peu : moins de mises à jour, des bugs qui traînent et de nouveaux modèles qui arrivent plus tard. Avec votre soutien, c'est tout l'inverse.",
+    "supportThanks": "Merci. Chaque étoile, chaque partage et chaque dollar permettent de continuer.",
+    "supportPageButton": "Toutes les façons de soutenir, avec instructions"
   },
   "common": {
     "undo": "Annuler",
@@ -433,7 +452,25 @@
     "noVram": "Ne tiendra pas dans la mémoire vidéo de cette carte : inutile de le télécharger.",
     "noVramShort": "ne tient pas en VRAM",
     "noVramGroup": "Aucune variante ne tient dans la mémoire vidéo de cette carte : faites tourner cette étape sur un serveur ou dans le cloud, avec le préréglage ci-dessus.",
-    "cloudHint": "Vous avez choisi <b>Cloud</b> et saisi la clé ? Inutile de télécharger les gros modèles locaux ci-dessous : la voix et la reconnaissance passeront par OpenRouter."
+    "cloudHint": "Vous avez choisi <b>Cloud</b> et saisi la clé ? Inutile de télécharger les gros modèles locaux ci-dessous : la voix et la reconnaissance passeront par OpenRouter.",
+    "catalogTitle": "Catalogue des moteurs et modèles",
+    "catalogHint": "La liste signée des modèles et moteurs livrés avec cette version : sa révision, si le canal de mise à jour est joignable et si un retour en arrière est possible.",
+    "catalogCheck": "Vérifier les mises à jour",
+    "catalogCheckHint": "Récupère à nouveau le catalogue signé ; les composants qu'il débloque sont marqués ci-dessous aussitôt.",
+    "catalogRollback": "Revenir en arrière",
+    "catalogRollbackHint": "Revenir à la révision précédente du catalogue après une mise à jour.",
+    "catalogUpToDate": "À jour",
+    "catalogUpdated": "Mis à jour",
+    "catalogOffline": "Canal hors ligne",
+    "catalogUnavailable": "Catalogue indisponible",
+    "catalogError": "Échec du chargement du catalogue",
+    "catalogCheckError": "Échec de la vérification du catalogue",
+    "catalogRollbackError": "Échec du retour en arrière du catalogue",
+    "storageMoveTitle": "Déplacer les modèles vers un autre dossier",
+    "storageMoveHint": "Déplace le dossier des modèles sur un autre disque et laisse un lien à sa place afin que les téléchargements et moteurs continuent de fonctionner.",
+    "storageMovePlaceholder": "Chemin complet du dossier de destination",
+    "storageMoveBtn": "Déplacer",
+    "storageMoveBack": "Revenir dans le dossier du studio"
   },
   "downloads": {
     "errDiskSpace": "Espace libre insuffisant dans le dossier des modèles",
@@ -505,7 +542,11 @@
     "int8": "v3 · Q8_0",
     "int8Hint": "Modèle de base NVIDIA, quantification Q8_0 — rapide et léger (~0,7 Go)",
     "ultraInt8": "Ultra · Q8_0",
-    "ultraInt8Hint": "Version du modèle de base affinée par Moondream, quantifiée : moins d'erreurs de reconnaissance, les mêmes 25 langues · Q8_0 ~0,7 Go"
+    "ultraInt8Hint": "Version du modèle de base affinée par Moondream, quantifiée : moins d'erreurs de reconnaissance, les mêmes 25 langues · Q8_0 ~0,7 Go",
+    "gigaamV4": "v4 · Q6_K",
+    "gigaamV4Hint": "Russe avec ponctuation, le plus précis sur la parole russe (Sber) · Q6_K ~0,2 Go",
+    "gigaamMultilingual": "Multilingual v2 · Q4_K_M",
+    "gigaamMultilingualHint": "21 langues avec ponctuation, dont le russe, l'Asie centrale et le Caucase (Sber) · Q4_K_M ~0,5 Go"
   },
   "units": {
     "gb": "Go",
@@ -649,7 +690,8 @@
       "export": "Export",
       "write": "Script",
       "cast": "Balisage des locuteurs",
-      "enrich": "Retouche du directeur"
+      "enrich": "Retouche du directeur",
+      "voice_transfer": "Transfert de voix"
     },
     "error": {
       "failed": "La tâche a échoué",
@@ -1029,7 +1071,15 @@
     "licenseHint": "CC-BY-4.0 ou en clair : « usage personnel seulement »",
     "rotate": "Un autre extrait de référence à chaque prise",
     "rotateHint": "Si la référence dépasse {{s}} s, chaque nouvelle prise prend le suivant de ses quatre meilleurs extraits : les prises varient davantage et la voix ne dépend pas d'un seul clip.",
-    "trimReset": "Remettre en entier"
+    "trimReset": "Remettre en entier",
+    "transfer": "Transfert rapide de voix",
+    "transferHint": "Utilisez le timbre de {{name}} pour créer une référence dans une autre langue avec le modèle local Qwen3-TTS Base.",
+    "transferLanguage": "Langue cible",
+    "transferGenerate": "Générer un aperçu",
+    "transferWorking": "Préparation de l’aperçu…",
+    "transferPreview": "Aperçu de la voix transférée",
+    "transferPlaybackError": "Impossible de lire l’aperçu. Générez-le à nouveau.",
+    "src_transfer": "Transfert de voix"
   },
   "speech": {
     "playbackError": "Échec de la lecture audio (code {{code}}).",
@@ -1505,7 +1555,8 @@
     "way_book": "Livre",
     "way_subs": "Sous-titres",
     "way_podcast": "Podcast",
-    "way_more": "Plus"
+    "way_more": "Plus",
+    "castWithCount": "Distribution ({{n, number}})"
   },
   "tags": {
     "emotion": "Émotion",
@@ -1939,7 +1990,9 @@
     "source_file": "Fichier",
     "source_link": "Lien",
     "source_mic": "Micro",
-    "source_folder": "Dossier"
+    "source_folder": "Dossier",
+    "engine_gigaam": "GigaAM (GPU, russe)",
+    "engineHint_gigaam": "GigaAM de Sber : sur la carte graphique, le plus précis sur la parole russe, avec ponctuation ; v4 est russe, Multilingual v2 ajoute 20 langues (au choix dans Paramètres → Modèles). Il se télécharge tout seul à la première utilisation."
   },
   "podcast": {
     "open": "Script de podcast",
@@ -2430,7 +2483,14 @@
     "local": "sur cet ordinateur",
     "cloud": "dans le cloud",
     "anyLang": "sans liste",
-    "modelLangs": "selon le modèle"
+    "modelLangs": "selon le modèle",
+    "pageTitle": "Modèles et moteurs",
+    "modelsByTask": "Modèles par tâche",
+    "engines": "Moteurs",
+    "storage": "Stockage",
+    "engineComponents": "Composants moteur",
+    "runtimeLibraries": "Bibliothèques d'exécution",
+    "download": "Télécharger"
   },
   "simple": {
     "title": "Mode simple",
@@ -2940,7 +3000,6 @@
     "listenOnly": "Écoute uniquement",
     "openCompare": "Comparer les prises"
   },
-
   "directorBaseline": {
     "title": "Version de référence du chapitre",
     "chapter": "Chapitre",
@@ -2972,5 +3031,49 @@
     "revisionConflict": "Le projet a changé. Rechargez-le et fixez de nouveau la version.",
     "secondsDelta": "{{sign}}{{value}} sec"
   },
-  "bookProgress": { "processing": "Préparation du livre…", "cancel": "Annuler", "canceling": "Annulation…", "cancelled": "Importation annulée.", "cancelNotAccepted": "Le serveur n’a pas accepté l’annulation.", "uploadFailed": "Impossible de transférer le livre vers Speech Studio." }
+  "bookProgress": {
+    "processing": "Préparation du livre…",
+    "cancel": "Annuler",
+    "canceling": "Annulation…",
+    "cancelled": "Importation annulée.",
+    "cancelNotAccepted": "Le serveur n’a pas accepté l’annulation.",
+    "uploadFailed": "Impossible de transférer le livre vers Speech Studio."
+  },
+  "report": {
+    "title": "Signaler un problème",
+    "intro": "Le signalement passe par le hub du studio et devient un issue GitHub. Aucun compte nécessaire.",
+    "kindLabel": "Type de signalement",
+    "kind": {
+      "bug": "Bogue",
+      "idea": "Idée",
+      "question": "Question"
+    },
+    "whatLabel": "Ce qui s'est passé",
+    "whatPlaceholder": "Décrivez le bogue : ce que vous avez fait, ce qui est arrivé, ce que vous voyez",
+    "stepsLabel": "Étapes pour reproduire",
+    "stepsPlaceholder": "1. Ouvrir…  2. Cliquer…  3. Constater…",
+    "expectedLabel": "Ce que vous attendiez",
+    "expectedPlaceholder": "Ce qui aurait dû se passer à la place",
+    "ideaWhatLabel": "Ce que vous souhaiteriez",
+    "ideaWhatPlaceholder": "Décrivez la fonctionnalité ou le changement que vous aimeriez voir",
+    "howLabel": "Comment cela devrait fonctionner",
+    "howPlaceholder": "Comment cela devrait se comporter, avec vos mots",
+    "examplesLabel": "Exemples",
+    "examplesPlaceholder": "Liens, captures ou autres programmes qui le font bien",
+    "questionLabel": "Votre question",
+    "questionPlaceholder": "Ce que vous voulez savoir sur Speech Studio",
+    "tooShort": "Écrivez au moins {{min}} caractères pour que l'issue soit utile",
+    "submit": "Envoyer le signalement",
+    "githubFallback": "Ouvrir sur GitHub",
+    "successTitle": "Signalement envoyé",
+    "successBody": "L'issue #{{number}} a été créée dans le dépôt :",
+    "error": {
+      "refused": "Le signalement a été refusé : vérifiez le texte ou les champs obligatoires.",
+      "rateLimited": "Trop de signalements — réessayez dans {{minutes}} min.",
+      "hubNotConfigured": "Le hub du studio n'est pas configuré sur ce serveur ; les signalements ne sont pas acceptés.",
+      "hubBusy": "Le hub du studio est occupé ; réessayez dans une minute.",
+      "hubUnreachable": "Impossible de joindre le hub du studio ; vérifiez votre connexion.",
+      "unknown": "Le signalement n'a pas été envoyé ({{code}})."
+    }
+  }
 }

@@ -1,15 +1,19 @@
 //! Speech Studio service and desktop embedding API.
 
 #[macro_use]
+extern crate speech_i18n;
+
 pub mod i18n;
 #[cfg(test)]
 mod alloc_meter;
 mod app;
 mod audio;
+mod components;
 mod engines;
 mod integrations;
 mod jobs;
 mod listening;
+mod model_storage;
 mod mcp;
 mod platform;
 mod setup;
@@ -32,3 +36,5 @@ pub use platform::process_group;
 #[cfg(windows)]
 pub use setup::windows_downloads;
 pub use setup::{Download, Extract, FileSpec, Requirement};
+
+// Experimental native VoxCPM adapter; not yet exposed in the production engine catalog.

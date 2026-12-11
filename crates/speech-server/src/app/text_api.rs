@@ -563,10 +563,11 @@ mod tests {
         let (status, saved) = send(&app, request).await;
         assert_eq!((status, saved["entries"][0]["id"].as_str()), (StatusCode::OK, Some("e1")));
         // сохранение словаря принадлежит окну, а не студии: иначе окно считает собственную правку чужой
-        let notice = std::iter::from_fn(|| events.try_recv().ok())
-            .map(|event| serde_json::from_str::<Value>(&event).unwrap())
-            .find(|event| event["pid"] == "dict1")
-            .expect("the dictionary project's change was published");
+        let notice: Value = std::iter::from_fn(|| events.try_recv().ok())
+            .take(64)
+            .filter_map(|raw| serde_json::from_str::<Value>(&raw).ok())
+            .find(|event| event["pid"].as_str() == Some("dict1"))
+            .expect("a project change was published");
         assert_eq!((notice["changed"].as_str(), notice["pid"].as_str(), notice["by"].as_str()), (Some("project"), Some("dict1"), Some("window:window-one")));
     }
 
