@@ -4796,7 +4796,7 @@ dependencies = [
 
 [[package]]
 name = "speech-server"
-version = "0.5.2-preview.2"
+version = "0.5.2-preview.3"
 dependencies = [
  "acpp-server",
  "anyhow",

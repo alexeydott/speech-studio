@@ -6,6 +6,8 @@ release notes on GitHub are taken from the release's section.
 
 ## Unreleased
 
+## 0.5.2-preview.3 — 2026-12-11
+
 ### Added
 
 - **Book import progress** stays visible while reading a file or preparing a project, with cancellation available before saving starts.

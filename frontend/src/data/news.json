@@ -1,5 +1,26 @@
 [
   {
+    "id": "speech-studio-0-5-2-preview-3",
+    "date": "2026-12-11",
+    "release": "https://github.com/alexeydott/speech-studio/releases/tag/v0.5.2-preview.3",
+    "title": {
+      "en": "Speech Studio 0.5.2-preview.3 for Windows",
+      "ru": "Speech Studio 0.5.2-preview.3 для Windows",
+      "zh": "Speech Studio 0.5.2-preview.3 Windows 版",
+      "es": "Speech Studio 0.5.2-preview.3 para Windows",
+      "fr": "Speech Studio 0.5.2-preview.3 pour Windows",
+      "pt": "Speech Studio 0.5.2-preview.3 para Windows"
+    },
+    "body": {
+      "en": "EPUB and FB2 imports now show progress and can be cancelled before saving. Large projects open faster. The model manager installs the dependencies required by the selected Supertonic 3 or Qwen3-TTS configuration.",
+      "ru": "При импорте EPUB и FB2 виден ход работы, а до начала сохранения импорт можно отменить. Большие проекты открываются быстрее. Менеджер моделей устанавливает зависимости для выбранной конфигурации Supertonic 3 или Qwen3-TTS.",
+      "zh": "导入 EPUB 和 FB2 时会显示进度，并且可以在保存前取消。大型项目打开更快。模型管理器会为所选的 Supertonic 3 或 Qwen3-TTS 配置安装所需的依赖项。",
+      "es": "La importación de EPUB y FB2 muestra el progreso y se puede cancelar antes de guardar. Los proyectos grandes se abren más rápido. El gestor de modelos instala las dependencias de la configuración elegida de Supertonic 3 o Qwen3-TTS.",
+      "fr": "L’importation d’EPUB et de FB2 affiche sa progression et peut être annulée avant l’enregistrement. Les gros projets s’ouvrent plus vite. Le gestionnaire de modèles installe les dépendances de la configuration choisie de Supertonic 3 ou de Qwen3-TTS.",
+      "pt": "A importação de EPUB e FB2 mostra o progresso e pode ser cancelada antes de salvar. Projetos grandes abrem mais rápido. O gerenciador de modelos instala as dependências da configuração escolhida do Supertonic 3 ou do Qwen3-TTS."
+    }
+  },
+  {
     "id": "speech-studio-0-5-2-preview-2",
     "date": "2026-12-10",
     "release": "https://github.com/alexeydott/speech-studio/releases/tag/v0.5.2-preview.2",
