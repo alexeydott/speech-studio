@@ -239,10 +239,11 @@ mod tests {
     async fn an_exact_revision_refuses_even_the_same_author_s_save_over_it() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join(uuid::Uuid::new_v4().simple().to_string());
+        let pid = dir.file_name().unwrap().to_str().unwrap();
         context::RequestContext::new("agent".into(), None)
             .run(async { save_with_revision(&dir, || Ok(())).unwrap() })
             .await;
-        let base = revision(dir.to_str().unwrap());
+        let base = revision(pid);
         // another save by the same author, as a second tool call would make
         context::RequestContext::new("agent".into(), None)
             .run(async { save_with_revision(&dir, || Ok(())).unwrap() })
@@ -265,6 +266,7 @@ mod tests {
     async fn a_conflict_never_calls_the_writer_and_marks_the_request_outcome() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join(uuid::Uuid::new_v4().simple().to_string());
+        let pid = dir.file_name().unwrap().to_str().unwrap();
         context::RequestContext::new("agent".into(), None)
             .run(async {
                 save_with_revision(&dir, || Ok(())).unwrap();
@@ -285,14 +287,14 @@ mod tests {
         assert!(!called.get());
         assert!(outcome.conflicted());
         assert_eq!(outcome.saved_revision(), None);
-        assert_eq!(revision(dir.to_str().unwrap()), 1);
+        assert_eq!(revision(pid), 1);
     }
 
     #[tokio::test]
     async fn a_job_save_counts_as_another_author_so_the_window_rebases_on_its_takes() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join(uuid::Uuid::new_v4().simple().to_string());
-        let pid = dir.to_str().unwrap();
+        let pid = dir.file_name().unwrap().to_str().unwrap();
         // the window saves the project it has read
         context::RequestContext::new("window:one".into(), Some(0))
             .run(async {
