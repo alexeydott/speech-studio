@@ -370,7 +370,20 @@ fn judged(row: &Row) -> Judged {
         let check = repair.check.clone().unwrap_or_default();
         let made = crate::speech::take_fix::plan_projected(&block.text, &alignment, &lang, &check, repair.duration, repair.tail);
         projection_adds = Some(sentence_projections_add_up(&alignment, &projection));
-        record = Some(patch_record(&row.samples, SR, &take, &block.text, &made));
+        let pauses = stx::written_pause(&block.text);
+        let revived_pauses: BTreeMap<usize, (f64, f64)> = made
+            .edits
+            .iter()
+            .filter_map(|edit| match edit {
+                crate::speech::take_fix::Edit::Revoice { sentence, .. } => {
+                    let inner = stx::written_pause(&made.sentences[*sentence]).inserted_inner_s;
+                    let trailing = if *sentence + 1 == made.sentences.len() { pauses.trailing_s } else { 0.0 };
+                    Some((*sentence, (inner + trailing, inner)))
+                }
+                crate::speech::take_fix::Edit::Cut { .. } => None,
+            })
+            .collect();
+        record = Some(patch_record(&row.samples, SR, &take, &block.text, &made, &revived_pauses).expect("every planned revoice has pause metadata"));
         plan = Some(made);
     }
     Judged {

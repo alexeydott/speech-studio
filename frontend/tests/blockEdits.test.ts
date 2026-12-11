@@ -73,8 +73,8 @@ describe("editing the blocks of a project", () => {
 
   it("clears approval when a chapter voice changes, but preserves it for unchanged blocks", () => {
     const p = project([
-      { ...emptyBlock("a", "Speaker", "One"), voice: "Old voice", review: "approved", approved_take: 1 },
-      { ...emptyBlock("b", "Speaker", "Two"), voice: "New voice", review: "approved", approved_take: 2 },
+      { ...emptyBlock("a", "Speaker", "One"), voice: "New voice", review: "approved", approved_take: 1 },
+      { ...emptyBlock("b", "Speaker", "Two"), voice: "Old voice", review: "approved", approved_take: 2 },
     ]);
 
     expect(setChapterVoice(p.chapters[0], "New voice")).toBe(1);
