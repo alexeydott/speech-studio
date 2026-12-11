@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PROJECT_CHANGED } from "../src/lib/mcpBridge";
 import type { SpeechProject } from "../src/lib/speech";
-import { useSpeechProject } from "../src/lib/useSpeechProject";
 import { block, chapter, speechProject } from "./support/factories";
 import { act_, mountSpeech, settle } from "./support/mount";
 
