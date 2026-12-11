@@ -49,6 +49,8 @@ function useEditedProject<T>(pid: string, doc: Doc<T>) {
   const baseRev = useRef<number | undefined>(projectRev(pid));
   /** Saves of this window on their way: a read of the project must not replace the state they are about to put. */
   const busy = useRef(0);
+  /** A later write owns the outcome: an older request can finish after it and must not replace its state. */
+  const saveAttempt = useRef(0);
   /** A read that came while a save was on its way: the project is read again once it ends. */
   const refreshMissed = useRef(false);
   /** The last save failed without the server's answer: its edit is still unsaved, so a read must not replace it. */
@@ -108,6 +110,7 @@ function useEditedProject<T>(pid: string, doc: Doc<T>) {
     if (timer.current) { window.clearTimeout(timer.current); timer.current = null; }
     const p = latest.current;
     if (!p) return;
+    const attempt = ++saveAttempt.current;
     busy.current += 1;
     setSaving(true);
     try {
@@ -126,6 +129,7 @@ function useEditedProject<T>(pid: string, doc: Doc<T>) {
       if (rev !== undefined) baseRev.current = Math.max(baseRev.current ?? 0, rev);
       savedSeq.current += 1;
     } catch (e) {
+      if (attempt !== saveAttempt.current || latest.current !== p) return;
       if (e instanceof ApiError && e.code === "project_changed") { failed.current = false; setError(i18n.t("speech.changedElsewhere")); load(); }
       else { failed.current = true; setError(errorText(e)); }
     } finally {

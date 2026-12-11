@@ -936,6 +936,26 @@ describe("the project editor a dictionary save shares with the text", () => {
     await editor.unmount();
   });
 
+  it("ignores an old write failure after a newer project snapshot was saved", async () => {
+    const editor = new Editor();
+    await editor.mount();
+    await editor.read(0, projectNamed("P0"), 0);
+    await act(async () => {
+      editor.hook().edit((project) => ({ ...project, name: "first" }));
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    await act(async () => {
+      editor.hook().edit((project) => ({ ...project, name: "replacement" }));
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    expect(seams.writes).toHaveLength(2);
+    await editor.writeSucceeds(1, projectNamed("replacement"), 1);
+    await editor.writeFails(0, new Error("late disk error"));
+    expect(editor.hook().project?.name).toBe("replacement");
+    expect(editor.hook().error).toBeNull();
+    await editor.unmount();
+  });
+
   it("keeps a retried read from replacing an edit that starts waiting meanwhile", async () => {
     const editor = new Editor();
     await editor.mount();
