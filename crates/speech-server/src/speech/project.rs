@@ -18,7 +18,8 @@ pub(crate) use crate::platform::workspace::is_pid;
 
 pub const KIND: &str = "speech";
 /// Поднимать при смене правил текста или синтеза, меняющей звучание уже озвученного.
-const KEY_VERSION: &str = "speech-key-v1";
+const KEY_VERSION: &str = "speech-key-v2";
+const LEGACY_KEY_VERSION: &str = "speech-key-v1";
 
 #[cfg(test)]
 mod boundary_tests;
@@ -760,6 +761,7 @@ fn blocks_by_split(text: &str, split: &str, narrator: &str) -> Vec<Block> {
 /// line, a line of `---` opens an unnamed one; the text between markers is cut into blocks as a plain text is. A text
 /// with no marker is one chapter, as `from_text` makes it; markers with no text under them open no chapter.
 pub fn from_marked_text(name: &str, text: &str, narrator: &str) -> SpeechProject {
+    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
     let mut chapters: Vec<Chapter> = Vec::new();
     let mut title = String::new();
     let mut body = String::new();
@@ -771,7 +773,7 @@ pub fn from_marked_text(name: &str, text: &str, narrator: &str) -> SpeechProject
         chapters.push(Chapter { id: new_id(), title: std::mem::take(title), blocks });
         body.clear();
     };
-    for line in text.lines() {
+    for line in normalized.lines() {
         let trimmed = line.trim();
         let heading = trimmed.starts_with('#').then(|| trimmed.trim_start_matches('#').trim().to_string());
         if heading.is_some() || trimmed == "---" {
@@ -822,18 +824,28 @@ pub fn continuation_source<'a>(project: &'a SpeechProject, b: &Block) -> Option<
     blocks[..at]
         .iter()
         .rev()
-        .filter(|x| !x.hidden && !says_nothing(&x.text))
-        .find(|x| project.voice_of(x) == voice)
-        .and_then(|x| x.active.and_then(|n| x.takes.iter().find(|t| t.n == n)).map(|t| (*x, t)))
+        .filter(|x| !x.hidden && !says_nothing(&x.text) && project.voice_of(x) == voice)
+        .find_map(|src| {
+            let take = src.active.and_then(|n| src.takes.iter().find(|t| t.n == n))?;
+            (take.voice == voice.clone().unwrap_or_default() && !take.spoken.trim().is_empty()).then_some((*src, take))
+        })
 }
 
 /// Ключ синтеза блока: всё, от чего зависит звук. `engine` — движок и его модель с квантом.
 pub fn synth_key(project: &SpeechProject, b: &Block, voice_tag: &str, engine: &str, ref_limit: f64, prep: &str) -> String {
+    synth_key_with_version(project, b, voice_tag, engine, ref_limit, prep, KEY_VERSION)
+}
+
+pub(crate) fn synth_key_v1(project: &SpeechProject, b: &Block, voice_tag: &str, engine: &str, ref_limit: f64, prep: &str) -> String {
+    synth_key_with_version(project, b, voice_tag, engine, ref_limit, prep, LEGACY_KEY_VERSION)
+}
+
+fn synth_key_with_version(project: &SpeechProject, b: &Block, voice_tag: &str, engine: &str, ref_limit: f64, prep: &str, version: &str) -> String {
     let p = project.params_of(b);
     let seed = if p.seed_mode == "fixed" { p.seed.to_string() } else { "random".into() };
     let mut h = blake3::Hasher::new();
     for part in [
-        KEY_VERSION,
+        version,
         b.text.trim(),
         b.direction.trim(),
         voice_tag,
@@ -1184,6 +1196,30 @@ mod tests {
         assert_eq!(project.chapters[0].blocks.len(), 2);
         assert_eq!(project.chapters[1].title, "");
         assert_eq!(project.chapters[1].blocks[0].text, "Третий абзац.");
+    }
+
+    #[test]
+    fn a_marked_text_with_bare_cr_line_endings_keeps_chapters_and_blocks() {
+        let project = from_marked_text("Book", "# First\rText.\r---\rContinuation.", "Narrator");
+        assert_eq!(project.chapters.len(), 2);
+        assert_eq!(project.chapters[0].title, "First");
+        assert_eq!(project.chapters[0].blocks[0].text, "Text.");
+        assert_eq!(project.chapters[1].title, "");
+        assert_eq!(project.chapters[1].blocks[0].text, "Continuation.");
+    }
+
+    #[test]
+    fn continuation_requires_the_active_take_voice_to_match_the_current_voice() {
+        let mut project = from_text("Book", "First.\n\nSecond.", "Narrator");
+        project.settings.continuation = true;
+        project.settings.voice = Some("Current".into());
+        let next = project.chapters[0].blocks[1].clone();
+        let first = &mut project.chapters[0].blocks[0];
+        first.takes.push(Take { n: 1, voice: "Old".into(), spoken: "First.".into(), ..Default::default() });
+        first.active = Some(1);
+        assert!(continuation_source(&project, &next).is_none());
+        project.chapters[0].blocks[0].takes[0].voice = "Current".into();
+        assert!(continuation_source(&project, &next).is_some());
     }
 
     #[test]
