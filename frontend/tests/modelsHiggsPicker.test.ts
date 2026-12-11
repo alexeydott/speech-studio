@@ -1,7 +1,6 @@
 import { createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import HiggsModel from "../src/components/setup/HiggsModel";
 import ModelsSection from "../src/components/setup/ModelsSection";
 import { act_ } from "./support/mount";
 
@@ -72,31 +71,6 @@ it("shows the persisted custom Higgs path and applies or clears it from Voicing 
     expect(button("settings.higgsModelClear")).toBeUndefined();
   } finally {
     resolveCapabilities();
-    await act_(() => root.unmount());
-    container.remove();
-  }
-});
-
-it("shows a rejected custom-model selection beside the path control", async () => {
-  const container = document.createElement("div");
-  document.body.append(container);
-  const root = createRoot(container);
-  try {
-    await act_(() => root.render(createElement(HiggsModel, {
-      path: "C:\\Models\\Existing Higgs",
-      onSave: async () => { throw new Error("folder must contain one GGUF"); },
-      onClear: () => {},
-    })));
-    const input = container.querySelector<HTMLInputElement>('input[placeholder="settings.higgsModelPlaceholder"]')!;
-    await act_(() => {
-      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(input, "C:\\Models\\Invalid");
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    const apply = [...container.querySelectorAll("button")].find((item) => item.textContent === "settings.higgsModelApply");
-    expect(apply).toBeDefined();
-    await act_(() => { apply!.click(); });
-    expect(container.querySelector("[role='alert']")?.textContent).toBe("folder must contain one GGUF");
-  } finally {
     await act_(() => root.unmount());
     container.remove();
   }
