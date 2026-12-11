@@ -4,6 +4,22 @@ Two things people ask about most: how to voice a whole book, and how to connect 
 Both are in this file; the rest of the app follows the same three steps — put text in, give a block
 a voice, export the result.
 
+## Install or upgrade the Windows fork
+
+Download [v0.6.1-preview.1](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.1). For a new installation, use the NSIS installer or
+extract the complete portable ZIP and run `speech-studio.exe`. The standalone EXE is not a
+complete installation. Back up your data and close the app before upgrading. For an existing NSIS
+installation, use the same install location. To refresh a portable copy, keep a backup and
+extract the complete ZIP, not just the EXE. On Windows, locate your data in the app folder
+(or in `%LOCALAPPDATA%\Speech Studio` for a non-writable installation). The fork uses its own [Windows update feed](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json).
+
+In a speech project, select blocks and choose **Spell out numbers** to expand numbers, dates
+and degrees using the block or project language. Undo restores the original text. When the
+dictionary reports a conflict, choose whether to keep your draft or load the saved rules.
+To use a custom Higgs model, open **Settings → Models → Voicing** and give the folder containing
+one GGUF file, `config.json` and `tokenizer.json`. Merge a LoRA offline before selecting it.
+Russian stress (RUAccent) and voice similarity (WeSpeaker) can be enabled together.
+
 ## An audiobook from a text file
 
 1. **Home → «Новый проект» / New project → «Из текста» / From text.** Paste the text into the field,

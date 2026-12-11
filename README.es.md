@@ -8,6 +8,7 @@
 
 [![License](https://img.shields.io/github/license/timoncool/speech-studio?style=flat-square)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/timoncool/speech-studio?style=flat-square)](https://github.com/timoncool/speech-studio/stargazers)
+[![Versión para Windows](https://img.shields.io/github/v/release/alexeydott/speech-studio?include_prereleases&label=Windows%20fork&style=flat-square)](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.1)
 [![Upstream release](https://img.shields.io/github/v/release/timoncool/speech-studio?include_prereleases&label=upstream%20release&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Upstream downloads](https://img.shields.io/github/downloads/timoncool/speech-studio/total?label=upstream%20downloads&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Last commit](https://img.shields.io/github/last-commit/alexeydott/speech-studio?style=flat-square)](https://github.com/alexeydott/speech-studio/commits)
@@ -212,14 +213,17 @@ En un equipo con NVIDIA solo instalas a mano un **[controlador NVIDIA](https://w
 
 ## Inicio rápido
 
-El flujo **Windows release** compila para este fork el instalador firmado, el ZIP portátil y `speech-studio.exe`. La versión preliminar actual es [`0.5.2-preview.3`](https://github.com/alexeydott/speech-studio/releases/tag/v0.5.2-preview.3). Al subir una etiqueta de versión, el flujo publica la versión en GitHub y actualiza el canal de Windows. [Flujo de trabajo](.github/workflows/release-windows.yml) · [Instrucciones de compilación](desktop/src-tauri/STAGING.md#сборка-в-github-actions)
+<!-- fork-release:start -->
+**Versión preliminar del fork para Windows: [v0.6.1-preview.1](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.1).** Esta versión combina la versión 0.6 del proyecto original con las herramientas de edición y voz del fork. Puedes escribir con palabras los números, las fechas y los grados de los bloques seleccionados y deshacer el cambio en un paso. Si hay un conflicto en el diccionario, puedes conservar el borrador o cargar las reglas guardadas. En **Configuración → Modelos → Síntesis de voz** se puede elegir una carpeta propia para Higgs. RUAccent y WeSpeaker pueden funcionar en el mismo proceso.
 
-1. [Compila este fork para Windows](desktop/src-tauri/STAGING.md).
-2. Ejecuta `speech-studio.exe` desde la raíz del repositorio.
-3. En el panel **Primer inicio** pulsa **Descargar lo marcado**: la aplicación descarga una vez los modelos, motores y bibliotecas.
-4. **Pega un texto** y pulsa **Crear**, o cambia a **Listening** y suelta una grabación.
+1. Descarga el instalador NSIS o extrae el ZIP portátil completo y ejecuta `speech-studio.exe` desde la carpeta extraída. El EXE independiente es para una carpeta existente con los recursos correspondientes, no para una instalación nueva.
+2. Antes de actualizar, haz una copia de seguridad de los datos y cierra Speech Studio. Instala la nueva versión en la misma ubicación para conservar tus datos. En el primer inicio, elige los modelos y motores que quieras descargar.
+3. Pega el texto y pulsa **Crear**, o cambia a **Listening** y suelta una grabación.
 
-> En Windows todo se descarga y vive **dentro de la carpeta de la aplicación**: modelos, cachés, voces y proyectos no van a ningún otro sitio. En Linux vive en `~/.local/share/speech-studio`, en macOS en `~/Library/Application Support/Speech Studio`.
+[Versión para Windows](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.1) · [Canal de actualizaciones de Windows](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [Compilar desde el código fuente](desktop/src-tauri/STAGING.md)
+<!-- fork-release:end -->
+
+> En Windows, la versión portátil guarda los datos junto al EXE y necesita una carpeta con permiso de escritura. La versión instalada también usa la carpeta de la aplicación si se puede escribir en ella; si no, usa `%LOCALAPPDATA%\Speech Studio`. En Linux los datos están en `~/.local/share/speech-studio`; en macOS, en `~/Library/Application Support/Speech Studio`.
 
 Qué cambió y cuándo está en [CHANGELOG.md](CHANGELOG.md), y el botón de destellos de la parte superior lo muestra. Reglas para colaboradores y agentes de código: [AGENTS.md](AGENTS.md).
 

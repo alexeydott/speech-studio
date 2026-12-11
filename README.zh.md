@@ -8,6 +8,7 @@
 
 [![License](https://img.shields.io/github/license/timoncool/speech-studio?style=flat-square)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/timoncool/speech-studio?style=flat-square)](https://github.com/timoncool/speech-studio/stargazers)
+[![Windows 预览版](https://img.shields.io/github/v/release/alexeydott/speech-studio?include_prereleases&label=Windows%20fork&style=flat-square)](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.1)
 [![Upstream release](https://img.shields.io/github/v/release/timoncool/speech-studio?include_prereleases&label=upstream%20release&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Upstream downloads](https://img.shields.io/github/downloads/timoncool/speech-studio/total?label=upstream%20downloads&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Last commit](https://img.shields.io/github/last-commit/alexeydott/speech-studio?style=flat-square)](https://github.com/alexeydott/speech-studio/commits)
@@ -212,14 +213,17 @@ Live——与 AI 智能体语音对话：你说了什么、它回答了什么，
 
 ## 快速开始
 
-**Windows release** 工作流会为此分支构建已签名的安装程序、便携 ZIP 和 `speech-studio.exe`。当前预览版为 [`0.5.2-preview.3`](https://github.com/alexeydott/speech-studio/releases/tag/v0.5.2-preview.3)。推送版本标签会在 GitHub 发布该版本，并更新 Windows 更新源。 [工作流](.github/workflows/release-windows.yml) · [构建说明](desktop/src-tauri/STAGING.md#сборка-в-github-actions)
+<!-- fork-release:start -->
+**Windows 分支预览版: [v0.6.1-preview.1](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.1).** 此预览版将原项目 0.6 与分支的编辑和语音工具合并。选中语音块后，可以把数字、日期和度数转换为文字，并一步撤销。字典发生冲突时，可以保留草稿或加载已保存的规则。在**设置 → 模型 → 配音**中可以选择自定义 Higgs 模型文件夹。RUAccent 和 WeSpeaker 可以在同一进程中运行。
 
-1. [构建此分支的 Windows 版本](desktop/src-tauri/STAGING.md)。
-2. 在仓库根目录运行 `speech-studio.exe`。
-3. 在**首次运行**面板点击**下载所选**——程序一次性下载模型、引擎和运行库。
-4. **粘贴文本**并点击**创建**，或切换到 **Listening** 拖入录音。
+1. 下载安装程序，或完整解压便携 ZIP，再从解压后的文件夹运行 `speech-studio.exe`。单独的 EXE 只适用于已有配套资源的文件夹，不适合全新安装。
+2. 更新前请备份数据并关闭 Speech Studio。安装到原有位置即可保留现有数据。首次运行时，按需选择要下载的模型和引擎。
+3. 粘贴文本并选择**创建**，或切换到 **Listening** 并拖入录音。
 
-> 在 Windows 上，所有内容都下载并保存在**程序文件夹内**：模型、缓存、声音和项目不会写到别处。在 Linux 上保存在 `~/.local/share/speech-studio`，在 macOS 上保存在 `~/Library/Application Support/Speech Studio`。
+[Windows 预览版](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.1) · [Windows 更新源](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [从源代码构建](desktop/src-tauri/STAGING.md)
+<!-- fork-release:end -->
+
+> 在 Windows 上，便携版把数据保存在 EXE 旁，所在文件夹必须可写。安装版优先使用可写的程序文件夹，否则使用 `%LOCALAPPDATA%\Speech Studio`。Linux 的数据目录为 `~/.local/share/speech-studio`，macOS 的数据目录为 `~/Library/Application Support/Speech Studio`。
 
 变更记录见 [CHANGELOG.md](CHANGELOG.md)，程序顶部的星光按钮也会显示。贡献者和编程智能体的规则：[AGENTS.md](AGENTS.md)。
 

@@ -56,6 +56,9 @@ jobs:
           cache-dependency-path: |
             frontend/package-lock.json
             desktop/package-lock.json
+      - name: Check release documentation
+        if: github.event_name == 'push' || inputs.publish == true
+        run: node scripts/check-release-docs.mjs
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc

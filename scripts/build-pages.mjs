@@ -9,8 +9,10 @@ import { ORDER, STRINGS } from '../docs/site/strings.mjs';
 import { ENGINES, GROUPS, STRESS, voiceName } from '../docs/site/samples.mjs';
 import { STUDIO } from '../docs/site/studio.mjs';
 import { ASR_BENCH, ENGINE_BENCH, LIVE_BENCH } from '../docs/site/engines.mjs';
-// the studio's version, from the one place it is written
-const VERSION = JSON.parse(readFileSync(new URL('../desktop/src-tauri/tauri.conf.json', import.meta.url), 'utf8')).version;
+// Upstream downloads and the Windows fork are different release channels.
+const FORK_VERSION = JSON.parse(readFileSync(new URL('../desktop/src-tauri/tauri.conf.json', import.meta.url), 'utf8')).version;
+const FORK_RELEASE = `https://github.com/alexeydott/speech-studio/releases/tag/v${FORK_VERSION}`;
+const VERSION = STUDIO.upstreamVersion;
 // the release's packages by system, named as the release scripts name them; `ends` finds each in the latest release
 const PACKAGES = [
   { id: 'windows', file: `Speech.Studio_${VERSION}_x64-setup.exe`, ends: '-setup.exe' },
@@ -24,8 +26,11 @@ const css = readFileSync(join(docs, 'site', 'page.css'), 'utf8');
 const { name: NAME, repo: REPO, site: SITE } = STUDIO;
 // The donation page is one for every studio site and lives in studio-hub/site/donate; this site only frames it.
 const DONATE_MODULE = join(process.env.STUDIO_HUB_DIR || join(docs, '..', '..', 'studio-hub'), 'site', 'donate', 'donate.mjs');
-if (!existsSync(DONATE_MODULE)) throw new Error(`[ERROR] ${DONATE_MODULE} not found: set STUDIO_HUB_DIR to the studio-hub checkout`);
-const { donatePage: sharedDonatePage, syncDonateImages } = await import(pathToFileURL(DONATE_MODULE).href);
+const pagesOnly = process.argv.includes('--pages-only');
+if (!pagesOnly && !existsSync(DONATE_MODULE)) {
+  throw new Error(`[ERROR] ${DONATE_MODULE} not found: set STUDIO_HUB_DIR to the studio-hub checkout`);
+}
+
 
 // The author's voice studios as tabs over the page: the same language on each site.
 const FAMILY = [
@@ -259,6 +264,7 @@ ${nav}
     </div>
     ${platforms}
     <p class="note">${escape(s.ctaNote)}</p>
+    <p class="note" data-fork-preview><a href="${FORK_RELEASE}">${escape(s.forkPreviewTitle)}: v${FORK_VERSION}</a>. ${escape(s.forkPreviewNote)}</p>
     <figure class="hero-shot"><img src="${shot(lang, STUDIO.hero)}" alt="${escape(shotAlt(STUDIO.hero))}" width="${pictureSize(lang, STUDIO.hero)[0]}" height="${pictureSize(lang, STUDIO.hero)[1]}" fetchpriority="high" /></figure>
   </section>
 
@@ -358,7 +364,7 @@ fetch('https://api.github.com/repos/${REPO.replace('https://github.com/', '')}/r
 }
 
 // The donation content picks its own language (?lang=, the reader's choice, the browser), so one page serves all.
-function donatePage() {
+function donatePage(sharedDonatePage) {
   const family = FAMILY
     .map(([id, label, url]) => `    <a href="${url}"${id === STUDIO.id ? ' aria-current="page"' : ''}>${label}</a>`)
     .join('\n');
@@ -391,12 +397,15 @@ for (const lang of ORDER) {
   writeFileSync(join(docs, file(lang)), page(lang), 'utf8');
   console.log(`[OK] docs/${file(lang)}`);
 }
-writeFileSync(join(docs, 'donate.html'), donatePage(), 'utf8');
-console.log(`[OK] docs/donate.html, docs/donate-img (${syncDonateImages(docs).length} pictures)`);
-// The same donation block on GitHub: the Sponsor button, DONATE.<lang>.md and the README widget.
-const { writeGithubDonate, readmesOf } = await import(pathToFileURL(join(dirname(DONATE_MODULE), 'github.mjs')).href);
-const github = writeGithubDonate(join(docs, '..'), { donatePage: `${SITE}donate.html`, readmes: readmesOf(join(docs, '..')) });
-console.log(`[OK] .github/FUNDING.yml, DONATE (${github.langs.join(', ')}), README donation widget`);
+if (!pagesOnly) {
+  const { donatePage: sharedDonatePage, syncDonateImages } = await import(pathToFileURL(DONATE_MODULE).href);
+  writeFileSync(join(docs, 'donate.html'), donatePage(sharedDonatePage), 'utf8');
+  console.log(`[OK] docs/donate.html, docs/donate-img (${syncDonateImages(docs).length} pictures)`);
+  // The same donation block on GitHub: the Sponsor button, DONATE.<lang>.md and the README widget.
+  const { writeGithubDonate, readmesOf } = await import(pathToFileURL(join(dirname(DONATE_MODULE), 'github.mjs')).href);
+  const github = writeGithubDonate(join(docs, '..'), { donatePage: `${SITE}donate.html`, readmes: readmesOf(join(docs, '..')) });
+  console.log(`[OK] .github/FUNDING.yml, DONATE (${github.langs.join(', ')}), README donation widget`);
+}
 
 // The sitemap names every language of the page and ties them together, as the pages do.
 const links = [...ORDER.map((code) => `    <xhtml:link rel="alternate" hreflang="${code}" href="${pageUrl(code)}"/>`),

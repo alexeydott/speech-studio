@@ -153,7 +153,11 @@ cargo run -p speech-server --example readme-downloads   # README download tables
   Unreleased section: `### Added`, `### Changed` or `### Fixed`, each item starting with a bold
   phrase. Internal work (refactors, tests, tooling) is not listed.
 - A release bumps the version in `desktop/src-tauri/tauri.conf.json`, dates the changelog section,
-  adds a `frontend/src/data/news.json` entry in all six languages, and updates the README files.
+  adds a `frontend/src/data/news.json` entry in all six languages, and updates **every language edition**
+  of the README before any release build is published. Update translated download/upgrade guidance
+  and feature notes together, regenerate all localized project pages, and complete the
+  [release documentation checklist](docs/RELEASE-CHECKLIST.md) before pushing a release tag or selecting
+  `publish=true`. A documentation update after publication does not replace this check.
 
 ## Do not commit
 

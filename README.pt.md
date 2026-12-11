@@ -8,6 +8,7 @@
 
 [![License](https://img.shields.io/github/license/timoncool/speech-studio?style=flat-square)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/timoncool/speech-studio?style=flat-square)](https://github.com/timoncool/speech-studio/stargazers)
+[![Versão para Windows](https://img.shields.io/github/v/release/alexeydott/speech-studio?include_prereleases&label=Windows%20fork&style=flat-square)](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.1)
 [![Upstream release](https://img.shields.io/github/v/release/timoncool/speech-studio?include_prereleases&label=upstream%20release&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Upstream downloads](https://img.shields.io/github/downloads/timoncool/speech-studio/total?label=upstream%20downloads&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Last commit](https://img.shields.io/github/last-commit/alexeydott/speech-studio?style=flat-square)](https://github.com/alexeydott/speech-studio/commits)
@@ -212,14 +213,17 @@ Numa máquina NVIDIA, a única coisa instalada à mão é um **[driver NVIDIA](h
 
 ## Início rápido
 
-O fluxo **Windows release** gera o instalador assinado, o ZIP portátil e o `speech-studio.exe` deste fork. A versão prévia atual é [`0.5.2-preview.3`](https://github.com/alexeydott/speech-studio/releases/tag/v0.5.2-preview.3). O envio de uma etiqueta de versão publica a versão no GitHub e atualiza o canal do Windows. [Fluxo de trabalho](.github/workflows/release-windows.yml) · [Instruções de compilação](desktop/src-tauri/STAGING.md#сборка-в-github-actions)
+<!-- fork-release:start -->
+**Versão prévia do fork para Windows: [v0.6.1-preview.1](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.1).** Esta versão combina a versão 0.6 do projeto original com as ferramentas de edição e voz do fork. É possível escrever por extenso números, datas e graus nos blocos selecionados e desfazer a conversão em uma etapa. Em caso de conflito no dicionário, você pode manter o rascunho ou carregar as regras salvas. Em **Configurações → Modelos → Síntese de voz**, você pode escolher uma pasta própria para o modelo Higgs. RUAccent e WeSpeaker podem funcionar no mesmo processo.
 
-1. [Compile este fork para Windows](desktop/src-tauri/STAGING.md).
-2. Execute `speech-studio.exe` na raiz do repositório.
-3. No painel **Primeira execução** clique em **Baixar os marcados** — o aplicativo baixa uma vez os modelos, motores e bibliotecas.
-4. **Cole um texto** e clique em **Criar**, ou mude para **Listening** e solte uma gravação.
+1. Baixe o instalador NSIS ou extraia todo o ZIP portátil e execute `speech-studio.exe` na pasta extraída. O EXE separado é para uma pasta existente com os recursos correspondentes, não para uma instalação nova.
+2. Antes de atualizar, faça uma cópia de segurança dos dados e feche o Speech Studio. Instale a nova versão no mesmo local para manter os dados existentes. Na primeira execução, escolha os modelos e mecanismos que deseja baixar.
+3. Cole o texto e selecione **Criar**, ou abra **Listening** e arraste uma gravação.
 
-> No Windows tudo é baixado e fica **dentro da pasta do aplicativo**: modelos, caches, vozes e projetos não vão para nenhum outro lugar. No Linux fica em `~/.local/share/speech-studio`, no macOS em `~/Library/Application Support/Speech Studio`.
+[Versão para Windows](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.1) · [Canal de atualizações do Windows](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [Compilar a partir do código-fonte](desktop/src-tauri/STAGING.md)
+<!-- fork-release:end -->
+
+> No Windows, a versão portátil guarda os dados ao lado do EXE e precisa de uma pasta gravável. A versão instalada também usa a pasta do aplicativo quando é possível gravar nela; caso contrário, usa `%LOCALAPPDATA%\Speech Studio`. No Linux, os dados ficam em `~/.local/share/speech-studio`; no macOS, em `~/Library/Application Support/Speech Studio`.
 
 O que mudou e quando está em [CHANGELOG.md](CHANGELOG.md), e o botão de brilhos no topo do aplicativo mostra isso. Regras para colaboradores e agentes de código: [AGENTS.md](AGENTS.md).
 

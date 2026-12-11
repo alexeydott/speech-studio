@@ -26,6 +26,9 @@ $env:CMAKE_GENERATOR = 'Visual Studio 17 2022'
 
 ## Сборка в GitHub Actions
 
+Перед пушем тега или запуском с `publish=true` обновите README на всех языках,
+страницы сайта и документацию по [чек-листу выпуска](../../docs/RELEASE-CHECKLIST.md).
+
 Пуш тега `v<версия>` в `alexeydott/speech-studio` запускает **Windows release**. Тег должен
 указывать на коммит из `main`, а его версия должна совпадать с `tauri.conf.json`. Версия с
 суффиксом, например `0.5.2-preview`, публикуется как GitHub prerelease.

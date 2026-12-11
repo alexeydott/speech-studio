@@ -8,6 +8,7 @@
 
 [![License](https://img.shields.io/github/license/timoncool/speech-studio?style=flat-square)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/timoncool/speech-studio?style=flat-square)](https://github.com/timoncool/speech-studio/stargazers)
+[![Выпуск для Windows](https://img.shields.io/github/v/release/alexeydott/speech-studio?include_prereleases&label=Windows%20fork&style=flat-square)](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.1)
 [![Upstream release](https://img.shields.io/github/v/release/timoncool/speech-studio?include_prereleases&label=upstream%20release&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Upstream downloads](https://img.shields.io/github/downloads/timoncool/speech-studio/total?label=upstream%20downloads&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Last commit](https://img.shields.io/github/last-commit/alexeydott/speech-studio?style=flat-square)](https://github.com/alexeydott/speech-studio/commits)
@@ -212,14 +213,17 @@ Live — голосовой разговор с ИИ-агентом: что вы
 
 ## Быстрый старт
 
-Вкладка **Actions → Windows release** собирает для форка подписанный установщик, портативный ZIP и `speech-studio.exe`. Текущая предварительная версия — [`0.5.2-preview.3`](https://github.com/alexeydott/speech-studio/releases/tag/v0.5.2-preview.3). Пуш тега версии публикует релиз на GitHub и обновляет канал Windows. [Workflow](.github/workflows/release-windows.yml) · [Инструкция по сборке](desktop/src-tauri/STAGING.md#сборка-в-github-actions)
+<!-- fork-release:start -->
+**Предварительный выпуск форка для Windows: [v0.6.1-preview.1](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.1).** В этом выпуске upstream 0.6 объединён с инструментами редактирования и озвучки форка. Команда **Числа словами** разворачивает числа, даты и градусы в выделенных блоках; преобразование отменяется одним действием. При конфликте словаря можно оставить черновик или загрузить сохранённые правила. В **Настройки → Модели → Озвучивание** можно выбрать папку своей модели Higgs. RUAccent и WeSpeaker могут работать в одном процессе.
 
-1. [Соберите этот форк для Windows](desktop/src-tauri/STAGING.md).
-2. Запустите `speech-studio.exe` из корня репозитория.
-3. На панели **Первый запуск** нажмите **Скачать отмеченное** — программа один раз скачает модели, движки и библиотеки.
-4. **Вставьте текст** и нажмите **Создать** или переключитесь в **Listening** и бросьте запись.
+1. Скачайте установщик NSIS или распакуйте весь портативный ZIP и запустите `speech-studio.exe` из распакованной папки. Отдельный EXE предназначен для существующей папки с подходящими ресурсами, а не для установки с нуля.
+2. Перед обновлением сохраните резервную копию данных и закройте Speech Studio. Установите новую версию в ту же папку, чтобы сохранить существующие данные. При первом запуске выберите, какие модели и движки скачать.
+3. Вставьте текст и нажмите **Создать** или откройте **Listening** и перетащите запись.
 
-> На Windows всё скачивается и живёт **внутри папки программы**: модели, кэши, голоса и проекты больше никуда не попадают. На Linux всё лежит в `~/.local/share/speech-studio`, на macOS — в `~/Library/Application Support/Speech Studio`.
+[Выпуск для Windows](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.1) · [Канал обновлений Windows](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [Сборка из исходников](desktop/src-tauri/STAGING.md)
+<!-- fork-release:end -->
+
+> В Windows портативная сборка хранит данные рядом с EXE, в папке с правом записи. Установленная версия тоже использует папку программы, если запись разрешена; иначе используется `%LOCALAPPDATA%\Speech Studio`. В Linux данные находятся в `~/.local/share/speech-studio`, в macOS — в `~/Library/Application Support/Speech Studio`.
 
 Что и когда изменилось — в [CHANGELOG.md](CHANGELOG.md), а кнопка с искрами вверху программы показывает это в окне. Правила для участников и агентов-разработчиков — [AGENTS.md](AGENTS.md).
 

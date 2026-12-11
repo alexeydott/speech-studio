@@ -5,6 +5,7 @@ export const STUDIO = {
   name: 'Speech Studio',
   repo: 'https://github.com/timoncool/speech-studio',
   site: 'https://timoncool.github.io/speech-studio/',
+  upstreamVersion: '0.6.0',
   installerMB: 21.37,
   updated: '2026-11-10',
   hero: '01-speech',
