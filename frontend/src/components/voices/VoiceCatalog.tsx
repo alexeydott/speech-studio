@@ -11,6 +11,7 @@ import VoiceFilterBar from "./VoiceFilterBar";
 
 type Entry = {
   name: string;
+  revision: string;
   file?: string;
   displayName?: string;
   gender: string;
@@ -89,7 +90,20 @@ export default function VoiceCatalog({ have, onClose, onGot }: { have: Set<strin
       if (stopRef.current) break;
       setGetting({ done: i, total: todo.length, current: shown(todo[i]) });
       try {
-        const r = await api.voicesGet(todo[i]);
+        const entry = (all ?? []).find((e) => e.name === todo[i]);
+        if (!entry) {
+          const refreshed = await api.voicesCatalog();
+          setAll(refreshed.voices);
+          failed.push(t("voice.catalogStale"));
+          break;
+        }
+        const r = await api.voicesGet(todo[i], entry.revision);
+        if (r.refresh_catalog) {
+          const refreshed = await api.voicesCatalog();
+          setAll(refreshed.voices);
+          failed.push(t("voice.catalogStale"));
+          break;
+        }
         if (r.ok) got.push(shown(todo[i]));
         else failed.push(t("voice.getFailed", { name: shown(todo[i]), error: r.error ?? "" }));
       } catch (e) { failed.push(t("voice.getFailed", { name: shown(todo[i]), error: errorText(e) })); }

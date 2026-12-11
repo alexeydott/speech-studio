@@ -35,6 +35,8 @@ pub struct VoiceCard {
     pub lang: String,
     pub tags: Vec<String>,
     pub source: String,
+    /// Commit of the cloud catalog that supplied this installed voice, when applicable.
+    pub source_revision: String,
     pub consent: String,
     pub favorite: bool,
     pub kind: String,
@@ -68,6 +70,7 @@ impl Default for VoiceCard {
             lang: String::new(),
             tags: Vec::new(),
             source: String::new(),
+            source_revision: String::new(),
             consent: String::new(),
             favorite: false,
             kind: "clone".into(),

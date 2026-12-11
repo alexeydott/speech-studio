@@ -47,7 +47,8 @@
     "errNoLines": "El hablante {{spk}} no tiene frases para crear una voz",
     "errFailed": "No se pudo crear una voz del hablante {{spk}}: {{detail}}",
     "catalogFailed": "No se pudo cargar la lista de voces: {{error}}",
-    "getFailed": "No se pudo descargar la voz {{name}}: {{error}}"
+    "getFailed": "No se pudo descargar la voz {{name}}: {{error}}",
+    "catalogStale": "El catálogo de voces se actualizó. Selecciona la voz de nuevo para descargarla."
   },
   "nav": {
     "more": "Más",

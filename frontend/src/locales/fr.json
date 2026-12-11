@@ -47,7 +47,8 @@
     "errNoLines": "Le locuteur {{spk}} n'a aucune réplique pour créer une voix",
     "errFailed": "Impossible de créer une voix à partir du locuteur {{spk}} : {{detail}}",
     "catalogFailed": "Impossible de charger la liste des voix : {{error}}",
-    "getFailed": "Impossible de télécharger la voix {{name}} : {{error}}"
+    "getFailed": "Impossible de télécharger la voix {{name}} : {{error}}",
+    "catalogStale": "Le catalogue des voix a été actualisé. Sélectionnez de nouveau la voix pour la télécharger."
   },
   "nav": {
     "more": "Plus",

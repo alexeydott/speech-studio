@@ -352,6 +352,7 @@ fn voices_of(items: &[serde_json::Value], meta: &[serde_json::Value], revision: 
                 "duration_s": field("duration_s"),
                 "birth_year": field("birth_year"),
                 "url": file_url(file, revision),
+                "revision": revision,
                 "size": size,
                 "sha256": sha256,
                 "txt_size": txt_size,
@@ -434,6 +435,8 @@ pub fn filter_catalog(voices: &[serde_json::Value], f: &CatalogFilter) -> Vec<se
 struct CachedCatalog {
     voices: serde_json::Value,
     revision: String,
+    fetched_at: std::time::Instant,
+    fallback: bool,
 }
 
 fn catalog_cache() -> &'static std::sync::Mutex<Option<CachedCatalog>> {
@@ -442,10 +445,15 @@ fn catalog_cache() -> &'static std::sync::Mutex<Option<CachedCatalog>> {
 }
 
 fn catalog_with_revision() -> Result<(serde_json::Value, String), String> {
-    if let Some(cached) = catalog_cache().lock().unwrap_or_else(|e| e.into_inner()).clone() {
-        return Ok((cached.voices, cached.revision));
+    let mut cache = catalog_cache().lock().unwrap_or_else(|e| e.into_inner());
+    let started = std::time::Instant::now();
+    if let Some(cached) = cache.as_ref() {
+        let ttl = if cached.fallback { std::time::Duration::from_secs(30) } else { std::time::Duration::from_secs(600) };
+        if started.saturating_duration_since(cached.fetched_at) < ttl {
+            return Ok((cached.voices.clone(), cached.revision.clone()));
+        }
     }
-    let client = hf_client()?;
+    let client = dub_llm::net::builder().timeout(std::time::Duration::from_secs(15)).build().map_err(|e| format!("http: {e}"))?;
     let (revision, cause) = match current_revision(&client) {
         Ok(revision) => (revision, None),
         Err(e) => {
@@ -461,6 +469,7 @@ fn catalog_with_revision() -> Result<(serde_json::Value, String), String> {
     let mut url = Some(format!("https://huggingface.co/api/datasets/{VOICES_DATASET}/tree/{revision}?recursive=1"));
     let mut items: Vec<serde_json::Value> = Vec::new();
     while let Some(page) = url.take() {
+        if started.elapsed() >= std::time::Duration::from_secs(45) { return Err(note(format!("{page}: catalogue deadline exceeded"))); }
         let resp = client.get(&page).send().and_then(|r| r.error_for_status()).map_err(|e| note(format!("{page}: {e}")))?;
         url = next_page(resp.headers());
         let chunk: Vec<serde_json::Value> = resp.json().map_err(|e| note(t!("voices-not-file-list", page = page.clone(), error = e.to_string())))?;
@@ -469,10 +478,20 @@ fn catalog_with_revision() -> Result<(serde_json::Value, String), String> {
             return Err(note(t!("voices-list-endless", page = page.clone())));
         }
     }
+    if started.elapsed() >= std::time::Duration::from_secs(45) { return Err(note("catalogue deadline exceeded before metadata read".into())); }
     let meta = fetch_metadata(&client, &revision).map_err(note)?;
-    let v = serde_json::json!({ "voices": voices_of(&items, &meta, &revision) });
-    *catalog_cache().lock().unwrap_or_else(|e| e.into_inner()) = Some(CachedCatalog { voices: v.clone(), revision: revision.clone() });
+    let voices = voices_of(&items, &meta, &revision);
+    if meta.is_empty() || voices.is_empty() {
+        return Err(note(t!("voices-not-file-list", page = "metadata.jsonl", error = "catalog contains no usable audio rows".to_string())));
+    }
+    let v = serde_json::json!({ "revision": revision.clone(), "voices": voices });
+    *cache = Some(CachedCatalog { voices: v.clone(), revision: revision.clone(), fetched_at: started, fallback: cause.is_some() });
     Ok((v, revision))
+}
+
+fn invalidate_catalog_revision(revision: &str) {
+    let mut cache = catalog_cache().lock().unwrap_or_else(|e| e.into_inner());
+    if cache.as_ref().is_some_and(|cached| cached.revision == revision) { *cache = None; }
 }
 
 /// Каталог доп-голосов из HF-датасета: по строке metadata.jsonl на голос ({name, file, displayName, gender,
@@ -480,6 +499,24 @@ fn catalog_with_revision() -> Result<(serde_json::Value, String), String> {
 /// из списка файлов датасета. Удачный ответ живёт до конца процесса; неудачный не запоминается.
 pub fn catalog() -> Result<serde_json::Value, String> {
     catalog_with_revision().map(|(voices, _)| voices)
+}
+
+fn voice_locks() -> &'static Mutex<std::collections::HashMap<String, Arc<Mutex<()>>>> {
+    static LOCKS: OnceLock<Mutex<std::collections::HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
+    LOCKS.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+}
+
+pub fn with_voice_lock<T>(name: &str, work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    let lock = voice_locks().lock().unwrap_or_else(|e| e.into_inner()).entry(name.to_string()).or_default().clone();
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    work()
+}
+
+fn validate_selected_revision(selected: Option<&str>, current: &str) -> Result<(), String> {
+    if let Some(selected) = selected.filter(|revision| !revision.is_empty()) {
+        if selected != current { return Err(format!("catalog_revision_changed:{current}")); }
+    }
+    Ok(())
 }
 
 fn fetch_checked(
@@ -493,9 +530,8 @@ fn fetch_checked(
     use std::io::{Read, Write};
     // a part belongs to one dataset revision: the same transcript path in another revision is other content, and a part
     // kept across revisions would be mixed with (or published as) the wrong one
-    let ext = dest.extension().and_then(|e| e.to_str()).unwrap_or("");
-    let revision = url.split("/resolve/").nth(1).and_then(|rest| rest.split('/').next()).unwrap_or("pinned");
-    let part = dest.with_extension(format!("{ext}.{revision}.part"));
+    let part = partial_path(dest, url);
+    if url != VOICE_PACK_URL { discard_obsolete_partials(dest, &part)?; }
     // a dropped connection is taken up again where it stopped, a few times; the part stays for the next try too
     let mut tries = 0;
     loop {
@@ -562,15 +598,55 @@ fn fetch_checked(
     std::fs::rename(&part, dest).map_err(|e| format!("{}: {e}", dest.display()))
 }
 
+fn partial_path(dest: &std::path::Path, url: &str) -> std::path::PathBuf {
+    let ext = dest.extension().and_then(|e| e.to_str()).unwrap_or("");
+    if url == VOICE_PACK_URL { dest.with_extension(format!("{ext}.part")) }
+    else {
+        let revision = url.split("/resolve/").nth(1).and_then(|rest| rest.split('/').next()).unwrap_or("pinned");
+        dest.with_extension(format!("{ext}.{revision}.part"))
+    }
+}
+
+fn discard_obsolete_partials(dest: &std::path::Path, current: &std::path::Path) -> Result<(), String> {
+    let Some(parent) = dest.parent() else { return Ok(()); };
+    let stem = dest.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    let entries = std::fs::read_dir(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    for item in entries {
+        let item = item.map_err(|e| e.to_string())?;
+        let path = item.path();
+        let file = item.file_name();
+        let file = file.to_string_lossy();
+        if path != current && file.starts_with(&format!("{stem}.")) && file.ends_with(".part") {
+            std::fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+    }
+    Ok(())
+}
+
 /// How many times a download that broke off is taken up again before it is given up.
 const FETCH_TRIES: u32 = 3;
 
 /// Скачать один голос датасета (mp3 + txt, если он есть) в каталог голосов, сверив с каталогом закреплённой ревизии.
-pub fn fetch_voice(dir: &std::path::Path, name: &str) -> Result<(), String> {
+pub fn fetch_voice(
+    dir: &std::path::Path,
+    name: &str,
+    selected_revision: Option<&str>,
+    make_card: impl FnOnce(&serde_json::Value) -> Result<crate::voices::library::VoiceCard, String>,
+) -> Result<serde_json::Value, String> {
+    with_voice_lock(name, || fetch_voice_locked(dir, name, selected_revision, make_card))
+}
+
+fn fetch_voice_locked(
+    dir: &std::path::Path,
+    name: &str,
+    selected_revision: Option<&str>,
+    make_card: impl FnOnce(&serde_json::Value) -> Result<crate::voices::library::VoiceCard, String>,
+) -> Result<serde_json::Value, String> {
     if name.is_empty() || name.contains("..") || name.contains('/') || name.contains('\\') {
         return Err(t!("voices-bad-name"));
     }
     let (catalog, revision) = catalog_with_revision()?;
+    validate_selected_revision(selected_revision, &revision)?;
     let entry = catalog["voices"]
         .as_array()
         .into_iter()
@@ -588,14 +664,106 @@ pub fn fetch_voice(dir: &std::path::Path, name: &str) -> Result<(), String> {
     let ext = std::path::Path::new(file).extension().and_then(|e| e.to_str()).unwrap_or("mp3");
     // the entry carries the URL of the revision its catalog was built from; the text file is asked for by that revision
     let audio = entry["url"].as_str().map(str::to_string).unwrap_or_else(|| file_url(file, &revision));
-    fetch_checked(&client, &audio, &dir.join(format!("{base}.{ext}")), size, sha256, &|_| {})?;
+    let card = make_card(&entry)?;
+    let installed_audio = dir.join(format!("{base}.{ext}"));
+    let audio_ok = std::fs::metadata(&installed_audio).is_ok_and(|m| m.len() == size)
+        && match sha256 { Some(expected) => matches!(crate::setup::sha256_file(&installed_audio, &|| false), Ok(Some(actual)) if actual == expected), None => true };
+    let text_ok = match entry["txt_size"].as_u64() {
+        Some(n) => std::fs::metadata(dir.join(format!("{base}.txt"))).is_ok_and(|m| m.len() == n),
+        None => !dir.join(format!("{base}.txt")).exists(),
+    };
+    let card_ok = card.source_revision == revision
+        && crate::voices::library::read_card(dir, base).is_ok_and(|current| current == card);
+    if audio_ok && text_ok && card_ok { return Ok(entry); }
+    let stage = dir.join(format!(".{base}.cloud-stage"));
+    std::fs::create_dir_all(&stage).map_err(|e| format!("{}: {e}", stage.display()))?;
+    let staged_audio = stage.join(format!("{base}.{ext}"));
+    if staged_audio.exists() { std::fs::remove_file(&staged_audio).map_err(|e| format!("{}: {e}", staged_audio.display()))?; }
+    fetch_checked(&client, &audio, &staged_audio, size, sha256, &|_| {}).map_err(|e| {
+        if e.contains("404") { invalidate_catalog_revision(&revision); }
+        e
+    })?;
+    let mut staged = vec![(staged_audio, dir.join(format!("{base}.{ext}")))];
     if let Some(txt) = entry["txt_size"].as_u64() {
         if txt > VOICE_FILE_LIMIT {
             return Err(t!("voices-bad-size", name = format!("{name}.txt")));
         }
-        fetch_checked(&client, &file_url(&format!("{name}.txt"), &revision), &dir.join(format!("{base}.txt")), txt, None, &|_| {})?;
+        let staged_text = stage.join(format!("{base}.txt"));
+        if staged_text.exists() { std::fs::remove_file(&staged_text).map_err(|e| format!("{}: {e}", staged_text.display()))?; }
+        fetch_checked(&client, &file_url(&format!("{name}.txt"), &revision), &staged_text, txt, None, &|_| {}).map_err(|e| {
+            if e.contains("404") { invalidate_catalog_revision(&revision); }
+            e
+        })?;
+        staged.push((staged_text, dir.join(format!("{base}.txt"))));
+    } else {
+        discard_obsolete_partials(&stage.join(format!("{base}.txt")), std::path::Path::new(""))?;
     }
+    let card_path = stage.join(format!("{base}.json"));
+    std::fs::write(&card_path, serde_json::to_vec_pretty(&card).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    staged.push((card_path, dir.join(format!("{base}.json"))));
+    for ext in crate::voices::library::AUDIO_EXTS {
+        let path = dir.join(format!("{base}.{ext}"));
+        if !staged.iter().any(|(_, target)| *target == path) && path.exists() { staged.push((std::path::PathBuf::new(), path)); }
+    }
+    for ext in ["txt", "words.json"] {
+        let path = dir.join(format!("{base}.{ext}"));
+        if !staged.iter().any(|(_, target)| *target == path) && path.exists() { staged.push((std::path::PathBuf::new(), path)); }
+    }
+    publish_voice_files(&stage, &staged)?;
+    Ok(entry)
+}
+
+fn publish_voice_files(stage: &std::path::Path, staged: &[(std::path::PathBuf, std::path::PathBuf)]) -> Result<(), String> {
+    let backup_dir = stage.join(format!("backup-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&backup_dir).map_err(|e| format!("{}: {e}", backup_dir.display()))?;
+    let mut backed_up = Vec::new();
+    let mut installed = Vec::new();
+    for (index, (source, target)) in staged.iter().enumerate() {
+        let backup = backup_dir.join(format!("{index}"));
+        if target.exists() {
+            if let Err(e) = std::fs::rename(target, &backup) {
+                let cause = format!("{}: {e}", target.display());
+                return Err(match rollback_voice_files(&backed_up, &installed) {
+                    Ok(()) => { remove_empty_stage_dir(&backup_dir); cause }
+                    Err(rollback) => format!("voice_rollback_failed: {cause}; {rollback}; recovery files are in {}", backup_dir.display()),
+                });
+            }
+            backed_up.push((backup, target.clone()));
+        }
+        if source.as_os_str().is_empty() { continue; }
+        if let Err(e) = std::fs::rename(source, target) {
+            let cause = format!("{}: {e}", target.display());
+            return Err(match rollback_voice_files(&backed_up, &installed) {
+                Ok(()) => { remove_empty_stage_dir(&backup_dir); cause }
+                Err(rollback) => format!("voice_rollback_failed: {cause}; {rollback}; recovery files are in {}", backup_dir.display()),
+            });
+        }
+        installed.push(target.clone());
+    }
+    remove_empty_stage_dir(&backup_dir);
+    remove_empty_stage_dir(stage);
     Ok(())
+}
+
+fn remove_empty_stage_dir(path: &std::path::Path) {
+    if let Err(e) = std::fs::remove_dir(path) {
+        if !matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::DirectoryNotEmpty) {
+            tracing::warn!("{}: the empty voice staging directory was kept: {e}", path.display());
+        }
+    }
+}
+
+fn rollback_voice_files(backups: &[(std::path::PathBuf, std::path::PathBuf)], installed: &[std::path::PathBuf]) -> Result<(), String> {
+    let mut errors = Vec::new();
+    for target in installed {
+        if let Err(e) = std::fs::remove_file(target) { errors.push(format!("remove {}: {e}", target.display())); }
+    }
+    for (backup, target) in backups.iter().rev() {
+        if backup.exists() {
+            if let Err(e) = std::fs::rename(backup, target) { errors.push(format!("restore {} from {}: {e}", target.display(), backup.display())); }
+        }
+    }
+    if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
 }
 
 /// Скачать пак голосов (VibeVoice) закреплённой ревизии, сверить SHA-256 и распаковать в `dir` (плоско, .mp3+.txt
@@ -690,6 +858,66 @@ mod tests {
     use super::*;
 
     #[test]
+    fn one_voice_has_only_one_writer_at_a_time() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let active = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let workers: Vec<_> = (0..2).map(|_| {
+            let active = active.clone();
+            let peak = peak.clone();
+            std::thread::spawn(move || with_voice_lock("catalog-lock-test", || {
+                let now = active.fetch_add(1, Ordering::SeqCst) + 1;
+                peak.fetch_max(now, Ordering::SeqCst);
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                active.fetch_sub(1, Ordering::SeqCst);
+                Ok(())
+            }).unwrap())
+        }).collect();
+        for worker in workers { worker.join().unwrap(); }
+        assert_eq!(peak.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn selected_revision_is_optional_for_old_clients_and_validated_when_sent() {
+        assert!(validate_selected_revision(None, "a").is_ok());
+        assert!(validate_selected_revision(Some(""), "a").is_ok());
+        assert!(validate_selected_revision(Some("a"), "a").is_ok());
+        assert_eq!(validate_selected_revision(Some("old"), "new").unwrap_err(), "catalog_revision_changed:new");
+    }
+
+    #[test]
+    fn a_failed_voice_publication_restores_the_complete_previous_set() {
+        let dir = tempfile::tempdir().unwrap();
+        let stage = tempfile::tempdir_in(dir.path()).unwrap();
+        for (file, body) in [("voice.mp3", b"old audio".as_slice()), ("voice.txt", b"old transcript".as_slice()), ("voice.json", b"old card".as_slice())] {
+            std::fs::write(dir.path().join(file), body).unwrap();
+        }
+        std::fs::write(stage.path().join("stage.mp3"), b"new audio").unwrap();
+        std::fs::write(stage.path().join("stage.txt"), b"new transcript").unwrap();
+        let publish = vec![
+            (stage.path().join("stage.mp3"), dir.path().join("voice.mp3")),
+            (stage.path().join("stage.txt"), dir.path().join("voice.txt")),
+            (stage.path().join("missing.json"), dir.path().join("voice.json")),
+        ];
+        assert!(publish_voice_files(stage.path(), &publish).is_err());
+        assert_eq!(std::fs::read(dir.path().join("voice.mp3")).unwrap(), b"old audio");
+        assert_eq!(std::fs::read(dir.path().join("voice.txt")).unwrap(), b"old transcript");
+        assert_eq!(std::fs::read(dir.path().join("voice.json")).unwrap(), b"old card");
+    }
+
+    #[test]
+    fn a_rollback_failure_is_reported_and_keeps_its_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let backup = dir.path().join("backup-audio");
+        let target = dir.path().join("voice.mp3");
+        std::fs::write(&backup, b"previous audio").unwrap();
+        std::fs::create_dir(&target).unwrap();
+        let error = rollback_voice_files(&[(backup.clone(), target)], &[]).unwrap_err();
+        assert!(error.contains("restore"));
+        assert_eq!(std::fs::read(backup).unwrap(), b"previous audio");
+    }
+
+    #[test]
     fn voice_downloads_are_pinned_to_a_commit() {
         // The urls of a process that has not asked HF yet use the pinned commit: no branch name, always a commit.
         for url in [VOICE_PACK_URL.to_string(), file_url("RU_Female_x.mp3", VOICES_REVISION)] {
@@ -698,6 +926,27 @@ mod tests {
             assert!(rev.len() == 40 && rev.bytes().all(|b| b.is_ascii_hexdigit()), "{url}");
         }
         assert_eq!(VOICE_PACK_SHA256.len(), 64);
+    }
+
+    #[test]
+    fn the_unchanged_pack_keeps_its_legacy_resume_file() {
+        let dest = std::path::Path::new("_voice-pack.zip");
+        assert_eq!(partial_path(dest, VOICE_PACK_URL), std::path::PathBuf::from("_voice-pack.zip.part"));
+        let revision = "a".repeat(40);
+        assert_eq!(partial_path(dest, &file_url("pack.zip", &revision)), std::path::PathBuf::from(format!("_voice-pack.zip.{revision}.part")));
+    }
+
+    #[test]
+    fn cloud_downloads_keep_the_current_resume_part_and_drop_obsolete_revisions() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("voice.mp3");
+        let old = dest.with_extension("mp3.old.part");
+        let current = dest.with_extension("mp3.current.part");
+        std::fs::write(&old, b"obsolete").unwrap();
+        std::fs::write(&current, b"resume me").unwrap();
+        discard_obsolete_partials(&dest, &current).unwrap();
+        assert!(!old.exists());
+        assert_eq!(std::fs::read(current).unwrap(), b"resume me");
     }
 
     #[test]

@@ -47,7 +47,8 @@
     "errNoLines": "说话人 {{spk}} 没有可用于创建声音的台词",
     "errFailed": "无法从说话人 {{spk}} 创建声音：{{detail}}",
     "catalogFailed": "无法加载声音列表：{{error}}",
-    "getFailed": "无法下载声音 {{name}}：{{error}}"
+    "getFailed": "无法下载声音 {{name}}：{{error}}",
+    "catalogStale": "声音列表已更新。请重新选择声音并下载。"
   },
   "nav": {
     "more": "更多",
