@@ -13,6 +13,7 @@ release notes on GitHub are taken from the release's section.
 
 ### Fixed
 
+- **Concurrent edits** preserve Listening transcripts, split blocks, server approvals and audio trims when recognition or a rebuilt chapter is saved at the same time.
 - **A book pasted with Windows line endings splits correctly**: the blank-line split and the paragraph split looked for `\n\n`, so a text copied from a Windows file (CRLF) became one block; the text is normalised before splitting (#47).
 
 ## 0.5.0 — 2026-11-10

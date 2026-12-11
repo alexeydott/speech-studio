@@ -25,6 +25,32 @@ describe("a speech read merged into the edited project", () => {
     expect(merged.chapters[0].blocks[0].active).toBe(2);
     expect(merged.chapters[0].blocks[0].review).toBe("");
   });
+
+  it("clears approval when another window changes the approved take's cut", () => {
+    const before = project([block("b1", [take(1, "one")], 1, "approved")]);
+    const cur = structuredClone(before);
+    const read = structuredClone(before);
+    read.chapters[0].blocks[0].takes[0].cut = [0.2, 0.8];
+    read.chapters[0].blocks[0].review = "";
+
+    const merged = mergeSpeechRead(before, cur, read);
+    expect(merged.chapters[0].blocks[0].takes[0].cut).toEqual([0.2, 0.8]);
+    expect(merged.chapters[0].blocks[0].review).toBe("");
+  });
+
+  it("keeps a server approval when the local edit did not change the review", () => {
+    const before = project([block("b1", [take(1, "one"), take(2, "two")], 1, "approved")]);
+    const cur = structuredClone(before);
+    cur.chapters[0].blocks[0].note = "Local note";
+    const read = structuredClone(before);
+    read.chapters[0].blocks[0].active = 2;
+
+    const merged = mergeSpeechRead(before, cur, read);
+    expect(merged.chapters[0].blocks[0].note).toBe("Local note");
+    expect(merged.chapters[0].blocks[0].active).toBe(2);
+    expect(merged.chapters[0].blocks[0].review).toBe("approved");
+  });
+
   it("does not leave a selection pointing at a take the server removed", () => {
     const before = project([block("b1", [take(1, "one")], 1)]);
     const cur = structuredClone(before);

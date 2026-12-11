@@ -200,6 +200,29 @@ describe("a read merged into a locally edited document", () => {
     expect(merged.chapters[0].blocks.map((b) => b.id)).toEqual(["a"]);
     expect(merged.chapters[0].blocks[0].takes[0].cut).toEqual([0.1, 0.5]);
   });
+
+  it("keeps chapter and block identities separate when their ids collide", () => {
+    const before = project("Book", [{ id: "same", blocks: [block("same", "Hello", [take(1)])] }]);
+    const cur = structuredClone(before);
+    cur.chapters[0].blocks[0].text = "Changed locally";
+    const read = project("Book", [{ id: "same", blocks: [block("same", "Hello", [take(1), take(2)])] }]);
+
+    const merged = mergeRead(before, cur, read);
+    expect(merged.chapters[0].blocks[0].text).toBe("Changed locally");
+    expect(merged.chapters[0].blocks[0].takes.map((t) => t.n)).toEqual([1, 2]);
+  });
+
+  it("keeps a local split when the server rebuilt its chapter", () => {
+    const before = project("Book", [{ id: "old", blocks: [block("b1", "Whole", [take(1)])] }]);
+    const cur = structuredClone(before);
+    cur.chapters[0].blocks = [block("b1", "First", [take(1)]), block("b2", "Second")];
+    const read = project("Book", [{ id: "rebuilt", blocks: [block("b1", "Whole", [take(1), take(2)])] }]);
+
+    const merged = mergeRead(before, cur, read);
+    expect(merged.chapters.map((chapter) => chapter.id)).toEqual(["rebuilt"]);
+    expect(merged.chapters[0].blocks.map((entry) => entry.id)).toEqual(["b1", "b2"]);
+    expect(merged.chapters[0].blocks[1].text).toBe("Second");
+  });
 });
 
 
