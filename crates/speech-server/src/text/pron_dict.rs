@@ -132,6 +132,7 @@ impl Slot {
 
 /// Собранные записи одного набора, в исходном порядке.
 pub struct Compiled {
+    pub(crate) content_key: u64,
     pub slots: Vec<Slot>,
     /// слово-подсказка → места записей: проверяются только те, чьё слово есть в тексте
     by_word: std::collections::HashMap<String, Vec<usize>>,
@@ -245,7 +246,7 @@ pub fn compiled(entries: &[Entry]) -> std::sync::Arc<Compiled> {
         }
         slots.push(Slot { entry: e.clone(), re: std::sync::OnceLock::new() });
     }
-    let built = std::sync::Arc::new(Compiled { slots, by_word, others, wild });
+    let built = std::sync::Arc::new(Compiled { content_key: key, slots, by_word, others, wild });
     guard.retain(|hit| hit.key != key);
     guard.insert(0, Cache { key, compiled: built.clone() });
     guard.truncate(4);

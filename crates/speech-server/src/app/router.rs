@@ -217,6 +217,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/speechproj/import", post(speech_api::import_package))
         .route("/projects/from-subtitles", post(speech_api::from_subtitles))
         .route("/books/preview", post(speech_api::book_preview))
+        .route("/books/imports/{id}/cancel", post(speech_api::cancel_book_import))
         .route("/books/{id}/chapters/{index}", get(speech_api::book_chapter))
         .route("/projects/from-book", post(speech_api::from_book))
         .route("/projects/{pid}/export-check", get(speech_api::export_check))

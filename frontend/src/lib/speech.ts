@@ -1,5 +1,6 @@
 import { BASE, coded, postCoded, sendCoded, sendCodedWithRev, getCoded, getCodedPeek, getCodedWithRev, getCodedPolled, type VoiceAge, type VoiceGender } from "./api";
 import { mergeRead } from "./mergeRead";
+import i18n from "./i18n";
 
 export type Take = {
   n: number; file: string; duration: number; seed: number; temperature: number; key: string; created: number;
@@ -276,14 +277,31 @@ export const speechApi = {
     if (keep) form.append("keep", "1");
     return fetch(`${BASE}/projects/${pid}/blocks/${block}/ref`, { method: "POST", body: form }).then(coded<SpeechProject>);
   },
-  bookPreview: (file: File) => {
+  bookPreview: (file: File, id: string, signal: AbortSignal, onUploaded: () => void) => new Promise<BookPreview>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason);
+      return;
+    }
     const form = new FormData();
     form.append("file", file, file.name);
-    return fetch(`${BASE}/books/preview`, { method: "POST", body: form }).then(coded<BookPreview>);
-  },
+    const upload = new XMLHttpRequest();
+    const abort = () => upload.abort();
+    upload.open("POST", `${BASE}/books/preview`);
+    upload.setRequestHeader("x-book-import-id", id);
+    upload.upload.addEventListener("load", onUploaded);
+    upload.addEventListener("load", () => {
+      coded<BookPreview>(new Response(upload.responseText, { status: upload.status })).then(resolve, reject);
+    });
+    upload.addEventListener("error", () => reject(new TypeError(i18n.t("bookProgress.uploadFailed"))));
+    upload.addEventListener("abort", () => reject(signal.reason));
+    upload.addEventListener("loadend", () => signal.removeEventListener("abort", abort));
+    signal.addEventListener("abort", abort, { once: true });
+    upload.send(form);
+  }),
+  cancelBookImport: (id: string) => fetch(`${BASE}/books/imports/${encodeURIComponent(id)}/cancel`, { method: "POST" }).then(coded<{ cancelled: boolean }>),
   bookChapter: (id: string, index: number) => getCoded<{ title: string; text: string }>(`/books/${id}/chapters/${index}`),
-  fromBook: (body: { id: string; name?: string; voice: string | null; chapters: { index: number; title?: string; text?: string }[]; names?: string[]; dialogue?: boolean; into?: string; dry_run?: boolean }) =>
-    postCoded<{ project_id: string; project?: SpeechProject; stats?: RebuildStats; backup?: string }>("/projects/from-book", body),
+  fromBook: (body: { id: string; name?: string; voice: string | null; chapters: { index: number; title?: string; text?: string }[]; names?: string[]; dialogue?: boolean; into?: string; dry_run?: boolean }, requestId: string, signal: AbortSignal) =>
+    fetch(`${BASE}/projects/from-book`, { method: "POST", headers: { "Content-Type": "application/json", "x-book-import-id": requestId }, body: JSON.stringify({ ...body, summary_only: true }), signal }).then(coded<{ project_id: string; stats?: RebuildStats; backup?: string }>),
   renders: () => getCoded<{ renders: Render[] }>("/renders"),
   exports: (pid: string) => getCoded<{ files: { file: string; bytes: number; mtime: number }[]; dir: string }>(`/projects/${pid}/exports`),
   revealExport: (pid: string, file: string) => postCoded<{ ok: boolean }>(`/projects/${pid}/exports/${encodeURIComponent(file)}/reveal`, {}),

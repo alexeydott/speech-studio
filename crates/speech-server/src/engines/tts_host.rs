@@ -5,7 +5,7 @@
 //! с другой температурой, потому что сид движок может не учитывать.
 
 use std::path::{Path, PathBuf};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{atomic::Ordering, mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -13,6 +13,75 @@ use serde_json::{json, Value};
 
 
 const GUARD_GRACE_SECS: u64 = 20;
+
+#[derive(Default)]
+struct DramaWorkerState {
+    stuck_workers: usize,
+}
+
+static DRAMA_WORKERS: Mutex<DramaWorkerState> = Mutex::new(DramaWorkerState { stuck_workers: 0 });
+const WORKER_RUNNING: u8 = 0;
+const WORKER_STUCK: u8 = 1;
+const WORKER_DONE: u8 = 2;
+
+struct DramaWorkerLease<'a> {
+    state: &'a Mutex<DramaWorkerState>,
+    status: Arc<std::sync::atomic::AtomicU8>,
+}
+
+impl<'a> DramaWorkerLease<'a> {
+    fn new(state: &'a Mutex<DramaWorkerState>) -> Self {
+        Self { state, status: Arc::new(std::sync::atomic::AtomicU8::new(WORKER_RUNNING)) }
+    }
+
+    fn status(&self) -> Arc<std::sync::atomic::AtomicU8> {
+        self.status.clone()
+    }
+
+    fn mark_stuck(state: &Mutex<DramaWorkerState>, status: &std::sync::atomic::AtomicU8) -> bool {
+        let mut state = state.lock().unwrap_or_else(|p| p.into_inner());
+        if status.compare_exchange(WORKER_RUNNING, WORKER_STUCK, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+            return false;
+        }
+        state.stuck_workers += 1;
+        true
+    }
+
+    fn is_stuck(state: &Mutex<DramaWorkerState>) -> bool {
+        state.lock().unwrap_or_else(|p| p.into_inner()).stuck_workers > 0
+    }
+}
+
+impl Drop for DramaWorkerLease<'_> {
+    fn drop(&mut self) {
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        let prior = self.status.swap(WORKER_DONE, Ordering::SeqCst);
+        if prior == WORKER_STUCK {
+            state.stuck_workers = state.stuck_workers.saturating_sub(1);
+
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct GuardContext {
+    operation: &'static str,
+    phrase_index: usize,
+    phrase_count: usize,
+    chars: usize,
+    expected_secs: f64,
+    attempt: usize,
+    attempts: usize,
+    cold_start: bool,
+}
+
+fn drama_stuck_error(seconds: u64) -> String {
+    format!("{ENGINE_STUCK}: {}", t!("render-engine-stuck", engine = "Drama 3", seconds = seconds))
+}
+
+fn drama_previous_call_error() -> String {
+    format!("{ENGINE_STUCK}: {}", t!("render-drama-previous-call"))
+}
 /// The first phrase of an engine in a process pays for its weights being read into memory, which the guard cannot tell
 /// from slow speech: it waits this much longer than the phrase is worth.
 const WEIGHTS_LOAD_SECS: u64 = 120;
@@ -206,9 +275,15 @@ pub fn higgs(repo_root: &Path, models_root: &Path) -> Result<Tts, String> {
 const DRAMA_MAX_LEN: u32 = 2048;
 
 pub fn drama(models_root: &Path) -> Result<Tts, String> {
+    if DramaWorkerLease::is_stuck(&DRAMA_WORKERS) {
+        return Err(drama_previous_call_error());
+    }
     let limit = crate::engines::models::drama_vram_limit_mb(models_root);
     let wanted = format!("{}:{limit}", crate::engines::models::DRAMA_TTS);
     load_model(wanted, || crate::engines::acpp::UnloadClass::Gpu, || {
+        if DramaWorkerLease::is_stuck(&DRAMA_WORKERS) {
+            return Err(drama_previous_call_error());
+        }
         if let Some(why) = crate::engines::models::drama_unavailable(models_root) {
             return Err(why);
         }
@@ -651,6 +726,9 @@ pub struct Request<'a> {
     pub fresh_seed: u64,
     /// Куда отдавать звук по мере синтеза, если движок умеет потоком.
     pub live: Option<Arc<crate::speech::stream::Phrase>>,
+    pub operation: &'static str,
+    pub phrase_index: usize,
+    pub phrase_count: usize,
 }
 
 /// One attempt at a phrase, owned by the guarded synthesis thread.
@@ -675,10 +753,20 @@ fn played_aloud(live: &Option<Arc<crate::speech::stream::Phrase>>) -> bool {
     live.as_ref().is_some_and(|phrase| phrase.is_aloud())
 }
 
-fn run_guarded(engine: &Tts, call: Call, timeout: Duration, live: Option<Arc<crate::speech::stream::Phrase>>, mark: Option<crate::speech::stream::Mark>) -> Result<(Vec<f32>, i32), String> {
+fn run_guarded(engine: &Tts, call: Call, timeout: Duration, live: Option<Arc<crate::speech::stream::Phrase>>, mark: Option<crate::speech::stream::Mark>, context: GuardContext) -> Result<(Vec<f32>, i32), String> {
+    let started = Instant::now();
     let (tx, rx) = mpsc::channel();
     let eng = engine.clone();
+    let drama_lease = matches!(engine, Tts::Drama(_)).then(|| DramaWorkerLease::new(&DRAMA_WORKERS));
+    let drama_status = drama_lease.as_ref().map(DramaWorkerLease::status);
     std::thread::spawn(move || {
+        let _drama_lease = drama_lease;
+        if matches!(&eng, Tts::Drama(_)) {
+            if DramaWorkerLease::is_stuck(&DRAMA_WORKERS) {
+                let _ = tx.send(Err(drama_previous_call_error()));
+                return;
+            }
+        }
         let Call { text: t, lang, ref_wav: rw, ref_text: rt, preset, instruct, opts: op, drama: dp, max_tokens, steps, speed, seed } = call;
         // an engine that does not stream gives the window the whole take once it is done
         let mut streamed = false;
@@ -791,13 +879,46 @@ fn run_guarded(engine: &Tts, call: Call, timeout: Duration, live: Option<Arc<cra
         }
     };
     engine.cancel();
-    match rx.recv_timeout(Duration::from_secs(GUARD_GRACE_SECS)) {
-        Ok(_) if cancelled => Err(crate::jobs::CANCELLED.to_string()),
-        Ok(_) => Err(t!("render-synth-timeout", engine = engine.name(), seconds = timeout.as_secs())),
-        Err(_) => {
-            unload();
-            Err(format!("{ENGINE_STUCK}: {}", t!("render-engine-stuck", engine = engine.name(), seconds = timeout.as_secs() + GUARD_GRACE_SECS)))
-        }
+    let after_cancel = rx.recv_timeout(Duration::from_secs(GUARD_GRACE_SECS));
+    if matches!(&after_cancel, Err(mpsc::RecvTimeoutError::Disconnected)) {
+        tracing::warn!(
+            engine = engine.name(), operation = context.operation, phrase_index = context.phrase_index,
+            phrase_count = context.phrase_count, chars = context.chars, expected_secs = context.expected_secs,
+            deadline_secs = timeout.as_secs(), elapsed_secs = started.elapsed().as_secs_f64(),
+            first_phrase_guard = context.cold_start, attempt = context.attempt, attempts = context.attempts,
+            job_cancelled = cancelled, outcome = "worker_ended_without_result", "voicing guard deadline exceeded"
+        );
+        return Err(t!("render-synth-thread-ended"));
+    }
+    let native_stuck = matches!(&after_cancel, Err(mpsc::RecvTimeoutError::Timeout));
+    let stuck = match (&drama_status, &after_cancel) {
+        (Some(status), Err(mpsc::RecvTimeoutError::Timeout)) => DramaWorkerLease::mark_stuck(&DRAMA_WORKERS, status),
+        _ => false,
+    };
+    let outcome = if native_stuck {
+        "native_worker_stuck"
+    } else if cancelled {
+        "cancelled_worker_returned"
+    } else {
+        "timed_out_worker_returned"
+    };
+    tracing::warn!(
+        engine = engine.name(), operation = context.operation, phrase_index = context.phrase_index,
+        phrase_count = context.phrase_count, chars = context.chars, expected_secs = context.expected_secs,
+        deadline_secs = timeout.as_secs(), elapsed_secs = started.elapsed().as_secs_f64(),
+        first_phrase_guard = context.cold_start, attempt = context.attempt, attempts = context.attempts,
+        job_cancelled = cancelled, outcome, "voicing guard deadline exceeded"
+    );
+    if stuck {
+        unload();
+        Err(drama_stuck_error(started.elapsed().as_secs()))
+    } else if native_stuck {
+        unload();
+        Err(format!("{ENGINE_STUCK}: {}", t!("render-engine-stuck", engine = engine.name(), seconds = started.elapsed().as_secs())))
+    } else if cancelled {
+        Err(crate::jobs::CANCELLED.to_string())
+    } else {
+        Err(t!("render-synth-timeout", engine = engine.name(), seconds = timeout.as_secs()))
     }
 }
 
@@ -877,6 +998,9 @@ fn note_pace(engine: &str, expected: f64, took: Duration, finished: bool) {
 /// по мере синтеза (агент говорит), — одна попытка, принятая и с дефектом: её уже услышали, повтор прозвучал бы второй раз.
 pub fn synth(engine: &Tts, req: &Request) -> Result<Synth, String> {
     req.params.checked()?;
+    if matches!(engine, Tts::Drama(_)) && DramaWorkerLease::is_stuck(&DRAMA_WORKERS) {
+        return Err(drama_previous_call_error());
+    }
     let expected = expected_secs(req.text, req.lang);
     let chars = req.text.chars().filter(|c| c.is_alphanumeric()).count();
     let cap = if req.params.max_tokens > 0 { req.params.max_tokens as usize } else { token_cap(chars, pace_lang(req.text, req.lang)) as usize };
@@ -926,7 +1050,8 @@ pub fn synth(engine: &Tts, req: &Request) -> Result<Synth, String> {
         let first_phrase = PACE.lock().unwrap_or_else(|p| p.into_inner()).iter().all(|(e, _)| e != engine.name());
         let timeout = guard_timeout(engine.name(), expected) + if first_phrase { Duration::from_secs(WEIGHTS_LOAD_SECS) } else { Duration::ZERO };
         let started = Instant::now();
-        let ran = run_guarded(engine, call, timeout, req.live.clone(), mark);
+        let context = GuardContext { operation: req.operation, phrase_index: req.phrase_index, phrase_count: req.phrase_count, chars, expected_secs: expected, attempt: attempt + 1, attempts: tries, cold_start: first_phrase };
+        let ran = run_guarded(engine, call, timeout, req.live.clone(), mark, context);
         if ran.is_ok() || started.elapsed() >= timeout {
             note_pace(engine.name(), expected, started.elapsed(), ran.is_ok());
         }
@@ -1102,6 +1227,34 @@ mod tests {
         assert_eq!(defect(&speech(14.0, sr), sr, 40, "ru", 1.0, 0.0), Some("runaway"));
         assert_eq!(defect(&speech(14.0, sr), sr, 40, "ru", 2.0, 0.0), None, "twice as slow");
         assert_eq!(pace_of(crate::engines::supertonic::DEFAULT_SPEED), 1.0);
+    }
+
+    #[test]
+    fn a_timed_out_drama_worker_blocks_only_while_native_work_is_alive() {
+        let state = Mutex::new(DramaWorkerState::default());
+        let lease = DramaWorkerLease::new(&state);
+        let status = lease.status();
+
+        assert!(!DramaWorkerLease::is_stuck(&state));
+        assert!(DramaWorkerLease::mark_stuck(&state, &status));
+        assert!(DramaWorkerLease::is_stuck(&state));
+        assert!(!DramaWorkerLease::mark_stuck(&state, &status));
+        drop(lease);
+        assert!(!DramaWorkerLease::is_stuck(&state));
+    }
+
+    #[test]
+    fn a_panicking_drama_worker_clears_the_stuck_guard() {
+        let state = Mutex::new(DramaWorkerState::default());
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let lease = DramaWorkerLease::new(&state);
+            let status = lease.status();
+            assert!(DramaWorkerLease::mark_stuck(&state, &status));
+            panic!("simulated native worker unwind");
+        }));
+
+        assert!(result.is_err());
+        assert!(!DramaWorkerLease::is_stuck(&state));
     }
 
     #[test]

@@ -91,8 +91,16 @@ pub(super) fn fingerprint(text: &str, o: &Opts) -> String {
 }
 
 pub(super) fn synthesis_fingerprint(text: &str, o: &Opts) -> String {
-    let fingerprint = fingerprint(text, o);
-    let adapter = adapter_revision(o.engine);
+    adapter_fingerprint(fingerprint(text, o), o.engine)
+}
+
+pub(super) fn batch_fingerprint(text: &str, o: &Opts, compiled: &pron_dict::Compiled, stress_model: &str) -> String {
+    let model = (o.stress && crate::engines::get(o.engine).is_some_and(|e| e.reads.stress)).then_some(stress_model);
+    adapter_fingerprint(prep::fingerprint_compiled(text, &o.rules(), model, compiled), o.engine)
+}
+
+fn adapter_fingerprint(fingerprint: String, engine: &str) -> String {
+    let adapter = adapter_revision(engine);
     if adapter.is_empty() { fingerprint } else { format!("{fingerprint}|{adapter}") }
 }
 

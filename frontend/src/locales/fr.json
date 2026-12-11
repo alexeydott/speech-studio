@@ -2965,5 +2965,6 @@
     "saved": "Version enregistrée",
     "revisionConflict": "Le projet a changé. Rechargez-le et fixez de nouveau la version.",
     "secondsDelta": "{{sign}}{{value}} sec"
-  }
+  },
+  "bookProgress": { "processing": "Préparation du livre…", "cancel": "Annuler", "canceling": "Annulation…", "cancelled": "Importation annulée.", "cancelNotAccepted": "Le serveur n’a pas accepté l’annulation.", "uploadFailed": "Impossible de transférer le livre vers Speech Studio." }
 }

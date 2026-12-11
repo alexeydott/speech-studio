@@ -2965,5 +2965,6 @@
     "saved": "Версия сохранена",
     "revisionConflict": "Проект изменился. Обновите данные и зафиксируйте версию снова.",
     "secondsDelta": "{{sign}}{{value}} с"
-  }
+  },
+  "bookProgress": { "processing": "Подготовка книги…", "cancel": "Отменить", "canceling": "Отмена…", "cancelled": "Импорт отменён.", "cancelNotAccepted": "Сервер не подтвердил отмену.", "uploadFailed": "Не удалось передать книгу в Speech Studio." }
 }

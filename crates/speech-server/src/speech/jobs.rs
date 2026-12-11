@@ -94,12 +94,42 @@ pub(super) fn keys_with_voice_tag(
     project: &SpeechProject,
     voice_tag: impl Fn(&Path, Option<&str>) -> String,
 ) -> BTreeMap<String, String> {
-    let limit = ref_limit(&p.models_root);
     let entries = dictionary(p, project);
+    keys_for_blocks(p, project, project.blocks(), &entries, voice_tag)
+}
+
+pub(super) fn keys_for_listing(
+    p: &SpeechPaths,
+    project: &SpeechProject,
+    global: &[crate::text::pron_dict::Entry],
+) -> BTreeMap<String, String> {
+    let blocks = project.blocks().filter(|b| !b.hidden && b.review != "approved" && b.active.is_some());
+    if project.dictionary.is_empty() {
+        keys_for_blocks(p, project, blocks, global, crate::speech::voice_tag)
+    } else {
+        let mut entries = project.dictionary.clone();
+        entries.extend_from_slice(global);
+        keys_for_blocks(p, project, blocks, &entries, crate::speech::voice_tag)
+    }
+}
+
+fn keys_for_blocks<'a>(
+    p: &SpeechPaths,
+    project: &SpeechProject,
+    blocks: impl Iterator<Item = &'a Block>,
+    entries: &[crate::text::pron_dict::Entry],
+    voice_tag: impl Fn(&Path, Option<&str>) -> String,
+) -> BTreeMap<String, String> {
+    let mut blocks = blocks.peekable();
+    if blocks.peek().is_none() {
+        return BTreeMap::new();
+    }
+    let limit = ref_limit(&p.models_root);
+    let compiled = crate::text::pron_dict::compiled(entries);
+    let stress_model = crate::engines::stress::omograph_model(&p.models_root);
     let mut tags: BTreeMap<(String, Option<String>), String> = BTreeMap::new();
     let mut engines: BTreeMap<String, String> = BTreeMap::new();
-    project
-        .blocks()
+    blocks
         .map(|b| {
             let voice = project.voice_of(b);
             let own = project.engine_of(b);
@@ -111,7 +141,8 @@ pub(super) fn keys_with_voice_tag(
                     None => voice_tag(&p.voices_dir, voice.as_deref()),
                 })
                 .clone();
-            let prep = preparation::synthesis_fingerprint(&b.text, &prep_opts(p, project, project.lang_of(b), own, voice.as_deref(), &entries, project.settings.auto_stress));
+            let opts = prep_opts(p, project, project.lang_of(b), own, voice.as_deref(), entries, project.settings.auto_stress);
+            let prep = preparation::batch_fingerprint(&b.text, &opts, &compiled, &stress_model);
             (b.id.clone(), sp::synth_key(project, b, &tag, &engine, limit, &prep))
         })
         .collect()
@@ -119,8 +150,8 @@ pub(super) fn keys_with_voice_tag(
 
 struct KeyCache {
     settings: String,
-    entries: String,
-    blocks: std::collections::HashMap<String, (String, String)>,
+    entries: u64,
+    blocks: std::sync::Arc<std::collections::HashMap<String, (String, String)>>,
 }
 
 /// How many projects keep their keys: the window walks a handful of books in a row.
@@ -134,6 +165,7 @@ fn keys_cache() -> &'static std::sync::Mutex<Vec<(String, KeyCache)>> {
 /// Keeps the answer just read and forgets the one read longest ago. The newest answer must stay: a fifth project that
 /// pushed itself out at once would walk all its blocks on every read again.
 fn remember_keys(cache: &mut Vec<(String, KeyCache)>, id: String, entry: KeyCache) {
+    cache.retain(|(key, _)| *key != id);
     cache.push((id, entry));
     while cache.len() > KEYS_CACHE_PROJECTS {
         cache.remove(0);
@@ -155,16 +187,14 @@ pub fn keys_cached(p: &SpeechPaths, project: &SpeechProject) -> BTreeMap<String,
     // fingerprint of a Russian block, so a download or a removal has to invalidate the cached keys too.
     let stress_model = crate::engines::stress::omograph_model(&p.models_root);
     let settings_sig = format!("{selection}\u{1f}{stress_model}\u{1f}{}", serde_json::to_string(&project.settings).unwrap_or_default());
-    let entries_sig = serde_json::to_string(&entries).unwrap_or_default();
+    let compiled = crate::text::pron_dict::compiled(&entries);
+    let entries_sig = compiled.content_key;
     let id = format!("{}|{}|{}|{}", p.workspace.display(), project.kind, project.created, project.name);
-    let mut cache = keys_cache().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let known = cache
-        .iter()
-        .position(|(key, _)| *key == id)
-        .map(|at| cache.remove(at))
-        .filter(|(_, entry)| entry.settings == settings_sig && entry.entries == entries_sig)
-        .map(|(_, entry)| entry.blocks)
-        .unwrap_or_default();
+    let known = {
+        let cache = keys_cache().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        cache.iter().find(|(key, entry)| *key == id && entry.settings == settings_sig && entry.entries == entries_sig)
+            .map(|(_, entry)| entry.blocks.clone())
+    };
     let mut tags: BTreeMap<(String, Option<String>), String> = BTreeMap::new();
     let mut engines: BTreeMap<String, String> = BTreeMap::new();
     let mut out = BTreeMap::new();
@@ -184,17 +214,19 @@ pub fn keys_cached(p: &SpeechPaths, project: &SpeechProject) -> BTreeMap<String,
         // The raw text joins it: preparation matches the dictionary rules against the untrimmed text, so a leading space
         // can change what is spoken while the trimmed text the key hashes stays the same.
         let inputs = format!("{}\u{1f}{}", sp::synth_key(project, b, &tag, &engine, limit, ""), b.text);
-        let key = match known.get(&b.id) {
+        let key = match known.as_ref().and_then(|blocks| blocks.get(&b.id)) {
             Some((before, key)) if *before == inputs => key.clone(),
             _ => {
-                let prep = preparation::synthesis_fingerprint(&b.text, &prep_opts(p, project, project.lang_of(b), own, voice.as_deref(), &entries, project.settings.auto_stress));
+                let opts = prep_opts(p, project, project.lang_of(b), own, voice.as_deref(), &entries, project.settings.auto_stress);
+                let prep = preparation::batch_fingerprint(&b.text, &opts, &compiled, &stress_model);
                 sp::synth_key(project, b, &tag, &engine, limit, &prep)
             }
         };
         stored.insert(b.id.clone(), (inputs, key.clone()));
         out.insert(b.id.clone(), key);
     }
-    remember_keys(&mut cache, id, KeyCache { settings: settings_sig, entries: entries_sig, blocks: stored });
+    let mut cache = keys_cache().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    remember_keys(&mut cache, id, KeyCache { settings: settings_sig, entries: entries_sig, blocks: stored.into() });
     out
 }
 
@@ -640,6 +672,9 @@ fn synth_block_with(p: &SpeechPaths, pid: &str, project: &SpeechProject, b: &Blo
                             recommended: &recommended,
                             fresh_seed: fresh.wrapping_add(salt).wrapping_add(k as u64).wrapping_add((j as u64) << 32),
                             live: live.filter(|_| !retimed).cloned(),
+                            operation: "project-block-render",
+                            phrase_index: j + 1,
+                            phrase_count: cut.len(),
                         };
                         let s = tts_host::synth(&engine, &req)?;
                         if (k == 0 && j == 0) || seed == 0 {
@@ -4707,7 +4742,7 @@ mod tests {
         fn ids(cache: &[(String, KeyCache)]) -> Vec<&str> {
             cache.iter().map(|(id, _)| id.as_str()).collect()
         }
-        let entry = || KeyCache { settings: String::new(), entries: String::new(), blocks: std::collections::HashMap::new() };
+        let entry = || KeyCache { settings: String::new(), entries: 0, blocks: Default::default() };
         let mut cache: Vec<(String, KeyCache)> = Vec::new();
         for n in 0..5 {
             remember_keys(&mut cache, format!("book-{n}"), entry());

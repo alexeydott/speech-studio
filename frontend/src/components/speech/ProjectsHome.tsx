@@ -73,6 +73,8 @@ export default function ProjectsHome({ onOpen }: { onOpen: (pid: string) => void
   const packFile = useRef<HTMLInputElement>(null);
   const subsFile = useRef<HTMLInputElement>(null);
   const bookFile = useRef<HTMLInputElement>(null);
+  const bookRequest = useRef<{ id: string; controller: AbortController; uploaded: boolean; canceling: boolean } | null>(null);
+  const [bookPreviewState, setBookPreviewState] = useState<"processing" | "canceling" | "cancelled" | null>(null);
   const [book, setBook] = useState<BookPreview | null>(null);
   const [podcast, setPodcast] = useState(false);
   const [quick, setQuick] = useState(false);
@@ -82,9 +84,31 @@ export default function ProjectsHome({ onOpen }: { onOpen: (pid: string) => void
     try { localStorage.setItem(WAY, next); } catch { /* the pick holds for this screen only */ }
   };
   const openBook = async (f: File) => {
+    if (bookRequest.current) return;
+    const id = crypto.randomUUID();
+    const controller = new AbortController();
+    const request = { id, controller, uploaded: false, canceling: false };
+    bookRequest.current = request;
+    setBookPreviewState("processing");
     setBusy(true);
     setError(null);
-    try { setBook(await speechApi.bookPreview(f)); } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+    try {
+      const result = await speechApi.bookPreview(f, id, controller.signal, () => { request.uploaded = true; });
+      if (bookRequest.current === request) setBook(result);
+    } catch (e) { if (!controller.signal.aborted && bookRequest.current === request) setError(errorText(e)); }
+    finally { if (bookRequest.current === request) { bookRequest.current = null; setBusy(false); setBookPreviewState(null); } }
+  };
+  const cancelBookPreview = async () => {
+    const request = bookRequest.current;
+    if (!request) return;
+    if (request.canceling) return;
+    request.canceling = true;
+    setBookPreviewState("canceling");
+    try {
+      if (request.uploaded && !(await speechApi.cancelBookImport(request.id)).cancelled) throw new Error(t("bookProgress.cancelNotAccepted"));
+      if (bookRequest.current === request) { request.controller.abort(); bookRequest.current = null; setBusy(false); setBookPreviewState("cancelled"); }
+    }
+    catch (e) { if (bookRequest.current?.id === request.id) { request.canceling = false; setError(errorText(e)); setBookPreviewState("processing"); } }
   };
   const openSubs = async (f: File) => {
     setBusy(true);
@@ -246,7 +270,7 @@ export default function ProjectsHome({ onOpen }: { onOpen: (pid: string) => void
               </label>
               </div>
             )}
-            {way === "book" && <div className="grid gap-2"><button onClick={() => bookFile.current?.click()} disabled={busy} className={start}><Library size={15} className="mt-0.5 shrink-0 text-[var(--color-accent)]" /><span><span className="block text-[13px] font-medium">{t("book.open")}</span><span className="block text-[11px] text-[var(--color-muted)]">{t("book.openHint")}</span></span></button></div>}
+            {way === "book" && <div className="grid gap-2"><button onClick={() => bookFile.current?.click()} disabled={busy} className={start}><Library size={15} className="mt-0.5 shrink-0 text-[var(--color-accent)]" /><span><span className="block text-[13px] font-medium">{t("book.open")}</span><span className="block text-[11px] text-[var(--color-muted)]">{t("book.openHint")}</span></span></button>{bookPreviewState && <div role="status" className="flex items-center gap-2 text-[12px] text-[var(--color-muted)]">{bookPreviewState !== "cancelled" && <Loader2 size={14} className="animate-spin" />}{t(`bookProgress.${bookPreviewState}`)}{bookPreviewState !== "cancelled" && <button onClick={() => void cancelBookPreview()} disabled={bookPreviewState === "canceling"} className="ml-auto rounded border border-[var(--color-border)] px-2 py-1 disabled:opacity-50">{t("bookProgress.cancel")}</button>}</div>}</div>}
             {way === "subs" && <div className="grid gap-2"><button onClick={() => subsFile.current?.click()} disabled={busy} className={start}><Captions size={15} className="mt-0.5 shrink-0 text-[var(--color-accent)]" /><span><span className="block text-[13px] font-medium">{t("speech.fromSubs")}</span><span className="block text-[11px] text-[var(--color-muted)]">{t("speech.fromSubsHint")}</span></span></button></div>}
             {way === "podcast" && <div className="grid gap-2"><button onClick={() => setPodcast(true)} disabled={busy} className={start}><Mic2 size={15} className="mt-0.5 shrink-0 text-[var(--color-accent)]" /><span><span className="block text-[13px] font-medium">{t("podcast.open")}</span><span className="block text-[11px] text-[var(--color-muted)]">{t("podcast.openHint")}</span></span></button></div>}
             {way === "more" && (

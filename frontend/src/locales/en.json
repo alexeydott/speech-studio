@@ -2965,5 +2965,6 @@
     "saved": "Baseline saved",
     "revisionConflict": "The project changed. Reload and save the baseline again.",
     "secondsDelta": "{{sign}}{{value}} s"
-  }
+  },
+  "bookProgress": { "processing": "Preparing the book…", "cancel": "Cancel", "canceling": "Canceling…", "cancelled": "Import cancelled.", "cancelNotAccepted": "The server did not accept cancellation.", "uploadFailed": "Could not upload the book to Speech Studio." }
 }

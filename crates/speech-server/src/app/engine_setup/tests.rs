@@ -194,7 +194,7 @@ async fn preparation_download_observes_cancellation_of_the_current_job() {
 }
 
 #[test]
-fn completed_installation_activates_only_ready_variants_in_component_order() {
+fn an_incomplete_installation_does_not_activate_a_variant() {
     let root = tempfile::tempdir().unwrap();
     let models = selection(
         root.path(),
@@ -206,7 +206,10 @@ fn completed_installation_activates_only_ready_variants_in_component_order() {
         .iter()
         .map(|id| all.iter().find(|c| c.id == *id).unwrap())
         .collect();
-    let result = finish(root.path(), &selected);
+    let error = finish(root.path(), &selected).unwrap_err();
+    assert!(error.detail.contains(selected[1].files[0].dest_rel));
+    assert_eq!(models::load_selection(&models)["asr_engine"], "nemotron");
+    let result = finish(root.path(), &selected[..1]).unwrap();
     let active = models::load_selection(&models);
     assert_eq!(active["asr_engine"], "parakeet");
     assert_eq!(active["asr"], "ultra-int8");
@@ -215,9 +218,20 @@ fn completed_installation_activates_only_ready_variants_in_component_order() {
         result["components"][0],
         json!({"id":"parakeet-ultra", "installed":true, "missing":[]})
     );
-    assert_eq!(result["components"][1]["installed"], false);
-    assert!(!result["components"][1]["missing"].as_array().unwrap().is_empty());
     assert_eq!(result["ready"], setup_status(root.path()).ready);
+}
+
+#[test]
+fn voice_downloads_include_the_selected_device_and_quant() {
+    let root = tempfile::tempdir().unwrap();
+    selection(root.path(), json!({"tts_backend":"cpu", "qwen_tts_quant":"Q8_0"}));
+    let plan = download_plan(root.path(), &["qwen3-tts-ru-stress".into()]).unwrap();
+    assert_eq!(plan, ["qwen3-tts-ru-stress", "qwen3-tts-engine", "qwen3-tts-q8_0"]);
+    let plan = download_plan(root.path(), &["qwen3-tts-ru-stress".into(), "qwen3-tts".into()]).unwrap();
+    assert_eq!(plan, ["qwen3-tts", "qwen3-tts-ru-stress", "qwen3-tts-engine"]);
+    install_files(root.path(), "qwen3-tts-q8_0");
+    let plan = download_plan(root.path(), &["qwen3-tts-ru-stress".into()]).unwrap();
+    assert_eq!(plan, ["qwen3-tts-ru-stress", "qwen3-tts-engine"]);
 }
 
 #[test]

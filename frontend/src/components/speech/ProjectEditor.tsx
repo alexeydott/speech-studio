@@ -1174,10 +1174,36 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     });
   };
   const bookFile = useRef<HTMLInputElement>(null);
+  const bookRequest = useRef<{ id: string; controller: AbortController; uploaded: boolean; canceling: boolean } | null>(null);
+  const [bookPreviewState, setBookPreviewState] = useState<"processing" | "canceling" | "cancelled" | null>(null);
   const [bookUpdate, setBookUpdate] = useState<BookPreview | null>(null);
   const openEditedBook = async (f: File) => {
+    if (bookRequest.current) return;
+    const id = crypto.randomUUID();
+    const controller = new AbortController();
+    const request = { id, controller, uploaded: false, canceling: false };
+    bookRequest.current = request;
+    setBookPreviewState("processing");
     setJobError(null);
-    try { await flush(); setBookUpdate(await speechApi.bookPreview(f)); } catch (e) { setJobError(errorText(e)); }
+    try {
+      await flush();
+      if (bookRequest.current !== request) return;
+      const result = await speechApi.bookPreview(f, id, controller.signal, () => { request.uploaded = true; });
+      if (bookRequest.current === request) setBookUpdate(result);
+    } catch (e) { if (!controller.signal.aborted && bookRequest.current === request) setJobError(errorText(e)); }
+    finally { if (bookRequest.current === request) { bookRequest.current = null; setBookPreviewState(null); } }
+  };
+  const cancelEditedBookPreview = async () => {
+    const request = bookRequest.current;
+    if (!request) return;
+    if (request.canceling) return;
+    request.canceling = true;
+    setBookPreviewState("canceling");
+    try {
+      if (request.uploaded && !(await speechApi.cancelBookImport(request.id)).cancelled) throw new Error(t("bookProgress.cancelNotAccepted"));
+      if (bookRequest.current === request) { request.controller.abort(); bookRequest.current = null; setBookPreviewState("cancelled"); }
+    }
+    catch (e) { if (bookRequest.current?.id === request.id) { request.canceling = false; setJobError(errorText(e)); setBookPreviewState("processing"); } }
   };
   const [picking, setPicking] = useState(false);
   const autoCast = async () => {
@@ -1649,6 +1675,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
           {error && <ErrorNote text={error} />}
           {jobError && <ErrorNote text={jobError} onClose={() => setJobError(null)} />}
           <input ref={bookFile} type="file" accept=".epub,.fb2,.pdf,.docx,.html,.htm,.md,.txt" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void openEditedBook(f); }} />
+          {bookPreviewState && <div role="status" className="fixed bottom-4 right-4 z-[55] flex items-center gap-2 rounded-lg glass-panel p-3 text-[12px]">{bookPreviewState !== "cancelled" && <Loader2 size={14} className="animate-spin" />}{t(`bookProgress.${bookPreviewState}`)}{bookPreviewState !== "cancelled" && <button onClick={() => void cancelEditedBookPreview()} disabled={bookPreviewState === "canceling"} className="rounded border border-[var(--color-border)] px-2 py-1 disabled:opacity-50">{t("bookProgress.cancel")}</button>}</div>}
           {bookUpdate && <BookImport preview={bookUpdate} into={pid} onClose={() => setBookUpdate(null)} onCreated={() => { setBookUpdate(null); reload(); }} />}
           {note && (
             <div role="status" className="mb-3 px-3 py-2 rounded-lg border border-[var(--color-border)] text-[12px] text-[var(--color-muted)] flex items-center gap-2">

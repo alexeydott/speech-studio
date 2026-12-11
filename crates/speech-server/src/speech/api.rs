@@ -4,22 +4,24 @@
 pub(crate) use super::naming::safe_file;
 
 use crate::app::{refuse, joined};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use axum::extract::{Path as AxPath, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::{json, Value};
 
 use crate::speech::jobs as speech_jobs;
+use crate::speech::book_operations::{BookOperation, Cancel};
 use crate::speech::jobs::ExportOpts;
 
 use crate::speech::jobs::SpeechPaths;
 use crate::speech::project as sp;
 use crate::speech::project::SpeechProject;
 use crate::{jobs, AppState};
+use crate::text::pron_dict;
 
 
 
@@ -44,7 +46,7 @@ fn shown(p: &SpeechPaths, project: &SpeechProject) -> Value {
 }
 
 /// Карточка проекта для списка: вид, имя, время, число блоков и готовых.
-fn summary(p: &SpeechPaths, dir: &Path) -> Option<Value> {
+fn summary(p: &SpeechPaths, dir: &Path, global: &std::cell::OnceCell<Vec<pron_dict::Entry>>) -> Option<Value> {
     let pid = dir.file_name()?.to_str()?.to_string();
     let text = std::fs::read_to_string(dir.join("project.json")).ok()?;
     let v: Value = serde_json::from_str(&text).ok()?;
@@ -59,9 +61,18 @@ fn summary(p: &SpeechPaths, dir: &Path) -> Option<Value> {
         if let Err(e) = crate::speech::attach_dictionary(&p.workspace, &pid, &mut project) {
             card["dictionary_error"] = json!(e);
         }
-        let keys = speech_jobs::keys_cached(p, &project);
-        let total = project.blocks().filter(|b| !b.hidden && !sp::says_nothing_in(&project, b)).count();
-        let ready = project.blocks().filter(|b| sp::status(&project, b, keys.get(&b.id).map(String::as_str).unwrap_or("")) == "ready").count();
+        let keys = if project.blocks().any(|b| !b.hidden && b.review != "approved" && b.active.is_some()) {
+            speech_jobs::keys_for_listing(p, &project, global.get_or_init(|| pron_dict::load_global(&p.repo_root)))
+        } else {
+            Default::default()
+        };
+        let (mut total, mut ready) = (0, 0);
+        for b in project.blocks().filter(|b| !b.hidden && !sp::says_nothing_in(&project, b)) {
+            total += 1;
+            if b.active.is_some() && sp::status(&project, b, keys.get(&b.id).map(String::as_str).unwrap_or("")) == "ready" {
+                ready += 1;
+            }
+        }
         card["name"] = json!(project.name);
         card["created"] = json!(project.created);
         card["blocks"] = json!(total);
@@ -81,8 +92,9 @@ fn summary(p: &SpeechPaths, dir: &Path) -> Option<Value> {
 pub async fn list(State(st): State<AppState>) -> Response {
     let p = paths(&st);
     let res = joined(tokio::task::spawn_blocking(move || {
+        let global = std::cell::OnceCell::new();
         let mut out: Vec<Value> = std::fs::read_dir(&p.workspace)
-            .map(|rd| rd.flatten().map(|e| e.path()).filter(|d| d.join("project.json").is_file()).filter_map(|d| summary(&p, &d)).collect())
+            .map(|rd| rd.flatten().map(|e| e.path()).filter(|d| d.join("project.json").is_file()).filter_map(|d| summary(&p, &d, &global)).collect())
             .unwrap_or_default();
         out.sort_by_key(|v| std::cmp::Reverse(v["mtime"].as_u64().unwrap_or(0)));
         out
@@ -1389,7 +1401,7 @@ mod summary_tests {
         project.chapters[0].blocks[0].takes.push(sp::Take { n: 1, file: "take.flac".into(), duration: 1.0, created: 1, key, ..Default::default() });
         let pid = "card1";
         crate::speech::save(&p.workspace, pid, &project).unwrap();
-        let card = summary(&p, &p.workspace.join(pid)).unwrap();
+        let card = summary(&p, &p.workspace.join(pid), &std::cell::OnceCell::new()).unwrap();
         assert_eq!((card["blocks"].clone(), card["ready"].clone()), (json!(1), json!(1)));
     }
 
@@ -1448,7 +1460,7 @@ mod summary_tests {
         let pid = "card2";
         crate::speech::save(&p.workspace, pid, &project).unwrap();
         std::fs::write(p.workspace.join(pid).join("dictionary.json"), b"{ not a dictionary").unwrap();
-        let card = summary(&p, &p.workspace.join(pid)).expect("the project stays in the list");
+        let card = summary(&p, &p.workspace.join(pid), &std::cell::OnceCell::new()).expect("the project stays in the list");
         assert_eq!((card["blocks"].clone(), card["name"].clone()), (json!(1), json!("P")));
         let error = card["dictionary_error"].as_str().expect("the card names the unreadable dictionary");
         assert!(error.contains("dictionary.json"), "{error}");
@@ -1941,14 +1953,52 @@ fn import_dir(st: &AppState, id: &str) -> std::path::PathBuf {
     st.workspace.join(".imports").join(id)
 }
 
+fn book_operation(st: &AppState, headers: &HeaderMap) -> Result<BookOperation, Response> {
+    let id = match headers.get("x-book-import-id") {
+        Some(value) => Some(value.to_str().ok().and_then(|s| uuid::Uuid::parse_str(s).ok())
+            .ok_or_else(|| refuse(StatusCode::BAD_REQUEST, "bad_request", "invalid x-book-import-id"))?),
+        None => None,
+    };
+    st.book_operations.start(id)
+        .ok_or_else(|| refuse(StatusCode::CONFLICT, "book-import-active", t!("book-import-active")))
+}
+
+pub async fn cancel_book_import(State(st): State<AppState>, AxPath(id): AxPath<String>) -> Response {
+    let Ok(id) = uuid::Uuid::parse_str(&id) else {
+        return refuse(StatusCode::BAD_REQUEST, "bad_request", "invalid book import id");
+    };
+    match st.book_operations.cancel(id) {
+        Cancel::Accepted => Json(json!({ "cancelled": true })).into_response(),
+        Cancel::Missing => refuse(StatusCode::NOT_FOUND, "book-import-missing", t!("book-import-missing")),
+        Cancel::Committing => refuse(StatusCode::CONFLICT, "book-import-committing", t!("book-import-committing")),
+    }
+}
+
 /// POST /books/preview (multipart `file`) — разобрать книгу и показать структуру до синтеза: главы с длиной,
 /// началом текста, оценкой длительности и пометкой «пропустить» (обложка, титул, оглавление).
-pub async fn book_preview(State(st): State<AppState>, mut multipart: axum::extract::Multipart) -> Response {
-    let mut got: Option<(String, Vec<u8>)> = None;
-    while let Ok(Some(field)) = multipart.next_field().await {
-        let name = field.file_name().unwrap_or("book.txt").to_string();
+pub async fn book_preview(State(st): State<AppState>, headers: HeaderMap, mut multipart: axum::extract::Multipart) -> Response {
+    let operation = match book_operation(&st, &headers) {
+        Ok(operation) => operation,
+        Err(response) => return response,
+    };
+    let mut got = None;
+    loop {
+        let field = match multipart.next_field().await {
+            Ok(Some(field)) => field,
+            Ok(None) => break,
+            Err(e) => return refuse(StatusCode::BAD_REQUEST, "bad_request", e.to_string()),
+        };
+        if field.name() != Some("file") {
+            continue;
+        }
+        let Some(name) = field.file_name().map(str::to_owned) else {
+            return refuse(StatusCode::BAD_REQUEST, "bad_request", "missing book filename");
+        };
+        if got.is_some() {
+            return refuse(StatusCode::BAD_REQUEST, "bad_request", "expected one book file");
+        }
         match field.bytes().await {
-            Ok(b) => got = Some((name, b.to_vec())),
+            Ok(bytes) => got = Some((name, bytes)),
             Err(e) => return refuse(StatusCode::BAD_REQUEST, "bad_request", e.to_string()),
         }
     }
@@ -1957,13 +2007,7 @@ pub async fn book_preview(State(st): State<AppState>, mut multipart: axum::extra
     let dir = import_dir(&st, &id);
     let done = joined(
         tokio::task::spawn_blocking(move || -> Result<Value, String> {
-            let book = crate::speech::book_import::parse(&name, &bytes)?;
-            std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-            if let Some((cover, mime)) = &book.cover {
-                let ext = if mime.contains("png") { "png" } else { "jpg" };
-                std::fs::write(dir.join(format!("cover.{ext}")), cover).map_err(|e| e.to_string())?;
-            }
-            std::fs::write(dir.join("book.json"), serde_json::to_vec(&book).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+            let book = crate::speech::book_import::parse_with_cancel(&name, &bytes, &|| operation.check())?;
             let lang = book.lang.split(['-', '_']).next().unwrap_or("").to_lowercase();
             let cps = dub_core::fit::table_cps(if lang.is_empty() { "ru" } else { &lang });
             let chapters: Vec<Value> = book
@@ -1976,6 +2020,14 @@ pub async fn book_preview(State(st): State<AppState>, mut multipart: axum::extra
                 })
                 .collect();
             let names: Vec<Value> = crate::speech::book_import::names(&book.chapters, 3, 40).into_iter().map(|(name, n)| json!({ "name": name, "count": n })).collect();
+            let stored = serde_json::to_vec(&book).map_err(|e| e.to_string())?;
+            operation.commit()?;
+            std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            if let Some((cover, mime)) = &book.cover {
+                let ext = if mime.contains("png") { "png" } else { "jpg" };
+                std::fs::write(dir.join(format!("cover.{ext}")), cover).map_err(|e| e.to_string())?;
+            }
+            std::fs::write(dir.join("book.json"), stored).map_err(|e| e.to_string())?;
             Ok(json!({ "id": id, "title": book.title, "author": book.author, "lang": lang, "cover": book.cover.is_some(), "chapters": chapters, "removed": book.removed, "names": names }))
         })
         .await,
@@ -1993,11 +2045,30 @@ pub async fn book_chapter(State(st): State<AppState>, AxPath((id, index)): AxPat
         return refuse(StatusCode::BAD_REQUEST, "bad_request", id);
     }
     let path = import_dir(&st, &id).join("book.json");
-    let book: Result<crate::speech::book_import::Book, String> = std::fs::read(&path).map_err(|e| e.to_string()).and_then(|b| serde_json::from_slice(&b).map_err(|e| e.to_string()));
-    match book.ok().and_then(|b| b.chapters.into_iter().nth(index)) {
-        Some(c) => Json(json!({ "title": c.title, "text": c.text })).into_response(),
-        None => refuse(StatusCode::NOT_FOUND, "no_chapter", format!("{id}/{index}")),
+    let chapter = joined(tokio::task::spawn_blocking(move || {
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        };
+        let book = decode_book(&path, &bytes)?;
+        Ok::<_, String>(book.chapters.into_iter().nth(index))
+    }).await);
+    match chapter {
+        Ok(Ok(Some(c))) => Json(json!({ "title": c.title, "text": c.text })).into_response(),
+        Ok(Ok(None)) => refuse(StatusCode::NOT_FOUND, "no_chapter", format!("{id}/{index}")),
+        Ok(Err(e)) => refuse(StatusCode::BAD_REQUEST, "book-refused", e),
+        Err(r) => r,
     }
+}
+
+fn read_book(path: &Path) -> Result<super::book_import::Book, String> {
+    let stored = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    decode_book(path, &stored)
+}
+
+fn decode_book(path: &Path, stored: &[u8]) -> Result<super::book_import::Book, String> {
+    serde_json::from_slice(stored).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 #[derive(serde::Deserialize)]
@@ -2019,7 +2090,8 @@ pub struct FromBook {
     chapters: Vec<BookChoice>,
     /// The book's names go into the project's dictionary as rules to check, so their stress can be set.
     #[serde(default)]
-    names: Vec<String>,    /// Direct speech (a dialogue dash, quotations) apart from the author's words, under its own speaker.
+    names: Vec<String>,
+    /// Direct speech (a dialogue dash, quotations) apart from the author's words, under its own speaker.
     #[serde(default)]
     dialogue: bool,
     /// A project to rebuild from the edited book instead of making a new one: unchanged paragraphs keep their blocks.
@@ -2028,70 +2100,120 @@ pub struct FromBook {
     /// With `into`: only count what the rebuild keeps, adds and drops.
     #[serde(default)]
     dry_run: bool,
+    #[serde(default)]
+    summary_only: bool,
+}
+
+fn selected_book_chapters(book: super::book_import::Book, chosen: Vec<BookChoice>) -> Result<Vec<super::book_rebuild::NewChapter>, String> {
+    let mut seen = HashSet::new();
+    let mut selected = Vec::with_capacity(chosen.len());
+    let mut chapters = book.chapters.into_iter().map(Some).collect::<Vec<_>>();
+    for choice in chosen {
+        if !seen.insert(choice.index) {
+            return Err(t!("book-invalid-selection"));
+        }
+        let chapter = chapters.get_mut(choice.index).and_then(Option::take)
+            .ok_or_else(|| t!("book-invalid-selection"))?;
+        selected.push(super::book_rebuild::NewChapter {
+            title: choice.title.unwrap_or(chapter.title),
+            text: choice.text.unwrap_or(chapter.text),
+        });
+    }
+    Ok(selected)
+}
+
+fn add_book_names(project: &mut SpeechProject, names: &[String]) {
+    for name in names.iter().map(|n| n.trim()).filter(|n| !n.is_empty()) {
+        if !project.dictionary.iter().any(|e| e.find == name) {
+            project.dictionary.push(crate::text::pron_dict::Entry { id: crate::text::pron_dict::new_id(), find: name.to_string(), say: name.to_string(), note: t!("book-name-note"), source: "book".into(), ..Default::default() });
+        }
+    }
+}
+
+fn clear_book_preview(path: &Path) {
+    if let Err(error) = std::fs::remove_dir_all(path) {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            tracing::warn!(%error, path = %path.display(), "could not remove a completed book preview");
+        }
+    }
 }
 
 /// POST /projects/from-book — проект из выбранных глав (с правками окна): глава книги — глава проекта.
-pub async fn from_book(State(st): State<AppState>, Json(req): Json<FromBook>) -> Response {
+pub async fn from_book(State(st): State<AppState>, headers: HeaderMap, Json(req): Json<FromBook>) -> Response {
     if !sp::is_pid(&req.id) || req.chapters.is_empty() {
         return refuse(StatusCode::BAD_REQUEST, "bad_request", "id and chapters are needed");
     }
     if req.into.as_deref().is_some_and(|pid| !sp::is_pid(pid)) {
         return refuse(StatusCode::BAD_REQUEST, "bad_request", "into is a project id");
     }
+    let operation = match book_operation(&st, &headers) {
+        Ok(operation) => operation,
+        Err(response) => return response,
+    };
     let src = import_dir(&st, &req.id);
     let p = paths(&st);
     let done = joined(
-        tokio::task::spawn_blocking(move || -> Result<(String, Value), String> {
-            let book: crate::speech::book_import::Book = serde_json::from_slice(&std::fs::read(src.join("book.json")).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        tokio::task::spawn_blocking(move || -> Result<Value, String> {
+            operation.check()?;
+            let book = read_book(&src.join("book.json"))?;
+            let (title, author, lang) = (book.title.clone(), book.author.clone(), book.lang.clone());
+            let chapters = selected_book_chapters(book, req.chapters)?;
             let narrator = t!("speech-narrator");
             let lines = t!("speech-lines");
             if let Some(pid) = &req.into {
-                let chapters: Vec<crate::speech::book_rebuild::NewChapter> = req
-                    .chapters
-                    .iter()
-                    .filter_map(|choice| {
-                        let c = book.chapters.get(choice.index)?;
-                        Some(crate::speech::book_rebuild::NewChapter { title: choice.title.clone().unwrap_or_else(|| c.title.clone()), text: choice.text.clone().unwrap_or_else(|| c.text.clone()) })
-                    })
-                    .collect();
                 if req.dry_run {
                     let old = crate::speech::load(&p.workspace, pid)?;
-                    let (_, stats) = crate::speech::book_rebuild::rebuild(&old, &chapters, &narrator, req.dialogue.then_some(lines.as_str()));
-                    return Ok((pid.clone(), json!({ "stats": stats })));
+                    let (_, stats) = crate::speech::book_rebuild::rebuild_with_cancel(
+                        &old, &chapters, &narrator, req.dialogue.then_some(lines.as_str()), &|| operation.check(),
+                    )?;
+                    operation.check()?;
+                    if stats.kept + stats.added == 0 {
+                        return Err(t!("book-no-spoken-text"));
+                    }
+                    return Ok(json!({ "project_id": pid, "stats": stats }));
                 }
                 // the rebuild reads the stored project and writes it back: one read-modify-write under the shared project
                 // lock, as the window's autosave and the dictionary route, so a save made meanwhile is not undone
                 let (backup, rebuilt, stats) = super::storage::edit_checked(&p.workspace, pid, |stored| -> Result<(std::path::PathBuf, SpeechProject, Value), String> {
                     let old = stored.clone();
-                    let (mut project, stats) = crate::speech::book_rebuild::rebuild(&old, &chapters, &narrator, req.dialogue.then_some(lines.as_str()));
+                    let (mut project, stats) = crate::speech::book_rebuild::rebuild_with_cancel(
+                        &old, &chapters, &narrator, req.dialogue.then_some(lines.as_str()), &|| operation.check(),
+                    )?;
+                    if stats.kept + stats.added == 0 {
+                        return Err(t!("book-no-spoken-text"));
+                    }
+                    operation.commit()?;
                     let backups = p.workspace.join(pid).join("backups");
                     std::fs::create_dir_all(&backups).map_err(|e| format!("{}: {e}", backups.display()))?;
-                    let backup = backups.join(format!("project-{}.json", sp::now()));
+                    let backup = backups.join(format!("project-{}-{}.json", sp::now(), sp::new_id()));
                     std::fs::write(&backup, serde_json::to_vec_pretty(&old).map_err(|e| e.to_string())?).map_err(|e| format!("{}: {e}", backup.display()))?;
-                    for name in req.names.iter().map(|n| n.trim()).filter(|n| !n.is_empty()) {
-                        if !project.dictionary.iter().any(|e| e.find == name) {
-                            project.dictionary.push(crate::text::pron_dict::Entry { id: crate::text::pron_dict::new_id(), find: name.to_string(), say: name.to_string(), note: t!("book-name-note"), source: "book".into(), ..Default::default() });
-                        }
-                    }
+                    add_book_names(&mut project, &req.names);
                     *stored = project.clone();
                     let stats = serde_json::to_value(&stats).map_err(|e| e.to_string())?;
                     Ok((backup, project, stats))
                 })?;
-                let _ = std::fs::remove_dir_all(&src);
-                return Ok((pid.clone(), json!({ "stats": stats, "backup": backup.to_string_lossy(), "project": shown(&p, &rebuilt) })));
+                clear_book_preview(&src);
+                let mut answer = json!({ "project_id": pid, "stats": stats, "backup": backup.to_string_lossy() });
+                if !req.summary_only {
+                    answer["project"] = shown(&p, &rebuilt);
+                }
+                return Ok(answer);
             }
-            let mut project = sp::SpeechProject { name: req.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| book.title.clone()), created: sp::now(), ..Default::default() };
+            let mut project = sp::SpeechProject { name: req.name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| title.clone()), created: sp::now(), ..Default::default() };
             project.settings.voice = req.voice.clone();
-            let lang = book.lang.split(['-', '_']).next().unwrap_or("").to_lowercase();
+            let lang = lang.split(['-', '_']).next().unwrap_or("").to_lowercase();
             if crate::engines::get(&project.settings.engine).is_some_and(|e| e.languages.contains(&lang.as_str())) {
                 project.settings.lang = lang;
             }
-            for choice in &req.chapters {
-                let Some(c) = book.chapters.get(choice.index) else { continue };
-                let text = choice.text.clone().unwrap_or_else(|| c.text.clone());
-                let blocks = sp::blocks_of(&text, &narrator, req.dialogue.then_some(lines.as_str()));
-                project.chapters.push(sp::Chapter { id: sp::new_id(), title: choice.title.clone().unwrap_or_else(|| c.title.clone()), blocks });
+            for chapter in chapters {
+                operation.check()?;
+                let blocks = sp::blocks_of(&chapter.text, &narrator, req.dialogue.then_some(lines.as_str()));
+                project.chapters.push(sp::Chapter { id: sp::new_id(), title: chapter.title, blocks });
             }
+            if project.chapters.iter().all(|c| c.blocks.is_empty()) {
+                return Err(t!("book-no-spoken-text"));
+            }
+            operation.commit()?;
             let pid = sp::new_id();
             let cover = ["cover.jpg", "cover.png"].into_iter().find(|f| src.join(f).is_file());
             if let Some(f) = cover {
@@ -2099,25 +2221,20 @@ pub async fn from_book(State(st): State<AppState>, Json(req): Json<FromBook>) ->
                 std::fs::create_dir_all(&dst).map_err(|e| e.to_string())?;
                 std::fs::copy(src.join(f), dst.join(f)).map_err(|e| e.to_string())?;
             }
-            project.book = Some(sp::BookMeta { title: book.title.clone(), author: book.author.clone(), cover: cover.map(str::to_string) });
-            for name in req.names.iter().map(|n| n.trim()).filter(|n| !n.is_empty()) {
-                project.dictionary.push(crate::text::pron_dict::Entry { id: crate::text::pron_dict::new_id(), find: name.to_string(), say: name.to_string(), note: t!("book-name-note"), source: "book".into(), ..Default::default() });
-            }
+            project.book = Some(sp::BookMeta { title, author, cover: cover.map(str::to_string) });
+            add_book_names(&mut project, &req.names);
             crate::speech::save(&p.workspace, &pid, &project)?;
-            let _ = std::fs::remove_dir_all(&src);
-            Ok((pid, shown(&p, &project)))
+            clear_book_preview(&src);
+            let mut answer = json!({ "project_id": pid });
+            if !req.summary_only {
+                answer["project"] = shown(&p, &project);
+            }
+            Ok(answer)
         })
         .await,
     );
     match done {
-        Ok(Ok((pid, rebuilt))) if rebuilt.get("stats").is_some() => {
-            let mut answer = json!({ "project_id": pid });
-            if let (Some(a), Some(b)) = (answer.as_object_mut(), rebuilt.as_object()) {
-                a.extend(b.clone());
-            }
-            Json(answer).into_response()
-        }
-        Ok(Ok((pid, project))) => Json(json!({ "project_id": pid, "project": project })).into_response(),
+        Ok(Ok(answer)) => Json(answer).into_response(),
         Ok(Err(e)) => refuse(StatusCode::BAD_REQUEST, "book-refused", e),
         Err(r) => r,
     }
@@ -2271,6 +2388,55 @@ mod book_rebuild_tests {
                 { "title": "Two", "text": "Третья глава." }
             ]
         })
+    }
+
+    #[tokio::test]
+    async fn a_summary_receipt_creates_a_complete_project() {
+        let root = tempfile::tempdir().unwrap();
+        let state = AppState::new(root.path());
+        let preview = import_dir(&state, "book1");
+        std::fs::create_dir_all(&preview).unwrap();
+        std::fs::write(preview.join("book.json"), serde_json::to_vec(&book_json()).unwrap()).unwrap();
+        let body = json!({ "id": "book1", "chapters": [{ "index": 0 }], "summary_only": true });
+        let request = Request::post("/projects/from-book")
+            .header(header::HOST, "127.0.0.1")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let response = crate::build_router(state.clone()).oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let receipt: Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(receipt.get("project").is_none());
+        let project = crate::speech::load(&state.workspace, receipt["project_id"].as_str().unwrap()).unwrap();
+        assert_eq!(project.chapters.len(), 1);
+        assert_eq!(project.blocks().count(), 2);
+    }
+
+    #[tokio::test]
+    async fn invalid_or_duplicate_indices_cannot_replace_the_existing_project() {
+        let root = tempfile::tempdir().unwrap();
+        let state = AppState::new(root.path());
+        let pid = "rebuild1";
+        let project = crate::speech::from_text("Old", "Незатронутый абзац.", "Narrator");
+        crate::speech::save(&state.workspace, pid, &project).unwrap();
+        let preview = import_dir(&state, "book1");
+        std::fs::create_dir_all(&preview).unwrap();
+        std::fs::write(preview.join("book.json"), serde_json::to_vec(&book_json()).unwrap()).unwrap();
+        let app = crate::build_router(state.clone());
+        for chapters in [json!([{ "index": 99 }]), json!([{ "index": 0 }, { "index": 0 }]), json!([{ "index": 0, "text": "***" }])] {
+            let body = json!({ "id": "book1", "chapters": chapters, "into": pid });
+            let request = Request::post("/projects/from-book")
+                .header(header::HOST, "127.0.0.1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            assert_eq!(app.clone().oneshot(request).await.unwrap().status(), StatusCode::BAD_REQUEST);
+            assert!(preview.join("book.json").is_file());
+            assert!(!state.workspace.join(pid).join("backups").exists());
+        }
+        let saved = crate::speech::load(&state.workspace, pid).unwrap();
+        assert_eq!(saved.blocks().next().unwrap().text, "Незатронутый абзац.");
     }
 
     #[tokio::test(flavor = "multi_thread")]

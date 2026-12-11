@@ -981,6 +981,13 @@ const SUPERTONIC3_FILES: &[FileSpec] = &[
     FileSpec { url: "https://huggingface.co/askurios8/supertonic-3-int8/resolve/95618f5d61cef4923c3b802a332fd603723718f7/voice_styles/M5.json", dest_rel: "models/supertonic3/voice_styles/M5.json", size: 291_469, sha256: "dd22b92740314321f8ae11c5e87f8dd60d060f15dd3a632b5adf77f471f77af2", extract: Extract::None },
 ];
 const SUPERTONIC3_SIZE: u64 = 108_241_231;
+
+pub(crate) fn supertonic3_installed(models_root: &Path) -> bool {
+    SUPERTONIC3_FILES.iter().all(|f| {
+        let relative = Path::new(f.dest_rel).strip_prefix("models").expect("Supertonic files are model assets");
+        file_ok(&models_root.join(relative), f.size)
+    })
+}
 /// Qwen3-TTS 1.7B GGUF (Serveurperso/Qwen3-TTS-GGUF, Apache 2.0): the 12 Hz codec and the CustomVoice and Base talkers
 /// of each quantisation.
 const QWEN_CODEC: FileSpec = FileSpec { url: "https://huggingface.co/Serveurperso/Qwen3-TTS-GGUF/resolve/b7ee2e8c7459c3bea99da23e3d178125a7d1713c/qwen-tokenizer-12hz-Q8_0.gguf", dest_rel: "models/qwen3-tts/qwen-tokenizer-12hz-Q8_0.gguf", size: 291_150_624, sha256: "1883beeed99348fc35e23dd225e9082f93f6f8c109330a33d935baa8acdbfd94", extract: Extract::None };
@@ -2000,8 +2007,16 @@ fn file_ok(path: &Path, size: u64) -> bool {
         .unwrap_or(false)
 }
 
+fn destination(repo_root: &Path, relative: &str) -> PathBuf {
+    let relative = Path::new(relative);
+    match relative.strip_prefix("models") {
+        Ok(path) => crate::app::models_root(repo_root).join(path),
+        Err(_) => repo_root.join(relative),
+    }
+}
+
 fn marker_ok(repo_root: &Path, m: &Marker) -> bool {
-    file_ok(&repo_root.join(m.rel), m.expect)
+    file_ok(&destination(repo_root, m.rel), m.expect)
 }
 
 /// Компоненты, чьи DLL годятся и из системного каталога: VC++ Redistributable кладёт их в System32, а
@@ -2042,14 +2057,14 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
 
 /// Каталог архивов на время закачки — на томе моделей: не забивает системный диск и переживает чистку %TEMP%.
 fn download_dir(repo_root: &Path) -> PathBuf {
-    repo_root.join("models").join(".download")
+    crate::app::models_root(repo_root).join(".download")
 }
 
 /// Куда качается файл до проверки: прямой — рядом с финальным (публикация = rename на том же томе), архив —
 /// в каталог закачек.
 fn part_path(repo_root: &Path, f: &FileSpec) -> PathBuf {
     match f.extract {
-        Extract::None => with_suffix(&repo_root.join(f.dest_rel), ".part"),
+        Extract::None => with_suffix(&destination(repo_root, f.dest_rel), ".part"),
         _ => download_dir(repo_root).join(format!("{}.part", f.dest_rel.replace('/', "_"))),
     }
 }
@@ -2098,7 +2113,7 @@ struct RecordedFile {
 }
 
 fn record_path(repo_root: &Path, f: &FileSpec) -> PathBuf {
-    with_suffix(&repo_root.join(f.dest_rel), ".json")
+    with_suffix(&destination(repo_root, f.dest_rel), ".json")
 }
 
 fn read_record(repo_root: &Path, f: &FileSpec) -> Option<ArchiveRecord> {
@@ -2119,10 +2134,14 @@ fn write_record(repo_root: &Path, f: &FileSpec, written: &[PathBuf]) -> Result<(
 
 /// The record with the sha256 the file on disk has, which is the pinned one unless the file is another build.
 fn write_record_of(repo_root: &Path, f: &FileSpec, sha256: &str, written: &[PathBuf]) -> Result<(), DlError> {
+    let models_root = crate::app::models_root(repo_root);
     let files = written
         .iter()
         .map(|p| RecordedFile {
-            path: p.strip_prefix(repo_root).unwrap_or(p).to_string_lossy().replace('\\', "/"),
+            path: p.strip_prefix(&models_root)
+                .map(|rel| Path::new("models").join(rel))
+                .unwrap_or_else(|_| p.strip_prefix(repo_root).unwrap_or(p).to_path_buf())
+                .to_string_lossy().replace('\\', "/"),
             size: file_len(p),
         })
         .collect();
@@ -2230,7 +2249,7 @@ pub fn import_from_dir(repo_root: &Path, src_dir: &Path, only: Option<&str>, cop
         }
         let mut any = false;
         for f in c.files.iter().filter(|f| f.extract == Extract::None) {
-            let dest = repo_root.join(f.dest_rel);
+            let dest = destination(repo_root, f.dest_rel);
             if file_ok(&dest, f.size) {
                 continue;
             }
@@ -2318,7 +2337,7 @@ pub fn free_bytes(path: &Path) -> Option<u64> {
 
 /// Отказ, если на томе моделей меньше места, чем нужно под докачку `need` байт.
 fn ensure_space(repo_root: &Path, need: u64) -> Result<(), DlError> {
-    let models = repo_root.join("models");
+    let models = crate::app::models_root(repo_root);
     match free_bytes(&models) {
         Some(free) if free < need => Err(DlError::new(
             "disk_space",
@@ -2445,19 +2464,19 @@ pub(crate) fn remove_files(repo_root: &Path, ids: &[String], after_remove: impl 
             drop_file(&part, &mut report);
             drop_file(&done_manifest_path(&part), &mut report);
             if f.extract == Extract::None {
-                drop_file(&repo_root.join(f.dest_rel), &mut report);
+                drop_file(&destination(repo_root, f.dest_rel), &mut report);
                 drop_file(&record_path(repo_root, f), &mut report);
             } else {
                 if let Some(rec) = read_record(repo_root, f) {
                     for x in &rec.files {
-                        drop_file(&repo_root.join(&x.path), &mut report);
+                        drop_file(&destination(repo_root, &x.path), &mut report);
                     }
                 }
                 drop_file(&record_path(repo_root, f), &mut report);
             }
         }
         for m in c.markers {
-            drop_file(&repo_root.join(m.rel), &mut report);
+            drop_file(&destination(repo_root, m.rel), &mut report);
         }
         prune_empty_dirs(repo_root, &touched);
         if report.freed_bytes > before {
@@ -2470,12 +2489,11 @@ pub(crate) fn remove_files(repo_root: &Path, ids: &[String], after_remove: impl 
 
 /// Снять опустевшие каталоги после удаления (вверх до models/ или tools/, сами они остаются).
 fn prune_empty_dirs(repo_root: &Path, removed: &[PathBuf]) {
-    let stops = [repo_root.join("models"), repo_root.join("tools"), repo_root.to_path_buf(),
-    ];
+    let stops = [crate::app::models_root(repo_root), repo_root.join("tools")];
     for p in removed {
         let mut dir = p.parent();
         while let Some(d) = dir {
-            if stops.iter().any(|s| s == d) || !d.starts_with(repo_root) {
+            if !stops.iter().any(|root| d != root && d.starts_with(root)) {
                 break;
             }
             if std::fs::remove_dir(d).is_err() {
@@ -3098,7 +3116,7 @@ fn publish(repo_root: &Path, f: &FileSpec, part: &Path, cancel: &dyn Fn() -> boo
             t!("setup-hash-mismatch", file = f.dest_rel, got = hash.clone(), want = f.sha256),
         ));
     }
-    let dest = repo_root.join(f.dest_rel);
+    let dest = destination(repo_root, f.dest_rel);
     let dir = dest.parent().unwrap_or(repo_root);
     if f.extract != Extract::None {
         progress(json!({ "stage": "download", "phase": "extract", "file": f.dest_rel, "msg": t!("setup-unpacking", file = f.dest_rel) }),
@@ -3138,7 +3156,7 @@ fn publish(repo_root: &Path, f: &FileSpec, part: &Path, cancel: &dyn Fn() -> boo
 /// removed, once the new ones are in place. Only the record's own files; what lies in the folder beside them stays.
 fn remove_left_behind(repo_root: &Path, before: Option<ArchiveRecord>, written: &[PathBuf]) {
     let Some(before) = before else { return };
-    for old in before.files.iter().map(|x| repo_root.join(&x.path)) {
+    for old in before.files.iter().map(|x| destination(repo_root, &x.path)) {
         if written.iter().any(|w| w == &old) {
             continue;
         }
@@ -3154,7 +3172,7 @@ fn remove_left_behind(repo_root: &Path, before: Option<ArchiveRecord>, written: 
 /// pinned one, or one of its marker files there. Such a component is an update, not a first download.
 pub fn has_earlier_version(repo_root: &Path, c: &Component) -> bool {
     c.files.iter().any(|f| f.extract != Extract::None && read_record(repo_root, f).is_some_and(|r| r.sha256 != f.sha256))
-        || c.markers.iter().any(|m| repo_root.join(m.rel).is_file())
+        || c.markers.iter().any(|m| destination(repo_root, m.rel).is_file())
 }
 
 /// Why this release updates the component, in the interface language: the release's own table of changes, and a plain
@@ -3204,7 +3222,7 @@ pub(crate) fn fetch_components<T>(
                 return Err(cancelled());
             }
             if f.extract == Extract::None {
-                let dest = repo_root.join(f.dest_rel);
+                let dest = destination(repo_root, f.dest_rel);
                 if file_ok(&dest, f.size) {
                     let hashed = |n: u64| verify_progress(progress, f, n, f.size);
                     let hash = sha256_file_with(&dest, cancel, &hashed).map_err(|e| {
@@ -3242,6 +3260,9 @@ pub(crate) fn fetch_components<T>(
         }
     }
     if planned.is_empty() {
+        if cancel() {
+            return Err(cancelled());
+        }
         #[cfg(unix)]
         make_programs_executable(repo_root, &selected);
         return Ok(completed(&selected));
@@ -3445,6 +3466,9 @@ pub(crate) fn fetch_components<T>(
     if let Some(e) = first_err {
         return Err(e);
     }
+    if cancel() {
+        return Err(cancelled());
+    }
     #[cfg(unix)]
     make_programs_executable(repo_root, &selected);
     Ok(completed(&selected))
@@ -3462,7 +3486,7 @@ fn is_program_marker(rel: &str) -> bool {
 fn make_programs_executable(repo_root: &Path, selected: &[&Component]) {
     use std::os::unix::fs::PermissionsExt;
     for m in selected.iter().flat_map(|c| c.markers).filter(|m| is_program_marker(m.rel)) {
-        let path = repo_root.join(m.rel);
+        let path = destination(repo_root, m.rel);
         let Ok(meta) = std::fs::metadata(&path) else { continue };
         let mode = meta.permissions().mode();
         if mode & 0o111 != 0o111 {
@@ -3736,7 +3760,7 @@ pub fn remove_retired_whisper(repo_root: &Path) {
         let record = repo_root.join(rel);
         let Ok(text) = std::fs::read_to_string(&record) else { continue };
         match serde_json::from_str::<ArchiveRecord>(&text) {
-            Ok(r) => doomed.extend(r.files.iter().filter(|x| x.path.starts_with("tools/whisper/")).map(|x| repo_root.join(&x.path))),
+            Ok(r) => doomed.extend(r.files.iter().filter(|x| x.path.starts_with("tools/whisper/")).map(|x| destination(repo_root, &x.path))),
             Err(e) => tracing::error!("[ERROR] the install record {} is unreadable: {e}", record.display()),
         }
         doomed.push(record);

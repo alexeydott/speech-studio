@@ -54,9 +54,7 @@ pub fn dir(models_root: &Path) -> PathBuf {
 }
 
 pub fn installed(models_root: &Path) -> bool {
-    let d = dir(models_root);
-    ["duration_predictor", "text_encoder", "vector_estimator", "vocoder"].iter().all(|g| d.join("onnx").join(format!("{g}.onnx")).is_file())
-        && VOICES.iter().all(|v| d.join("voice_styles").join(format!("{v}.json")).is_file())
+    crate::setup::supertonic3_installed(models_root)
 }
 
 /// The model's request options: the preset voice, the flow steps, the speech speed and the noise seed. The model's

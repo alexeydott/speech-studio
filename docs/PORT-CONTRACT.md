@@ -45,6 +45,16 @@ job saved that project after it, so the window must read it again before saving.
 | --- | --- | --- |
 | GET | /books/{id}/chapters/{index} | router.rs |
 | POST | /books/preview | router.rs |
+| POST | /books/imports/{id}/cancel | router.rs |
+
+`POST /books/preview` and `POST /projects/from-book` optionally accept the UUID header
+`x-book-import-id`. Use a different UUID for each preview, creation or rebuild request.
+`POST /books/imports/{id}/cancel` returns `{"cancelled":true}` when cancellation was accepted.
+An accepted cancellation prevents publication of the preview or project. If saving has begun,
+the route returns `409 book-import-committing` and the original request completes normally.
+A request that is no longer active returns `404 book-import-missing`.
+`POST /projects/from-book` accepts `summary_only: true` to omit the full project from
+the response while keeping its ID and, for a rebuild, its counts and backup path.
 
 ### chat
 
@@ -370,6 +380,8 @@ engine; the POST answers when that job is done, and a failed keep answers `bad_r
 | POST | /setup/open-models | router.rs |
 | POST | /setup/remove | router.rs |
 | GET | /setup/status | router.rs |
+
+`GET /setup/status` includes `downloadDependencies` for Supertonic 3 and Qwen3-TTS. The map lists the components for the configured voicing device and, for the Russian stress adapter, the active Qwen talker quantization. `POST /setup/download` includes missing dependencies in the background job. If the request also names a Qwen talker quantization, that explicit choice takes precedence. Status, completed files, resumable downloads and model selection use `SPEECH_STUDIO_MODELS_ROOT` when set.
 
 ### speaker-profiles
 

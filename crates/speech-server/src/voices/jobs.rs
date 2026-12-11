@@ -188,6 +188,9 @@ pub fn design(p: &VoicePaths, description: &str, sample: &str, lang: &str, count
             recommended: &params,
             fresh_seed: u64::from_str_radix(&id, 16).unwrap_or(0).wrapping_add(k as u64),
             live: None,
+            operation: "voice-design",
+            phrase_index: k as usize + 1,
+            phrase_count: count.clamp(1, DESIGN_MAX) as usize,
         };
         let s = crate::engines::tts_host::synth(&engine, &req)?;
         let file = dir.join(format!("{k}.wav"));

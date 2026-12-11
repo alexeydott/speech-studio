@@ -173,6 +173,10 @@ pub(crate) fn mark_numeric_parentheses(say: &str, expansions: &[String]) -> Stri
 /// Отпечаток того, что подготовка сделает с блоком помимо самого текста: записи словаря, которые в нём срабатывают,
 /// и включённые слои. Пустой — подготовка текст не трогает (ключ дубля остаётся прежним).
 pub fn fingerprint(text: &str, o: &Opts, stress_model: Option<&str>) -> String {
+    fingerprint_compiled(text, o, stress_model, &pron_dict::compiled(o.entries))
+}
+
+pub(crate) fn fingerprint_compiled(text: &str, o: &Opts, stress_model: Option<&str>, compiled: &pron_dict::Compiled) -> String {
     let lang = block_lang(text, o.lang);
     let scope = Scope {
         lang: &lang,
@@ -181,7 +185,6 @@ pub fn fingerprint(text: &str, o: &Opts, stress_model: Option<&str>) -> String {
     };
     let mut h = blake3::Hasher::new();
     let mut any = false;
-    let compiled = pron_dict::compiled(o.entries);
     // the words are cut out of the original text: lowercasing first moves word boundaries (`İ` becomes `i` and a dot)
     for index in compiled.candidates(text) {
         let slot = &compiled.slots[index];

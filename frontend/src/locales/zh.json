@@ -2965,5 +2965,6 @@
     "saved": "版本已保存",
     "revisionConflict": "项目已更改。请刷新后重新固定版本。",
     "secondsDelta": "{{sign}}{{value}} 秒"
-  }
+  },
+  "bookProgress": { "processing": "正在解析书籍…", "cancel": "取消", "canceling": "正在取消…", "cancelled": "已取消导入。", "cancelNotAccepted": "服务器未接受取消请求。", "uploadFailed": "无法将图书上传到 Speech Studio。" }
 }

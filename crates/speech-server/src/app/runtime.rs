@@ -50,10 +50,10 @@ pub fn augment_path_for_tools(repo_root: &Path) {
     let mut dirs = vec![
         repo_root.join("tools").join("ffmpeg"),
         crate::setup::llama_dir(repo_root, crate::setup::llama_build()),
-        repo_root.join("models").join("higgs-engine"),
+        models_root(repo_root).join("higgs-engine"),
     ];
     if crate::engines::hw::gpu_report().cuda_build == Some(crate::engines::hw::CudaBuild::Cuda12) {
-        dirs.push(repo_root.join("models").join("cuda12-runtime"));
+        dirs.push(models_root(repo_root).join("cuda12-runtime"));
     }
     let sep = if cfg!(windows) { ";" } else { ":" };
     let cur = std::env::var("PATH").unwrap_or_default();
@@ -93,8 +93,8 @@ pub fn set_ort_dylib_env(repo_root: &Path, beside_exe: &Path) -> Result<(), Stri
         return Ok(());
     }
     ORT_PATH_OURS.store(true, std::sync::atomic::Ordering::Relaxed);
-    let rt = repo_root.join("models").join("runtime");
-    let candidates = dub_core::runtime::ort_candidates(&repo_root.join("models"));
+    let rt = models_root(repo_root).join("runtime");
+    let candidates = dub_core::runtime::ort_candidates(&models_root(repo_root));
     let cuda = hw::gpu_report().cuda13_ok;
     let found = pick_ort(&candidates, cuda).or_else(|| {
         [beside_exe.join(dub_core::runtime::ORT_LIBRARY), rt.join("onnxruntime-1.28.dll"), rt.join("onnxruntime.dll")].into_iter().find(|cand| cand.is_file())
@@ -192,7 +192,7 @@ pub(crate) fn point_ort(repo_root: &Path) {
     if !ORT_PATH_OURS.load(std::sync::atomic::Ordering::Relaxed) {
         return;
     }
-    if let Some(build) = pick_ort(&dub_core::runtime::ort_candidates(&repo_root.join("models")), hw::gpu_report().cuda13_ok) {
+    if let Some(build) = pick_ort(&dub_core::runtime::ort_candidates(&models_root(repo_root)), hw::gpu_report().cuda13_ok) {
         std::env::set_var("ORT_DYLIB_PATH", build);
     }
 }
@@ -200,7 +200,7 @@ pub(crate) fn point_ort(repo_root: &Path) {
 /// Маршрут прокси из models/active.json для всех HTTP-клиентов приложения (dub_llm::net): вызывать на старте.
 /// Сохранение формы прокси перестраивает его сразу, без рестарта.
 pub fn init_proxy_route(repo_root: &Path) {
-    models::apply_proxy_route(&repo_root.join("models"));
+    models::apply_proxy_route(&models_root(repo_root));
 }
 
 static ORT_PATH_OURS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ASR_VARIANT_I18N, activeVariantId, type VariantI18n } from "../../lib/modelVariants";
 import { useTranslation } from "react-i18next";
 import { Download, FolderDown, RefreshCw, X } from "lucide-react";
@@ -31,6 +31,8 @@ export default function ModelsSection({ part = "models" }: { part?: "models" | "
   const { t, i18n } = useTranslation();
   const errText = useDownloadErrorText();
   const gpuReasonText = useGpuReasonText();
+  const [err, setErr] = useState<string | null>(null);
+  const reportError = useCallback((error: unknown) => setErr(error instanceof Error ? error.message : String(error)), []);
   // Выбор ASR-движка (parakeet | nemotron | whisper = CrisperWhisper) — из capabilities.selection.
   const [cap, setCap] = useState<Capabilities | null>(null);
   const [asrEngine, setAsrEngine] = useState<string>("parakeet");
@@ -40,16 +42,15 @@ export default function ModelsSection({ part = "models" }: { part?: "models" | "
   // Выбор варианта в дропдаунах поднят СЮДА (а не в локальный useState VariantPicker) — иначе ре-рендер
   // секции ремаунтил пикер и сбрасывал выбор на дефолт. Ключ = ids[0] группы.
   const [picks, setPicks] = useState<Record<string, string>>({});
-  const [err, setErr] = useState<string | null>(null);            // ошибки скачки/импорта — показываем, не глотаем
   // Облачные движки OpenRouter — НЕ отдельный блок, а альтернатива локальному движку ВНУТРИ каждой группы
   // (перевод: Gemma|свой сервер|OpenRouter, TTS: Higgs|OpenRouter), как Parakeet|Whisper в ASR. Ключ общий на все стадии.
   const [orVoices, setOrVoices] = useState<{ name: string; gender: string; age: string; ru: boolean }[]>([]);
   const [ttsRu, setTtsRu] = useState<boolean | null>(null);
-  const loadCap = () => api.capabilities().then((c) => {
+  const loadCap = useCallback(() => api.capabilities().then((c) => {
     setCap(c);
     setAsrEngine(slot(c.selection, "asr_engine") ?? "parakeet");
     setDramaVram(slot(c.selection, "drama_vram_gb") || "0");
-  }).catch(() => {});
+  }).catch(reportError), [reportError]);
   // Статус компонентов + фоновая закачка (опрос, пока она идёт). Скачанный вариант становится активным на
   // бэке — после закачки перечитываем выбор.
   const { status, error: statusErr, refresh: refreshStatus, adopt, downloading } = useSetupStatus(() => { loadCap(); });
@@ -58,11 +59,11 @@ export default function ModelsSection({ part = "models" }: { part?: "models" | "
     const p = prog?.parts.find((x) => x.id === id);
     return p && p.total > 0 ? (p.done / p.total) * 100 : prog?.ids.includes(id) ? 0 : null;
   };
-  useEffect(() => { loadCap(); }, []);
+  useEffect(() => { loadCap(); }, [loadCap]);
   const selv = (k: string) => slot(cap?.selection, k) ?? "";
   const hasOrKey = cap?.selection?.or_key_set === true;
   // the status follows too: which engine build and which components a choice owes is the server's answer
-  const setSel = (k: string, v: string) => api.setSelection(k, v).catch(() => {});
+  const setSel = (k: string, v: string) => api.setSelection(k, v).catch(reportError);
   // Голоса выбранной облачной TTS-модели (пол/возраст/русский) для дропдауна + предупреждения о русском.
   const ttsProvider = slot(cap?.selection, "tts_provider") ?? (selv("or_tts_on") === "1" ? "openrouter" : "local");
   const orTtsModel = slot(cap?.selection, ttsProvider === "google" ? "google_tts_model" : "or_tts_model") ?? "";
@@ -82,7 +83,9 @@ export default function ModelsSection({ part = "models" }: { part?: "models" | "
   };
   const confirmDownload = () => {
     if (!asking || !status) return null;
-    const comps = asking.map((id) => status.components.find((c) => c.id === id)).filter((c): c is SetupComponent => !!c);
+    const dependencies = status.downloadDependencies ?? {};
+    const required = new Set(asking.flatMap((id) => dependencies[id] ?? []));
+    const comps = status.components.filter((c) => asking.includes(c.id) || (!c.installed && required.has(c.id)));
     const size = comps.reduce((n, c) => n + Math.max(0, c.size - c.bytesOnDisk), 0);
     const need = comps.reduce((n, c) => n + c.spaceNeeded, 0);
     const vram = Math.max(0, ...comps.map((c) => c.vram ?? 0));
@@ -355,17 +358,8 @@ export default function ModelsSection({ part = "models" }: { part?: "models" | "
               onSave={(value) => setSel("voxcpm_lora", value)} onClear={() => setSel("voxcpm_lora", "none")} onScale={(value) => setSel("voxcpm_lora_scale", value)} />
             {variantPicker("Qwen3-TTS 1.7B", ["qwen3-tts", "qwen3-tts-q8_0"])}
             {rowOf("qwen3-tts-engine")}
-            {(() => {
-              // Qwen's library and its GPU backend module are two components (audio.cpp builds are whole engines):
-              // the backend of the voicing device goes beside the engine. CPU needs none.
-              const device = selv("tts_backend");
-              const id = device === "cpu" ? null
-                : device === "vulkan" ? "qwen3-tts-vulkan"
-                : get("qwen3-tts-cuda") ? "qwen3-tts-cuda"
-                : status.gpu.cards.length > 0 ? "qwen3-tts-vulkan"
-                : null;
-              return id && get(id) ? rowOf(id) : null;
-            })()}
+            {(status.downloadDependencies?.["qwen3-tts"] ?? [])
+              .filter((id) => id === "qwen3-tts-cuda" || id === "qwen3-tts-vulkan").map(rowOf)}
             {rowOf("qwen3-tts-ru-stress")}
             {rowOf(selv("qwen_tts_quant") === "Q8_0" ? "qwen3-tts-design-q8_0" : "qwen3-tts-design")}
           </>

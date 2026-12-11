@@ -6,6 +6,18 @@ release notes on GitHub are taken from the release's section.
 
 ## Unreleased
 
+### Added
+
+- **Book import progress** stays visible while reading a file or preparing a project, with cancellation available before saving starts.
+
+### Fixed
+
+- **Opening large projects** reuses the indexed pronunciation dictionary across blocks. The project list computes audio keys only for active takes whose readiness depends on them.
+- **Supertonic 3 and Qwen3-TTS downloads** include missing components for the selected device. The downloader and the engines use the same model folder, and a failed installation or model selection is reported in the download status.
+- **EPUB and FB2 import** reads XHTML with self-closing titles, keeps chapters that share an EPUB file separate, and retains FB2 epigraphs and subsection headings.
+- **Book rebuilds** keep duplicate passages with their original chapter's takes and pauses when chapters are moved or added.
+- **Drama 3 timeouts** report the time actually spent waiting and prevent another Drama 3 call while a stuck native synthesis is still running.
+
 ## 0.5.2-preview.2 — 2026-12-10
 
 ### Added
