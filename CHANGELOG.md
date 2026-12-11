@@ -4,7 +4,7 @@ What changed, newest first. Dates are release dates; the app is versioned by its
 build. Every change a user can see is written here in the commit that makes it, and the
 release notes on GitHub are taken from the release's section.
 
-## Unreleased
+## 0.6.1-preview.1 — 2026-12-11
 
 ### Added
 
@@ -13,8 +13,6 @@ release notes on GitHub are taken from the release's section.
 ### Fixed
 
 - **Cloud voice library** describes the multilingual collection and notes that recordings may be protected by copyright.
-
-### Fixed
 
 - **Continuous playback** stops and reports media failures instead of skipping the failed passage.
 - **Dictionary edits** keep unsaved rules visible when another window changes the list, and queued global saves use the latest content token.

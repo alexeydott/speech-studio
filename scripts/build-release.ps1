@@ -188,7 +188,7 @@ try {
     Write-Host "[OK] bundle staged in $stagingRoot"
     $env:SPEECH_RELEASE_STAGING = $stagingRoot
     try {
-        Invoke-Step 'bundle check against the manifest' { cargo test --locked -p speech-server --lib setup::tests::the_release_staging_carries_every_bundled_file -- --ignored }
+        Invoke-Step 'bundle check against the manifest' { cargo test --locked -p speech-setup --lib tests::the_release_staging_carries_every_bundled_file -- --exact --ignored }
     }
     finally {
         Remove-Item Env:SPEECH_RELEASE_STAGING

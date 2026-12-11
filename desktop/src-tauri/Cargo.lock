@@ -6396,7 +6396,7 @@ dependencies = [
 
 [[package]]
 name = "speech-engines"
-version = "0.5.0"
+version = "0.6.1-preview.1"
 dependencies = [
  "acpp-server",
  "dub-tcpp",
@@ -6407,14 +6407,14 @@ dependencies = [
 
 [[package]]
 name = "speech-i18n"
-version = "0.5.0"
+version = "0.6.1-preview.1"
 dependencies = [
  "fluent-templates",
 ]
 
 [[package]]
 name = "speech-server"
-version = "0.5.2-preview.3"
+version = "0.6.1-preview.1"
 dependencies = [
  "acpp-server",
  "anyhow",
@@ -6457,6 +6457,7 @@ dependencies = [
  "mime_guess",
  "minisign-verify",
  "num-bigint",
+ "num2words2-core",
  "nvml-wrapper",
  "ort",
  "pdf-extract",
@@ -6503,7 +6504,7 @@ dependencies = [
 
 [[package]]
 name = "speech-setup"
-version = "0.5.0"
+version = "0.6.1-preview.1"
 dependencies = [
  "acpp-server",
  "dub-llm",
@@ -6526,7 +6527,7 @@ dependencies = [
 
 [[package]]
 name = "speech-studio-desktop"
-version = "0.6.0"
+version = "0.6.1-preview.1"
 dependencies = [
  "rfd",
  "serde",
@@ -6544,7 +6545,7 @@ dependencies = [
 
 [[package]]
 name = "speech-sys"
-version = "0.5.0"
+version = "0.6.1-preview.1"
 dependencies = [
  "dub-core 2.0.0 (git+https://github.com/timoncool/dub-studio?rev=c0cf76214fcc6faf36742fdbc115539dfce7e323)",
  "libc",
@@ -6557,7 +6558,7 @@ dependencies = [
 
 [[package]]
 name = "speech-text"
-version = "0.5.0"
+version = "0.6.1-preview.1"
 dependencies = [
  "blake3",
  "dub-core 2.0.0 (git+https://github.com/timoncool/dub-studio?rev=c0cf76214fcc6faf36742fdbc115539dfce7e323)",

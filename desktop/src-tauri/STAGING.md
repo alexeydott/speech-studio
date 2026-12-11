@@ -109,5 +109,5 @@ scripts\build-release.ps1 -ReleaseNotes "Изменения в этой верс
 распакованного портатива) проверяется по манифесту:
 
 ```bash
-SPEECH_RELEASE_STAGING="$PWD/desktop/src-tauri/staging" cargo test -p speech-server --lib setup::tests::the_release_staging_carries_every_bundled_file -- --ignored
+SPEECH_RELEASE_STAGING="$PWD/desktop/src-tauri/staging" cargo test -p speech-setup --lib tests::the_release_staging_carries_every_bundled_file -- --exact --ignored
 ```
