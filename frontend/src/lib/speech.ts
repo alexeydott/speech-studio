@@ -42,6 +42,8 @@ export type Block = {
   review?: Review;
   /** Last take approved by a person; remains the comparison reference while a newer take is auditioned. */
   approved_take?: number | null;
+  /** Omitted when false; true means the approval was carried forward from an earlier text match. */
+  approved_take_inferred?: boolean;
   /** The block's language when it is not the project's; empty — the project's. */
   lang?: string;
   /** The block's own sampling, over its speaker's and the project's. */
@@ -314,6 +316,8 @@ export const speechApi = {
   },
   engines: () => getCoded<{ engines: EngineCaps[] }>("/engines"),
   stress: (text: string, lang: string) => postCoded<StressResult>("/text/stress", { text, lang }),
+  spellNumerals: (locale: string, blocks: { text: string; lang: string; engine: string }[]) =>
+    postCoded<{ blocks: (string | null)[] }>("/text/spell-numerals", { locale, blocks }),
   directSpeech: (text: string) => postCoded<{ parts: { speech: boolean; text: string }[]; speaker: string }>("/text/direct-speech", { text }),
   prepare: (text: string, pid?: string, block?: string, engine?: string) => postCoded<{ prepared: Prepared; stress_applied: boolean; stress_missing: boolean }>("/text/prepare", { text, pid, block, engine }),
   dictionary: () => getCoded<{ entries: DictEntry[] }>("/dictionary"),

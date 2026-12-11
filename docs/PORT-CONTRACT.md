@@ -1,4 +1,5 @@
 # Port contract
+`POST /text/spell-numerals` takes `{locale, blocks: [{text, lang, engine}]}` and returns `{blocks: (string | null)[]}` in request order. Pass each block's effective language or project language as `lang` and the user's locale as `locale` for automatic language and regional conventions. `null` indicates an unsupported language. The operation expands numerals, calendar dates and degrees for the editor; it does not write the project or run synthesis.
 
 The HTTP surface of the studio: the routes the window and the local agents call. The map is not the code: the router
 is `build_router` in `crates/speech-server/src/app/router.rs`, re-exported as `speech_server::build_router`; it merges
@@ -535,3 +536,7 @@ The successful job returns a preview `{id}`. `GET /voices/transfer/sample?id=...
 # Problem reports through the hub
 
 `POST /hub/report-problem` files a problem report through the Studio Hub so a person without a GitHub account can report one: the hub makes an issue in the program's repository and answers `{number, url}`. The route is served only while the studio hub is running; when it is not, the router has no such route and answers 404. The body is `{kind: "bug" | "idea" | "question", what, steps?, expected?, models?, log?}`; `what` needs at least 10 characters, `log` is the tail of the engine log and is scrubbed of paths, addresses and ids before it leaves. The report works with telemetry off; the install id goes along only while telemetry is on. Refusals come back as HTTP errors with a code and reason: `400 report_refused`, `429 report_rate_limited` (with `retry_after_s`), `503 hub_not_configured | hub_busy`, `502 hub_unreachable`.
+
+# Text spelling
+
+`POST /text/spell-numerals` takes `{locale, blocks: [{text, lang, engine}]}` and returns `{blocks: (string | null)[]}` in request order. Pass each block's effective language or project language as `lang` and the user's locale as `locale` for automatic language and regional conventions. `null` indicates an unsupported language. The operation expands numerals, calendar dates and degrees for the editor; it does not write the project or run synthesis.

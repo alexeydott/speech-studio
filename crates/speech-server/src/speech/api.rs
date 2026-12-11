@@ -831,13 +831,12 @@ pub async fn own_ref(State(st): State<AppState>, AxPath((pid, bid)): AxPath<(Str
     // runtime worker of this request, and neither must the answer's `shown` fingerprint and forecast
     let (p3, pid3, bid3, file3, text3) = (p_after.clone(), pid_after.clone(), bid_after.clone(), imported.file.clone(), imported.text.clone());
     let res = joined(tokio::task::spawn_blocking(crate::app::carry(move || -> Result<Value, String> {
-        crate::speech::edit(&p3.workspace, &pid3, |project| {
-            for c in project.chapters.iter_mut() {
-                for b in c.blocks.iter_mut().filter(|b| b.id == bid3) {
-                    b.own_ref = Some(sp::OwnRef { file: file3.clone(), text: text3.clone(), whole });
-                }
-                return Err(e);
-            }
+        super::storage::edit_checked(&p3.workspace, &pid3, |project| {
+            let Some(block) = project.block_mut(&bid3) else {
+                return Err(format!("{}: {}", crate::app::PROJECT_CHANGED, t!("speech-recording-edited")));
+            };
+            block.own_ref = Some(sp::OwnRef { file: file3.clone(), text: text3.clone(), whole });
+            Ok(())
         })?;
         let project = crate::speech::load(&p3.workspace, &pid3)?;
         Ok(shown(&p3, &project))

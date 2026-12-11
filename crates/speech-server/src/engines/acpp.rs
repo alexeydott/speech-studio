@@ -189,8 +189,18 @@ fn config(repo_root: &Path, models_root: &Path, build: Build) -> ServerConfig {
 /// floor, the program or its CUDA libraries are missing, or `model` is not on disk.
 pub fn server(repo_root: &Path, models_root: &Path, build: Build, model: &str) -> Result<Arc<Server>, String> {
     let config = config(repo_root, models_root, build);
-    if !config.exe.is_file() {
-        return Err(t!("acpp-no-server", path = config.exe.display().to_string()));
+    check_executable(repo_root, build, &config.exe)?;
+    if !config.models.iter().any(|m| m.id == model) {
+        return Err(t!("acpp-no-model", model = model.to_string()));
+    }
+    let server = acpp_server::SERVERS.get(&config, READY_WITHIN, &|_| {}).map_err(|e| localize(&e))?;
+    tracing::info!("audiocpp_server {} ({build:?}) carries {:?}", server.pid(), config.models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>());
+    Ok(server)
+}
+
+fn check_executable(repo_root: &Path, build: Build, executable: &Path) -> Result<(), String> {
+    if !executable.is_file() {
+        return Err(t!("acpp-no-server", path = executable.display().to_string()));
     }
     if std::env::var_os("SPEECH_STUDIO_AUDIOCPP_SERVER").is_none() {
         let missing = missing_libraries(repo_root, build);
@@ -198,12 +208,33 @@ pub fn server(repo_root: &Path, models_root: &Path, build: Build, model: &str) -
             return Err(t!("acpp-no-libraries", files = missing.join(", ")));
         }
     }
-    if !config.models.iter().any(|m| m.id == model) {
-        return Err(t!("acpp-no-model", model = model.to_string()));
-    }
-    let server = acpp_server::SERVERS.get(&config, READY_WITHIN, &|_| {}).map_err(|e| localize(&e))?;
-    tracing::info!("audiocpp_server {} ({build:?}) carries {:?}", server.pid(), config.models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>());
-    Ok(server)
+    Ok(())
+}
+
+/// Starts a short-lived audio.cpp server for an audio-tool model, using the same executable and runtime checks as TTS.
+pub(crate) fn start_audio_tool(repo_root: &Path, build: Build, model: ModelEntry) -> Result<Server, String> {
+    let executable = exe(repo_root, build);
+    check_executable(repo_root, build, &executable)?;
+    let config = ServerConfig {
+        exe: executable,
+        backend: build.backend(),
+        device: 0,
+        threads: std::thread::available_parallelism().map(|n| n.get() as u32).unwrap_or(8).min(16),
+        data_dir: repo_root.join("logs").join("audio-tools").join(build.folder()),
+        models: vec![model],
+        log: false,
+    };
+    Server::start(&config, READY_WITHIN, &|_| {}).map_err(|e| localize(&e))
+}
+
+/// The loopback endpoint allocated to a dedicated audio-tool server.
+pub(crate) fn loopback_base(server: &Server) -> Result<String, String> {
+    let path = server.config().config_path();
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let config: Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let port = config.get("port").and_then(Value::as_u64).and_then(|port| u16::try_from(port).ok()).filter(|port| *port != 0)
+        .ok_or_else(|| format!("{}: missing or invalid port", path.display()))?;
+    Ok(format!("http://127.0.0.1:{port}"))
 }
 
 /// Frees the memory of these models on every running server; their next request loads them again.
@@ -224,31 +255,91 @@ pub fn unload(ids: &[&str]) {
     }
 }
 
-/// Unloads of models let go, each in a thread of its own, so dropping a model while a detached request still holds the
-/// gate does not block the TTS host. The handles are kept: a load of another GPU model joins them before it starts, so
-/// the memory is really free before another weight is loaded.
+/// Which memory a deferred unload frees: the processor's (a CPU server) or the card's (any GPU server).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum UnloadClass {
+    Cpu,
+    Gpu,
+}
+
+pub(crate) fn unload_class(backend: Backend) -> UnloadClass {
+    match backend {
+        Backend::Cpu => UnloadClass::Cpu,
+        _ => UnloadClass::Gpu,
+    }
+}
+
+const WAIT_POLL: Duration = Duration::from_millis(10);
+
+struct PendingUnload {
+    class: UnloadClass,
+    handle: std::thread::JoinHandle<()>,
+}
+
+/// Tracked unloads are joined before another model allocates the same class of memory.
 #[derive(Default)]
-struct PendingUnloads {
-    /// The unload threads not joined yet.
-    queue: std::sync::Mutex<Vec<std::thread::JoinHandle<()>>>,
-    /// One caller drains and joins at a time. Without it a second caller would find the queue drained by the first and
-    /// load while that first one still waits for an unload to pass the gate. An enqueue takes `queue` alone, so the
-    /// thread of a model let go is never held up here by a join in progress.
-    joining: std::sync::Mutex<()>,
+pub(crate) struct PendingUnloads {
+    queue: std::sync::Mutex<Vec<PendingUnload>>,
+    joining: std::sync::Mutex<std::collections::HashMap<UnloadClass, &'static std::sync::Mutex<()>>>,
+    failures: std::sync::Mutex<Vec<(UnloadClass, String)>>,
 }
 
 impl PendingUnloads {
-    fn enqueue(&self, handle: std::thread::JoinHandle<()>) {
-        self.queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(handle);
+    pub(crate) fn enqueue(&self, class: UnloadClass, handle: std::thread::JoinHandle<()>) {
+        self.queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(PendingUnload { class, handle });
     }
 
-    /// Waits until every unload enqueued before the call has ended.
-    fn wait(&self) {
-        let _joining = self.joining.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let handles: Vec<std::thread::JoinHandle<()>> = self.queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).drain(..).collect();
-        for handle in handles {
-            let _ = handle.join();
+    pub(crate) fn failed(&self, class: UnloadClass, why: String) {
+        self.failures.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push((class, why));
+    }
+
+    fn join_slot(&self, class: UnloadClass) -> &'static std::sync::Mutex<()> {
+        let mut slots = self.joining.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        slots.entry(class).or_insert_with(|| Box::leak(Box::new(std::sync::Mutex::new(()))))
+    }
+
+    pub(crate) fn wait(&self, class: UnloadClass, cancelled: &dyn Fn() -> bool) -> Result<(), String> {
+        let failure = {
+            let mut failures = self.failures.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let (mine, others): (Vec<_>, Vec<_>) = std::mem::take(&mut *failures).into_iter().partition(|(c, _)| *c == class);
+            *failures = others;
+            (!mine.is_empty()).then(|| mine.into_iter().map(|(_, why)| why).collect::<Vec<_>>().join("; "))
+        };
+        if let Some(why) = failure {
+            return Err(why);
         }
+        let joining = self.join_slot(class);
+        let _joining = loop {
+            if cancelled() {
+                return Err(crate::jobs::CANCELLED.to_string());
+            }
+            match joining.try_lock() {
+                Ok(guard) => break guard,
+                Err(std::sync::TryLockError::Poisoned(poisoned)) => break poisoned.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => std::thread::sleep(WAIT_POLL),
+            }
+        };
+        let mut handles = {
+            let mut queue = self.queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let (mine, others): (Vec<_>, Vec<_>) = std::mem::take(&mut *queue).into_iter().partition(|pending| pending.class == class);
+            *queue = others;
+            mine
+        };
+        while !handles.is_empty() {
+            if cancelled() {
+                for pending in handles.drain(..) {
+                    self.enqueue(pending.class, pending.handle);
+                }
+                return Err(crate::jobs::CANCELLED.to_string());
+            }
+            if !handles[0].handle.is_finished() {
+                std::thread::sleep(WAIT_POLL);
+                continue;
+            }
+            let done = handles.remove(0);
+            let _ = done.handle.join();
+        }
+        Ok(())
     }
 }
 
@@ -269,18 +360,24 @@ pub(crate) fn defer_unload_one(server: Arc<Server>, id: &'static str) {
 
 fn defer_unload_owned(server: Arc<Server>, ids: Vec<&'static str>) {
     let backend = server.config().backend;
-    if let Ok(handle) = std::thread::Builder::new().name("acpp-unload".into()).spawn(move || {
+    let class = unload_class(backend);
+    match std::thread::Builder::new().name("acpp-unload".into()).spawn(move || {
         let _one = one_at_a_time(backend_key(backend));
         if let Err(e) = server.unload(&ids) {
             tracing::error!("[ERROR] audiocpp_server {} did not unload {ids:?}: {e}", server.pid());
         }
     }) {
-        pending_unloads().enqueue(handle);
+        Ok(handle) => pending_unloads().enqueue(class, handle),
+        Err(e) => {
+            let why = t!("acpp-unload-not-started", error = e.to_string());
+            tracing::error!("[ERROR] {why}");
+            pending_unloads().failed(class, why);
+        }
     }
 }
 
-pub(crate) fn wait_pending_unloads() {
-    pending_unloads().wait();
+pub(crate) fn wait_pending_unloads(class: UnloadClass) -> Result<(), String> {
+    pending_unloads().wait(class, &crate::jobs::cancelled)
 }
 
 /// The server's error in the window's language; a cancel is the job's own cancel.
@@ -503,7 +600,7 @@ impl Drop for Higgs {
 
 #[cfg(test)]
 mod tests {
-    use super::out_of_memory;
+    use super::{out_of_memory, VOXCPM2, UnloadClass};
 
     fn touch(path: &std::path::Path) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -586,14 +683,15 @@ mod tests {
         use std::time::{Duration, Instant};
 
         let pending = std::sync::Arc::new(super::PendingUnloads::default());
+        let class = UnloadClass::Gpu;
         let (release, released) = mpsc::channel::<()>();
-        pending.enqueue(std::thread::spawn(move || {
+        pending.enqueue(class, std::thread::spawn(move || {
             released.recv().expect("the unload is released");
         }));
 
         let first = {
             let pending = pending.clone();
-            std::thread::spawn(move || pending.wait())
+            std::thread::spawn(move || pending.wait(class, &|| false))
         };
         // The first caller has drained the queue, so it is joining the unload and waiting for the gate.
         let deadline = Instant::now() + Duration::from_secs(30);
@@ -609,7 +707,7 @@ mod tests {
         let enqueuer = {
             let pending = pending.clone();
             std::thread::spawn(move || {
-                pending.enqueue(std::thread::spawn(|| {}));
+                pending.enqueue(class, std::thread::spawn(|| {}));
                 let _ = enqueued.send(());
             })
         };
@@ -618,7 +716,7 @@ mod tests {
 
         let second = {
             let pending = pending.clone();
-            std::thread::spawn(move || pending.wait())
+            std::thread::spawn(move || pending.wait(class, &|| false))
         };
         std::thread::sleep(Duration::from_millis(200));
         assert!(!second.is_finished(), "the second waiter went on while the first still joined the unload");

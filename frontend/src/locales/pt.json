@@ -983,7 +983,7 @@
     "recordStop": "Parar",
     "recordFailed": "A gravação não começou",
     "catalogTitle": "Vozes na nuvem",
-    "catalogHint": "Vozes para adicionar à biblioteca: filtre por gênero, idade e idioma, ouça uma amostra e baixe as que precisar.",
+    "catalogHint": "Vozes da coleção na nuvem. As gravações podem estar protegidas por direitos autorais.",
     "have": "Já na biblioteca",
     "downloading": "Baixando {{done}} de {{total}}: {{name}}",
     "stop": "Parar",
@@ -1556,7 +1556,12 @@
     "way_subs": "Legendas",
     "way_podcast": "Podcast",
     "way_more": "Mais",
-    "castWithCount": "Elenco ({{n, number}})"
+    "castWithCount": "Elenco ({{n, number}})",
+    "spellNumerals": "Escrever números por extenso",
+    "spellNumeralsDone": "Blocos atualizados: {{n}}.",
+    "spellNumeralsNone": "Não há números, datas ou graus para escrever por extenso.",
+    "spellNumeralsUnsupported": "A conversão não está disponível no idioma de {{n}} blocos.",
+    "spellNumeralsChanged": "Os blocos editados durante a conversão foram ignorados."
   },
   "tags": {
     "emotion": "Emoção",
@@ -2738,7 +2743,8 @@
     "podcastSpeakers": "Os nomes dos apresentadores e a maneira de cada um: o modelo escreve as falas assim, e os nomes viram personagens do projeto.",
     "podcastMinutes": "A duração aproximada do podcast. Dela depende quantas falas o modelo escreve.",
     "listenSpeakersBar": "Quem fala na gravação. Um nome corrigido vai para a exportação. Os botões ao lado ocultam as falas, fazem dele uma voz e o lembram para outras gravações.",
-    "assistantLlm": "O modelo de linguagem que ajuda com o texto: tags de expressão e pontuação, dividir um livro por papéis, escrever um podcast."
+    "assistantLlm": "O modelo de linguagem que ajuda com o texto: tags de expressão e pontuação, dividir um livro por papéis, escrever um podcast.",
+    "spellNumeralsSelected": "Escreve por extenso os números, as datas e os graus dos blocos selecionados. Usa o idioma do bloco ou do projeto e considera a configuração regional da interface no modo automático. A alteração pode ser desfeita."
   },
   "undo": {
     "deleted": "«{{name}}» enviado à lixeira",

@@ -210,6 +210,8 @@ pub struct WrittenPause {
     pub inserted_s: f64,
     /// Вставленная тишина между фразами: её одну несёт оставленная при обрезке часть дубля.
     pub inserted_inner_s: f64,
+    /// Longest inserted pause between phrases, without summing separate internal pauses.
+    pub max_inner_s: f64,
     /// Размеченная тишина после последнего сказанного слова: пауза в конце — не хвост, который срезает починка.
     pub trailing_s: f64,
 }
@@ -242,6 +244,7 @@ pub fn written_pause(text: &str) -> WrittenPause {
             if !edge {
                 out.inner_s += secs;
                 out.inserted_inner_s += secs;
+                out.max_inner_s = out.max_inner_s.max(secs);
             }
             if before && !after {
                 out.trailing_s += secs;
@@ -654,8 +657,8 @@ mod projection_tests {
     fn every_written_pause_counts_for_the_silence_the_text_asks_for() {
         let p = written_pause("Раз [pause 1s] два [pause 2s] три");
         assert_eq!(
-            (p.max_s, p.total_s, p.inner_s, p.inserted_s, p.inserted_inner_s, p.trailing_s),
-            (2.0, 3.0, 3.0, 3.0, 3.0, 0.0),
+            (p.max_s, p.total_s, p.inner_s, p.inserted_s, p.inserted_inner_s, p.max_inner_s, p.trailing_s),
+            (2.0, 3.0, 3.0, 3.0, 3.0, 2.0, 0.0),
             "the longest is for a long pause, all of them are for the words"
         );
         let p = written_pause("[pause 1s] Раз [pause 2s] два [pause 3s]");

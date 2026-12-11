@@ -241,7 +241,7 @@ For a delegated selection and activation use the same call with `"apply":"true"`
   batch already sent is found again, not paid twice; `auto` - direct up to 10 phrases, batch from 11;
   `project_google_report` shows the batch waiting, the last job's result with each failed phrase and Google's reason,
   and past batches), `fal`, `runware`. Ask the user before a paid run.
-- **Text**: `text_prepare` shows how a text will be read (dictionary, Russian normalisation, stress marks, the engine's
+- **Text**: `text_spell_numerals` spells numbers, dates and degrees in editable blocks for Russian, English, Spanish, French, Portuguese and Chinese. Pass the user's locale, each block's effective language and engine. Results stay in request order; unsupported languages return `null`. The tool does not save or synthesize: use `project_update` for accepted changes. `text_prepare` shows how a text will be read (dictionary, Russian normalisation, stress marks, the engine's
   text), `text_stress` gives stress marks and ё with unsure homographs, `text_direct_speech` cuts direct speech (a
   dialogue dash, quotations) apart from the author's words, `dictionary_get` / `dictionary_set` /
   `dictionary_import` (Balabolka .dic, .rex, .bxd), `dictionary_try` + `dictionary_try_file` (hear a rule before saving

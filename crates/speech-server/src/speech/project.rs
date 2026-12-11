@@ -881,7 +881,7 @@ pub fn from_blank_lines(name: &str, text: &str, narrator: &str) -> SpeechProject
 /// спикера, как в разборе по абзацам.
 pub fn from_lines(name: &str, text: &str, narrator: &str) -> SpeechProject {
     let text = normalize_pasted_text(text);
-    let tags = dialog_tags(text);
+    let tags = dialog_tags(&text);
     let blocks = text
         .lines()
         .map(str::trim)

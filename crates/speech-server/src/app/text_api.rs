@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;
 
-use crate::text::pron_dict;
+use crate::text::{numerals, pron_dict};
 use crate::text::pron_dict::Entry;
 use crate::speech::{self, PrepareText, SpeechPaths};
 use crate::AppState;
@@ -18,6 +18,7 @@ use crate::AppState;
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
         .route("/text/prepare", post(prepare))
+        .route("/text/spell-numerals", post(spell_numerals))
         .route("/dictionary", get(get_global).put(put_global))
         .route("/dictionary/import", post(import))
         .route("/projects/{pid}/dictionary-counts", get(counts))
@@ -315,6 +316,31 @@ async fn prepare(State(st): State<AppState>, Json(body): Json<PrepareBody>) -> R
     }
 }
 
+#[derive(Deserialize)]
+struct SpellNumeralsBlock {
+    text: String,
+    lang: String,
+    engine: String,
+}
+
+#[derive(Deserialize)]
+struct SpellNumeralsBody {
+    locale: String,
+    blocks: Vec<SpellNumeralsBlock>,
+}
+
+async fn spell_numerals(Json(body): Json<SpellNumeralsBody>) -> Response {
+    let locale = body.locale;
+    let done = tokio::task::spawn_blocking(move || {
+        body.blocks.into_iter().map(|block| numerals::spell(&block.text, &block.lang, &locale, block.engine == "drama3")).collect::<Vec<_>>()
+    })
+    .await;
+    match joined(done) {
+        Ok(blocks) => Json(json!({ "blocks": blocks })).into_response(),
+        Err(response) => response,
+    }
+}
+
 /// GET /projects/{pid}/dictionary-counts — сколько раз каждая запись (проекта и глобальная) встречается в тексте.
 async fn counts(State(st): State<AppState>, AxPath(pid): AxPath<String>) -> Response {
     let p = paths(&st);
@@ -393,6 +419,30 @@ mod tests {
             if chunk["complete"] == true { break; }
         }
         assert_eq!(serde_json::from_slice::<Entry>(&collected).unwrap(), entries[0]);
+    }
+
+    #[tokio::test]
+    async fn spells_editor_blocks_in_order_without_a_saved_project() {
+        let root = tempfile::tempdir().unwrap();
+        let app = router().with_state(AppState::new(root.path()));
+        let (status, converted) = send(&app, request("POST", "/text/spell-numerals", json!({
+            "locale": "en-GB",
+            "blocks": [
+                {"lang": "auto", "engine": "higgs", "text": "90 degrees"},
+                {"lang": "ru", "engine": "drama3", "text": "Тест (90)."},
+                {"lang": "ja", "engine": "higgs", "text": "90?"},
+                {"lang": "ru", "engine": "higgs", "text": "Встречаемся 01/01/0099."},
+                {"lang": "ru", "engine": "higgs", "text": "Встречаемся 01/01/0999."}
+            ]
+        }))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(converted, json!({ "blocks": [
+            "ninety degrees",
+            "Тест девяносто.",
+            null,
+            "Встречаемся первого января девяносто девятого года.",
+            "Встречаемся первого января девятьсот девяносто девятого года."
+        ] }));
     }
 
     #[tokio::test]

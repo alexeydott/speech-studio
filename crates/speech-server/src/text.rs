@@ -1,5 +1,6 @@
 pub(crate) use dub_core::normalize_ru;
-pub(crate) use speech_text::{adapter, markup, prep, pron_dict, stress};
+pub(crate) use speech_text::{adapter, markup, prep, pron_dict, ssml, stress};
 pub(crate) mod direct_speech;
 pub(crate) mod itn;
+pub(crate) mod numerals;
 pub(crate) mod subimport;

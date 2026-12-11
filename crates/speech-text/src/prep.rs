@@ -103,7 +103,12 @@ pub fn prepare(text: &str, o: &Opts) -> Draft {
         numeric_parentheses = n
             .changes
             .iter()
-            .filter(|c| c.from.chars().any(|ch| ch.is_ascii_digit()) && c.from.chars().all(|ch| ch.is_ascii_digit() || ch.is_whitespace() || ".,:/-".contains(ch)))
+            .filter(|c| {
+                c.from.chars().any(|ch| ch.is_ascii_digit())
+                    && c.from
+                        .chars()
+                        .all(|ch| ch.is_ascii_digit() || ch.is_whitespace() || ".,:/-".contains(ch))
+            })
             .map(|c| c.to.clone())
             .collect();
         p.steps.extend(n.changes.into_iter().map(|c| Step {
@@ -126,11 +131,9 @@ pub fn prepare(text: &str, o: &Opts) -> Draft {
 
 impl Draft {
     pub fn apply_stress(&mut self, s: Stressed) {
-        for w in s
-            .words
-            .iter()
-            .filter(|w| matches!(w.source, "omograph" | "yo" | "model") && w.word.contains(['+', 'ё', 'Ё']))
-        {
+        for w in s.words.iter().filter(|w| {
+            matches!(w.source, "omograph" | "yo" | "model") && w.word.contains(['+', 'ё', 'Ё'])
+        }) {
             self.prepared.steps.push(Step {
                 layer: "stress",
                 rule: w.source.to_string(),
@@ -142,7 +145,11 @@ impl Draft {
     }
 
     pub fn finish(mut self, adapter: Adapter) -> Prepared {
-        let numeric_parentheses = if matches!(adapter, Adapter::Drama) { self.numeric_parentheses.clone() } else { Vec::new() };
+        let numeric_parentheses = if matches!(adapter, Adapter::Drama) {
+            self.numeric_parentheses.clone()
+        } else {
+            Vec::new()
+        };
         let p = &mut self.prepared;
         let mut engine = Vec::new();
         for piece in markup::pieces(&p.text) {
@@ -158,7 +165,12 @@ impl Draft {
                 p.ignored.phonemes |= ig.phonemes;
                 p.ignored.unknown_tags.extend(ig.unknown_tags);
                 for remark in &ig.remarks {
-                    p.steps.push(Step { layer: "engine", rule: "remark".into(), from: remark.clone(), to: String::new() });
+                    p.steps.push(Step {
+                        layer: "engine",
+                        rule: "remark".into(),
+                        from: remark.clone(),
+                        to: String::new(),
+                    });
                 }
                 engine.push(out);
             }
@@ -171,12 +183,25 @@ impl Draft {
 
 /// Keep normalized parenthesized numbers as speech for engines that treat parentheses as remarks.
 pub fn mark_numeric_parentheses(say: &str, expansions: &[String]) -> String {
-    expansions.iter().fold(say.to_string(), |text, expanded| crate::adapter::mark_numeric_parenthesis(&text, expanded))
+    expansions.iter().fold(say.to_string(), |text, expanded| {
+        crate::adapter::mark_numeric_parenthesis(&text, expanded)
+    })
 }
 
 /// Отпечаток того, что подготовка сделает с блоком помимо самого текста: записи словаря, которые в нём срабатывают,
 /// и включённые слои. Пустой — подготовка текст не трогает (ключ дубля остаётся прежним).
 pub fn fingerprint(text: &str, o: &Opts, stress_model: Option<&str>) -> String {
+    let compiled = pron_dict::compiled(o.entries);
+    fingerprint_compiled(text, o, stress_model, &compiled)
+}
+
+/// Fingerprint the same effective text rules against a caller's precompiled dictionary.
+pub fn fingerprint_compiled(
+    text: &str,
+    o: &Opts,
+    stress_model: Option<&str>,
+    compiled: &pron_dict::Compiled,
+) -> String {
     let lang = block_lang(text, o.lang);
     let scope = Scope {
         lang: &lang,
@@ -185,7 +210,6 @@ pub fn fingerprint(text: &str, o: &Opts, stress_model: Option<&str>) -> String {
     };
     let mut h = blake3::Hasher::new();
     let mut any = false;
-    let compiled = pron_dict::compiled(o.entries);
     let lowered = text.to_lowercase();
     for index in compiled.candidates(&lowered) {
         let slot = &compiled.slots[index];
@@ -202,7 +226,12 @@ pub fn fingerprint(text: &str, o: &Opts, stress_model: Option<&str>) -> String {
             h.update(&[slot.entry.case_sensitive as u8, slot.entry.whole_word as u8]);
         }
     }
-    if lang == "ru" && o.normalize && text.chars().any(|c| c.is_ascii_digit() || matches!(c, '$' | '€' | '£' | '₽' | '%')) {
+    if lang == "ru"
+        && o.normalize
+        && text
+            .chars()
+            .any(|c| c.is_ascii_digit() || matches!(c, '$' | '€' | '£' | '₽' | '%'))
+    {
         any = true;
         h.update(b"normalize-v1");
     }
@@ -234,6 +263,22 @@ mod tests {
     }
 
     #[test]
+    fn a_precompiled_dictionary_has_the_same_fingerprint() {
+        let entries = [Entry {
+            id: "e1".into(),
+            find: "hello".into(),
+            say: "hi".into(),
+            ..Default::default()
+        }];
+        let options = opts(&entries);
+        let compiled = pron_dict::compiled(&entries);
+        assert_eq!(
+            fingerprint("hello 42", &options, Some("model-v1")),
+            fingerprint_compiled("hello 42", &options, Some("model-v1"), &compiled),
+        );
+    }
+
+    #[test]
     fn dictionary_then_normalizer_and_each_layer_is_traced() {
         let entries = [Entry {
             id: "e1".into(),
@@ -242,11 +287,21 @@ mod tests {
             case_sensitive: true,
             ..Default::default()
         }];
-        let p = prepare("ИИ за 5 минут [pause 300ms] прочтёт 2 книги.", &opts(&entries)).finish(Adapter::Higgs);
-        assert_eq!(p.text, "искусственный интеллект за пять минут [pause 300ms] прочтёт две книги.");
+        let p = prepare(
+            "ИИ за 5 минут [pause 300ms] прочтёт 2 книги.",
+            &opts(&entries),
+        )
+        .finish(Adapter::Higgs);
+        assert_eq!(
+            p.text,
+            "искусственный интеллект за пять минут [pause 300ms] прочтёт две книги."
+        );
         let layers: Vec<&str> = p.steps.iter().map(|s| s.layer).collect();
         assert_eq!(layers, vec!["dictionary", "normalizer", "normalizer"]);
-        assert_eq!(p.engine_text, "искусственный интеллект за пять минут прочтёт две книги.");
+        assert_eq!(
+            p.engine_text,
+            "искусственный интеллект за пять минут прочтёт две книги."
+        );
     }
 
     #[test]
@@ -266,7 +321,10 @@ mod tests {
         assert_eq!(fingerprint("Привет, мир", &opts(&entries), None), "");
         assert_ne!(fingerprint("Привет, кот", &opts(&entries), None), "");
         assert_ne!(fingerprint("Привет, 5 мир", &opts(&entries), None), "");
-        assert_ne!(fingerprint("Привет, мир", &opts(&entries), Some("tiny2")), "");
+        assert_ne!(
+            fingerprint("Привет, мир", &opts(&entries), Some("tiny2")),
+            ""
+        );
     }
 
     #[test]
@@ -274,8 +332,15 @@ mod tests {
         let mut o = opts(&[]);
         o.engine = "drama3";
         let p = prepare("В 2020 (2020) году.", &o).finish(Adapter::Drama);
-        assert!(p.engine_text.contains("(две тысячи двадцать)"), "the bracketed number stays speech: {}", p.engine_text);
-        assert_eq!(p.numeric_parentheses, vec!["две тысячи двадцать".to_string()]);
+        assert!(
+            p.engine_text.contains("(две тысячи двадцать)"),
+            "the bracketed number stays speech: {}",
+            p.engine_text
+        );
+        assert_eq!(
+            p.numeric_parentheses,
+            vec!["две тысячи двадцать".to_string()]
+        );
         assert!(p.engine_text.contains("году"), "{}", p.engine_text);
     }
 
@@ -283,9 +348,15 @@ mod tests {
     fn a_drama_preview_shows_a_parenthetical_remark_as_removed() {
         let p = prepare("He said (with a smirk) it was fine.", &opts(&[])).finish(Adapter::Drama);
         assert_eq!(p.engine_text, "He said it was fine.");
-        assert!(p.text.contains("(with a smirk)"), "the block keeps its text: {}", p.text);
         assert!(
-            p.steps.iter().any(|s| s.layer == "engine" && s.from == "(with a smirk)" && s.to.is_empty()),
+            p.text.contains("(with a smirk)"),
+            "the block keeps its text: {}",
+            p.text
+        );
+        assert!(
+            p.steps
+                .iter()
+                .any(|s| s.layer == "engine" && s.from == "(with a smirk)" && s.to.is_empty()),
             "the preview names the remark it took off: {:?}",
             p.steps
         );

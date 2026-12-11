@@ -6,6 +6,14 @@ release notes on GitHub are taken from the release's section.
 
 ## Unreleased
 
+### Added
+
+- **Numbers in words** expands numbers, dates and degrees in selected speech blocks using their language. The conversion can be undone in one step.
+
+### Fixed
+
+- **Cloud voice library** describes the multilingual collection and notes that recordings may be protected by copyright.
+
 ### Fixed
 
 - **Continuous playback** stops and reports media failures instead of skipping the failed passage.

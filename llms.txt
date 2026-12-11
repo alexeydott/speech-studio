@@ -36,4 +36,8 @@ For an agent given this repository: install the studio from the latest release, 
 
 ## Optional
 
+## Text editing
+
+- Use `text_spell_numerals` to expand numbers, numeric dates and degrees in selected block texts. Set `locale` to the user's locale and pass each block's effective language. See the [text tools](docs/mcp-skill.md) for a request example.
+
 - Install the skill for Claude Code: save [docs/mcp-skill.md](https://raw.githubusercontent.com/timoncool/speech-studio/main/docs/mcp-skill.md) as `~/.claude/skills/speech-studio/SKILL.md`

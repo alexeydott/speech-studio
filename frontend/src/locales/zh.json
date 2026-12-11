@@ -983,7 +983,7 @@
     "recordStop": "停止",
     "recordFailed": "录制没有开始",
     "catalogTitle": "云端声音",
-    "catalogHint": "可添加到库中的声音：按性别、年龄和语言筛选，试听样本，然后下载需要的声音。",
+    "catalogHint": "来自云端合集的声音。录音可能受版权保护。",
     "have": "已在库中",
     "downloading": "正在下载第 {{done}} 个，共 {{total}} 个：{{name}}",
     "stop": "停止",
@@ -1556,7 +1556,12 @@
     "way_subs": "字幕",
     "way_podcast": "播客",
     "way_more": "更多",
-    "castWithCount": "角色表（{{n, number}}）"
+    "castWithCount": "角色表（{{n, number}}）",
+    "spellNumerals": "数字转文字",
+    "spellNumeralsDone": "已更新 {{n}} 个文本块。",
+    "spellNumeralsNone": "未找到可转换的数字、日期或度数。",
+    "spellNumeralsUnsupported": "有 {{n}} 个文本块的语言暂不支持转换。",
+    "spellNumeralsChanged": "转换期间编辑过的文本块已跳过。"
   },
   "tags": {
     "emotion": "情绪",
@@ -2738,7 +2743,8 @@
     "podcastSpeakers": "主持人的名字和各自的风格：模型会按此风格写台词，名字会成为项目中的角色。",
     "podcastMinutes": "播客的大致时长。它决定模型写多少句台词。",
     "listenSpeakersBar": "录音中谁在说话。改正后的名字会写入导出。旁边的按钮可隐藏其台词、用其制作声音，并在其他录音中记住他。",
-    "assistantLlm": "帮助处理文本的语言模型：添加情绪标签和标点、按角色分配书籍、撰写播客。"
+    "assistantLlm": "帮助处理文本的语言模型：添加情绪标签和标点、按角色分配书籍、撰写播客。",
+    "spellNumeralsSelected": "用文字写出所选文本块中的数字、日期和度数。使用文本块或项目的语言，自动模式下参考界面区域设置。可以撤销这次修改。"
   },
   "undo": {
     "deleted": "「{{name}}」已移到回收站",

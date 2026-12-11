@@ -983,7 +983,7 @@
     "recordStop": "Detener",
     "recordFailed": "La grabación no empezó",
     "catalogTitle": "Voces en la nube",
-    "catalogHint": "Voces para añadir a la biblioteca: filtra por género, edad e idioma, escucha una muestra y descarga las que necesites.",
+    "catalogHint": "Voces de la colección en la nube. Las grabaciones pueden estar protegidas por derechos de autor.",
     "have": "Ya en la biblioteca",
     "downloading": "Descargando {{done}} de {{total}}: {{name}}",
     "stop": "Detener",
@@ -1556,7 +1556,12 @@
     "way_subs": "Subtítulos",
     "way_podcast": "Pódcast",
     "way_more": "Más",
-    "castWithCount": "Reparto ({{n, number}})"
+    "castWithCount": "Reparto ({{n, number}})",
+    "spellNumerals": "Escribir números con letras",
+    "spellNumeralsDone": "Bloques actualizados: {{n}}.",
+    "spellNumeralsNone": "No se encontraron números, fechas ni grados que convertir.",
+    "spellNumeralsUnsupported": "El idioma de {{n}} bloques no admite la conversión.",
+    "spellNumeralsChanged": "Se omitieron los bloques editados durante la conversión."
   },
   "tags": {
     "emotion": "Emoción",
@@ -2738,7 +2743,8 @@
     "podcastSpeakers": "Los nombres de los presentadores y la manera de cada uno: el modelo escribe sus réplicas así y los nombres pasan a ser personajes del proyecto.",
     "podcastMinutes": "La duración aproximada del pódcast. De ella depende cuántas réplicas escribe el modelo.",
     "listenSpeakersBar": "Quién habla en la grabación. Un nombre corregido pasa a la exportación. Los botones de al lado ocultan sus réplicas, hacen de él una voz y lo recuerdan para otras grabaciones.",
-    "assistantLlm": "El modelo de lenguaje que ayuda con el texto: etiquetas de expresión y puntuación, repartir un libro por papeles, escribir un pódcast."
+    "assistantLlm": "El modelo de lenguaje que ayuda con el texto: etiquetas de expresión y puntuación, repartir un libro por papeles, escribir un pódcast.",
+    "spellNumeralsSelected": "Escribe con letras los números, las fechas y los grados de los bloques seleccionados. Usa el idioma del bloque o proyecto y tiene en cuenta la configuración regional de la interfaz en modo automático. Puedes deshacer el cambio."
   },
   "undo": {
     "deleted": "«{{name}}» enviado a la papelera",

@@ -32,6 +32,7 @@ import Transport, { type TransportBlock } from "./Transport";
 import { RATES } from "./rates";
 import { useStore } from "../../store";
 import { usePublishEditor } from "../../lib/editorBridge";
+import { safeNumeralUpdates, type NumeralRequestBlock } from "../../lib/numerals";
 import ErrorNote from "../ErrorNote";
 import RecastDialog from "./RecastDialog";
 import { CLOUD_ENGINE_NAMES, askCloud, askDirector } from "../../lib/cloudConsent";
@@ -314,6 +315,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
   const [notes, setNotes] = useState<Record<string, { text: string; words: StressWord[] }>>({});
   const [stressing, setStressing] = useState<string[] | null>(null);
   const [stressMissing, setStressMissing] = useState(false);
+  const [spellingNumerals, setSpellingNumerals] = useState(false);
   const audio = useRef<HTMLAudioElement | null>(null);
   const volume = useRef(1);
   const rate = useRef(1);
@@ -1271,6 +1273,51 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
       return next;
     });
   };
+  const spellNumerals = async () => {
+    if (!project || spellingNumerals) return;
+    const chosen = new Set(selected);
+    const todo: NumeralRequestBlock[] = blockList(project).filter((b) => chosen.has(b.id) && b.text.trim()).map((b) => ({
+      id: b.id, text: b.text, lang: b.lang?.trim() || project.settings.lang, engine: engineOf(project, b),
+    }));
+    if (!todo.length) return;
+    const uiLanguage = i18n.resolvedLanguage || i18n.language || "en";
+    const systemLocale = navigator.language;
+    const locale = uiLanguage.includes("-") || systemLocale?.split("-")[0] !== uiLanguage ? uiLanguage : systemLocale;
+    setSpellingNumerals(true);
+    setNote(null);
+    setJobError(null);
+    try {
+      const result = await speechApi.spellNumerals(locale, todo.map(({ text, lang, engine }) => ({ text, lang, engine })));
+      let updated = 0;
+      if (result.blocks.some((text, index) => text != null && text !== todo[index]?.text)) {
+        edit((p) => {
+          const current: NumeralRequestBlock[] = blockList(p).map((b) => ({
+            id: b.id, text: b.text, lang: b.lang?.trim() || p.settings.lang, engine: engineOf(p, b),
+          }));
+          const changes = safeNumeralUpdates(current, todo, result.blocks);
+          updated = changes.length;
+          const byId = new Map(changes.map((change) => [change.id, change.text]));
+          for (const b of blockList(p)) {
+            const text = byId.get(b.id);
+            if (text !== undefined) b.text = text;
+          }
+          return p;
+        });
+      }
+      const changed = result.blocks.filter((text, index) => text != null && text !== todo[index]?.text).length;
+      const unsupported = result.blocks.filter((text) => text === null).length;
+      const formatCount = new Intl.NumberFormat(locale);
+      setNote([
+        updated ? t("speech.spellNumeralsDone", { n: formatCount.format(updated) }) : t("speech.spellNumeralsNone"),
+        unsupported ? t("speech.spellNumeralsUnsupported", { n: formatCount.format(unsupported) }) : "",
+        updated < changed ? t("speech.spellNumeralsChanged") : "",
+      ].filter(Boolean).join(" "));
+    } catch (e) {
+      setJobError(errorText(e));
+    } finally {
+      setSpellingNumerals(false);
+    }
+  };
   const pickVariant = (b: Block, w: StressWord, value: string) => {
     const note = notes[b.id];
     if (!note || note.text !== b.text) return;
@@ -1617,6 +1664,8 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
           <button title={t("hint.approveSelected")} onClick={() => markReview(selected, "approved")} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[var(--color-border)] text-[12px] hover:border-[var(--color-accent)]">{t("review.approveSelected")}</button>
           <button title={t("hint.voiceSelected")} onClick={() => void runSynth({ ids: selected, force: true })} disabled={!!job} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[var(--color-accent)] text-[var(--color-on-accent)] text-[12px] font-medium disabled:opacity-40"><Sparkles size={12} />{t("speech.voiceSelected")}</button>
           <button title={t("hint.stressSelected")} onClick={() => void stressBlocks(selected)} className="px-2.5 py-1 rounded-md border border-[var(--color-border)] text-[12px] hover:border-[var(--color-accent)]">{t("speech.stressBlock")}</button>
+          <button title={t("hint.spellNumeralsSelected")} onClick={() => void spellNumerals()} disabled={spellingNumerals}
+            className="px-2.5 py-1 rounded-md border border-[var(--color-border)] text-[12px] hover:border-[var(--color-accent)] disabled:opacity-40">{t("speech.spellNumerals")}</button>
           <button title={t("hint.hideSelected")} onClick={() => edit((p) => { const all = blockList(p).filter((b) => selected.includes(b.id)); const hide = all.some((b) => !b.hidden); all.forEach((b) => { b.hidden = hide; }); return p; })} className="px-2.5 py-1 rounded-md border border-[var(--color-border)] text-[12px] hover:border-[var(--color-accent)]">{t("speech.hideShow")}</button>
           <button title={t("hint.deleteSelected")} onClick={() => { edit((p) => { for (const c of p.chapters) c.blocks = c.blocks.filter((b) => !selected.includes(b.id)); if (!blockList(p).length) { if (!p.chapters.length) p.chapters.push({ id: newId(), title: "", blocks: [] }); p.chapters[0].blocks.push({ id: newId(), speaker: t("speech.narrator"), voice: null, text: "", direction: "", pause_ms: null, hidden: false, takes: [], active: null, pinned: null, error: null, note: "", marker: "", start: null, end: null }); } return p; }); setSelected([]); }} className="px-2.5 py-1 rounded-md border border-[var(--color-border)] text-[12px] hover:border-[var(--color-warn)] hover:text-[var(--color-warn)]">{t("speech.deleteSelected")}</button>
           <button title={t("hint.selectAllBlocks")} onClick={() => setSelected(blocks.map((b) => b.id))} className="px-2.5 py-1 rounded-md text-[12px] text-[var(--color-muted)] hover:text-[var(--color-text)]">{t("speech.selectAll")}</button>

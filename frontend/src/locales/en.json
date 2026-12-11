@@ -983,7 +983,7 @@
     "recordStop": "Stop",
     "recordFailed": "The recording did not start",
     "catalogTitle": "Cloud voices",
-    "catalogHint": "Voices to add to the library: filter by gender, age and language, listen to a sample, then download the ones you need.",
+    "catalogHint": "Voices from the cloud collection. Recordings may be protected by copyright.",
     "have": "Already in the library",
     "downloading": "Downloading {{done}} of {{total}}: {{name}}",
     "stop": "Stop",
@@ -1556,7 +1556,12 @@
     "way_subs": "Subtitles",
     "way_podcast": "Podcast",
     "way_more": "More",
-    "castWithCount": "Cast ({{n, number}})"
+    "castWithCount": "Cast ({{n, number}})",
+    "spellNumerals": "Spell out numbers",
+    "spellNumeralsDone": "Blocks updated: {{n}}.",
+    "spellNumeralsNone": "No numbers, dates or degrees to spell out.",
+    "spellNumeralsUnsupported": "Conversion is unavailable for the language of {{n}} blocks.",
+    "spellNumeralsChanged": "Blocks edited during conversion were skipped."
   },
   "tags": {
     "emotion": "Emotion",
@@ -2738,7 +2743,8 @@
     "podcastSpeakers": "The hosts' names and each one's manner: the model writes their lines in that manner, and the names become the project's characters.",
     "podcastMinutes": "The podcast's rough length. It decides how many lines the model writes.",
     "listenSpeakersBar": "Who speaks in the recording. A corrected name goes into the export. The buttons beside hide the speaker's lines, make a voice of them and remember them for other recordings.",
-    "assistantLlm": "The language model that helps with the text: expression tags and punctuation, casting a book by roles, writing a podcast."
+    "assistantLlm": "The language model that helps with the text: expression tags and punctuation, casting a book by roles, writing a podcast.",
+    "spellNumeralsSelected": "Write numbers, dates and degrees in words in the selected blocks. Uses the block or project language and considers your interface locale in auto mode. You can undo this edit."
   },
   "undo": {
     "deleted": "«{{name}}» moved to the recycle bin",

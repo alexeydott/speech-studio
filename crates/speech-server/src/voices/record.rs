@@ -273,9 +273,11 @@ const VOICES_REVISION: &str = "343e91b68909798d799133dadd00a016b2c0cd5d";
 /// Больше этого голос датасета не бывает (самый крупный ~10 МБ).
 const VOICE_FILE_LIMIT: u64 = 64 * 1024 * 1024;
 
-fn hf_api() -> &'static str {
-    if crate::setup::hf_mirror_on() { crate::setup::HF_MIRROR_HOST } else { "huggingface.co" }
-}
+fn api_host(mirror: bool) -> &'static str { if mirror { crate::setup::HF_MIRROR_HOST } else { "huggingface.co" } }
+
+fn hf_api() -> &'static str { api_host(crate::setup::hf_mirror_on()) }
+
+fn is_voice_pack_url(url: &str) -> bool { url.ends_with("/resolve/5c884b3cbdc932c39a5167951c4072120e1a0310/voice-pack.zip") }
 
 fn hf_client() -> Result<reqwest::blocking::Client, String> {
     dub_llm::net::builder()
@@ -564,7 +566,7 @@ fn fetch_checked(
     // a part belongs to one dataset revision: the same transcript path in another revision is other content, and a part
     // kept across revisions would be mixed with (or published as) the wrong one
     let part = partial_path(dest, url);
-    if url != VOICE_PACK_URL { discard_obsolete_partials(dest, &part)?; }
+    if !is_voice_pack_url(url) { discard_obsolete_partials(dest, &part)?; }
     // a dropped connection is taken up again where it stopped, a few times; the part stays for the next try too
     let mut tries = 0;
     loop {
@@ -633,7 +635,7 @@ fn fetch_checked(
 
 fn partial_path(dest: &std::path::Path, url: &str) -> std::path::PathBuf {
     let ext = dest.extension().and_then(|e| e.to_str()).unwrap_or("");
-    if url == VOICE_PACK_URL { dest.with_extension(format!("{ext}.part")) }
+    if is_voice_pack_url(url) { dest.with_extension(format!("{ext}.part")) }
     else {
         let revision = url.split("/resolve/").nth(1).and_then(|rest| rest.split('/').next()).unwrap_or("pinned");
         dest.with_extension(format!("{ext}.{revision}.part"))
@@ -816,7 +818,7 @@ pub fn download_pack(dir: &std::path::Path, cb: &dyn Fn(serde_json::Value)) -> R
         .map_err(|e| format!("http: {e}"))?;
     let zip_path = dir.join("_voice-pack.zip");
     let last = std::sync::Mutex::new(0u64);
-    fetch_checked(&client, VOICE_PACK_URL, &zip_path, VOICE_PACK_SIZE, Some(VOICE_PACK_SHA256), &|got| {
+    fetch_checked(&client, &crate::setup::mirror_url(VOICE_PACK_URL), &zip_path, VOICE_PACK_SIZE, Some(VOICE_PACK_SHA256), &|got| {
         let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
         if got - *last >= 1 << 20 || got == VOICE_PACK_SIZE {
             *last = got;
@@ -982,6 +984,17 @@ mod tests {
         assert_eq!(std::fs::read(current).unwrap(), b"resume me");
     }
 
+    #[test]
+    fn hugging_face_mirror_rewrites_only_the_host_and_preserves_pack_resume_identity() {
+        assert_eq!(api_host(false), "huggingface.co");
+        assert_eq!(api_host(true), crate::setup::HF_MIRROR_HOST);
+        let canonical = VOICE_PACK_URL;
+        let mirrored = crate::setup::mirror_url(canonical);
+        assert!(mirrored.starts_with("https://hf-mirror.com/"));
+        assert!(is_voice_pack_url(canonical));
+        assert!(is_voice_pack_url(&mirrored));
+        assert_eq!(partial_path(std::path::Path::new("_voice-pack.zip"), &mirrored), std::path::PathBuf::from("_voice-pack.zip.part"));
+    }
     #[test]
     fn the_dataset_revision_is_the_commit_of_the_answer_never_the_name_of_a_branch() {
         let answer = serde_json::json!({ "id": "nerualdreming/russia_voices", "sha": "343e91b68909798d799133dadd00a016b2c0cd5d" });

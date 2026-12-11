@@ -983,7 +983,7 @@
     "recordStop": "Arrêter",
     "recordFailed": "L’enregistrement n’a pas démarré",
     "catalogTitle": "Voix du cloud",
-    "catalogHint": "Voix à ajouter à la bibliothèque : filtrez par genre, âge et langue, écoutez un échantillon et téléchargez celles qu’il vous faut.",
+    "catalogHint": "Voix de la collection en ligne. Les enregistrements peuvent être protégés par le droit d’auteur.",
     "have": "Déjà dans la bibliothèque",
     "downloading": "Téléchargement {{done}} sur {{total}} : {{name}}",
     "stop": "Arrêter",
@@ -1556,7 +1556,12 @@
     "way_subs": "Sous-titres",
     "way_podcast": "Podcast",
     "way_more": "Plus",
-    "castWithCount": "Distribution ({{n, number}})"
+    "castWithCount": "Distribution ({{n, number}})",
+    "spellNumerals": "Écrire les nombres en lettres",
+    "spellNumeralsDone": "Blocs modifiés : {{n}}.",
+    "spellNumeralsNone": "Aucun nombre, aucune date ni aucun degré à écrire en lettres.",
+    "spellNumeralsUnsupported": "La conversion est indisponible dans la langue de {{n}} blocs.",
+    "spellNumeralsChanged": "Les blocs modifiés pendant la conversion ont été ignorés."
   },
   "tags": {
     "emotion": "Émotion",
@@ -2738,7 +2743,8 @@
     "podcastSpeakers": "Les noms des animateurs et la manière de chacun : le modèle écrit leurs répliques ainsi, et les noms deviennent les personnages du projet.",
     "podcastMinutes": "La durée approximative du podcast. Elle fixe combien de répliques le modèle écrit.",
     "listenSpeakersBar": "Qui parle dans l’enregistrement. Un nom corrigé passe dans l’export. Les boutons à côté masquent ses répliques, en font une voix et le retiennent pour d’autres enregistrements.",
-    "assistantLlm": "Le modèle de langage qui aide pour le texte : balises d’expression et ponctuation, distribution d’un livre par rôles, écriture d’un podcast."
+    "assistantLlm": "Le modèle de langage qui aide pour le texte : balises d’expression et ponctuation, distribution d’un livre par rôles, écriture d’un podcast.",
+    "spellNumeralsSelected": "Écrit en lettres les nombres, les dates et les degrés des blocs sélectionnés. Utilise la langue du bloc ou du projet et tient compte des paramètres régionaux de l’interface en mode automatique. La modification peut être annulée."
   },
   "undo": {
     "deleted": "« {{name}} » mis à la corbeille",
