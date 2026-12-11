@@ -488,6 +488,7 @@ mod tests {
             vec!["Hello.(with anger. Very upset) Get out now.", " Good night."]
         );
         assert_eq!(sentences("A. B (q. r) C."), vec!["A.", " B (q. r) C."]);
+        assert_eq!(sentences("Тихо. （шёпотом. устало） Иди."), vec!["Тихо.", " （шёпотом. устало） Иди."]);
         assert_eq!(sentences("One (unclosed. Two."), vec!["One (unclosed. Two."]);
     }
 
@@ -561,6 +562,34 @@ mod tests {
         );
         assert_eq!(pieces("[PAUSE 200] да"), vec![Piece::Pause(200), Piece::Say("да".into())]);
         assert_eq!(pieces("просто текст"), vec![Piece::Say("просто текст".into())]);
+    }
+
+    #[test]
+    fn visible_chars_match_the_projection_and_keep_the_source_positions() {
+        let text = "**З+амок** [[café]] <[accented]><whisper>你好</whisper>";
+        let chars = visible_chars(text);
+        let spoken: String = chars.iter().map(|(c, _)| *c).collect();
+        assert_eq!(spoken.split_whitespace().collect::<Vec<_>>().join(" "), visible(text));
+        assert_eq!(chars.iter().find(|(c, _)| *c == 'З').map(|(_, i)| *i), Some(2));
+        assert_eq!(chars.iter().find(|(c, _)| *c == 'м').map(|(_, i)| *i), Some(5));
+
+        let chars = visible_chars("Say pause [pause 500] now");
+        let word = |w: &str| chars.iter().position(|(c, _)| c.to_string() == w);
+        assert_eq!(word("S"), Some(0));
+        assert_eq!(word("p"), Some(4));
+        assert_eq!(word("n"), Some(22));
+        let spoken: String = chars.iter().map(|(c, _)| *c).filter(|c| !c.is_whitespace()).collect();
+        assert_eq!(spoken, "Saypausenow");
+    }
+
+    #[test]
+    fn the_rate_in_force_is_the_last_tag_before_the_character() {
+        let text = "[rate:0.5]The cat [rate:1.5]sleeps";
+        assert_eq!(rate_at(text, 11), 0.5, "the first word");
+        assert_eq!(rate_at(text, 15), 0.5, "a word after the first tag");
+        assert_eq!(rate_at(text, 28), 1.5, "a word after the second tag");
+        assert_eq!(rate_at("The cat", 4), 1.0, "no tag, no tempo");
+        assert_eq!(rate_at(text, 3), 1.0, "a character inside the tag is before it ends");
     }
 
     #[test]

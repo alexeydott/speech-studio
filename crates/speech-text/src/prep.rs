@@ -2,6 +2,7 @@
 //! результат расстановки ударений и формат адаптации; здесь нет загрузки моделей и выбора движка.
 
 use serde::Serialize;
+use std::collections::HashSet;
 
 use crate::adapter::{Adapter, Ignored};
 use crate::markup::{self, Piece};
@@ -100,6 +101,7 @@ pub fn prepare(text: &str, o: &Opts) -> Draft {
         // a number in brackets is speech about a number: Drama must not take it for a remark after the number is
         // written out in words, so the parentheses are marked and the Drama adapter keeps them (`finish` marks
         // only for `Adapter::Drama`, so no other engine's text is touched)
+        let mut seen_numeric_parentheses = HashSet::new();
         numeric_parentheses = n
             .changes
             .iter()
@@ -110,6 +112,9 @@ pub fn prepare(text: &str, o: &Opts) -> Draft {
                         .all(|ch| ch.is_ascii_digit() || ch.is_whitespace() || ".,:/-".contains(ch))
             })
             .map(|c| c.to.clone())
+            // The normalizer reports each occurrence with the same `to`, while Drama needs each
+            // distinct expansion only: mark_numeric_parenthesis applies one value to all matches.
+            .filter(|value| seen_numeric_parentheses.insert(value.clone()))
             .collect();
         p.steps.extend(n.changes.into_iter().map(|c| Step {
             layer: "normalizer",
@@ -305,9 +310,38 @@ mod tests {
     }
 
     #[test]
+    fn markup_and_stress_marks_survive_normalization_and_unknown_words_are_listed() {
+        let prepared = prepare(
+            "В 5 км <|emotion:awe|> [pause 300ms] [rate:1.5] з+амок, iPhone 15X",
+            &opts(&[]),
+        )
+        .finish(Adapter::Higgs);
+        assert_eq!(
+            prepared.text,
+            "В пять километров <|emotion:awe|> [pause 300ms] [rate:1.5] з+амок, iPhone пятнадцать X"
+        );
+        assert!(prepared.unknown.contains(&"iPhone".to_string()));
+    }
+
+    #[test]
     fn english_text_is_left_to_the_engine() {
         let p = prepare("I have 5 apples.", &opts(&[])).finish(Adapter::Higgs);
         assert_eq!(p.text, "I have 5 apples.");
+    }
+
+    #[test]
+    fn the_fingerprint_notices_a_rule_written_with_a_folding_mark() {
+        // A changed answer for a rule whose hint folds a combining mark must invalidate the take key.
+        let rule = |say: &str| [Entry {
+            id: "e1".into(),
+            find: "\u{3b1}\u{345}".into(),
+            say: say.into(),
+            ..Default::default()
+        }];
+        let text = "\u{3b1}\u{3b9}";
+        let first = fingerprint(text, &opts(&rule("альфа-йота")), None);
+        assert!(!first.is_empty(), "the rule fires in this text");
+        assert_ne!(first, fingerprint(text, &opts(&rule("иота")), None));
     }
 
     #[test]
@@ -342,6 +376,9 @@ mod tests {
             vec!["две тысячи двадцать".to_string()]
         );
         assert!(p.engine_text.contains("году"), "{}", p.engine_text);
+        let repeated = prepare("В 2020 (2020) и (2020) году.", &o).finish(Adapter::Drama);
+        assert_eq!(repeated.numeric_parentheses, vec!["две тысячи двадцать".to_string()]);
+        assert_eq!(repeated.engine_text.matches("(две тысячи двадцать)").count(), 2, "both source positions remain spoken");
     }
 
     #[test]

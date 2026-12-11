@@ -173,7 +173,10 @@ fn without_notes(text: &str) -> String {
     let t = ASTERISK.replace_all(&t, |c: &regex::Captures| {
         if is_sound_tag(&c[1]) { " ".to_string() } else { c[1].to_string() }
     });
-    let speaker_label_at_start = SPEAKER.find(&t).is_some_and(|m| m.start() == 0);
+    let speaker_label_at_start = SPEAKER.captures(&t).is_some_and(|c| {
+        c.get(0).is_some_and(|m| m.start() == 0)
+            && c.get(1).is_none_or(|label| label.as_str().chars().filter(|ch| ch.is_alphabetic()).count() >= 3)
+    });
     let t = SPEAKER.replace_all(&t, |c: &regex::Captures| match c.get(1) {
         Some(label) if label.as_str().chars().filter(|ch| ch.is_alphabetic()).count() < 3 => c[0].to_string(),
         _ => String::new(),
@@ -253,7 +256,8 @@ mod tests {
             "Look: here",
             "one author label is taken off, not a colon in the speech"
         );
-        assert_eq!(clean("[09.12.2026 20:11] AL: Hello").text, "Hello", "short author labels are removed after a timestamp");
+        assert_eq!(clean("[09.12.2026 20:11] AL: Hello: again").text, "Hello: again", "a short author label is removed after a valid timestamp, while speech punctuation stays");
+        assert_eq!(clean("[32.02.2026 20:11] AL: Hello").text, "AL: Hello", "an invalid timestamp does not authorize removing the label");
         assert_eq!(clean("[0.75] Top speed: one hundred.").text, "Top speed: one hundred.", "an impossible clock is prose");
         assert_eq!(tts_text("— Куда?\\N— Сюда.", "", "ru", &[]).text, "Куда? Сюда.");
         assert_eq!(clean("<i>Hello</i> {\\an8}world").text, "Hello world");

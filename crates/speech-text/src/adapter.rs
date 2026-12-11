@@ -348,6 +348,11 @@ mod tests {
         assert_eq!(sentence_tags_at(text, at("dog")), vec!["<|emotion:awe|>".to_string()]);
         assert!(sentence_tags_at("<|sfx:laughter|>Ha", 17).is_empty());
         assert!(sentence_tags_at("The cat", 4).is_empty());
+        for text in ["<|style:whispering|>Mr. Smith likes cats.", "<|style:whispering|>At 3.5 the cat sleeps."] {
+            let word = if text.contains("cats") { "cats" } else { "cat" };
+            let at = text[..text.find(word).expect("the word")].chars().count();
+            assert_eq!(sentence_tags_at(text, at), vec!["<|style:whispering|>".to_string()], "{text}");
+        }
     }
 
     #[test]
