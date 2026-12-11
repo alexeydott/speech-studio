@@ -65,6 +65,22 @@ const DICTIONARY_PAGE_BYTES: usize = 40 * 1024;
 const DICTIONARY_PAGE_DEFAULT: usize = 200;
 
 fn dictionary_page(entries: Vec<Entry>, query: &HashMap<String, String>) -> Result<serde_json::Value, String> {
+    if let Some(id) = query.get("entry_id") {
+        let entry = entries
+            .iter()
+            .find(|entry| entry.id == *id)
+            .ok_or_else(|| "dictionary entry not found".to_string())?;
+        let bytes = serde_json::to_vec(entry).map_err(|e| e.to_string())?;
+        let offset = query.get("offset").map_or(Ok(0), |value| value.parse::<usize>())
+            .map_err(|_| "offset must be a non-negative integer".to_string())?;
+        let chunk = query.get("chunk_bytes").map_or(Ok(16 * 1024), |value| value.parse::<usize>())
+            .map_err(|_| "chunk_bytes must be a positive integer".to_string())?;
+        if chunk == 0 || chunk > 16 * 1024 || offset > bytes.len() {
+            return Err("chunk_bytes must be 1–16384 and offset must be within the serialized entry".into());
+        }
+        let end = offset.saturating_add(chunk).min(bytes.len());
+        return Ok(json!({ "entry_id": id, "offset": offset, "total_bytes": bytes.len(), "data_base64": base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &bytes[offset..end]), "next_offset": end, "complete": end == bytes.len() }));
+    }
     if !query.contains_key("from") && !query.contains_key("limit") {
         return Ok(json!({ "entries": entries }));
     }
@@ -80,7 +96,8 @@ fn dictionary_page(entries: Vec<Entry>, query: &HashMap<String, String>) -> Resu
         let size = serde_json::to_vec(&entry).map_err(|e| e.to_string())?.len();
         if bytes + size > DICTIONARY_PAGE_BYTES {
             if page.is_empty() {
-                return Err("one dictionary entry is too large to page (over 40 KB)".into());
+                let id = entry.id.clone();
+                return Ok(json!({ "entries": [], "total": total, "from": from, "next": from + 1, "more": from + 1 < total, "oversized": { "entry_id": id, "total_bytes": size, "chunk_bytes": 16 * 1024, "instruction": "Fetch with entry_id and offset in 16 KiB chunks; concatenate data_base64 bytes and parse the resulting JSON entry." } }));
             }
             break;
         }
@@ -357,6 +374,25 @@ mod tests {
         assert_eq!(page["more"].as_bool(), Some(true));
         assert_eq!(page["entries"][0]["id"], "e100");
         assert_eq!(page["entries"][1]["id"], "e101");
+    }
+
+    #[test]
+    fn oversized_dictionary_entry_is_retrievable_in_bounded_chunks() {
+        let entries = vec![Entry { id: "large".into(), find: "x".repeat(80_000), ..Default::default() }];
+        let page = dictionary_page(entries.clone(), &HashMap::from([("from".into(), "0".into()), ("limit".into(), "20".into())])).unwrap();
+        assert_eq!(page["oversized"]["entry_id"], "large");
+        assert_eq!(page["next"], 1);
+        let mut offset = 0usize;
+        let mut collected = Vec::new();
+        loop {
+            let chunk = dictionary_page(entries.clone(), &HashMap::from([("entry_id".into(), "large".into()), ("offset".into(), offset.to_string())])).unwrap();
+            let encoded = chunk["data_base64"].as_str().unwrap();
+            assert!(encoded.len() < 24_000);
+            collected.extend(base64::Engine::decode(&base64::engine::general_purpose::STANDARD, encoded).unwrap());
+            offset = chunk["next_offset"].as_u64().unwrap() as usize;
+            if chunk["complete"] == true { break; }
+        }
+        assert_eq!(serde_json::from_slice::<Entry>(&collected).unwrap(), entries[0]);
     }
 
     #[tokio::test]

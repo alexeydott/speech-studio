@@ -151,9 +151,22 @@ fn with_rev(path: String, args: &Value) -> String {
 }
 
 pub(super) fn dictionary_page_path(path: String, args: &Value) -> String {
-    let from = given(args, "from").or_else(|| Some("0".into()));
-    let limit = given(args, "limit").or_else(|| Some("200".into()));
-    let query = query(&[("from", from), ("limit", limit), ("rev", given(args, "rev"))]);
+    let (from, limit) = if args.get("entry_id").is_some() {
+        (given(args, "from"), given(args, "limit"))
+    } else {
+        (
+            given(args, "from").or_else(|| Some("0".into())),
+            given(args, "limit").or_else(|| Some("200".into())),
+        )
+    };
+    let query = query(&[
+        ("from", from),
+        ("limit", limit),
+        ("entry_id", given(args, "entry_id")),
+        ("offset", given(args, "offset")),
+        ("chunk_bytes", given(args, "chunk_bytes")),
+        ("rev", given(args, "rev")),
+    ]);
     format!("{path}{query}")
 }
 
