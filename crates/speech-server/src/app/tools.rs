@@ -150,6 +150,13 @@ fn with_rev(path: String, args: &Value) -> String {
     }
 }
 
+pub(super) fn dictionary_page_path(path: String, args: &Value) -> String {
+    let from = given(args, "from").or_else(|| Some("0".into()));
+    let limit = given(args, "limit").or_else(|| Some("200".into()));
+    let query = query(&[("from", from), ("limit", limit), ("rev", given(args, "rev"))]);
+    format!("{path}{query}")
+}
+
 /// A one-call tool run from elsewhere in the studio (the OpenAI-compatible routes), waited for until `until`.
 pub(crate) async fn one_call(name: &str, args: &Value, until: std::time::Instant) -> Result<Value, String> {
     atomic::run_until(name, args, until).await

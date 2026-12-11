@@ -356,22 +356,30 @@ fn a_dictionary_page_names_its_revision_and_the_save_carries_it_back() {
     assert_eq!(global["rev"].as_str(), Some("abc"));
     let tool = |name: &str| super::tools().iter().find(|tool| tool.name == name).unwrap();
     let read = (tool("project_dictionary_get").call)(&json!({ "pid": "p1", "rev": 7 })).unwrap();
-    assert_eq!(read.path, "/projects/p1/dictionary?rev=7");
+    assert_eq!(read.path, "/projects/p1/dictionary?from=0&limit=200&rev=7");
     let save = (tool("project_dictionary_set").call)(&json!({ "pid": "p1", "entries": [], "rev": 7 })).unwrap();
     assert_eq!((save.method, save.path.as_str()), (Method::PUT, "/projects/p1/dictionary?rev=7"));
     let global_read = (tool("dictionary_get").call)(&json!({ "rev": "abc" })).unwrap();
-    assert_eq!(global_read.path, "/dictionary?rev=abc");
+    assert_eq!(global_read.path, "/dictionary?from=0&limit=200&rev=abc");
     let global_save = (tool("dictionary_set").call)(&json!({ "entries": [], "rev": "abc" })).unwrap();
     assert_eq!(global_save.path, "/dictionary?rev=abc");
 }
 
 
 #[test]
-fn only_a_dictionary_route_may_answer_with_a_very_large_body() {
-    // a dictionary is aggregated whole and paged afterwards, so its routes get the large cap; every other answer keeps the
-    // small one that refuses a body no tool can carry
+fn a_server_paged_dictionary_answer_is_not_sliced_a_second_time() {
+    let page = json!({ "entries": [{ "id": "e5" }, { "id": "e6" }], "total": 500, "from": 5, "next": 7, "more": true });
+    let shaped = super::summaries::shape("project_dictionary_get", &json!({ "from": 5, "limit": 2 }), page, Some(7), None);
+    let ids: Vec<_> = shaped["entries"].as_array().unwrap().iter().map(|entry| entry["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["e5", "e6"]);
+    assert_eq!((shaped["from"].as_u64(), shaped["next"].as_u64(), shaped["total"].as_u64()), (Some(5), Some(7), Some(500)));
+    assert_eq!(shaped["rev"].as_u64(), Some(7));
+}
+
+#[test]
+fn every_tool_route_uses_the_same_bounded_body_cap() {
     for path in ["/dictionary", "/dictionary?rev=abc", "/projects/p1/dictionary", "/projects/p1/dictionary?rev=7"] {
-        assert_eq!(super::routing::reply_limit(path), super::routing::DICTIONARY_REPLY_LIMIT, "{path}");
+        assert_eq!(super::routing::reply_limit(path), super::routing::REPLY_LIMIT, "{path}");
     }
     for path in ["/projects/p1", "/dictionary/import", "/dictionary-counts", "/projects/p1/dictionary-counts", "/projects/p1/dictionary/try"] {
         assert_eq!(super::routing::reply_limit(path), super::routing::REPLY_LIMIT, "{path}");

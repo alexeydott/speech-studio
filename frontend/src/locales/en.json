@@ -1650,7 +1650,9 @@
     "review_none": "Not checked by ear: press once you have listened",
     "review_approved": "Checked by ear: sounds right",
     "review_fix": "To fix: does not sound right",
-    "changedElsewhere": "The dictionary was changed elsewhere: your unsaved edits were replaced with its current rules",
+    "changedElsewhere": "The dictionary changed elsewhere. Choose whether to use the current server version or overwrite it with your draft.",
+    "useServerVersion": "Use server version",
+    "overwriteWithDraft": "Overwrite with my draft",
     "countsFailed": "Rule occurrence counts could not be read: {{cause}}"
   },
   "prep": {

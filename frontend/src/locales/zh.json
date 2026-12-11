@@ -1650,7 +1650,9 @@
     "review_none": "尚未试听确认：听过后点击",
     "review_approved": "已试听确认：听起来正确",
     "review_fix": "待修正：听起来不对",
-    "changedElsewhere": "词典已在别处被修改：未保存的修改已替换为它当前的规则",
+    "changedElsewhere": "词典已在别处更改。请选择使用服务器当前版本，或用你的草稿覆盖它。",
+    "useServerVersion": "使用服务器版本",
+    "overwriteWithDraft": "用我的草稿覆盖",
     "countsFailed": "无法读取规则的出现次数：{{cause}}"
   },
   "prep": {

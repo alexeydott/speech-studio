@@ -31,6 +31,51 @@ pub(super) const AGENT_HEADER: &str = "x-speech-agent";
 /// was taken at.
 pub(crate) const REV_HEADER: &str = "x-project-rev";
 
+fn decode_query_component(value: &str) -> Result<String, ()> {
+    let bytes = value.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => { decoded.push(b' '); i += 1; }
+            b'%' if i + 2 < bytes.len() => {
+                let digit = |b: u8| match b {
+                    b'0'..=b'9' => Some(b - b'0'),
+                    b'a'..=b'f' => Some(b - b'a' + 10),
+                    b'A'..=b'F' => Some(b - b'A' + 10),
+                    _ => None,
+                };
+                let hi = digit(bytes[i + 1]).ok_or(())?;
+                let lo = digit(bytes[i + 2]).ok_or(())?;
+                decoded.push(hi * 16 + lo);
+                i += 3;
+            }
+            b'%' => return Err(()),
+            byte => { decoded.push(byte); i += 1; }
+        }
+    }
+    String::from_utf8(decoded).map_err(|_| ())
+}
+
+fn query_revision(query: Option<&str>) -> Result<Option<u64>, ()> {
+    let mut found = None;
+    for pair in query.unwrap_or_default().split('&') {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        if decode_query_component(key)? != "rev" {
+            continue;
+        }
+        if found.is_some() {
+            return Err(());
+        }
+        found = Some(decode_query_component(value)?.parse::<u64>().map_err(|_| ())?);
+    }
+    Ok(found)
+}
+
+fn invalid_revision() -> axum::response::Response {
+    (StatusCode::BAD_REQUEST, Json(json!({ "error": "bad_revision", "detail": "The revision must be one non-negative integer and match the revision header." }))).into_response()
+}
+
 const NO_WINDOW: &str = "The studio's window is not open, so there is nothing on screen to work in. Open Speech Studio (or its address in a browser) and call the tool again; every tool that is not ui_* works without the window.";
 
 /// Kinds of work a POST starts as a job, by the last part of its route.
@@ -246,17 +291,25 @@ pub(crate) async fn track(request: Request<Body>, next: Next) -> Response {
     // the project's dictionary is read and replaced whole too: its answers name the revision they were read at
     let dictionary = pid.is_some() && depth == 3 && path.trim_end_matches('/').ends_with("/dictionary");
     // the revision an answer is asked to be based on: the header a window sends, or the `rev` of a paged read
-    let header_rev = request
-        .headers()
-        .get(REV_HEADER)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.trim().parse::<u64>().ok());
+    let header_rev = match request.headers().get(REV_HEADER) {
+        Some(value) => match value.to_str().ok().and_then(|value| value.trim().parse::<u64>().ok()) {
+            Some(rev) => Some(rev),
+            None => return invalid_revision(),
+        },
+        None => None,
+    };
     // a paged read names its revision in the query: unlike the window's own undo, that is an exact precondition
-    let query_rev = request
-        .uri()
-        .query()
-        .and_then(|query| query.split('&').find_map(|pair| pair.strip_prefix("rev=")))
-        .and_then(|rev| rev.trim().parse::<u64>().ok());
+    let query_rev = if dictionary {
+        match query_revision(request.uri().query()) {
+            Ok(revision) => revision,
+            Err(()) => return invalid_revision(),
+        }
+    } else {
+        None
+    };
+    if header_rev.zip(query_rev).is_some_and(|(header, query)| header != query) {
+        return invalid_revision();
+    }
     let exact = query_rev.is_some();
     let asked = header_rev.or(query_rev);
     let expected = match (&method, whole_project, dictionary) {
@@ -734,6 +787,24 @@ mod tests {
         send(&router, Method::PATCH, "/projects/revtest4", &[(WINDOW_HEADER, "tab-1")]).await;
         let read = send(&router, Method::GET, "/projects/revtest4/dictionary", &[]).await;
         assert_eq!(read.headers()[REV_HEADER], "1", "a dictionary read tells the window the revision its next save is based on");
+    }
+
+    #[tokio::test]
+    async fn dictionary_revision_queries_are_decoded_and_invalid_values_never_disable_the_guard() {
+        let folder = tempfile::tempdir().unwrap();
+        let router = tracked(folder.path().to_path_buf());
+        send(&router, Method::PATCH, "/projects/revquery1", &[(WINDOW_HEADER, "tab-1")]).await;
+        let invalid = send(&router, Method::PUT, "/projects/revquery1/dictionary?rev=abc", &[]).await;
+        assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(revision("revquery1"), 1, "a malformed revision cannot turn a guarded update into an unguarded write");
+
+        let encoded = send(&router, Method::PUT, "/projects/revquery1/dictionary?rev=%31", &[]).await;
+        assert_eq!(encoded.status(), StatusCode::OK, "the encoded revision 1 is decoded before comparison");
+        assert_eq!(revision("revquery1"), 2);
+
+        let mismatch = send(&router, Method::PUT, "/projects/revquery1/dictionary?rev=1", &[(REV_HEADER, "2")]).await;
+        assert_eq!(mismatch.status(), StatusCode::BAD_REQUEST, "header and query cannot name different snapshots");
+        assert_eq!(revision("revquery1"), 2);
     }
 
     #[tokio::test]

@@ -8,6 +8,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::collections::HashMap;
 
 use crate::text::pron_dict;
 use crate::text::pron_dict::Entry;
@@ -54,13 +55,43 @@ const DICTIONARY_REV_HEADER: &str = "x-dictionary-rev";
 /// обе пройти сверку и заменить одна другую.
 static GLOBAL_DICTIONARY: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn global_answer(token: String, body: EntriesResponse) -> Response {
+fn global_answer(token: String, body: serde_json::Value) -> Response {
     ([(HeaderName::from_static(DICTIONARY_REV_HEADER), token)], Json(body)).into_response()
 }
 
 /// GET /dictionary[?rev=] — глобальные записи сверху вниз; `rev` — токен, с которым прочитана предыдущая страница: страница,
 /// прочитанная после чужой правки, им отклоняется.
-async fn get_global(State(st): State<AppState>, Query(q): Query<std::collections::HashMap<String, String>>) -> Response {
+const DICTIONARY_PAGE_BYTES: usize = 40 * 1024;
+const DICTIONARY_PAGE_DEFAULT: usize = 200;
+
+fn dictionary_page(entries: Vec<Entry>, query: &HashMap<String, String>) -> Result<serde_json::Value, String> {
+    if !query.contains_key("from") && !query.contains_key("limit") {
+        return Ok(json!({ "entries": entries }));
+    }
+    let from = query.get("from").map_or(Ok(0), |value| value.parse::<usize>()).map_err(|_| "from must be a non-negative integer".to_string())?;
+    let limit = query.get("limit").map_or(Ok(DICTIONARY_PAGE_DEFAULT), |value| value.parse::<usize>()).map_err(|_| "limit must be a positive integer".to_string())?;
+    if limit == 0 {
+        return Err("limit must be a positive integer".into());
+    }
+    let total = entries.len();
+    let mut page = Vec::new();
+    let mut bytes = 0;
+    for entry in entries.into_iter().skip(from).take(limit.min(500)) {
+        let size = serde_json::to_vec(&entry).map_err(|e| e.to_string())?.len();
+        if bytes + size > DICTIONARY_PAGE_BYTES {
+            if page.is_empty() {
+                return Err("one dictionary entry is too large to page (over 40 KB)".into());
+            }
+            break;
+        }
+        bytes += size;
+        page.push(entry);
+    }
+    let next = from + page.len();
+    Ok(json!({ "entries": page, "total": total, "from": from, "next": next, "more": next < total }))
+}
+
+async fn get_global(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> Response {
     let root = st.repo_root.clone();
     // the load and the token are one critical section, off the async workers: a large dictionary must not block a reactor
     let done = joined(tokio::task::spawn_blocking(crate::app::carry(move || -> Result<Response, String> {
@@ -73,12 +104,14 @@ async fn get_global(State(st): State<AppState>, Query(q): Query<std::collections
                 crate::app::PROJECT_CHANGED
             ));
         }
-        Ok(global_answer(token, EntriesResponse { entries }))
+        let page = dictionary_page(entries, &q).map_err(|e| format!("bad dictionary page: {e}"))?;
+        Ok(global_answer(token, page))
     }))
     .await);
     match done {
         Ok(Ok(answer)) => answer,
         Ok(Err(e)) if e.starts_with(crate::app::PROJECT_CHANGED) => refuse(StatusCode::CONFLICT, crate::app::PROJECT_CHANGED, e),
+        Ok(Err(e)) if e.starts_with("bad dictionary page:") => refuse(StatusCode::BAD_REQUEST, "bad_page", e),
         Ok(Err(e)) => refuse(StatusCode::INTERNAL_SERVER_ERROR, "dictionary_failed", e),
         Err(r) => r,
     }
@@ -92,20 +125,21 @@ struct EntriesBody {
 /// GET /projects/{pid}/dictionary — записи словаря проекта сверху вниз. Проект приходит окну без словаря, и он
 /// спрашивает его отдельно, когда окно словаря открыто: словарь бывает в сотню тысяч записей. The answer names the
 /// revision both the rules and the project were read at, as one snapshot.
-async fn get_project_dictionary(State(st): State<AppState>, AxPath(pid): AxPath<String>) -> Response {
+async fn get_project_dictionary(State(st): State<AppState>, AxPath(pid): AxPath<String>, Query(q): Query<HashMap<String, String>>) -> Response {
     let ws = st.workspace.clone();
     let done = joined(
-        tokio::task::spawn_blocking(move || -> Result<(Vec<Entry>, u64), (StatusCode, String)> {
+        tokio::task::spawn_blocking(move || -> Result<(serde_json::Value, u64), (StatusCode, String)> {
             project_exists(&ws, &pid)?;
             let (project, rev) =
                 crate::speech::load_with_revision(&ws, &pid).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-            Ok((project.dictionary, rev))
+            let page = dictionary_page(project.dictionary, &q).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+            Ok((page, rev))
         })
         .await,
     );
     match done {
-        Ok(Ok((entries, rev))) => {
-            let mut response = Json(EntriesResponse { entries }).into_response();
+        Ok(Ok((page, rev))) => {
+            let mut response = Json(page).into_response();
             response.headers_mut().insert(crate::app::REV_HEADER, axum::http::HeaderValue::from(rev));
             response
         }
@@ -187,7 +221,7 @@ async fn put_global(State(st): State<AppState>, Query(q): Query<std::collections
             ));
         }
         match pron_dict::save_global(&root, &body.entries) {
-            Ok(()) => Ok(global_answer(pron_dict::revision(&body.entries), EntriesResponse { entries: body.entries })),
+            Ok(()) => Ok(global_answer(pron_dict::revision(&body.entries), json!({ "entries": body.entries }))),
             Err(e) => Err((StatusCode::BAD_REQUEST, e)),
         }
     }))
@@ -310,6 +344,19 @@ mod tests {
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(body.to_string()))
             .unwrap()
+    }
+
+    #[test]
+    fn dictionary_page_serializes_only_its_bounded_slice() {
+        let entries = (0..500).map(|index| Entry { id: format!("e{index}"), find: format!("word{index}"), ..Default::default() }).collect();
+        let query = HashMap::from([("from".into(), "100".into()), ("limit".into(), "2".into())]);
+        let page = dictionary_page(entries, &query).unwrap();
+        assert_eq!(page["total"].as_u64(), Some(500));
+        assert_eq!(page["from"].as_u64(), Some(100));
+        assert_eq!(page["next"].as_u64(), Some(102));
+        assert_eq!(page["more"].as_bool(), Some(true));
+        assert_eq!(page["entries"][0]["id"], "e100");
+        assert_eq!(page["entries"][1]["id"], "e101");
     }
 
     #[tokio::test]

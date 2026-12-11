@@ -82,18 +82,10 @@ pub(super) fn mime_of(response: &Response) -> String {
 /// The largest answer a tool holds whole when the route is not a dictionary one: an answer this large is one no tool can
 /// carry, and the cap refuses it instead of holding it in memory.
 pub(super) const REPLY_LIMIT: usize = 64 * 1024 * 1024;
-/// A dictionary is read whole and paged afterwards by the tool summariser, so its routes alone may hold a very large answer.
-pub(super) const DICTIONARY_REPLY_LIMIT: usize = 256 * 1024 * 1024;
-
-/// The cap for a route's answer: only a dictionary read is aggregated whole before it is paged, so only it may hold a very
-/// large body; every other route keeps the smaller cap.
+/// Dictionary tools request a single server-side page, so they use the same bounded reply size as every other route.
 pub(super) fn reply_limit(path: &str) -> usize {
-    let path = path.split('?').next().unwrap_or(path);
-    if path == "/dictionary" || path.ends_with("/dictionary") {
-        DICTIONARY_REPLY_LIMIT
-    } else {
-        REPLY_LIMIT
-    }
+    let _ = path;
+    REPLY_LIMIT
 }
 
 /// A route's whole answer; `limit` is the largest body this route may answer with.

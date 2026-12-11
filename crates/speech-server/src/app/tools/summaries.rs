@@ -134,6 +134,19 @@ const PAGE_BYTES: usize = 40_000;
 /// и сохранение называют их обратно, и правка, сделанная между страницами, отклоняется. `from` — номер первого элемента
 /// страницы, `limit` — сколько их взять не больше.
 pub(super) fn paged(args: &Value, value: &Value, field: &str, rev: Option<Value>) -> Value {
+    if value.get("error").is_some() {
+        return value.clone();
+    }
+    if value.get("total").and_then(Value::as_u64).is_some()
+        && value.get("from").and_then(Value::as_u64).is_some()
+        && value.get("next").and_then(Value::as_u64).is_some()
+    {
+        let mut page = value.clone();
+        if let Some(rev) = rev {
+            page["rev"] = rev;
+        }
+        return page;
+    }
     let items = value.get(field).and_then(Value::as_array).cloned().unwrap_or_default();
     let from = args.get("from").and_then(Value::as_u64).unwrap_or(0).min(items.len() as u64) as usize;
     let limit = match args.get("limit").and_then(Value::as_u64) {
