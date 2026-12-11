@@ -36,6 +36,7 @@ function useEditedProject<T>(pid: string, doc: Doc<T>) {
   const [project, setProject] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const failure = useRef<string | null>(null);
   const past = useRef<T[]>([]);
   const future = useRef<T[]>([]);
   const latest = useRef<T | null>(null);
@@ -56,14 +57,21 @@ function useEditedProject<T>(pid: string, doc: Doc<T>) {
     setSaving(true);
     try {
       const saved = await doc.put(pid, p);
+      failure.current = null;
       if (latest.current === p) { latest.current = saved; setProject(saved); }
       else setProject((cur) => (cur ? doc.keep(cur, saved) : cur));
       setError(null);
     } catch (e) {
-      if (e instanceof ApiError && e.code === "project_changed") { setError(i18n.t("speech.changedElsewhere")); load(); }
-      else setError(errorText(e));
+      failure.current = e instanceof ApiError && e.code === "project_changed" ? i18n.t("speech.changedElsewhere") : errorText(e);
+      setError(failure.current);
+      if (e instanceof ApiError && e.code === "project_changed") load();
     } finally { setSaving(false); }
   }, [pid, load, doc]);
+
+  const flushStrict = useCallback(async () => {
+    await save();
+    if (failure.current) throw new Error(failure.current);
+  }, [save]);
 
   const schedule = useCallback(() => {
     if (timer.current) window.clearTimeout(timer.current);
@@ -113,5 +121,5 @@ function useEditedProject<T>(pid: string, doc: Doc<T>) {
     load();
   });
 
-  return { project, error, saving, edit, undo, redo, canUndo: history.undo > 0, canRedo: history.redo > 0, reload: load, flush: save };
+  return { project, error, saving, edit, undo, redo, canUndo: history.undo > 0, canRedo: history.redo > 0, reload: load, flush: save, flushStrict };
 }

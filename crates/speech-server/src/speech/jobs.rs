@@ -19,6 +19,12 @@ use super::preparation::{self, opts as prep_opts};
 
 pub const SR: u32 = 24_000;
 
+fn same_take_check_source(snapshot: &Take, current: &Take) -> bool {
+    snapshot.n == current.n && snapshot.file == current.file && snapshot.cut == current.cut && snapshot.key == current.key
+        && snapshot.text == current.text && snapshot.source == current.source && snapshot.direction == current.direction
+        && snapshot.voice == current.voice && snapshot.engine == current.engine && snapshot.bytes == current.bytes
+}
+
 #[derive(Clone)]
 pub struct SpeechPaths {
     pub repo_root: PathBuf,
@@ -1154,7 +1160,7 @@ pub(crate) fn check_takes(p: &SpeechPaths, pid: &str, made: &BTreeMap<String, Ve
             };
             let mut check = if asr_on {
                 let heard = heard_all.remove(&file).ok_or_else(|| format!("{}: not recognised", file.display()))??;
-                let expected = preparation::prepare(&b.text, &prep_opts(p, &project, project.lang_of(&b), project.engine_of(&b), voice.as_deref(), &entries, false)).map_err(|e| t!("stress-failed", detail = e))?.text;
+                let expected = if take.source == "own" { stx::visible(&take.text) } else { preparation::prepare(&b.text, &prep_opts(p, &project, project.lang_of(&b), project.engine_of(&b), voice.as_deref(), &entries, false)).map_err(|e| t!("stress-failed", detail = e))?.text };
                 let (expected, heard_said) = crate::audio::qc::said_alike(&expected, &heard.text, &crate::text::prep::block_lang(&b.text, &lang))?;
                 let mut c = crate::audio::qc::check(&expected, &heard_said, &strictness);
                 c.heard = heard.text.clone();
@@ -1231,13 +1237,19 @@ pub(crate) fn check_takes(p: &SpeechPaths, pid: &str, made: &BTreeMap<String, Ve
             }
             for (n, c) in &checks {
                 if let Some(t) = block.takes.iter_mut().find(|t| t.n == *n) {
+                    if !b.takes.iter().find(|snapshot| snapshot.n == *n).is_some_and(|snapshot| same_take_check_source(snapshot, t)) { continue; }
                     t.qc = marked(Some(c.clone()), &t.flawed);
                 }
             }
             let best = checks.iter().min_by(|a, b| rank(&a.1).partial_cmp(&rank(&b.1)).unwrap_or(std::cmp::Ordering::Equal))?;
             // a check that only reads timings must not choose the take: a selection made meanwhile stays the window's
-            if adopt && block.pinned.is_none() {
+            if adopt && block.pinned.is_none() && block.active == b.active {
                 block.active = Some(best.0);
+                if best.1.ok() {
+                    if block.error.as_ref().is_some_and(|error| error.key == checked_key) { block.error = None; }
+                } else {
+                    block.error = Some(sp::BlockError { key: checked_key.clone(), text: qc_error_text(&best.1) });
+                }
             }
             Some((!best.1.ok(), false))
         })?;
@@ -2986,6 +2998,18 @@ pub fn file_stem(project: &str, chapter: Option<&str>) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_late_qc_result_cannot_match_a_different_take_source() {
+        let snapshot = Take { n: 4, file: "b-4.flac".into(), text: "candidate".into(), source: "own".into(), ..Default::default() };
+        assert!(same_take_check_source(&snapshot, &snapshot));
+        let mut edited = snapshot.clone();
+        edited.text = "user edit".into();
+        assert!(!same_take_check_source(&snapshot, &edited));
+        edited = snapshot.clone();
+        edited.file = "replacement.flac".into();
+        assert!(!same_take_check_source(&snapshot, &edited));
+    }
 
     #[test]
     fn a_long_book_is_cut_at_chapters_then_blocks() {

@@ -6,6 +6,10 @@ release notes on GitHub are taken from the release's section.
 
 ## Unreleased
 
+### Fixed
+
+- **A kept recording waits for its quality check**: a kept clip is staged until its mandatory check passes, and a late check cannot change the take selected after the check began.
+
 ### Added
 
 - **A recording of yours becomes a block's take**: importing a clip as a block's own reference can keep the clip itself as the block's take — its recognised text becomes the block's text to correct, and a phrase voiced again replaces those words in the recording, the rest of the recording staying (#36).
