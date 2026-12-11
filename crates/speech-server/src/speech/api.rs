@@ -311,10 +311,12 @@ pub async fn delete(State(st): State<AppState>, AxPath(pid): AxPath<String>) -> 
         return refuse(StatusCode::BAD_REQUEST, "bad_request", format!("bad project id {pid}"));
     }
     let dir = st.workspace.join(&pid);
+    let workspace = st.workspace.clone();
     if !dir.join("project.json").is_file() {
         return refuse(StatusCode::NOT_FOUND, "no_project", t!("speech-no-project", pid = pid));
     }
-    match joined(tokio::task::spawn_blocking(move || trash::delete(&dir).map_err(|e| e.to_string())).await) {
+    let pid2 = pid.clone();
+    match joined(tokio::task::spawn_blocking(move || crate::speech::with_writer(&workspace, &pid2, || trash::delete(&dir).map_err(|e| e.to_string()))).await) {
         Ok(Ok(())) => {
             let by = crate::app::current_actor();
             crate::app::publish(json!({ "changed": "project", "pid": pid, "deleted": true, "by": by }));
@@ -1299,7 +1301,6 @@ pub async fn from_book(State(st): State<AppState>, Json(req): Json<FromBook>) ->
             let narrator = t!("speech-narrator");
             let lines = t!("speech-lines");
             if let Some(pid) = &req.into {
-                let old = crate::speech::load(&p.workspace, pid)?;
                 let chapters: Vec<crate::speech::book_rebuild::NewChapter> = req
                     .chapters
                     .iter()
@@ -1308,20 +1309,26 @@ pub async fn from_book(State(st): State<AppState>, Json(req): Json<FromBook>) ->
                         Some(crate::speech::book_rebuild::NewChapter { title: choice.title.clone().unwrap_or_else(|| c.title.clone()), text: choice.text.clone().unwrap_or_else(|| c.text.clone()) })
                     })
                     .collect();
-                let (mut project, stats) = crate::speech::book_rebuild::rebuild(&old, &chapters, &narrator, req.dialogue.then_some(lines.as_str()));
                 if req.dry_run {
+                    let old = crate::speech::load(&p.workspace, pid)?;
+                    let (_, stats) = crate::speech::book_rebuild::rebuild(&old, &chapters, &narrator, req.dialogue.then_some(lines.as_str()));
                     return Ok((pid.clone(), json!({ "stats": stats })));
                 }
-                let backups = p.workspace.join(pid).join("backups");
-                std::fs::create_dir_all(&backups).map_err(|e| format!("{}: {e}", backups.display()))?;
-                let backup = backups.join(format!("project-{}.json", sp::now()));
-                std::fs::write(&backup, serde_json::to_vec_pretty(&old).map_err(|e| e.to_string())?).map_err(|e| format!("{}: {e}", backup.display()))?;
-                for name in req.names.iter().map(|n| n.trim()).filter(|n| !n.is_empty()) {
-                    if !project.dictionary.iter().any(|e| e.find == name) {
-                        project.dictionary.push(crate::text::pron_dict::Entry { id: crate::text::pron_dict::new_id(), find: name.to_string(), say: name.to_string(), note: t!("book-name-note"), source: "book".into(), ..Default::default() });
+                let (backup, project, stats) = super::storage::edit_checked(&p.workspace, pid, |stored| -> Result<_, String> {
+                    let old = stored.clone();
+                    let (mut project, stats) = crate::speech::book_rebuild::rebuild(&old, &chapters, &narrator, req.dialogue.then_some(lines.as_str()));
+                    let backups = p.workspace.join(pid).join("backups");
+                    std::fs::create_dir_all(&backups).map_err(|e| format!("{}: {e}", backups.display()))?;
+                    let backup = backups.join(format!("project-{}.json", sp::now()));
+                    std::fs::write(&backup, serde_json::to_vec_pretty(&old).map_err(|e| e.to_string())?).map_err(|e| format!("{}: {e}", backup.display()))?;
+                    for name in req.names.iter().map(|n| n.trim()).filter(|n| !n.is_empty()) {
+                        if !project.dictionary.iter().any(|e| e.find == name) {
+                            project.dictionary.push(crate::text::pron_dict::Entry { id: crate::text::pron_dict::new_id(), find: name.to_string(), say: name.to_string(), note: t!("book-name-note"), source: "book".into(), ..Default::default() });
+                        }
                     }
-                }
-                crate::speech::save(&p.workspace, pid, &project)?;
+                    *stored = project.clone();
+                    Ok((backup, project, stats))
+                })?;
                 let _ = std::fs::remove_dir_all(&src);
                 return Ok((pid.clone(), json!({ "stats": stats, "backup": backup.to_string_lossy(), "project": shown(&p, &project) })));
             }
@@ -1683,6 +1690,74 @@ mod route_tests {
         let (status, _) = save.await.unwrap();
         background.join().unwrap();
         assert_eq!(status, StatusCode::OK);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_book_rebuild_waits_for_the_project_edit_and_keeps_its_result() {
+        let root = tempfile::tempdir().unwrap();
+        let pid = saved_project(root.path());
+        let ws = root.path().join("workspace");
+        let state = crate::AppState::new(root.path());
+        let preview = import_dir(&state, "book1");
+        std::fs::create_dir_all(&preview).unwrap();
+        std::fs::write(
+            preview.join("book.json"),
+            serde_json::to_vec(&json!({
+                "title": "Book", "author": "Author", "lang": "en",
+                "chapters": [{ "title": "One", "text": "Hello." }]
+            })).unwrap(),
+        ).unwrap();
+        let app = crate::build_router(state);
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (go_tx, go_rx) = std::sync::mpsc::channel();
+        let edit_ws = ws.clone();
+        let edit_pid = pid.clone();
+        let holder = std::thread::spawn(move || {
+            crate::speech::edit(&edit_ws, &edit_pid, |project| {
+                project.dictionary = vec![crate::text::pron_dict::Entry { id: "concurrent".into(), find: "term".into(), say: "term".into(), ..Default::default() }];
+                started_tx.send(()).unwrap();
+                go_rx.recv().unwrap();
+            }).unwrap();
+        });
+        started_rx.recv().unwrap();
+        let body = json!({ "id": "book1", "chapters": [{ "index": 0 }], "into": pid.clone() });
+        let mut rebuild = tokio::spawn(async move { send(&app, request("POST", "/projects/from-book", body)).await });
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(150), &mut rebuild).await.is_err(), "book rebuild must wait for the project writer");
+        go_tx.send(()).unwrap();
+        holder.join().unwrap();
+        let (status, body) = rebuild.await.unwrap();
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let rebuilt = crate::speech::load(&ws, &pid).unwrap();
+        assert!(rebuilt.dictionary.iter().any(|entry| entry.id == "concurrent"), "the edit completed before the rebuild is retained");
+        assert!(rebuilt.chapters.iter().any(|chapter| chapter.title == "One"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn deleting_a_project_waits_for_the_project_writer() {
+        let root = tempfile::tempdir().unwrap();
+        let pid = saved_project(root.path());
+        let ws = root.path().join("workspace");
+        let app = crate::build_router(crate::AppState::new(root.path()));
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (go_tx, go_rx) = std::sync::mpsc::channel();
+        let edit_ws = ws.clone();
+        let edit_pid = pid.clone();
+        let holder = std::thread::spawn(move || {
+            crate::speech::edit(&edit_ws, &edit_pid, |project| {
+                project.name = "Saved before deletion".into();
+                started_tx.send(()).unwrap();
+                go_rx.recv().unwrap();
+            }).unwrap();
+        });
+        started_rx.recv().unwrap();
+        let delete_pid = pid.clone();
+        let mut deletion = tokio::spawn(async move { send(&app, request("DELETE", &format!("/projects/{delete_pid}"), Value::Null)).await });
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(150), &mut deletion).await.is_err(), "delete must wait for the project writer");
+        go_tx.send(()).unwrap();
+        holder.join().unwrap();
+        let (status, _) = deletion.await.unwrap();
+        assert_eq!(status, StatusCode::OK);
+        assert!(!ws.join(&pid).join("project.json").is_file());
     }
 
     #[tokio::test(flavor = "multi_thread")]

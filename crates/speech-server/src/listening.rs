@@ -7,6 +7,7 @@ mod recording;
 mod source;
 mod speakers;
 mod storage;
+pub(crate) use storage::save_if_recognition;
 mod transcript;
 mod watch;
 

@@ -1,6 +1,6 @@
 //! Speech project persistence; keeps the existing writer and revision ordering.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use super::project::{SpeechProject, KIND};
@@ -39,19 +39,29 @@ pub fn save(workspace: &Path, pid: &str, project: &SpeechProject) -> Result<(), 
     })
 }
 
-/// Only callers of `edit` share this read-modify-write lock; direct saves do not take it.
-pub fn edit<R>(workspace: &Path, pid: &str, change: impl FnOnce(&mut SpeechProject) -> R) -> Result<R, String> {
-    static WRITERS: LazyLock<std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<std::sync::Mutex<()>>>>> =
+/// All read-modify-write and filesystem removal operations for a project share this lock.
+pub(crate) fn with_writer<R>(workspace: &Path, pid: &str, run: impl FnOnce() -> R) -> R {
+    static WRITERS: LazyLock<std::sync::Mutex<std::collections::HashMap<PathBuf, std::sync::Arc<std::sync::Mutex<()>>>>> =
         LazyLock::new(Default::default);
     let lock = WRITERS
         .lock()
         .unwrap_or_else(|p| p.into_inner())
-        .entry(pid.to_string())
+        .entry(workspace.join(pid))
         .or_default()
         .clone();
     let _turn = lock.lock().unwrap_or_else(|p| p.into_inner());
-    let mut project = load(workspace, pid)?;
-    let out = change(&mut project);
-    save(workspace, pid, &project)?;
-    Ok(out)
+    run()
+}
+
+pub fn edit<R>(workspace: &Path, pid: &str, change: impl FnOnce(&mut SpeechProject) -> R) -> Result<R, String> {
+    edit_checked(workspace, pid, |project| Ok(change(project)))
+}
+
+pub(super) fn edit_checked<R>(workspace: &Path, pid: &str, change: impl FnOnce(&mut SpeechProject) -> Result<R, String>) -> Result<R, String> {
+    with_writer(workspace, pid, || {
+        let mut project = load(workspace, pid)?;
+        let out = change(&mut project)?;
+        save(workspace, pid, &project)?;
+        Ok(out)
+    })
 }
