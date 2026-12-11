@@ -354,7 +354,6 @@ fn a_dictionary_page_names_its_revision_and_the_save_carries_it_back() {
     assert_eq!(read.path, "/projects/p1/dictionary?from=0&limit=200&rev=7");
     let save = (tool("project_dictionary_set").call)(&json!({ "pid": "p1", "entries": [], "rev": 7 })).unwrap();
     assert_eq!((save.method, save.path.as_str()), (Method::PUT, "/projects/p1/dictionary?rev=7"));
-    assert_eq!(super::tools().iter().find(|tool| tool.name == "dictionary_get").unwrap().call, super::tools().iter().find(|tool| tool.name == "dictionary_get").unwrap().call);
     let global_read = (tool("dictionary_get").call)(&json!({ "rev": "abc" })).unwrap();
     assert_eq!(global_read.path, "/dictionary?from=0&limit=200&rev=abc");
     let global_save = (tool("dictionary_set").call)(&json!({ "entries": [], "rev": "abc" })).unwrap();
