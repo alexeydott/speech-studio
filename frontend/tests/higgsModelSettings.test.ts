@@ -2,8 +2,50 @@ import { act, createElement, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import HiggsModel from "../src/components/setup/HiggsModel";
+import ModelsSection from "../src/components/setup/ModelsSection";
 
-vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key, i18n: { language: "en" } }) }));
+const mocks = vi.hoisted(() => ({
+  selection: { tts_provider: "local", higgs_model: "D:\\models\\higgs-custom", llm_provider: "local" } as Record<string, string>,
+  setSelection: vi.fn(async (key: string, value: string) => { mocks.selection[key] = value; }),
+}));
+vi.mock("../src/lib/api", () => ({
+  api: {
+    capabilities: async () => ({ selection: { ...mocks.selection }, asr_engines: [] }),
+    openrouterVoices: async () => ({ voices: [], supportsRussian: null }),
+    setSelection: mocks.setSelection,
+  },
+  llmProviderOf: () => "local",
+  SELECTION_CHANGED: "selection-changed",
+  slot: (selection: Record<string, unknown> | undefined, key: string) => selection?.[key],
+  SetupError: class SetupError extends Error {},
+}));
+vi.mock("../src/lib/settingsNav", () => ({ OPEN_SETTINGS_EVENT: "open-settings", openSettings: vi.fn() }));
+vi.mock("../src/lib/mcpBridge", () => ({ SETTINGS_CHANGED: "settings-changed", useChanged: vi.fn() }));
+vi.mock("../src/lib/useSetupStatus", () => ({
+  cachedStatus: () => null,
+  useSetupStatus: () => ({
+    status: { components: [], ready: true, updates: [], downloadPending: 0, driverOk: true, llamaBuild: "", llamaNote: null, modelsDir: "", freeBytes: null, gpu: { cudaBuild: null }, active: null },
+    error: null, refresh: vi.fn(), adopt: vi.fn(), downloading: null, catalogue: null, catalogueErr: null, catalogueBusy: null,
+    refreshCatalogue: vi.fn(), rollbackCatalogue: vi.fn(),
+  }),
+}));
+vi.mock("../src/lib/setupText", () => ({ useDownloadErrorText: () => (value: string) => value, useGpuReasonText: () => () => "" }));
+vi.mock("../src/lib/format", () => ({ fmtBytes: (value: number) => String(value) }));
+vi.mock("../src/lib/programs", () => ({ takenFromLabel: () => "" }));
+vi.mock("../src/components/Hint", () => ({ default: () => null }));
+vi.mock("../src/components/OpenRouterKey", () => ({ default: () => null }));
+vi.mock("../src/components/GoogleTts", () => ({ default: () => null, GoogleKey: () => null }));
+vi.mock("../src/components/OpenRouterModelSelect", () => ({ default: () => null, OpenRouterCatalogRow: () => null }));
+vi.mock("../src/components/LlmProviders", () => ({ default: () => null }));
+vi.mock("../src/components/YtDlpTool", () => ({ default: () => null }));
+vi.mock("../src/components/setup/AudioTools", () => ({ FishBatchTool: () => null, JevAudioTool: () => null }));
+vi.mock("../src/components/ModelsFolder", () => ({ default: () => null }));
+vi.mock("../src/components/GpuNotice", () => ({ default: () => null }));
+vi.mock("../src/components/shell/EngineTable", () => ({ default: () => null }));
+vi.mock("../src/components/DownloadProgress", () => ({ default: () => null }));
+vi.mock("../src/components/RemoveComponent", () => ({ default: () => null }));
+vi.mock("../src/components/ConfirmDialog", () => ({ default: () => null }));
 
 const roots: ReturnType<typeof createRoot>[] = [];
 const containers: HTMLDivElement[] = [];
@@ -52,25 +94,20 @@ describe("Higgs model control in Settings → Models → Voicing", () => {
     expect(container.querySelectorAll("button")).toHaveLength(1);
   });
 
-  it("is connected to ModelsSection and exposes the saved path and apply action", async () => {
-    const { readFileSync } = await import("node:fs");
-    const source = readFileSync(new URL("../src/components/setup/ModelsSection.tsx", import.meta.url), "utf8");
-    expect(source).toContain('import HiggsModel from "./HiggsModel"');
-    expect(source).toContain('<HiggsModel path={selv("higgs_model")}');
-
-    const path = "D:\\models\\higgs-custom";
-    const onSave = vi.fn();
-    const onClear = vi.fn();
-    const container = mount(createElement(HiggsModel, { path, onSave, onClear }));
+  it("is rendered from ModelsSection with the saved path and persists Apply", async () => {
+    mocks.selection.higgs_model = "D:\\models\\higgs-custom";
+    mocks.setSelection.mockClear();
+    const container = mount(createElement(ModelsSection, { part: "models" }));
     const input = container.querySelector<HTMLInputElement>("input[aria-label='settings.higgsModel']")!;
-    expect(input.value).toBe(path);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(input.value).toBe("D:\\models\\higgs-custom");
 
     await act(async () => {
       input.value = "  D:\\models\\higgs-next  ";
       input.dispatchEvent(new Event("input", { bubbles: true }));
       container.querySelector<HTMLButtonElement>("button")!.click();
     });
-    expect(onSave).toHaveBeenCalledWith("D:\\models\\higgs-next");
+    expect(mocks.setSelection).toHaveBeenCalledWith("higgs_model", "D:\\models\\higgs-next");
   });
 
   it("clears the selected path and shows a rejected selection error", async () => {
