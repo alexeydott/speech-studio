@@ -37,6 +37,7 @@ pub fn load_value_with_revision(workspace: &Path, pid: &str) -> Result<(Value, u
         return Err(format!("bad project id {pid}"));
     }
     let _publishing = PUBLISH.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let dir = project_dir(workspace, pid);
     let p = crate::platform::workspace::project_file(workspace, pid);
     let text = std::fs::read_to_string(&p).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
@@ -49,7 +50,7 @@ pub fn load_value_with_revision(workspace: &Path, pid: &str) -> Result<(Value, u
     if v.get("kind").and_then(Value::as_str) != Some(KIND) {
         return Err(format!("project {pid} is not a listening project"));
     }
-    Ok((v, crate::app::revision(pid)))
+    Ok((v, crate::app::observe_revision(pid, &dir)?))
 }
 
 pub fn save(workspace: &Path, pid: &str, project: &ListenProject) -> Result<(), String> {

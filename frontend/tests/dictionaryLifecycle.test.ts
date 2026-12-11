@@ -506,7 +506,8 @@ describe("a dictionary panel and the server it talks to", () => {
 
   it("reloads the rules a foreign save changed instead of writing its stale list back", async () => {
     const panel = new Panel();
-    seams.api.projectDictionary.mockResolvedValueOnce(listAnswer([seams.entry("old", "старый")], 1));
+    seams.api.projectDictionary.mockResolvedValueOnce(listAnswer([seams.entry("old", "pronounced")], 1));
+    seams.api.projectDictionary.mockResolvedValueOnce(listAnswer([seams.entry("remote", "server")], 2));
     await panel.mount();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
@@ -540,7 +541,8 @@ describe("a dictionary panel and the server it talks to", () => {
 
   it("reports a refused save and reads the accepted rules instead of discarding them silently", async () => {
     const panel = new Panel();
-    seams.api.projectDictionary.mockResolvedValueOnce(listAnswer([seams.entry("old", "старый")], 1));
+    seams.api.projectDictionary.mockResolvedValueOnce(listAnswer([seams.entry("old", "pronounced")], 1));
+    seams.api.projectDictionary.mockResolvedValueOnce(listAnswer([seams.entry("remote", "server")], 2));
     await panel.mount();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);

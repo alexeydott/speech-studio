@@ -41,7 +41,7 @@ fn recover_publication(dir: &Path) -> Result<(), String> {
             }
             let restore = dictionary.with_extension("json.restore");
             std::fs::copy(&backup, &restore).map_err(|e| format!("{}: {e}", restore.display()))?;
-            std::fs::rename(&restore, &dictionary).map_err(|e| format!("{}: {e}", dictionary.display()))?;
+            replace_file(&restore, &dictionary).map_err(|e| format!("{}: {e}", dictionary.display()))?;
         } else if dictionary.exists() {
             std::fs::remove_file(&dictionary).map_err(|e| format!("{}: {e}", dictionary.display()))?;
         }
@@ -63,6 +63,19 @@ fn write_synced(path: &Path, contents: &[u8]) -> Result<(), String> {
     let mut file = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
     file.write_all(contents).map_err(|e| format!("{}: {e}", path.display()))?;
     file.sync_all().map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        let from: Vec<u16> = from.as_os_str().encode_wide().chain(Some(0)).collect();
+        let to: Vec<u16> = to.as_os_str().encode_wide().chain(Some(0)).collect();
+        let ok = unsafe { windows_sys::Win32::Storage::FileSystem::MoveFileExW(from.as_ptr(), to.as_ptr(), windows_sys::Win32::Storage::FileSystem::MOVEFILE_REPLACE_EXISTING | windows_sys::Win32::Storage::FileSystem::MOVEFILE_WRITE_THROUGH) };
+        if ok == 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
+    }
+    #[cfg(not(windows))]
+    { std::fs::rename(from, to) }
 }
 
 /// Словарь из отдельного файла; `None` — файла нет. Разобранный словарь помнится по пути, времени правки и размеру:
@@ -228,7 +241,8 @@ pub fn load_with_revision(workspace: &Path, pid: &str) -> Result<(SpeechProject,
             project.dictionary = entries;
         }
     }
-    Ok((project, crate::app::revision(pid)))
+    let revision = crate::app::observe_revision(pid, &dir)?;
+    Ok((project, revision))
 }
 
 /// Дописать словарь проекта из отдельного файла в уже разобранный проект. Непустой словарь внутри проекта.json —
@@ -290,9 +304,9 @@ pub fn save(workspace: &Path, pid: &str, project: &SpeechProject) -> Result<(), 
             let marker = if backup_made { b"dictionary old".as_slice() } else { b"dictionary new".as_slice() };
             write_synced(&pending_tmp, marker)?;
             std::fs::rename(&pending_tmp, &pending).map_err(|e| format!("{}: {e}", pending.display()))?;
-            std::fs::rename(&staged.tmp, &dictionary).map_err(|e| format!("{}: {e}", dictionary.display()))?;
+            replace_file(&staged.tmp, &dictionary).map_err(|e| format!("{}: {e}", dictionary.display()))?;
         }
-        match std::fs::rename(&project_tmp, dir.join("project.json")) {
+        match replace_file(&project_tmp, &dir.join("project.json")) {
             Ok(()) => {
                 if backup_made {
                     if let Err(error) = std::fs::remove_file(&backup) {

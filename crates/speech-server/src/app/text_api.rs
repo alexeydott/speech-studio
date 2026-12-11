@@ -92,7 +92,7 @@ fn dictionary_page(entries: Vec<Entry>, query: &HashMap<String, String>) -> Resu
         if bytes + size > DICTIONARY_PAGE_BYTES {
             if page.is_empty() {
                 let id = entry.id.clone();
-                return Ok(json!({ "entries": [], "total": total, "from": from, "next": from, "more": true, "oversized": { "entry_id": id, "total_bytes": size, "chunk_bytes": 16 * 1024, "instruction": "Fetch with entry_id and offset in 16 KiB chunks; concatenate data_base64 bytes and parse the resulting JSON entry." } }));
+                return Ok(json!({ "entries": [], "total": total, "from": from, "next": from + 1, "more": from + 1 < total, "oversized": { "entry_id": id, "total_bytes": size, "chunk_bytes": 16 * 1024, "instruction": "Fetch with entry_id and offset in 16 KiB chunks; concatenate data_base64 bytes and parse the resulting JSON entry." } }));
             }
             break;
         }
@@ -372,13 +372,17 @@ mod tests {
         let entries = vec![Entry { id: "large".into(), find: "x".repeat(80_000), ..Entry::default() }];
         let page = dictionary_page(entries.clone(), &HashMap::from([("from".into(), "0".into()), ("limit".into(), "20".into())])).unwrap();
         assert_eq!(page["oversized"]["entry_id"], "large");
-        assert_eq!(page["next"], 0);
-        let chunk = dictionary_page(entries.clone(), &HashMap::from([("entry_id".into(), "large".into()), ("offset".into(), "0".into())])).unwrap();
-        assert_eq!(chunk["offset"], 0);
-        assert!(chunk["data_base64"].as_str().unwrap().len() < 24_000);
-        let next = chunk["next_offset"].as_u64().unwrap();
-        let second = dictionary_page(entries, &HashMap::from([("entry_id".into(), "large".into()), ("offset".into(), next.to_string())])).unwrap();
-        assert!(second["next_offset"].as_u64().unwrap() > next);
+        assert_eq!(page["next"], 1);
+        let mut offset = 0;
+        let mut collected = Vec::new();
+        loop {
+            let chunk = dictionary_page(entries.clone(), &HashMap::from([("entry_id".into(), "large".into()), ("offset".into(), offset.to_string())])).unwrap();
+            assert!(chunk["data_base64"].as_str().unwrap().len() < 24_000);
+            collected.extend(base64::Engine::decode(&base64::engine::general_purpose::STANDARD, chunk["data_base64"].as_str().unwrap()).unwrap());
+            offset = chunk["next_offset"].as_u64().unwrap();
+            if chunk["complete"] == true { break; }
+        }
+        assert_eq!(serde_json::from_slice::<Entry>(&collected).unwrap(), entries[0]);
     }
 
     #[tokio::test]
