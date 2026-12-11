@@ -316,7 +316,7 @@ pub async fn delete(State(st): State<AppState>, AxPath(pid): AxPath<String>) -> 
         return refuse(StatusCode::NOT_FOUND, "no_project", t!("speech-no-project", pid = pid));
     }
     let pid2 = pid.clone();
-    match joined(tokio::task::spawn_blocking(move || crate::speech::with_writer(&workspace, &pid2, || trash::delete(&dir).map_err(|e| e.to_string()))).await) {
+    match joined(tokio::task::spawn_blocking(move || super::storage::with_writer(&workspace, &pid2, || trash::delete(&dir).map_err(|e| e.to_string()))).await) {
         Ok(Ok(())) => {
             let by = crate::app::current_actor();
             crate::app::publish(json!({ "changed": "project", "pid": pid, "deleted": true, "by": by }));
