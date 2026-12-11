@@ -143,9 +143,32 @@ fn keys_for_blocks<'a>(
                 .clone();
             let opts = prep_opts(p, project, project.lang_of(b), own, voice.as_deref(), entries, project.settings.auto_stress);
             let prep = preparation::batch_fingerprint(&b.text, &opts, &compiled, &stress_model);
-            (b.id.clone(), sp::synth_key(project, b, &tag, &engine, limit, &prep))
+            let current = sp::synth_key(project, b, &tag, &engine, limit, &prep);
+            let key = preserved_legacy_key(project, b, &tag, &engine, limit, &prep, &opts).unwrap_or(current);
+            (b.id.clone(), key)
         })
         .collect()
+}
+
+fn preserved_legacy_key(
+    project: &SpeechProject,
+    block: &Block,
+    tag: &str,
+    engine: &str,
+    limit: f64,
+    prep: &str,
+    opts: &preparation::Opts<'_>,
+) -> Option<String> {
+    let take = block.active.and_then(|n| block.takes.iter().find(|take| take.n == n))?;
+    if take.spoken.trim().is_empty() {
+        return None;
+    }
+    let legacy = sp::synth_key_v1(project, block, tag, engine, limit, prep);
+    if take.key != legacy {
+        return None;
+    }
+    let prepared = preparation::prepare(&block.text, opts).ok()?;
+    (stx::visible(&prepared.engine_text) == take.spoken).then_some(legacy)
 }
 
 struct KeyCache {
@@ -213,13 +236,15 @@ pub fn keys_cached(p: &SpeechPaths, project: &SpeechProject) -> BTreeMap<String,
         // The key without what preparation adds: cheap, and it says whether the block's sound inputs changed at all.
         // The raw text joins it: preparation matches the dictionary rules against the untrimmed text, so a leading space
         // can change what is spoken while the trimmed text the key hashes stays the same.
-        let inputs = format!("{}\u{1f}{}", sp::synth_key(project, b, &tag, &engine, limit, ""), b.text);
+        let active_signature = b.active.and_then(|n| b.takes.iter().find(|t| t.n == n)).map_or_else(String::new, |take| format!("{}:{}:{}", take.n, take.key, take.spoken));
+        let inputs = format!("{}\u{1f}{}\u{1f}{active_signature}", sp::synth_key(project, b, &tag, &engine, limit, ""), b.text);
         let key = match known.as_ref().and_then(|blocks| blocks.get(&b.id)) {
             Some((before, key)) if *before == inputs => key.clone(),
             _ => {
                 let opts = prep_opts(p, project, project.lang_of(b), own, voice.as_deref(), &entries, project.settings.auto_stress);
                 let prep = preparation::batch_fingerprint(&b.text, &opts, &compiled, &stress_model);
-                sp::synth_key(project, b, &tag, &engine, limit, &prep)
+                let current = sp::synth_key(project, b, &tag, &engine, limit, &prep);
+                preserved_legacy_key(project, b, &tag, &engine, limit, &prep, &opts).unwrap_or(current)
             }
         };
         stored.insert(b.id.clone(), (inputs, key.clone()));
@@ -4740,6 +4765,36 @@ mod tests {
         project.dictionary.push(crate::text::pron_dict::Entry { find: "First".into(), say: "First!".into(), ..Default::default() });
         let dict_changed = keys_cached(&p, &project);
         assert_ne!(dict_changed[&first], settings_changed[&first], "a changed dictionary reaches the blocks it speaks in");
+    }
+
+    #[test]
+    fn a_legacy_take_keeps_its_key_only_when_its_recorded_words_match_the_new_projection() {
+        let root = tempfile::tempdir().unwrap();
+        let p = SpeechPaths { repo_root: root.path().into(), workspace: root.path().join("ws"), voices_dir: root.path().join("voices"), models_root: root.path().join("models") };
+        let mut project = sp::from_text("Book", "Hello.", "Narrator");
+        project.settings.lang = "en".into();
+        project.settings.auto_stress = false;
+        let mut block = project.chapters[0].blocks[0].clone();
+        let voice = project.voice_of(&block);
+        let engine = project.engine_of(&block);
+        let tag = crate::speech::voice_tag(&p.voices_dir, voice.as_deref());
+        let engine = engine_tag(&p, &project, engine);
+        let entries = dictionary(&p, &project);
+        let opts = prep_opts(&p, &project, project.lang_of(&block), project.engine_of(&block), voice.as_deref(), &entries, false);
+        let compiled = crate::text::pron_dict::compiled(&entries);
+        let prep = preparation::batch_fingerprint(&block.text, &opts, &compiled, &crate::engines::stress::omograph_model(&p.models_root));
+        let legacy = sp::synth_key_v1(&project, &block, &tag, &engine, ref_limit(&p.models_root), &prep);
+        let spoken = stx::visible(&preparation::prepare(&block.text, &opts).unwrap().engine_text);
+        block.takes.push(Take { n: 1, key: legacy.clone(), spoken: spoken.clone(), ..Default::default() });
+        block.active = Some(1);
+        project.chapters[0].blocks[0] = block.clone();
+
+        assert_eq!(preserved_legacy_key(&project, &block, &tag, &engine, ref_limit(&p.models_root), &prep, &opts), Some(legacy));
+        assert_eq!(keys(&p, &project)[&block.id], legacy, "unchanged spoken words preserve a compatible legacy take");
+        block.takes[0].spoken = "old projection said different words".into();
+        assert_eq!(preserved_legacy_key(&project, &block, &tag, &engine, ref_limit(&p.models_root), &prep, &opts), None);
+        project.chapters[0].blocks[0] = block;
+        assert_ne!(keys(&p, &project)[&project.chapters[0].blocks[0].id], legacy, "a different recorded projection remains stale under v2");
     }
 
     /// A continuation reads the words recorded on the take when it was voiced, never its text projected under today's
