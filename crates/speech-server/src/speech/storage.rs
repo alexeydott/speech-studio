@@ -262,8 +262,12 @@ pub fn attach_dictionary(workspace: &Path, pid: &str, project: &mut SpeechProjec
     recover_publication(&dir)?;
     let mut current = load_unlocked(workspace, pid)?;
     let dictionary = read_dictionary_locked(&dir);
-    if let Ok(Some(entries)) = &dictionary {
-        current.dictionary = entries.clone();
+    if current.dictionary.is_empty() {
+    if current.dictionary.is_empty() {
+        if let Ok(Some(entries)) = &dictionary {
+            current.dictionary = entries.clone();
+        }
+        }
     }
     *project = current;
     dictionary.map(|_| ())
@@ -442,6 +446,12 @@ mod tests {
         v["dictionary"] = serde_json::to_value(&project.dictionary).unwrap();
         std::fs::write(path(ws, "p4"), serde_json::to_vec_pretty(&v).unwrap()).unwrap();
         assert_eq!(load(ws, "p4").unwrap().dictionary.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["inline"]);
+        let mut attached = sp::from_text("Stale", "Old text", "Narrator");
+        attach_dictionary(ws, "p4", &mut attached).unwrap();
+        assert_eq!(
+            attached.dictionary.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
+            ["inline"]
+        );
     }
 
     #[test]
