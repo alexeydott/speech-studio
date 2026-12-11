@@ -29,21 +29,21 @@ describe("editing the voice of a chapter", () => {
 
   it("clears approval when a chapter voice changes, but preserves it for unchanged blocks", () => {
     const edited = chapter([
-      { ...block("a", "Anna", "One"), voice: "New voice", review: "approved", approved_take: 1 },
-      { ...block("b", "Anna", "Two"), voice: "Old voice", review: "approved", approved_take: 2 },
+      { ...block("a", "Anna", "One"), voice: "New voice", review: "approved", active: 1 },
+      { ...block("b", "Anna", "Two"), voice: "Old voice", review: "approved", active: 2 },
     ]);
     expect(setChapterVoice(edited, "New voice")).toBe(1);
-    expect([edited.blocks[0].review, edited.blocks[0].approved_take]).toEqual(["approved", 1]);
-    expect([edited.blocks[1].review, edited.blocks[1].approved_take]).toEqual([undefined, undefined]);
+    expect([edited.blocks[0].review, edited.blocks[0].active]).toEqual(["approved", 1]);
+    expect([edited.blocks[1].review, edited.blocks[1].active]).toEqual([undefined, 2]);
   });
 
   it("keeps pinned blocks on their pinned voice during a chapter voice change", () => {
     const edited = chapter([
-      { ...block("a", "Anna", "One"), voice: "Pinned voice", pinned: 2, review: "approved", approved_take: 2 },
+      { ...block("a", "Anna", "One"), voice: "Pinned voice", pinned: 2, review: "approved", active: 2 },
       { ...block("b", "Anna", "Two"), voice: "Old voice" },
     ]);
     expect(setChapterVoice(edited, "New voice")).toBe(1);
-    expect([edited.blocks[0].voice, edited.blocks[0].review, edited.blocks[0].approved_take]).toEqual(["Pinned voice", "approved", 2]);
+    expect([edited.blocks[0].voice, edited.blocks[0].review, edited.blocks[0].active]).toEqual(["Pinned voice", "approved", 2]);
     expect(edited.blocks[1].voice).toBe("New voice");
   });
 });
