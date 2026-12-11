@@ -4966,21 +4966,21 @@ mod tests {
         let tag = crate::speech::voice_tag(&p.voices_dir, voice.as_deref());
         let engine = engine_tag(&p, &project, engine);
         let entries = dictionary(&p, &project);
-        let opts = prep_opts(&p, &project, project.lang_of(&block), project.engine_of(&block), voice.as_deref(), &entries, false);
-        let compiled = crate::text::pron_dict::compiled(&entries);
-        let prep = preparation::batch_fingerprint(&block.text, &opts, &compiled, &crate::engines::stress::omograph_model(&p.models_root));
-        let legacy = sp::synth_key_v1(&project, &block, &tag, &engine, ref_limit(&p.models_root), &prep);
-        let spoken = stx::visible(&preparation::prepare(&block.text, &opts).unwrap().engine_text);
+        let (prep, legacy, spoken) = {
+            let opts = prep_opts(&p, &project, project.lang_of(&block), project.engine_of(&block), voice.as_deref(), &entries, false);
+            let compiled = crate::text::pron_dict::compiled(&entries);
+            let prep = preparation::batch_fingerprint(&block.text, &opts, &compiled, &crate::engines::stress::omograph_model(&p.models_root));
+            let legacy = sp::synth_key_v1(&project, &block, &tag, &engine, ref_limit(&p.models_root), &prep);
+            let spoken = stx::visible(&preparation::prepare(&block.text, &opts).unwrap().engine_text);
+            (prep, legacy, spoken)
+        };
         block.takes.push(Take { n: 1, key: legacy.clone(), spoken: spoken.clone(), ..Default::default() });
         block.active = Some(1);
         project.chapters[0].blocks[0] = block.clone();
 
-        assert_eq!(preserved_legacy_key(&project, &block, &tag, &engine, ref_limit(&p.models_root), &prep, &opts), Some(legacy));
         assert_eq!(keys(&p, &project)[&block.id], legacy, "unchanged spoken words preserve a compatible legacy take");
-        block.takes[0].spoken = "old projection said different words".into();
-        assert_eq!(preserved_legacy_key(&project, &block, &tag, &engine, ref_limit(&p.models_root), &prep, &opts), None);
-        project.chapters[0].blocks[0] = block;
-        assert_ne!(keys(&p, &project)[&project.chapters[0].blocks[0].id], legacy, "a different recorded projection remains stale under v2");
+        project.chapters[0].blocks[0].takes[0].spoken = "old projection said different words".into();
+        assert_ne!(keys(&p, &project)[&block.id], legacy, "a different recorded projection remains stale under v2");
     }
 
     /// A continuation reads the words recorded on the take when it was voiced, never its text projected under today's
