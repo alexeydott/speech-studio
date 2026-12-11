@@ -743,9 +743,6 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     window.addEventListener(LAYER_OPENED, pause);
     return () => window.removeEventListener(LAYER_OPENED, pause);
   }, []);
-  const failPlayback = useCallback((element: HTMLAudioElement, reason: unknown) => {
-    handlePlaybackFailure(element, audio.current, reason, stopAudio, (e) => setJobError(errorText(e)));
-  }, [stopAudio]);
   const resumeAudio = () => {
     if (!playing) {
       if (queue.length) setPaused(false);
@@ -754,7 +751,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     if (!audio.current) return;
     setPaused(false);
     const a = audio.current;
-    a.play().catch((e: unknown) => failPlayback(a, e));
+    a.play().catch((e: unknown) => handlePlaybackFailure(a, audio.current, e, stopAudio, (error) => setJobError(errorText(error))));
   };
   const editSpoken = () => {
     const b = playing ? blocks.find((x) => x.id === playing) : null;
@@ -829,7 +826,8 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     setWaitAt(null);
     lastPlayedId.current = b.id;
     setQueue(rest);
-    a.onerror = () => failPlayback(a, new Error(a.error?.message || t("speech.playbackError", { code: a.error?.code ?? 0 })));
+    const fail = (e: unknown) => handlePlaybackFailure(a, audio.current, e, stopAudio, (error) => setJobError(errorText(error)));
+    a.onerror = () => fail(new Error(a.error?.message || t("speech.playbackError", { code: a.error?.code ?? 0 })));
     a.onended = () => {
       if (audio.current !== a) return;
       setPlaying(null);
@@ -838,8 +836,8 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     };
     // A seek made while paused loads and positions the take; the sound starts only when the reader resumes.
     if (hold) return;
-    a.play().catch((e: unknown) => failPlayback(a, e));
-  }, [pid, failPlayback, t]);
+    a.play().catch(fail);
+  }, [pid, stopAudio, t]);
 
   useEffect(() => {
     if (!job) return;
