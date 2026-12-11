@@ -1031,6 +1031,7 @@
     "trimReset": "Remettre en entier"
   },
   "speech": {
+    "playbackError": "Échec de la lecture audio (code {{code}}).",
     "referenceLanguageUnknown": "Langue non renseignée",
     "referenceMatches": "Références en {{language}}",
     "referenceAlternates": "Références dans d’autres langues ou sans langue renseignée",

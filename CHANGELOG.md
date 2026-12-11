@@ -6,6 +6,10 @@ release notes on GitHub are taken from the release's section.
 
 ## Unreleased
 
+### Fixed
+
+- **Continuous playback** stops and reports media failures instead of skipping the failed passage.
+
 ## 0.5.2-preview.3 — 2026-12-11
 
 ### Added

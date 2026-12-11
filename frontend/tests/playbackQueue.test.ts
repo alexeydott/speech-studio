@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { audibleHead, dropSkipped, pauseRemaining, queueMove } from "../src/lib/playbackQueue";
+import { audibleHead, dropSkipped, handlePlaybackFailure, pauseRemaining, queueMove } from "../src/lib/playbackQueue";
 import type { BlockState } from "../src/lib/speech";
 
 const pending: BlockState = "pending";
@@ -71,5 +71,22 @@ describe("what is left of a pause between two blocks", () => {
     expect(pauseRemaining(300, 1000, 1150, 2)).toBe(0);
     expect(pauseRemaining(300, 1000, 1100, 0.5)).toBe(250);
     expect(pauseRemaining(300, 1000, 1000, 0)).toBe(300);
+  });
+});
+
+describe("playback failure ownership", () => {
+  it("stops the queue before reporting the active take failure", () => {
+    const player = {};
+    const events: unknown[] = [];
+    const error = new Error("decode failed");
+    handlePlaybackFailure(player, player, error, () => events.push("stop"), e => events.push(e));
+    expect(events).toEqual(["stop", error]);
+  });
+  it("ignores paused, superseded and stopped players", () => {
+    const player = {};
+    const unexpected = () => { throw new Error("stale callback changed playback"); };
+    handlePlaybackFailure(player, player, new DOMException("paused", "AbortError"), unexpected, unexpected);
+    handlePlaybackFailure(player, {}, new Error("late rejection"), unexpected, unexpected);
+    handlePlaybackFailure(player, null, new Error("already stopped"), unexpected, unexpected);
   });
 });

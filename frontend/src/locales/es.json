@@ -1031,6 +1031,7 @@
     "trimReset": "Entera otra vez"
   },
   "speech": {
+    "playbackError": "Error al reproducir el audio (código {{code}}).",
     "referenceLanguageUnknown": "Idioma sin indicar",
     "referenceMatches": "Referencias en {{language}}",
     "referenceAlternates": "Referencias en otros idiomas o sin idioma indicado",

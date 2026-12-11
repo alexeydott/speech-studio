@@ -1031,6 +1031,7 @@
     "trimReset": "Whole again"
   },
   "speech": {
+    "playbackError": "Audio playback failed (code {{code}}).",
     "referenceLanguageUnknown": "Language unspecified",
     "referenceMatches": "References in {{language}}",
     "referenceAlternates": "References in other or unspecified languages",

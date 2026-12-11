@@ -1031,6 +1031,7 @@
     "trimReset": "恢复完整"
   },
   "speech": {
+    "playbackError": "音频播放失败（错误代码 {{code}}）。",
     "referenceLanguageUnknown": "未标注语言",
     "referenceMatches": "{{language}}参考音频",
     "referenceAlternates": "其他语言或未标注语言的参考音频",

@@ -1031,6 +1031,7 @@
     "trimReset": "Вернуть целиком"
   },
   "speech": {
+    "playbackError": "Ошибка воспроизведения аудио (код {{code}}).",
     "referenceLanguageUnknown": "Язык не указан",
     "referenceMatches": "Референсы на языке {{language}}",
     "referenceAlternates": "Референсы на других языках или без языка",

@@ -48,7 +48,7 @@ import { timelineOf, pauseAfter, pausePosition, seekProject } from "../../lib/tr
 import { runCovers } from "../../lib/synthRun";
 import { playbackModel, stepTarget } from "../../lib/playbackSession";
 import { changedBlocks, editsAfter, withLiveBlocks } from "../../lib/autoplaySnapshot";
-import { QUEUE_POLL_MS, audibleHead, dropSkipped, pauseLeftNow, queueMove, startPause, type PauseWait } from "../../lib/playbackQueue";
+import { QUEUE_POLL_MS, audibleHead, dropSkipped, handlePlaybackFailure, pauseLeftNow, queueMove, startPause, type PauseWait } from "../../lib/playbackQueue";
 import { readContinuous, writeContinuous } from "../../lib/continuousPlayback";
 import { STATUS_FILTERS, visibleBlocks, type ReviewFilter, type StatusFilter } from "../../lib/blockFilter";
 import { chapterVoiceEngine, chapterVoiceOf, duplicateBlocks, insertBlock, removeBlocks, setChapterVoice } from "../../lib/blockEdits";
@@ -377,7 +377,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   }, [selected, edit, project]);
-  useEffect(() => () => { audio.current?.pause(); directorPreview.current?.pause(); }, []);
+  useEffect(() => () => { audio.current?.pause(); audio.current = null; directorPreview.current?.pause(); }, []);
   // A voicing run followed after the editor went away must not start a sound no transport can stop.
   const mounted = useRef(true);
   useEffect(() => {
@@ -524,6 +524,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
       // from the block after it, and the held listen stays held.
       if (continuous && hit.pauseLeft > 0) {
         audio.current?.pause();
+        audio.current = null;
         setPlaying(null);
         setPaused(pausedNow.current);
         gapWait.current = null;
@@ -707,6 +708,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
   // in the previous one. A seek asked for a moment ago is dropped too, so the slider cannot start the sound again.
   const stopAudio = useCallback(() => {
     audio.current?.pause();
+    audio.current = null;
     setPlaying(null);
     setPaused(false);
     setQueue([]);
@@ -741,6 +743,9 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     window.addEventListener(LAYER_OPENED, pause);
     return () => window.removeEventListener(LAYER_OPENED, pause);
   }, []);
+  const failPlayback = useCallback((element: HTMLAudioElement, reason: unknown) => {
+    handlePlaybackFailure(element, audio.current, reason, stopAudio, (e) => setJobError(errorText(e)));
+  }, [stopAudio]);
   const resumeAudio = () => {
     if (!playing) {
       if (queue.length) setPaused(false);
@@ -748,7 +753,8 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     }
     if (!audio.current) return;
     setPaused(false);
-    audio.current.play().catch((e: unknown) => { if (pausedBeforeStart(e)) return; setPlaying(null); setJobError(errorText(e)); });
+    const a = audio.current;
+    a.play().catch((e: unknown) => failPlayback(a, e));
   };
   const editSpoken = () => {
     const b = playing ? blocks.find((x) => x.id === playing) : null;
@@ -823,15 +829,17 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     setWaitAt(null);
     lastPlayedId.current = b.id;
     setQueue(rest);
+    a.onerror = () => failPlayback(a, new Error(a.error?.message || t("speech.playbackError", { code: a.error?.code ?? 0 })));
     a.onended = () => {
+      if (audio.current !== a) return;
       setPlaying(null);
       // The autoplay session ends with its last block: the editor's copy is the player's model again.
       if (!rest.length || !hasTail) { autoplayFresh.current = null; setAutoplayView(null); setEditedIds(new Set()); }
     };
     // A seek made while paused loads and positions the take; the sound starts only when the reader resumes.
     if (hold) return;
-    a.play().catch((e: unknown) => { if (pausedBeforeStart(e)) return; setPlaying(null); setJobError(errorText(e)); });
-  }, [pid]);
+    a.play().catch((e: unknown) => failPlayback(a, e));
+  }, [pid, failPlayback, t]);
 
   useEffect(() => {
     if (!job) return;

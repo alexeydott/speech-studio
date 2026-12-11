@@ -56,3 +56,12 @@ export function pauseRemaining(ms: number, beganAt: number, now: number, rate = 
 export function pauseLeftNow(wait: PauseWait): number {
   return pauseRemaining(wait.pause, wait.began, Date.now(), wait.rate);
 }
+
+/** A detached player can still reject play() or emit a media error after a seek or stop. */
+export function handlePlaybackFailure<T>(
+  player: T, active: T | null, reason: unknown, stop: () => void, report: (error: unknown) => void,
+): void {
+  if (player !== active || (reason instanceof DOMException && reason.name === "AbortError")) return;
+  stop();
+  report(reason);
+}
