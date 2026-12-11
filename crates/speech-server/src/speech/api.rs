@@ -956,15 +956,15 @@ fn undo_keep_recording(p: &SpeechPaths, pid: &str, bid: &str, n: u32, before: &s
             let restored = before.active.filter(|old| block.takes.iter().any(|t| t.n == *old));
             let last = block.takes.iter().filter(|t| t.n != n).map(|t| t.n).max();
             let final_active = if untouched || block.active == Some(n) { restored.or(last) } else { block.active };
-            let final_text = if untouched { before.text.clone() } else { block.text.clone() };
-            let final_review = if untouched {
+            let final_text = if block.text == text { before.text.clone() } else { block.text.clone() };
+            let final_review = if block.review.is_empty() {
                 if final_active == before.active { before.review.clone() } else { String::new() }
             } else if block.active == Some(n) {
                 String::new()
             } else {
                 block.review.clone()
             };
-            let final_own_ref = if untouched { before.own_ref.clone() } else { block.own_ref.clone() };
+            let final_own_ref = if block.own_ref.as_ref().is_some_and(|r| r.file == ref_file && r.text == text && r.whole == whole) { before.own_ref.clone() } else { block.own_ref.clone() };
             (final_text, final_active, final_review, final_own_ref)
         };
         // the key and the block error of the state the rollback leaves: a fallback take whose saved check failed is not
