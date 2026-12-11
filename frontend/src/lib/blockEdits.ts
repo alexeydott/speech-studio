@@ -30,7 +30,6 @@ export function setChapterVoice(chapter: Chapter, voice: string | null): number 
     if ((block.voice ?? null) !== voice) {
       changed++;
       block.review = undefined;
-      block.approved_take = undefined;
     }
     block.voice = voice;
   }
