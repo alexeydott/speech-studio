@@ -191,6 +191,25 @@ describe("saves of the window", () => {
     expect(firstText(api!.project!)).toBe("two");
   });
 
+  it("does not let a reload race a queued save", async () => {
+    const base = project([block("a", "one", [take(1)])]);
+    speech.get.mockResolvedValue(base);
+    const write = deferred<SpeechProject>();
+    speech.put.mockImplementationOnce(() => write.promise);
+    await render();
+    await act(async () => { api!.edit((p) => ({ ...p, chapters: [{ id: "c", title: "", blocks: [block("a", "two", [take(1)])] }] })); });
+    let flushing!: Promise<void>;
+    await act(async () => { flushing = api!.flush(); });
+    expect(speech.put).toHaveBeenCalledTimes(1);
+    speech.get.mockClear();
+    await act(async () => { await api!.reload(); });
+    expect(speech.get).not.toHaveBeenCalled();
+    await act(async () => { write.resolve(project([block("a", "two", [take(1)])])); await flushing; });
+    await tick();
+    expect(speech.get).toHaveBeenCalledTimes(1);
+    expect(firstText(api!.project!)).toBe("two");
+  });
+
   it("puts the kept copy on the answer a partial recovery saved before it failed", async () => {
     const base = project([block("a", "one", [take(1)])]);
     // A job voiced take 2 while the window changed the text of the block.

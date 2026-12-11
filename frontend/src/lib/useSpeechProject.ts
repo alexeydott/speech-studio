@@ -133,6 +133,9 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
     disposed.current = false;
     // a conflict keeps the local state until the person chooses one of its ways out
     if (writeBlocked.current) { missed.current = true; return; }
+    // A reload requested while a debounce or PUT is outstanding must follow that write; otherwise its older GET can
+    // become the installed base while the queued PUT is still committing a different snapshot.
+    if (timer.current !== null || busy.current > 0) { missed.current = true; return; }
     // an edit waits in a merged rebase: a plain read would install the disk state and drop it
     if (rebase.current || rebaseWanted.current) { missed.current = true; return; }
     const at = epoch.current;
@@ -250,6 +253,7 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
           return;
         }
         forgetConflict();
+        writeBlocked.current = false;
         setError(null);
         baseRev.current = rev;
         // the acknowledged base is what the server answered; the merged local part is not saved yet
@@ -392,9 +396,22 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
   useEffect(() => { reloadRef.current = reloadMerged; }, [reloadMerged]);
 
   const flush = useCallback(async () => {
-    await save();
-    if (rebaseRead.current) await rebaseRead.current;
-    await pending.current;
+    for (;;) {
+      await save();
+      const reading = rebaseRead.current;
+      if (reading) await reading;
+      const queued = pending.current;
+      await queued;
+      if (queued !== pending.current || timer.current !== null || busy.current > 0) continue;
+      if (rebase.current || rebaseWanted.current || mergeMissed.current) {
+        if (!rebase.current && rebaseWanted.current) reloadRef.current();
+        const nextRead = rebaseRead.current;
+        if (nextRead) await nextRead;
+        else await new Promise<void>((resolve) => { window.setTimeout(resolve, 0); });
+        continue;
+      }
+      return;
+    }
   }, [save]);
 
   /** Save what waits now and wait for the chain; a failed save rejects with its cause, so an action that destroys state
@@ -472,6 +489,8 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
   }, [schedule, doc, onLocalChange]);
 
   const step = useCallback((from: React.MutableRefObject<T[]>, to: React.MutableRefObject<T[]>) => {
+    // History snapshots predate the whole-document response and cannot be replayed safely onto it.
+    if (replacing.current) return;
     const cur = latest.current;
     const target = from.current[from.current.length - 1];
     if (!cur || !target) return;
