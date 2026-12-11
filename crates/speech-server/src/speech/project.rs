@@ -810,20 +810,35 @@ pub fn chapters_from_text(text: &str, split: &str, narrator: &str, title: &str) 
 pub fn from_blank_lines(name: &str, text: &str, narrator: &str) -> SpeechProject {
     let text = lf(text);
     let text = blank_lines_empty(&text);
+    let tags = dialog_tags(&text);
     let mut blocks: Vec<Block> = Vec::new();
-    for p in text.split("\n\n").map(|p| p.split_whitespace().collect::<Vec<_>>().join(" ")) {
+    for p in text.split("\n\n") {
+        let lines: Vec<&str> = p.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+        let tagged: Vec<(String, String)> = tags.as_ref().into_iter().flat_map(|tags| {
+            lines.iter().filter_map(|line| tags.get(*line).and_then(Option::as_ref).cloned())
+        }).collect();
+        let speaker = tagged.first().map(|(speaker, _)| speaker).filter(|speaker| {
+            tagged.len() == lines.len() && tagged.iter().all(|(other, _)| other == *speaker)
+        });
+        let spoken = lines.iter().map(|line| {
+            if speaker.is_some() {
+                tags.as_ref().and_then(|tags| tags.get(*line)).and_then(Option::as_ref).map_or(*line, |(_, text)| text.as_str())
+            } else {
+                *line
+            }
+        }).collect::<Vec<_>>().join(" ");
         // a surplus blank line is no paragraph at all: only a paragraph that says nothing (a scene break marker) spaces blocks
-        if p.is_empty() {
+        if spoken.is_empty() {
             continue;
         }
-        if says_nothing(&p) {
+        if says_nothing(&spoken) {
             // a paragraph that says nothing is a scene break: it spaces the blocks around it, it is not a block of its own
             if let Some(prev) = blocks.last_mut() {
                 prev.pause_ms = Some(prev.pause_ms.unwrap_or(0).max(SCENE_BREAK_MS));
             }
             continue;
         }
-        blocks.push(Block { id: new_id(), speaker: narrator.to_string(), text: p, ..Default::default() });
+        blocks.push(Block { id: new_id(), speaker: speaker.cloned().unwrap_or_else(|| narrator.to_string()), text: spoken, ..Default::default() });
     }
     SpeechProject { name: name.to_string(), created: now(), chapters: vec![Chapter { id: new_id(), title: String::new(), blocks }], ..Default::default() }
 }
@@ -1111,6 +1126,15 @@ mod tests {
         let split = from_text("Book", &text, "Narrator");
         assert!(split.blocks().count() > 2, "the default split cuts the long paragraph");
     }
+
+    #[test]
+    fn blank_paragraphs_with_clear_speaker_labels_store_the_labels_as_speakers() {
+        let project = from_blank_lines("Book", "Anna: Hello.\n\nBob: Hi.", "Narrator");
+        let blocks: Vec<_> = project.blocks().collect();
+        assert_eq!(blocks.iter().map(|block| block.speaker.as_str()).collect::<Vec<_>>(), vec!["Anna", "Bob"]);
+        assert_eq!(blocks.iter().map(|block| block.text.as_str()).collect::<Vec<_>>(), vec!["Hello.", "Hi."]);
+    }
+
     #[test]
     fn one_voice_speaks_every_block_with_the_project_s_and_keeps_the_cast() {
         let mut p = SpeechProject::default();

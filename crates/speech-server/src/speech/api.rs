@@ -2825,6 +2825,37 @@ mod route_tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn deleting_a_project_waits_for_the_project_writer() {
+        let root = tempfile::tempdir().unwrap();
+        let pid = saved_project(root.path());
+        let ws = root.path().join("workspace");
+        let app = crate::build_router(crate::AppState::new(root.path()));
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (go_tx, go_rx) = std::sync::mpsc::channel();
+        let edit_ws = ws.clone();
+        let edit_pid = pid.clone();
+        let holder = std::thread::spawn(move || {
+            crate::speech::edit(&edit_ws, &edit_pid, |project| {
+                project.name = "Saved before deletion".into();
+                started_tx.send(()).unwrap();
+                go_rx.recv().unwrap();
+            })
+            .unwrap();
+        });
+        started_rx.recv().unwrap();
+        let delete_pid = pid.clone();
+        let mut deletion = tokio::spawn(async move {
+            send(&app, request("DELETE", &format!("/projects/{delete_pid}"), Value::Null)).await
+        });
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(150), &mut deletion).await.is_err(), "delete must wait for the project writer");
+        go_tx.send(()).unwrap();
+        holder.join().unwrap();
+        let (status, _) = deletion.await.unwrap();
+        assert_eq!(status, StatusCode::OK);
+        assert!(!ws.join(&pid).join("project.json").is_file());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_replacement_waits_for_another_edit_and_does_not_lose_its_change() {
         let _language = crate::i18n::test_language("ru");
         let root = tempfile::tempdir().unwrap();
