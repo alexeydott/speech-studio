@@ -4,6 +4,14 @@ What changed, newest first. Dates are release dates; the app is versioned by its
 build. Every change a user can see is written here in the commit that makes it, and the
 release notes on GitHub are taken from the release's section.
 
+## 0.6.1-preview.2 — 2026-12-14
+
+### Fixed
+
+- **Drama 3** keeps parenthetical prose in narration and take checks while omitting recognized delivery cues.
+- **Block playback** stops after one block when continuous playback is off. “Listen from here” still plays the sequence.
+- **Diagnostics and exports** report the desktop version, including preview suffixes.
+
 ## 0.6.1-preview.1 — 2026-12-11
 
 ### Added

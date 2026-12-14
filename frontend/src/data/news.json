@@ -1,5 +1,26 @@
 [
   {
+    "id": "speech-studio-0-6-1-preview-2",
+    "date": "2026-12-14",
+    "release": "https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.2",
+    "title": {
+      "en": "Speech Studio 0.6.1-preview.2",
+      "ru": "Speech Studio 0.6.1-preview.2",
+      "zh": "Speech Studio 0.6.1-preview.2",
+      "es": "Speech Studio 0.6.1-preview.2",
+      "fr": "Speech Studio 0.6.1-preview.2",
+      "pt": "Speech Studio 0.6.1-preview.2"
+    },
+    "body": {
+      "en": "Drama 3 now reads ordinary text in parentheses. Turn off continuous playback to review one block at a time. Diagnostics and exports show the desktop version.",
+      "ru": "Drama 3 снова озвучивает обычный текст в скобках. Отключите непрерывное воспроизведение, чтобы проверять по одному блоку. Диагностика и экспорт показывают версию приложения.",
+      "zh": "Drama 3 现在会朗读括号内的普通文本。关闭连续播放即可逐段检查。诊断和导出信息会显示桌面应用版本。",
+      "es": "Drama 3 vuelve a leer el texto normal entre paréntesis. Desactiva la reproducción continua para revisar cada bloque por separado. Los diagnósticos y las exportaciones muestran la versión de la aplicación.",
+      "fr": "Drama 3 lit à nouveau le texte courant entre parenthèses. Désactivez la lecture continue pour vérifier chaque bloc séparément. Les diagnostics et les exports indiquent la version de l’application.",
+      "pt": "O Drama 3 voltou a ler o texto comum entre parênteses. Desative a reprodução contínua para revisar um bloco por vez. Os diagnósticos e as exportações mostram a versão do aplicativo."
+    }
+  },
+  {
     "id": "speech-studio-0-6-1-preview-1",
     "date": "2026-12-11",
     "release": "https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.1",

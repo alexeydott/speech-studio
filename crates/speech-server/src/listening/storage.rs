@@ -108,14 +108,15 @@ mod tests {
     fn a_listening_read_names_the_revision_its_body_was_read_at() {
         let root = tempfile::tempdir().unwrap();
         let ws = root.path();
+        let pid = format!("listen{}", uuid::Uuid::new_v4().simple());
         let mut project = ListenProject::new("Recording", "in.wav", "file");
-        save(ws, "listen1", &project).unwrap();
-        let (body, rev) = load_value_with_revision(ws, "listen1").unwrap();
+        save(ws, &pid, &project).unwrap();
+        let (body, rev) = load_value_with_revision(ws, &pid).unwrap();
         assert_eq!(rev, 1, "a project saved once is at revision 1");
         assert_eq!(body["name"], "Recording");
         project.name = "Renamed".into();
-        save(ws, "listen1", &project).unwrap();
-        let (body, rev) = load_value_with_revision(ws, "listen1").unwrap();
+        save(ws, &pid, &project).unwrap();
+        let (body, rev) = load_value_with_revision(ws, &pid).unwrap();
         assert_eq!(rev, 2, "the revision and the body advance together");
         assert_eq!(body["name"], "Renamed");
     }
@@ -124,19 +125,20 @@ mod tests {
     fn stale_recognition_edits_cannot_replace_a_newer_transcript() {
         let root = tempfile::tempdir().unwrap();
         let ws = root.path();
-        let mut original = ListenProject::new("Recording", "in.wav", "file");
-        save(ws, "listen1", &original).unwrap();
+        let pid = format!("listen{}", uuid::Uuid::new_v4().simple());
+        let original = ListenProject::new("Recording", "in.wav", "file");
+        save(ws, &pid, &original).unwrap();
         let mut stale_edit = original.clone();
         stale_edit.name = "Edited".into();
 
         let mut recognized = original;
         recognized.recognition += 1;
         recognized.lines.push(super::super::project::Line::default());
-        save(ws, "listen1", &recognized).unwrap();
+        save(ws, &pid, &recognized).unwrap();
 
-        let error = save_if_recognition(ws, "listen1", &mut stale_edit, 0).unwrap_err();
+        let error = save_if_recognition(ws, &pid, &mut stale_edit, 0).unwrap_err();
         assert!(error.starts_with(crate::app::PROJECT_CHANGED));
-        let saved = load(ws, "listen1").unwrap();
+        let saved = load(ws, &pid).unwrap();
         assert_eq!(saved.recognition, 1);
         assert_eq!(saved.lines.len(), 1);
         assert_eq!(saved.name, "Recording");

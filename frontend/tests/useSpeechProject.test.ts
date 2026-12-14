@@ -7,10 +7,10 @@ import type { Block, QcSettings, SpeechParams, SpeechProject, SpeechSettings, Ta
 import { useSpeechProject } from "../src/lib/useSpeechProject";
 
 /** The saves of the window, driven by the test: `get` answers with the server's copy, `put` records what was sent. */
-const speech = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), rev: undefined as number | undefined }));
+const speech = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), getRev: undefined as number | undefined, putRev: undefined as number | undefined }));
 vi.mock("../src/lib/speech", () => ({ speechApi: {
-  getWithRev: async (pid: string) => { const rev = speech.rev; return { project: await speech.get(pid), rev }; },
-  putWithRev: async (pid: string, project: unknown) => { const rev = speech.rev; return { project: await speech.put(pid, project), rev }; },
+  getWithRev: async (pid: string) => ({ project: await speech.get(pid), rev: speech.getRev }),
+  putWithRev: async (pid: string, project: unknown) => ({ project: await speech.put(pid, project), rev: speech.putRev }),
 }, engineOf: () => "higgs" }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -63,7 +63,8 @@ let container: HTMLElement;
 beforeEach(() => {
   speech.get.mockReset();
   speech.put.mockReset();
-  speech.rev = undefined;
+  speech.getRev = undefined;
+  speech.putRev = undefined;
   api = null;
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -99,6 +100,38 @@ describe("saves of the window", () => {
     await render();
     await act(async () => { api!.edit((p) => ({ ...p, chapters: [{ id: "c", title: "", blocks: [block("a", "two", [take(1)])] }] })); });
     await expect(act(async () => { await api!.flushStrict(); })).rejects.toThrow("the studio did not answer");
+  });
+
+  it("waits for a newer queued save rather than reporting an older PUT failure", async () => {
+    const base = project([block("a", "one", [take(1)])]);
+    const newer = project([block("a", "three", [take(1)])]);
+    const firstPut = deferred<SpeechProject>();
+    const secondPut = deferred<SpeechProject>();
+    speech.get.mockResolvedValue(base);
+    speech.put.mockImplementationOnce(() => firstPut.promise).mockImplementationOnce(() => secondPut.promise);
+    await render();
+    await act(async () => { api!.edit((p) => ({ ...p, chapters: project([block("a", "two", [take(1)])]).chapters })); });
+    let firstFlush!: Promise<void>;
+    let firstResult = "pending";
+    await act(async () => {
+      firstFlush = api!.flushStrict().then(() => { firstResult = "saved"; }, () => { firstResult = "failed"; });
+    });
+    expect(speech.put).toHaveBeenCalledTimes(1);
+    await act(async () => { api!.edit((p) => ({ ...p, chapters: newer.chapters })); });
+    let secondFlush!: Promise<void>;
+    await act(async () => { secondFlush = api!.flush(); });
+    expect(speech.put).toHaveBeenCalledTimes(1);
+
+    await act(async () => { firstPut.reject(new Error("the older write failed")); });
+    await tick();
+    const whileNewerPending = { error: api!.error, result: firstResult };
+    expect(speech.put).toHaveBeenCalledTimes(2);
+    expect(firstText(speech.put.mock.calls[1][1] as SpeechProject)).toBe("three");
+
+    await act(async () => { secondPut.resolve(newer); await Promise.all([firstFlush, secondFlush]); });
+    expect(whileNewerPending).toEqual({ error: null, result: "pending" });
+    expect(firstResult).toBe("saved");
+    expect(firstText(api!.project!)).toBe("three");
   });
 
   it("a flush waits for the save on its way and for the one queued behind it", async () => {
@@ -223,19 +256,39 @@ describe("saves of the window", () => {
     expect(firstText(api!.project!)).toBe("two");
   });
 
-  it("accepts a newer revision returned by a reload deferred behind a save", async () => {
+  it("keeps the acknowledged save when a deferred manual reload returns an older revision", async () => {
     const base = project([block("a", "one", [take(1)])]);
-    speech.get.mockResolvedValue(base);
+    speech.getRev = 1;
+    speech.putRev = 2;
+    speech.get.mockResolvedValueOnce(base).mockResolvedValueOnce(base);
     const write = deferred<SpeechProject>();
-    speech.rev = 1;
     speech.put.mockImplementationOnce(() => write.promise);
     await render();
     await act(async () => { api!.edit((p) => ({ ...p, chapters: [{ id: "c", title: "", blocks: [block("a", "two", [take(1)])] }] })); });
     let flushing!: Promise<void>;
     await act(async () => { flushing = api!.flush(); });
-    speech.get.mockResolvedValue(project([block("a", "server update", [take(1), take(2)])]));
-    speech.rev = 2;
     await act(async () => { await api!.reload(); });
+    expect(speech.get).toHaveBeenCalledTimes(1);
+    await act(async () => { write.resolve(project([block("a", "two", [take(1)])])); await flushing; });
+    await tick();
+    expect(speech.get).toHaveBeenCalledTimes(2);
+    expect(firstText(api!.project!)).toBe("two");
+  });
+
+  it("accepts a newer revision from a deferred manual reload after a save", async () => {
+    const base = project([block("a", "one", [take(1)])]);
+    const remote = project([{ ...block("a", "server update", [take(1), take(2)]), active: 2 }]);
+    speech.getRev = 1;
+    speech.putRev = 2;
+    speech.get.mockResolvedValueOnce(base).mockResolvedValueOnce(remote);
+    const write = deferred<SpeechProject>();
+    speech.put.mockImplementationOnce(() => write.promise);
+    await render();
+    await act(async () => { api!.edit((p) => ({ ...p, chapters: [{ id: "c", title: "", blocks: [block("a", "two", [take(1)])] }] })); });
+    let flushing!: Promise<void>;
+    await act(async () => { flushing = api!.flush(); });
+    await act(async () => { await api!.reload(); });
+    speech.getRev = 3;
     await act(async () => { write.resolve(project([block("a", "two", [take(1)])])); await flushing; });
     await tick();
     expect(speech.get).toHaveBeenCalledTimes(2);
