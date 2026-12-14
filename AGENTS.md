@@ -147,6 +147,26 @@ cargo run -p speech-server --example readme-downloads   # README download tables
 - The desktop shell is built on its own (`desktop/src-tauri`, `npx tauri build`); see
   `desktop/src-tauri/STAGING.md`.
 
+## Windows test environments for Codex and Dot
+
+- Create every temporary test environment in a unique run directory under
+  `F:\workspace\temp\.workspace\`. Point `SPEECH_STUDIO_ROOT` and `SPEECH_STUDIO_MODELS_ROOT`
+  at the run directory and its local models directory for that test process.
+- Reserve `F:\speech-studio\target` exclusively for Cargo build outputs.
+- Use NTFS hard links for shared model files. Treat their contents as read-only through every
+  link. Use isolated writable fixtures for tests that modify or replace model data.
+- Save test results and diagnostic logs separately from the disposable environment, outside
+  both the run directory and Cargo's target directory.
+- After download tests stop, check the run directory for leftover `.part` files without
+  following junctions. Record any leftovers in the test report before cleanup.
+- Before recursive cleanup, detach directory junctions inside the run directory by removing
+  only the links. Never traverse or delete their targets. If detachment fails, stop cleanup
+  and report the affected path.
+- Clean up each run's temporary environment after testing, including failed or cancelled runs.
+  Stop its processes first and remove only the directory owned by that run.
+- When reporting disk usage, count hard-linked files once per volume and file ID. Exclude
+  files with surviving links elsewhere from estimates of reclaimable space.
+
 ## Changelog
 
 - A change that a user can see is written to `CHANGELOG.md` in the same commit, in the
