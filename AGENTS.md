@@ -150,7 +150,7 @@ cargo run -p speech-server --example readme-downloads   # README download tables
 ## Windows test environments for Codex and Dot
 
 - Create every temporary test environment in a unique run directory under
-  `F:\workspace\temp\.workspaces\`. Point `SPEECH_STUDIO_ROOT` and `SPEECH_STUDIO_MODELS_ROOT`
+  `F:\speech-studio\temp\.workspaces\`. Point `SPEECH_STUDIO_ROOT` and `SPEECH_STUDIO_MODELS_ROOT`
   at the run directory and its local models directory for that test process.
 - Reserve `F:\speech-studio\target` exclusively for Cargo build outputs.
 - Use NTFS hard links for shared model files. Treat their contents as read-only through every
