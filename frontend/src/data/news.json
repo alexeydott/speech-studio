@@ -1,5 +1,26 @@
 [
   {
+    "id": "speech-studio-0-6-1-preview-4",
+    "date": "2026-12-16",
+    "release": "https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.4",
+    "title": {
+      "en": "Speech Studio 0.6.1-preview.4",
+      "ru": "Speech Studio 0.6.1-preview.4",
+      "zh": "Speech Studio 0.6.1-preview.4",
+      "es": "Speech Studio 0.6.1-preview.4",
+      "fr": "Speech Studio 0.6.1-preview.4",
+      "pt": "Speech Studio 0.6.1-preview.4"
+    },
+    "body": {
+      "en": "Turn on Continuous beside Play to listen to ready blocks and skip gaps without starting synthesis. Right-click a block and choose “How to speak…” to set tone, tempo, pauses and expression tags. Drama 3 now handles punctuation in directions without adding a stray syllable before the line.",
+      "ru": "Включите «Подряд» рядом с кнопкой воспроизведения, чтобы слушать готовые блоки и пропускать неозвученные без запуска синтеза. Щёлкните по блоку правой кнопкой и выберите «Как произносить…», чтобы задать тембр, темп, паузы и теги экспрессии. Исправлена ошибка Drama 3, из-за которой точка в указании добавляла лишний слог перед репликой.",
+      "zh": "开启播放键旁的“连续播放”，即可只听已配音的段落，跳过缺少音频的段落且不会启动合成。右键点击段落，选择“朗读方式…”，即可设置音色、语速、停顿和表情标签。修复了 Drama 3 因朗读指令中的标点而在台词开头多读一个音节的问题。",
+      "es": "Activa «Continuo» junto al botón de reproducción para escuchar los bloques listos y saltar los que no tienen audio sin iniciar la síntesis. Haz clic derecho en un bloque y elige «Cómo leer…» para ajustar el tono, el ritmo, las pausas y las etiquetas de expresión. Se corrigió un error de Drama 3 que añadía una sílaba al inicio de la frase por la puntuación de las indicaciones.",
+      "fr": "Activez « En continu » près du bouton de lecture pour écouter les blocs prêts et ignorer ceux sans audio sans lancer la synthèse. Faites un clic droit sur un bloc et choisissez « Comment lire… » pour régler le timbre, le débit, les pauses et les balises d’expression. Un défaut de Drama 3 qui ajoutait une syllabe en début de réplique à cause de la ponctuation des consignes a été corrigé.",
+      "pt": "Ative «Contínuo» ao lado do botão de reprodução para ouvir os blocos prontos e pular os que não têm áudio sem iniciar a síntese. Clique com o botão direito em um bloco e escolha «Como ler…» para ajustar o timbre, o ritmo, as pausas e as tags de expressão. Corrigimos um erro do Drama 3 que acrescentava uma sílaba no início da fala por causa da pontuação nas instruções."
+    }
+  },
+  {
     "id": "speech-studio-0-6-1-preview-3",
     "date": "2026-12-16",
     "release": "https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.3",

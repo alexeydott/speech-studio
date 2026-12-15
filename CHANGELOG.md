@@ -6,6 +6,8 @@ release notes on GitHub are taken from the release's section.
 
 ## Unreleased
 
+## 0.6.1-preview.4 — 2026-12-16
+
 ### Added
 
 - **Block delivery** — right-click a block to edit its delivery instructions, tone, expression tags, pauses, tempo and playback effect together.

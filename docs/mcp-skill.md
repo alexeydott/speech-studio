@@ -100,6 +100,8 @@ Call `settings_set` with `{"key":"higgs_model","value":"D:/voices/Demo"}`, subst
   them it goes on after a pause; `take` plays another take of the block and, while the block plays, switches to it from
   the same moment, an A/B of two takes), `player_pause`, `player_seek`, `player_set` (volume, speed and, in a Listening recording, `loop`: the phrase under the playhead round and round), `player_state`.
   `ui_press_key` Ctrl+K opens the command palette: every action of the window by name.
+- To play existing audio only, use `editor_open`, `editor_select` and `ui_read_page`. Use `ui_click` to enable **Continuous** if needed and press Play. Verify progress with `editor_state`. Gaps are skipped. For one block use `player_play` without `on`. Only use `on=true` when synthesis of missing blocks is wanted.
+- For **How to speak…**, read `studio_guide` with `{"topic":"tags"}` and fetch `project_get`. Edit the requested unapproved block's `direction` for supported voices and its `text` for expression, pause and rate tags. Preserve other blocks and takes. Send the whole project with `project_update`. On `project_changed` read it again and reconcile the edit. Render changed speech separately when requested.
 - **The journal**: every change you make to projects, recordings, voices, models, keys and settings is written into the
   window's activity log with the name of what it changed, and stays there after a restart. `journal_get` reads it,
   `journal_note` writes a line for the user, `journal_delete` removes one, `journal_clear` empties it.

@@ -6,7 +6,7 @@ a voice, export the result.
 
 ## Install or upgrade the Windows fork
 
-Download [v0.6.1-preview.3](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.3). For a new installation, use the NSIS installer or
+Download [v0.6.1-preview.4](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.4). For a new installation, use the NSIS installer or
 extract the complete portable ZIP and run `speech-studio.exe`. The standalone EXE is not a
 complete installation. Back up your data and close the app before upgrading. For an existing NSIS
 installation, use the same install location. To refresh a portable copy, keep a backup and
@@ -60,6 +60,20 @@ For agent control, open `studio://guide/higgs-lora` or call `studio_guide` with 
 5. **Export.** «Экспорт» → format (wav/mp3/flac), quality, and «Частями» for a long voicing:
    a part per chapter or per 1–10 hours. The dialog shows every finished file — and «Сохранить все
    файлы в папку» saves them together, with subtitles when they were asked for.
+
+### Listening and adjusting delivery
+
+Turn on **Continuous** beside Play and start from a ready row or the player. The player follows
+the project order, respects pauses and skips hidden blocks and blocks without current audio.
+It leaves gaps unvoiced. Turn it off to stop at the end of the current block.
+
+Right-click a block's status or row outside its text field and choose **How to speak…**.
+Use a direction for tone or timbre when the voice supports it. These are suggestions to the
+engine. Select words to change their rate, or start at the beginning for the whole line.
+Add pauses and expression tags, then choose **Apply**. Only that block changes. Render it
+again to hear new text, tags or directions. A playback effect works on existing audio.
+Approved blocks are locked. For an older Drama 3 take with an extra syllable before the line,
+render the affected block again. Updating the app leaves saved audio intact.
 
 ### How long a book takes
 

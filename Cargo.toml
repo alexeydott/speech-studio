@@ -14,7 +14,7 @@ members = [
 exclude = ["desktop/src-tauri"]
 
 [workspace.package]
-version = "0.6.1-preview.3"
+version = "0.6.1-preview.4"
 edition = "2021"
 license = "MIT"
 

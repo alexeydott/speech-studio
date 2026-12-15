@@ -8,7 +8,7 @@
 
 [![License](https://img.shields.io/github/license/timoncool/speech-studio?style=flat-square)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/timoncool/speech-studio?style=flat-square)](https://github.com/timoncool/speech-studio/stargazers)
-[![Windows preview](https://img.shields.io/github/v/release/alexeydott/speech-studio?include_prereleases&label=Windows%20fork&style=flat-square)](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.3)
+[![Windows preview](https://img.shields.io/github/v/release/alexeydott/speech-studio?include_prereleases&label=Windows%20fork&style=flat-square)](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.4)
 [![Upstream release](https://img.shields.io/github/v/release/timoncool/speech-studio?include_prereleases&label=upstream%20release&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Upstream downloads](https://img.shields.io/github/downloads/timoncool/speech-studio/total?label=upstream%20downloads&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Last commit](https://img.shields.io/github/last-commit/alexeydott/speech-studio?style=flat-square)](https://github.com/alexeydott/speech-studio/commits)
@@ -219,13 +219,13 @@ On an NVIDIA machine the only thing you install by hand is a recent **[NVIDIA dr
 ## Quick start
 
 <!-- fork-release:start -->
-**Windows fork preview: [v0.6.1-preview.3](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.3).** In Settings → Models, merge a voice LoRA into Higgs Audio v3 locally with Q8_0, Q6_K or Q4_K_M. You can also preview and pair voices, and large books open faster. For portable upgrades, extract the entire ZIP so the interface and executable match.
+**Windows fork preview: [v0.6.1-preview.4](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.4).** Turn on Continuous beside Play to listen to ready blocks and skip gaps without starting synthesis. Right-click a block and choose “How to speak…” to set tone, tempo, pauses and expression tags. Drama 3 now handles punctuation in directions without adding a stray syllable before the line. For portable upgrades, extract the entire ZIP so the interface and executable match.
 
 1. Download the NSIS installer, or extract the entire portable ZIP and run `speech-studio.exe` from the extracted folder. The standalone EXE is for an existing folder with the matching resources, not a fresh installation.
 2. When upgrading, back up the app’s data and close Speech Studio. Install over the same location to keep its existing data. On first run, choose which models and engines to download.
 3. Paste text and choose **Create**, or switch to **Listening** and drop a recording.
 
-[Windows preview](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.3) · [Windows update feed](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [Build from source](desktop/src-tauri/STAGING.md)
+[Windows preview](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.4) · [Windows update feed](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [Build from source](desktop/src-tauri/STAGING.md)
 <!-- fork-release:end -->
 
 > On Windows, the portable build keeps data next to the EXE and needs a writable folder. The installer also uses the app folder when writable; otherwise it uses `%LOCALAPPDATA%\Speech Studio`. On Linux the data folder is `~/.local/share/speech-studio`; on macOS it is `~/Library/Application Support/Speech Studio`.
