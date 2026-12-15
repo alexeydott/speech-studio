@@ -6,9 +6,11 @@ release notes on GitHub are taken from the release's section.
 
 ## Unreleased
 
+## 0.6.1-preview.3 — 2026-12-16
+
 ### Added
 
-- **Custom Higgs voices from LoRA** can be merged offline in Settings → Models → Voice · TTS, through MCP (`higgs_lora_merge`) or with [voice-merge](docs/CUSTOM-VOICE-LORA.md). Choose Q8_0, Q6_K or Q4_K_M, track progress, cancel or apply the new model after completion. Speech Studio detects replaced weights and reports missing custom models.
+- **Custom Higgs voices from LoRA** can be merged offline in Settings → Models → Voice · TTS, through MCP (`higgs_lora_merge`) or with [voice-merge](https://github.com/alexeydott/speech-studio/blob/v0.6.1-preview.3/docs/CUSTOM-VOICE-LORA.md). Choose Q8_0, Q6_K or Q4_K_M, track progress, cancel or apply the new model after completion. Speech Studio detects replaced weights and reports missing custom models.
 - **Voice previews** play the selected library sample directly from project and cast selectors.
 - **Voice pairing** ranks filtered library voices by pitch and timbre, with optional local Jev comparisons. Choose a close match or a complementary voice for dialogue and audition the results without generating speech.
 

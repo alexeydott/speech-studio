@@ -1,5 +1,26 @@
 [
   {
+    "id": "speech-studio-0-6-1-preview-3",
+    "date": "2026-12-16",
+    "release": "https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.3",
+    "title": {
+      "en": "Speech Studio 0.6.1-preview.3",
+      "ru": "Speech Studio 0.6.1-preview.3",
+      "zh": "Speech Studio 0.6.1-preview.3",
+      "es": "Speech Studio 0.6.1-preview.3",
+      "fr": "Speech Studio 0.6.1-preview.3",
+      "pt": "Speech Studio 0.6.1-preview.3"
+    },
+    "body": {
+      "en": "In Settings → Models, merge a voice LoRA into Higgs Audio v3 locally with Q8_0, Q6_K or Q4_K_M. You can also preview and pair voices, and large books open faster.",
+      "ru": "В разделе «Настройки → Модели» можно локально объединить голосовой адаптер LoRA с Higgs Audio v3 в Q8_0, Q6_K или Q4_K_M. Появились прослушивание образцов и подбор пар голосов. Большие книги открываются быстрее.",
+      "zh": "在“设置 → 模型”中，可在本机将语音 LoRA 适配器合并到 Q8_0、Q6_K 或 Q4_K_M 量化的 Higgs Audio v3 模型中。现在还可试听样本并搭配声音。大型书籍的打开速度也更快了。",
+      "es": "En Configuración → Modelos puedes fusionar una LoRA de voz con Higgs Audio v3 en tu equipo usando Q8_0, Q6_K o Q4_K_M. También puedes escuchar muestras y emparejar voces. Los libros grandes se abren más rápido.",
+      "fr": "Dans Paramètres → Modèles, fusionnez localement un adaptateur vocal LoRA avec Higgs Audio v3 en Q8_0, Q6_K ou Q4_K_M. Vous pouvez écouter des extraits et associer des voix. Les gros livres s’ouvrent plus vite.",
+      "pt": "Em Configurações → Modelos, você pode integrar uma LoRA de voz ao Higgs Audio v3 no seu computador com Q8_0, Q6_K ou Q4_K_M. Também pode ouvir amostras e formar pares de vozes. Livros grandes abrem mais rápido."
+    }
+  },
+  {
     "id": "speech-studio-0-6-1-preview-2",
     "date": "2026-12-14",
     "release": "https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.2",

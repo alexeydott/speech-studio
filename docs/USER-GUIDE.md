@@ -6,7 +6,7 @@ a voice, export the result.
 
 ## Install or upgrade the Windows fork
 
-Download [v0.6.1-preview.2](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.2). For a new installation, use the NSIS installer or
+Download [v0.6.1-preview.3](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.3). For a new installation, use the NSIS installer or
 extract the complete portable ZIP and run `speech-studio.exe`. The standalone EXE is not a
 complete installation. Back up your data and close the app before upgrading. For an existing NSIS
 installation, use the same install location. To refresh a portable copy, keep a backup and
