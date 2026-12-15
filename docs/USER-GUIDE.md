@@ -16,9 +16,15 @@ extract the complete ZIP, not just the EXE. On Windows, locate your data in the 
 In a speech project, select blocks and choose **Spell out numbers** to expand numbers, dates
 and degrees using the block or project language. Undo restores the original text. When the
 dictionary reports a conflict, choose whether to keep your draft or load the saved rules.
-To use a custom Higgs model, open **Settings → Models → Voicing** and give the folder containing
-one GGUF file, `config.json` and `tokenizer.json`. Merge a LoRA offline before selecting it.
 Russian stress (RUAccent) and voice similarity (WeSpeaker) can be enabled together.
+
+## Custom Higgs voice from a LoRA
+
+Use [the fork’s offline merge guide](CUSTOM-VOICE-LORA.md) to build `voice-merge` from source and combine a compatible voice adapter with the downloaded Higgs Audio v3 Q8_0 package. The merge writes a separate folder with one GGUF and its configuration files. Allow at least 6 GB of free disk space. Keep the original model for comparison.
+
+When the current render finishes, open **Settings → Models → Voicing**. Paste the absolute output folder into **A Higgs model of mine (LoRA merged)** and press **Apply**. Listen to a newly voiced sentence. Choose **Back to the download** to restore the installed model. If the folder moves or disappears, select its new location or clear the choice.
+
+For agent control, open `studio://guide/higgs-lora` or call `studio_guide` with `{"topic":"higgs-lora"}`. The guide covers the offline command and the MCP calls to select, verify and restore a model.
 
 ## An audiobook from a text file
 

@@ -23,6 +23,14 @@ The limit for a single POST to /mcp is 64 MiB, including the JSON-RPC envelope.
 Read `result.structuredContent` for complete JSON from tools. This includes full chapter baselines and director reports
 when the text preview reaches its length limit.
 
+## Custom Higgs voice from a LoRA
+
+Start with `studio_status` and call `studio_guide` with `{"topic":"higgs-lora"}` or read `studio://guide/higgs-lora`. The [offline guide](https://github.com/alexeydott/speech-studio/blob/main/docs/CUSTOM-VOICE-LORA.md) is also available in the fork checkout.
+
+Use `studio_paths` and `models_status` to locate the Q8_0 base. Save `settings.higgs_model` from `settings_get`. Merge locally with `voice-merge` if needed. An MCP-only client can select a prepared folder. Leave settings unchanged if the command fails. Wait for synthesis to finish before a requested switch.
+
+Call `settings_set` with `{"key":"higgs_model","value":"D:/voices/Demo"}`, substituting the absolute output directory. Verify with `settings_get` and a short new synthesis. Use `{"key":"higgs_model","value":"none"}` for the downloaded model. For a temporary comparison, restore the previous choice if the selection still points to your test model.
+
 ## Ground rules
 
 - **Start with `studio_status`**: what runs now, what finished last, whether the required models are there.

@@ -20,6 +20,12 @@ For an agent given this repository: install the Windows fork from its download p
 - [Upstream releases](https://github.com/timoncool/speech-studio/releases): separate upstream builds
 - [Site](https://timoncool.github.io/speech-studio/): examples of every engine and the engines measured on an RTX 4090
 
+## Custom Higgs voice from a LoRA
+
+- Start with `studio_status`. Call `studio_guide` with `{"topic":"higgs-lora"}` or read `studio://guide/higgs-lora`. The [fork guide](https://github.com/alexeydott/speech-studio/blob/main/docs/CUSTOM-VOICE-LORA.md) includes the local Rust command, supported adapters and verification steps.
+- Check `studio_paths`, `models_status` and `settings_get`. Run `voice-merge` offline against the installed Higgs Q8_0 package. A client without shell access can control an already merged voice through MCP.
+- After a successful merge and when synthesis is idle, use `settings_set` with `{"key":"higgs_model","value":"D:/voices/Demo"}` for the requested absolute folder. Verify `settings.higgs_model` via `settings_get`. Use `{"key":"higgs_model","value":"none"}` to return to the download.
+
 ## Director review
 
 - Read the [Director review workflow](docs/mcp-skill.md#director-review) for agent examples and the [HTTP contract](docs/PORT-CONTRACT.md#director-review) for request fields.

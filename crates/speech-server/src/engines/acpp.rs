@@ -189,10 +189,25 @@ fn config(repo_root: &Path, models_root: &Path, build: Build) -> ServerConfig {
     }
 }
 
+/// A registry replacement kills the old process even while another owner holds its Arc.
+fn registry_gate(backend: Backend) -> &'static std::sync::RwLock<()> {
+    static CUDA: std::sync::RwLock<()> = std::sync::RwLock::new(());
+    static VULKAN: std::sync::RwLock<()> = std::sync::RwLock::new(());
+    static CPU: std::sync::RwLock<()> = std::sync::RwLock::new(());
+    static METAL: std::sync::RwLock<()> = std::sync::RwLock::new(());
+    match backend {
+        Backend::Cuda => &CUDA,
+        Backend::Vulkan => &VULKAN,
+        Backend::Cpu => &CPU,
+        Backend::Metal => &METAL,
+    }
+}
+
 /// The running server of this build carrying `model`: the one there is, or a new one in its place when the models
 /// on disk changed or the process ended. An error, before the program starts, when the processor lacks the build's
 /// floor, the program or its CUDA libraries are missing, or `model` is not on disk.
 pub fn server(repo_root: &Path, models_root: &Path, build: Build, model: &str) -> Result<Arc<Server>, String> {
+    let _registry = registry_gate(build.backend()).write().unwrap_or_else(|p| p.into_inner());
     let config = config(repo_root, models_root, build);
     check_executable(repo_root, build, &config.exe)?;
     if !config.models.iter().any(|m| m.id == model) {
@@ -594,6 +609,7 @@ impl Higgs {
         };
         let cancel = &self.cancel;
         let mut ask = |deliver: &mut dyn FnMut(&[f32])| {
+            let _registry = registry_gate(self.backend()).read().unwrap_or_else(|p| p.into_inner());
             self.server().speech_stream(&req, cancel, &mut |d| {
                 piece(d);
                 deliver(d);
@@ -621,6 +637,17 @@ impl Drop for Higgs {
 #[cfg(test)]
 mod tests {
     use super::{out_of_memory, VOXCPM2, UnloadClass};
+
+    #[test]
+    fn registry_replacement_waits_for_higgs_streams_on_the_same_backend() {
+        use std::sync::TryLockError;
+        let cuda = super::registry_gate(super::Backend::Cuda);
+        let stream = cuda.read().unwrap();
+        assert!(matches!(cuda.try_write(), Err(TryLockError::WouldBlock)));
+        assert!(super::registry_gate(super::Backend::Cpu).try_write().is_ok());
+        drop(stream);
+        assert!(cuda.try_write().is_ok());
+    }
 
     fn touch(path: &std::path::Path) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();

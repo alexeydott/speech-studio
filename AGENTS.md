@@ -4,6 +4,13 @@ This is a native Windows desktop app for AI voicing of text (and for AI video du
 shell, a Rust/axum service (`crates/speech-server`) and native C++/CUDA and ONNX engines, with a React 19 + Vite +
 Tailwind single-page UI (`frontend/`).
 
+## Custom Higgs voices
+
+- Start with `studio_status`. Read `studio://guide/higgs-lora` through MCP or call `studio_guide` with `{"topic":"higgs-lora"}`. The same [guide](docs/CUSTOM-VOICE-LORA.md) contains the exact local command, inputs and failure checks.
+- Use `studio_paths`, `models_status` and `settings_get` to find the Q8_0 package and record the current choice. Run `cargo build --locked --release -p voice-merge` and the offline CLI from the fork checkout. Keep the base and adapter intact. A failed merge must leave the selection alone.
+- A requested switch uses `settings_set` with `{"key":"higgs_model","value":"D:/voices/Demo"}` and the actual absolute output directory. Read back `settings.higgs_model` with `settings_get`. Use `"none"` for the downloaded model. Avoid direct edits to `active.json`. Wait for active synthesis before switching.
+- Run `cargo test --locked -p voice-merge` and the server’s Higgs and runtime-adapter tests after changes. The guide covers the optional real-engine round trip. Keep the CLI, MCP guide, agent skill, `llms.txt` and localized fork pages consistent.
+
 ## Stack
 
 - Do not add Python or Node.js to the runtime path. Node is for building the UI only; nothing of

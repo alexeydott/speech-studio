@@ -101,6 +101,8 @@ stored rules as they are.
 
 ### engine
 
+For a custom Higgs voice, `POST /engine/select` takes `{"key":"higgs_model","value":"D:/voices/Demo"}` with an absolute directory containing one GGUF, `config.json` and `tokenizer.json`. Use `"none"` to clear it. Invalid folders return HTTP 400. Verify `selection.higgs_model` in `GET /engine/capabilities`. The matching MCP tools are `settings_set` and `settings_get` (field `settings.higgs_model`). The [offline merge guide](CUSTOM-VOICE-LORA.md) is available through `studio://guide/higgs-lora` and `studio_guide` with `{"topic":"higgs-lora"}`.
+
 | Method | Path | Declared in |
 | --- | --- | --- |
 | GET | /engine/capabilities | router.rs |

@@ -231,6 +231,8 @@ Qué cambió y cuándo está en [CHANGELOG.md](CHANGELOG.md), y el botón de des
 
 [Integra una LoRA de voz en un modelo Higgs](docs/CUSTOM-VOICE-LORA.md) con el comando local `voice-merge`. Selecciona la carpeta resultante en **Ajustes → Modelos → Locución**. Borra la selección para volver al modelo descargado.
 
+Los agentes pueden consultar [la guía de MCP](docs/CUSTOM-VOICE-LORA.md#agent-control) en `studio://guide/higgs-lora`.
+
 ## Todo lo que descarga la aplicación
 
 El panel del primer inicio descarga todo esto con un botón. Detrás de un proxy, o donde Hugging Face está bloqueado, configura el proxy en Ajustes → **Red**. También puedes descargar tú los archivos directos, ponerlos donde dice la última columna (desde la carpeta de la aplicación) y pulsar **Importar de carpeta**; los componentes en archivo comprimido los descarga la aplicación. Cada archivo se comprueba contra su SHA-256 fijado antes de usarse. Los tamaños y hashes vienen del manifiesto de la aplicación, `crates/speech-server/src/setup.rs`, y de las versiones fijadas de los crates compartidos que nombra, y esta tabla se comprueba contra ellos. La tabla lista los archivos de Windows: una tarjeta NVIDIA en la que funciona CUDA 13 toma las compilaciones CUDA 13, una tarjeta NVIDIA o un controlador más antiguos las CUDA 12.9, una tarjeta AMD o Intel las Vulkan y un equipo sin tarjeta las de CPU; una etapa a la que se le elige otro dispositivo en Ajustes → Modelos toma la compilación de ese dispositivo. En Linux y macOS la aplicación descarga las compilaciones de los mismos componentes para ese sistema.

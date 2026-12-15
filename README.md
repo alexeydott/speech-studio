@@ -236,6 +236,8 @@ What changed and when is in [CHANGELOG.md](CHANGELOG.md), and the sparkles butto
 
 [Merge a voice LoRA into a Higgs model](docs/CUSTOM-VOICE-LORA.md) with the offline `voice-merge` command. Select the resulting folder in **Settings → Models → Voicing**. Clear the selection to return to the downloaded model.
 
+Agents can use [the MCP guide](docs/CUSTOM-VOICE-LORA.md#agent-control) via `studio://guide/higgs-lora`.
+
 ## Everything the app downloads
 
 The first-run panel fetches all of this with a button. Behind a proxy, or where Hugging Face is blocked, set the proxy in Settings → **Network**. You can also download the direct files yourself, put them where the last column says, counted from the app folder, and press **Import from folder**; archive components the app downloads itself. Every file is checked against its pinned SHA-256 before it is used. Sizes and hashes come from the app's manifest, `crates/speech-server/src/setup.rs`, and the pins of the shared crates it names, and this table is checked against them. The table lists the Windows files: an NVIDIA card CUDA 13 runs on takes the CUDA 13 builds, an older NVIDIA card or driver the CUDA 12.9 ones, an AMD or Intel card the Vulkan ones, a computer without a card the CPU ones; a stage set to another device in Settings → Models takes that device's build. On Linux and macOS the app downloads the builds of the same components for that system.

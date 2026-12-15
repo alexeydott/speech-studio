@@ -17,6 +17,15 @@ Open **Settings → Models → Voicing → A Higgs model of mine (LoRA merged)**
 
 To try a different scale, merge again from the original model. Use a new folder, or stop using the previous model and add `--overwrite` with the same folder and name. The latter replaces only the GGUF and requires identical sidecars and no extra files. A failed merge leaves the previous model in place. No selection is changed by the command.
 
+## Agent control
+
+1. Call `studio_status`, `studio_paths`, `models_status` and `settings_get`. Record `settings.higgs_model` and check whether Studio is busy. Use `models_dir` from `studio_paths` to locate the installed `higgs-q8_0/q8_0.gguf`. Wait for active synthesis to finish before switching models.
+2. If a merge is needed, run the local command above from a checkout of the fork. A client with only MCP access can select an existing folder. The merge is a separate offline process. Check the exit code and output before changing any setting. On failure, report the diagnostic and keep the existing selection.
+3. For a requested switch, call `settings_set` with `{"key":"higgs_model","value":"D:/voices/Demo"}`, replacing the example with the absolute output **directory**. This setting applies to all local Higgs jobs. Read `settings_get` again and check `settings.higgs_model`. Use a fresh test phrase to verify synthesis. A saved path alone does not prove the model loads.
+4. To restore the download, call `settings_set` with `{"key":"higgs_model","value":"none"}`. For a temporary comparison, restore the original setting instead, using `none` if it was unset. Check the current setting before restoring to avoid undoing a concurrent user change. Verify the result with `settings_get`.
+
+Agents can retrieve this guide with `studio_guide` and `{"topic":"higgs-lora"}` or read `studio://guide/higgs-lora`. The CLI and this guide ship in the fork source tree. Older installed builds may lack them.
+
 ## Supported inputs
 
 - PEFT folder with `adapter_model.safetensors` and `adapter_config.json`, or a Kohya file with `.lora_down.weight`, `.lora_up.weight` and per-target `.alpha` or a compatible config.

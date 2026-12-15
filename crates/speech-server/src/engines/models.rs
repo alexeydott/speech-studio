@@ -279,6 +279,34 @@ fn higgs_custom_chosen(selection: &Value) -> Option<&str> {
     (!raw.is_empty() && raw != "none").then_some(raw)
 }
 
+// Atomic replacement can preserve both the size and the last write time.
+fn hash_model_file(path: &Path, hash: &mut blake3::Hasher) -> std::io::Result<()> {
+    let file = std::fs::File::open(path)?;
+    let meta = file.metadata()?;
+    hash.update(&meta.len().to_le_bytes());
+    hash.update(&meta.modified()?.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos().to_le_bytes());
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION};
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        // SAFETY: the file owns this handle for the call and info is writable.
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        for part in [info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow] {
+            hash.update(&part.to_le_bytes());
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        hash.update(&meta.dev().to_le_bytes());
+        hash.update(&meta.ino().to_le_bytes());
+    }
+    Ok(())
+}
+
 // The file and its ID must describe one selection, even when the user switches folders during loading.
 pub(crate) fn higgs_source(mroot: &Path) -> Result<(PathBuf, String), String> {
     let active = mroot.join("active.json");
@@ -299,13 +327,10 @@ pub(crate) fn higgs_source(mroot: &Path) -> Result<(PathBuf, String), String> {
                 .iter().map(|name| folder.join(name)),
         ) {
             hash.update(path.as_os_str().as_encoded_bytes());
-            match path.metadata() {
-                Ok(meta) => {
-                    let modified = meta.modified().map_err(|e| format!("{}: {e}", path.display()))?;
-                    hash.update(&meta.len().to_le_bytes());
-                    hash.update(&modified.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos().to_le_bytes());
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound && path != file => {
+            match hash_model_file(&path, &mut hash) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound && path != file
+                    && !path.ends_with("config.json") && !path.ends_with("tokenizer.json") => {
                     hash.update(b"missing");
                 }
                 Err(e) => return Err(format!("{}: {e}", path.display())),
@@ -944,6 +969,15 @@ mod asr_variant_tests {
         set_selection(&models, "higgs_model", &model.display().to_string()).unwrap();
         assert_eq!(custom_gguf(&model), Some(model.join("merged-q8_0.gguf")));
         assert_eq!(crate::engines::acpp::higgs_gguf(&models).unwrap(), model.join("merged-q8_0.gguf"));
+        let identity = higgs_source(&models).unwrap().1;
+        let merged = model.join("merged-q8_0.gguf");
+        let replacement = model.join("replacement.part");
+        std::fs::write(&replacement, b"y").unwrap();
+        let modified = merged.metadata().unwrap().modified().unwrap();
+        std::fs::File::options().write(true).open(&replacement).unwrap().set_modified(modified).unwrap();
+        std::fs::rename(replacement, &merged).unwrap();
+        assert_eq!(merged.metadata().unwrap().modified().unwrap(), modified);
+        assert_ne!(higgs_source(&models).unwrap().1, identity);
         let identity = higgs_source(&models).unwrap().1;
         std::fs::write(model.join("merged-q8_0.gguf"), b"replacement").unwrap();
         assert_ne!(higgs_source(&models).unwrap().1, identity);

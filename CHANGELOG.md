@@ -8,7 +8,7 @@ release notes on GitHub are taken from the release's section.
 
 ### Added
 
-- **Custom Higgs voices from LoRA** can be built offline with [voice-merge](docs/CUSTOM-VOICE-LORA.md). Select the merged folder in Settings → Models → Voicing. Speech Studio detects replaced weights and reports missing custom models.
+- **Custom Higgs voices from LoRA** can be built offline with [voice-merge](docs/CUSTOM-VOICE-LORA.md). Select the merged folder in Settings → Models → Voicing. Agents can read `studio://guide/higgs-lora` and switch voices through `settings_set`. Speech Studio detects replaced weights and reports missing custom models.
 - **Voice previews** play the selected library sample directly from project and cast selectors.
 - **Voice pairing** ranks filtered library voices by pitch and timbre, with optional local Jev comparisons. Choose a close match or a complementary voice for dialogue and audition the results without generating speech.
 
