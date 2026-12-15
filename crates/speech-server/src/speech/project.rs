@@ -1033,7 +1033,12 @@ pub(super) fn indexed_key(project: &SpeechProject, b: &Block, voice_tag: &str, e
 
 fn synth_key_with_version(project: &SpeechProject, b: &Block, voice_tag: &str, engine: &str, ref_limit: f64, prep: &str, version: &str, source: Option<Source<'_>>) -> String {
     let p = project.params_of(b);
-    let seed = if p.seed_mode == "fixed" { p.seed.to_string() } else { "random".into() };
+    let local = !crate::engines::is_cloud(project.engine_of(b));
+    let seed = match p.seed_mode.as_str() {
+        "fixed" => p.seed.to_string(),
+        "inc" | "dec" if local => format!("{}:{}", p.seed_mode, p.seed),
+        _ => "random".into(),
+    };
     let mut h = blake3::Hasher::new();
     for part in [
         version,
@@ -1046,6 +1051,19 @@ fn synth_key_with_version(project: &SpeechProject, b: &Block, voice_tag: &str, e
     ] {
         h.update(part.as_bytes());
         h.update(b"\x1f");
+    }
+    // Preserve existing keys for standard settings. Only the engine that consumes an option keys it.
+    if local {
+        if project.engine_of(b) == crate::engines::supertonic::ENGINE {
+            if p.steps != crate::engines::supertonic::DEFAULT_STEPS || p.speed != crate::engines::supertonic::DEFAULT_SPEED {
+                h.update(format!("supertonic:{}:{}\x1f", p.steps, p.speed).as_bytes());
+            }
+        } else if p.max_tokens != 0 {
+            h.update(format!("max_tokens:{}\x1f", p.max_tokens).as_bytes());
+        }
+        if [p.temperature, p.top_p].iter().any(|v| (v * 1000.0).round() / 1000.0 != *v) {
+            h.update(format!("sampling:{}:{}\x1f", p.temperature, p.top_p).as_bytes());
+        }
     }
     if stress_applies(project, b, &b.text) {
         h.update(b"auto-stress\x1f");

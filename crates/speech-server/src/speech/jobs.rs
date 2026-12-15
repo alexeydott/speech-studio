@@ -131,8 +131,12 @@ fn keys_for_blocks<'a>(
 
 fn block_key(p: &SpeechPaths, project: &SpeechProject, b: &Block) -> Result<String, String> {
     let compiled = pron_dict::compiled_with_global(&p.repo_root, &project.dictionary)?;
-    let mut key = key_calculator(p, project, &compiled, crate::speech::voice_tag);
-    Ok(key(b, sp::continuation_source(project, b)))
+    Ok(block_key_with(p, project, b, &compiled))
+}
+
+fn block_key_with(p: &SpeechPaths, project: &SpeechProject, b: &Block, compiled: &Compiled) -> String {
+    let mut key = key_calculator(p, project, compiled, crate::speech::voice_tag);
+    key(b, sp::continuation_source(project, b))
 }
 
 fn current_key(p: &SpeechPaths, project: &SpeechProject, id: &str) -> Result<String, String> {
@@ -149,16 +153,16 @@ fn key_calculator<'a>(
     let limit = ref_limit(&p.models_root);
     let stress_model = crate::engines::stress::omograph_model(&p.models_root);
     let mut tags: BTreeMap<(String, Option<String>), String> = BTreeMap::new();
-    let mut engines: BTreeMap<String, String> = BTreeMap::new();
+    let mut engines = BTreeMap::new();
     move |b, source| {
         let voice = project.voice_of(b);
         let own = project.engine_of(b);
-        let engine = engines.entry(own.to_string()).or_insert_with(|| engine_tag(p, project, own));
+        let (engine, cloud_voice) = engines.entry(own.to_string()).or_insert_with(|| engine_identity(p, project, own));
         let tag = tags.entry((own.to_string(), voice.clone())).or_insert_with(|| match preset_of(own, voice.as_deref()) {
             Some(preset) => format!("preset:{preset}"),
             None => voice_tag(&p.voices_dir, voice.as_deref()),
         });
-        let opts = prep_opts(p, project, project.lang_of(b), own, voice.as_deref(), &[], project.settings.auto_stress);
+        let opts = prep_opts(p, project, project.lang_of(b), own, cloud_voice.as_deref().or(voice.as_deref()), &[], project.settings.auto_stress);
         let prep = preparation::batch_fingerprint(&b.text, &opts, compiled, &stress_model);
         preserved_legacy_key(project, b, tag, engine, limit, &prep, &opts, source, compiled)
             .unwrap_or_else(|| sp::indexed_key(project, b, tag, engine, limit, &prep, source, false))
@@ -236,13 +240,13 @@ pub fn keys_cached(p: &SpeechPaths, project: &SpeechProject) -> BTreeMap<String,
             .map(|(_, entry)| entry.blocks.clone())
     };
     let mut tags: BTreeMap<(String, Option<String>), String> = BTreeMap::new();
-    let mut engines: BTreeMap<String, String> = BTreeMap::new();
+    let mut engines = BTreeMap::new();
     let mut out = BTreeMap::new();
     let mut stored = std::collections::HashMap::with_capacity(project.blocks().count());
     for b in project.blocks() {
         let voice = project.voice_of(b);
         let own = project.engine_of(b);
-        let engine = engines.entry(own.to_string()).or_insert_with(|| engine_tag(p, project, own)).clone();
+        let (engine, cloud_voice) = engines.entry(own.to_string()).or_insert_with(|| engine_identity(p, project, own));
         let tag = tags
             .entry((own.to_string(), voice.clone()))
             .or_insert_with(|| match preset_of(own, voice.as_deref()) {
@@ -254,14 +258,14 @@ pub fn keys_cached(p: &SpeechPaths, project: &SpeechProject) -> BTreeMap<String,
         // The raw text joins it: preparation matches the dictionary rules against the untrimmed text, so a leading space
         // can change what is spoken while the trimmed text the key hashes stays the same.
         let active_signature = b.active.and_then(|n| b.takes.iter().find(|t| t.n == n)).map_or_else(String::new, |take| format!("{}:{}:{}", take.n, take.key, take.spoken));
-        let inputs = format!("{}\u{1f}{}\u{1f}{active_signature}", sp::synth_key(project, b, &tag, &engine, limit, ""), b.text);
+        let inputs = format!("{}\u{1f}{}\u{1f}{active_signature}", sp::synth_key(project, b, &tag, engine, limit, ""), b.text);
         let key = match known.as_ref().and_then(|blocks| blocks.get(&b.id)) {
             Some((before, key)) if *before == inputs => key.clone(),
             _ => {
-                let opts = prep_opts(p, project, project.lang_of(b), own, voice.as_deref(), &entries, project.settings.auto_stress);
+                let opts = prep_opts(p, project, project.lang_of(b), own, cloud_voice.as_deref().or(voice.as_deref()), &entries, project.settings.auto_stress);
                 let prep = preparation::batch_fingerprint(&b.text, &opts, &compiled, &stress_model);
-                let current = sp::synth_key(project, b, &tag, &engine, limit, &prep);
-                preserved_legacy_key(project, b, &tag, &engine, limit, &prep, &opts, None, &compiled).unwrap_or(current)
+                let current = sp::synth_key(project, b, &tag, engine, limit, &prep);
+                preserved_legacy_key(project, b, &tag, engine, limit, &prep, &opts, None, &compiled).unwrap_or(current)
             }
         };
         stored.insert(b.id.clone(), (inputs, key.clone()));
@@ -283,9 +287,9 @@ pub(crate) fn key_for_text(p: &SpeechPaths, project: &SpeechProject, b: &Block, 
         Some(preset) => format!("preset:{preset}"),
         None => crate::speech::voice_tag(&p.voices_dir, voice.as_deref()),
     };
-    let engine = engine_tag(p, project, own);
+    let (engine, cloud_voice) = engine_identity(p, project, own);
     let entries = dictionary(p, project);
-    let prep = preparation::synthesis_fingerprint(&probe.text, &prep_opts(p, project, project.lang_of(&probe), own, voice.as_deref(), &entries, project.settings.auto_stress));
+    let prep = preparation::synthesis_fingerprint(&probe.text, &prep_opts(p, project, project.lang_of(&probe), own, cloud_voice.as_deref().or(voice.as_deref()), &entries, project.settings.auto_stress));
     sp::synth_key(project, &probe, &tag, &engine, ref_limit(&p.models_root), &prep)
 }
 
@@ -320,16 +324,23 @@ pub fn rename_voice(p: &SpeechPaths, from: &str, to: &str, rename: impl FnOnce()
 
 /// Что за движок и модель озвучивают блок — часть ключа дубля.
 pub(crate) fn engine_tag(p: &SpeechPaths, project: &SpeechProject, engine: &str) -> String {
+    engine_identity(p, project, engine).0
+}
+
+// The provider voice selects dictionary rules independently of the local cast.
+fn engine_identity(p: &SpeechPaths, project: &SpeechProject, engine: &str) -> (String, Option<String>) {
     if engine == "openrouter" {
         let (m, v) = crate::app::voice_synthesis::model_and_voice(&p.models_root, &project.settings.cloud_model, &project.settings.cloud_voice).unwrap_or_default();
-        format!("openrouter:{m}:{v}")
+        return (format!("openrouter:{m}:{v}"), Some(v));
     } else if engine == "google" {
         let g = crate::app::google::setup(&p.models_root, &project.settings.cloud_model, &project.settings.cloud_voice);
-        g.map(|g| format!("google:{}:{}", g.model, g.voice)).unwrap_or_else(|_| "google".into())
+        return g.map(|g| (format!("google:{}:{}", g.model, g.voice), Some(g.voice))).unwrap_or_else(|_| ("google".into(), None));
     } else if matches!(engine, "fal" | "runware") {
         let values = serde_json::to_string(&project.settings.cloud_values).unwrap_or_default();
-        format!("{}:{}:{}", engine, project.settings.cloud_model, &blake3::hash(values.as_bytes()).to_hex()[..10])
-    } else if engine == crate::engines::models::DRAMA_TTS {
+        let tag = format!("{}:{}:{}", engine, project.settings.cloud_model, &blake3::hash(values.as_bytes()).to_hex()[..10]);
+        return (tag, Some(cloud_value_voice(project).into()));
+    }
+    let tag = if engine == crate::engines::models::DRAMA_TTS {
         crate::engines::models::DRAMA_TTS.to_string()
     } else if engine == crate::engines::supertonic::ENGINE {
         format!("{}:int8", crate::engines::supertonic::ENGINE)
@@ -339,7 +350,12 @@ pub(crate) fn engine_tag(p: &SpeechPaths, project: &SpeechProject, engine: &str)
         format!("{}:{}", engine, crate::engines::models::qwen_quant(&p.models_root))
     } else {
         format!("higgs:{}", higgs_quant(p))
-    }
+    };
+    (tag, None)
+}
+
+fn cloud_value_voice(project: &SpeechProject) -> &str {
+    project.settings.cloud_values.iter().find(|(k, _)| k.to_lowercase().contains("voice")).and_then(|(_, v)| v.as_str()).unwrap_or_default()
 }
 
 /// Записи словаря для проекта сверху вниз: его собственные, затем глобальные.
@@ -426,7 +442,7 @@ fn synth_block_cloud(p: &SpeechPaths, pid: &str, project: &SpeechProject, b: &Bl
         if model.is_empty() {
             return Err(t!("cloud-no-model-chosen", provider = provider.to_string()));
         }
-        let voice = project.settings.cloud_values.iter().find(|(k, _)| k.to_lowercase().contains("voice")).and_then(|(_, v)| v.as_str()).unwrap_or_default().to_string();
+        let voice = cloud_value_voice(project).to_string();
         (model, voice)
     };
     let stress = project.settings.auto_stress && crate::engines::stress::is_russian(&b.text, project.lang_of(b));
@@ -522,30 +538,47 @@ fn synth_block_cloud(p: &SpeechPaths, pid: &str, project: &SpeechProject, b: &Bl
     Ok((fitted.samples, ignored, take))
 }
 
+fn should_render(project: &SpeechProject, b: &Block, key: &str, scope: &Scope) -> bool {
+    match sp::status(project, b, key) {
+        "skipped" => false,
+        "ready" => scope.force && (b.review != "approved" || scope.ids.is_some()),
+        _ => true,
+    }
+}
+
 /// Gemini: фразы всех блоков задачи, которые будут озвучены, заранее в кэш — обычными запросами в несколько потоков
 /// или пачкой, по режиму; синтез блоков берёт звук оттуда. Фразы собираются тем же разбором, что и в
 /// `synth_block_cloud`, с номерами дублей, которые получат блоки (`takes` на блок при нескольких дублях).
-fn google_prefetch(p: &SpeechPaths, pid: &str, ids: &HashSet<&String>, force: bool, takes: u32, progress: &dyn Fn(Value)) -> Result<(), String> {
+fn google_prefetch(p: &SpeechPaths, pid: &str, ids: &HashSet<&String>, scope: &Scope, takes: u32, progress: &dyn Fn(Value)) -> Result<(), String> {
     let project = crate::speech::load(&p.workspace, pid)?;
     let g = crate::app::google::setup(&p.models_root, &project.settings.cloud_model, &project.settings.cloud_voice)?;
-    let entries = dictionary(p, &project);
-    let compiled = crate::text::pron_dict::compiled(&entries);
-    let sources = sp::continuation_index(&project);
-    let mut key_for = key_calculator(p, &project, &compiled, crate::speech::voice_tag);
+    let phrases = google_phrases(p, &project, ids, scope, takes, &g.voice)?;
+    if phrases.is_empty() {
+        return Ok(());
+    }
+    crate::jobs::check_cancelled()?;
+    crate::app::google::prefetch(&p.repo_root, &p.models_root, &p.workspace.join(pid), pid, &g, &phrases, progress).map(|_| ())
+}
+
+fn google_phrases(p: &SpeechPaths, project: &SpeechProject, ids: &HashSet<&String>, scope: &Scope, takes: u32, voice: &str) -> Result<Vec<crate::app::google::Want>, String> {
+    pron_dict::validate(&project.dictionary)?;
+    let compiled = pron_dict::compiled_with_global(&p.repo_root, &project.dictionary)?;
+    let sources = sp::continuation_index(project);
+    let mut key_for = key_calculator(p, project, &compiled, crate::speech::voice_tag);
     let mut phrases = Vec::new();
     for b in project.blocks().filter(|b| ids.contains(&b.id) && project.engine_of(b) == "google") {
         let key = key_for(b, sources.get(b.id.as_str()).copied());
-        let state = sp::status(&project, b, &key);
-        if state == "skipped" || (!force && state == "ready") {
+        if !should_render(project, b, &key, scope) {
             continue;
         }
-        let stress = sp::stress_applies(&project, b, &b.text);
-        let prepared = preparation::prepare_compiled(&b.text, &prep_opts(p, &project, project.lang_of(b), project.engine_of(b), Some(g.voice.as_str()), &entries, stress), &compiled).map_err(|e| t!("stress-failed", detail = e))?;
-        let lang = crate::text::prep::block_lang(&b.text, project.lang_of(&b));
+        let stress = sp::stress_applies(project, b, &b.text);
+        let opts = prep_opts(p, project, project.lang_of(b), project.engine_of(b), Some(voice), &[], stress);
+        let prepared = preparation::prepare_compiled(&b.text, &opts, &compiled).map_err(|e| t!("stress-failed", detail = e))?;
+        let lang = crate::text::prep::block_lang(&b.text, project.lang_of(b));
         let first = b.takes.iter().map(|t| t.n).max().unwrap_or(0) + 1;
         for piece in stx::pieces(&prepared.text) {
             if let Piece::Say(text) = piece {
-                let say = cloud_say(&text, &lang, project.engine_of(&b));
+                let say = cloud_say(&text, &lang, project.engine_of(b));
                 if !say.trim().is_empty() {
                     for n in first..first + takes.max(1) {
                         phrases.push(crate::app::google::Want { text: say.clone(), style: b.direction.trim().to_string(), n });
@@ -554,10 +587,7 @@ fn google_prefetch(p: &SpeechPaths, pid: &str, ids: &HashSet<&String>, force: bo
             }
         }
     }
-    if phrases.is_empty() {
-        return Ok(());
-    }
-    crate::app::google::prefetch(&p.repo_root, &p.models_root, &p.workspace.join(pid), pid, &g, &phrases, progress).map(|_| ())
+    Ok(phrases)
 }
 
 /// `spoken` — the prepared text to voice instead of the block's own preparation (a fragment's phrase prepared with its
@@ -1111,8 +1141,7 @@ fn voice_block(p: &SpeechPaths, pid: &str, id: &str, count: u32, source: &str, m
                 loaded = crate::speech::load(&p.workspace, pid)?;
                 let Some(block) = loaded.blocks().find(|b| b.id == id) else { return Ok(made) };
                 rules = pron_dict::compiled_with_global(&p.repo_root, &loaded.dictionary)?;
-                let mut key_for = key_calculator(p, &loaded, &rules, crate::speech::voice_tag);
-                let key = key_for(block, sp::continuation_source(&loaded, block));
+                let key = block_key_with(p, &loaded, block, &rules);
                 RenderPlan { project: &loaded, block, compiled: &rules, key }
             }
         };
@@ -1179,7 +1208,8 @@ pub(super) fn director_candidate(p: &SpeechPaths, pid: &str, id: &str, check: bo
     let block = project.blocks().find(|b| b.id == id).ok_or_else(|| t!("speech-no-block", id = id.to_string()))?;
     let approved = block.approved_take;
     let reference = approved.or(block.active).ok_or_else(|| t!("director-review-no-reference"))?;
-    let key = block_key(p, &project, block)?;
+    let compiled = pron_dict::compiled_with_global(&p.repo_root, &project.dictionary)?;
+    let key = block_key_with(p, &project, block, &compiled);
     let next = |b: &Block| b.takes.iter().map(|t| t.n).max().unwrap_or(0).checked_add(1).ok_or_else(|| t!("director-review-changed"));
     let mut render = block.clone();
     let number = next(block)?;
@@ -1201,7 +1231,7 @@ pub(super) fn director_candidate(p: &SpeechPaths, pid: &str, id: &str, check: bo
     if let Some(rate) = rate {
         render.text = format!("[rate:{rate}] {}", render.text);
     }
-    let (samples, _, mut take) = synth_block(p, pid, &project, &render, number, None)?;
+    let (samples, _, mut take) = synth_block_with(p, pid, &project, &render, number, &compiled, None)?;
     crate::jobs::check_cancelled()?;
     take.text = original_text;
     take.file = format!("director-{}.flac", uuid::Uuid::new_v4().simple());
@@ -1656,7 +1686,8 @@ pub(super) fn expected_spoken(prepared: &crate::text::prep::Prepared) -> String 
 /// acute is dropped instead of written as one — recognition never hears it, whatever language the block names.
 fn checked_text_of(p: &SpeechPaths, project: &SpeechProject, b: &Block, text: &str, stress: bool) -> Result<String, String> {
     let compiled = pron_dict::compiled_with_global(&p.repo_root, &project.dictionary)?;
-    preparation::prepare_for_check(text, &prep_opts(p, project, project.lang_of(b), project.engine_of(b), project.voice_of(b).as_deref(), &[], stress), &compiled)
+    let voice = effective_voice(p, project, b)?;
+    preparation::prepare_for_check(text, &prep_opts(p, project, project.lang_of(b), project.engine_of(b), voice.as_deref(), &[], stress), &compiled)
         .map(|prepared| expected_spoken(&prepared))
         .map_err(|e| t!("stress-failed", detail = e))
 }
@@ -2182,7 +2213,7 @@ fn synth_scope(p: &SpeechPaths, pid: &str, scope: &Scope, progress: &dyn Fn(Valu
         crate::app::ensure_components(&p.repo_root, &[crate::engines::stress::COMPONENT, "onnxruntime"], &|ev| progress(ev))?;
     }
     if project.blocks().any(|b| wanted.contains(&b.id) && project.engine_of(b) == "google") {
-        google_prefetch(p, pid, &wanted, scope.force, qc.takes, progress)?;
+        google_prefetch(p, pid, &wanted, scope, qc.takes, progress)?;
     }
     let checking = qc.asr_check || qc.takes > 1 || qc.similarity || !qc.heuristics.is_empty();
     let (mut done, mut failed, mut skipped) = (0usize, Vec::new(), 0usize);
@@ -2204,9 +2235,7 @@ fn synth_scope(p: &SpeechPaths, pid: &str, scope: &Scope, progress: &dyn Fn(Valu
                 blocks.find(|b| &b.id == id)
             }) else { continue };
             let key = key_for(b, sp::continuation_source(&project, b));
-            let state = sp::status(&project, b, &key);
-            let approved = b.review == "approved" && scope.ids.is_none();
-            if state == "skipped" || (state == "ready" && (!scope.force || approved)) {
+            if !should_render(&project, b, &key, scope) {
                 skipped += 1;
                 continue;
             }
@@ -2817,7 +2846,7 @@ fn effective_voice(p: &SpeechPaths, project: &SpeechProject, b: &Block) -> Resul
     } else if own == "openrouter" {
         Ok(Some(crate::app::voice_synthesis::model_and_voice(&p.models_root, &project.settings.cloud_model, &project.settings.cloud_voice)?.1))
     } else if crate::engines::is_cloud(own) {
-        Ok(project.settings.cloud_values.iter().find(|(k, _)| k.to_lowercase().contains("voice")).and_then(|(_, v)| v.as_str()).map(str::to_string))
+        Ok(Some(cloud_value_voice(project).into()))
     } else {
         Ok(project.voice_of(b))
     }
@@ -2866,10 +2895,10 @@ struct PreparedFragment {
 fn prepared_in_context(p: &SpeechPaths, project: &SpeechProject, b: &Block, from: usize, to: usize, new_text: &str) -> Result<PreparedFragment, String> {
     let lang = project.lang_of(b);
     let stress = project.settings.auto_stress && crate::engines::stress::is_russian(&b.text, lang);
-    let entries = dictionary(p, project);
+    let compiled = pron_dict::compiled_with_global(&p.repo_root, &project.dictionary)?;
     let voice = effective_voice(p, project, b)?;
     let prepare = |text: &str| {
-        preparation::prepare(text, &prep_opts(p, project, project.lang_of(b), project.engine_of(b), voice.as_deref(), &entries, stress))
+        preparation::prepare_compiled(text, &prep_opts(p, project, project.lang_of(b), project.engine_of(b), voice.as_deref(), &[], stress), &compiled)
             .map(|d| d.text)
             .map_err(|e| t!("stress-failed", detail = e))
     };
@@ -3284,19 +3313,24 @@ pub fn ab_takes(p: &SpeechPaths, pid: &str, id: &str, sides: &[sp::AbSide], prog
             return Err(crate::jobs::CANCELLED.to_string());
         }
         progress(json!({ "type": "progress", "stage": "speech_ab", "msg": t!("speech-ab-side", n = (i + 1) as i64), "pct": (i * 50) as i64 }));
-        let mut project = crate::speech::load(&p.workspace, pid)?;
-        let block = project.block_mut(id).ok_or_else(|| t!("speech-no-block", id = id.to_string()))?;
-        block.engine = Some(side.engine.clone());
+        let project = crate::speech::load(&p.workspace, pid)?;
+        let source = project.blocks().find(|b| b.id == id).ok_or_else(|| t!("speech-no-block", id = id.to_string()))?;
+        let mut b = source.clone();
+        b.engine = Some(side.engine.clone());
         if side.voice.is_some() {
-            block.voice = side.voice.clone();
+            b.voice = side.voice.clone();
         }
-        let b = block.clone();
-        let key = block_key(p, &project, &b)?;
+        let compiled = pron_dict::compiled_with_global(&p.repo_root, &project.dictionary)?;
+        let key = block_key_with(p, &project, &b, &compiled);
         // the number seeds and caches the synthesis; the take it makes is numbered under the commit lock, where a
         // recording imported meanwhile is numbered too
         let attempt = b.takes.iter().map(|t| t.n).max().unwrap_or(0) + 1;
-        let (samples, _, mut take) = synth_block(p, pid, &project, &b, attempt, None)?;
-        let n = crate::speech::edit(&p.workspace, pid, |fresh| -> Result<u32, String> {
+        let (samples, _, mut take) = synth_block_with(p, pid, &project, &b, attempt, &compiled, None)?;
+        let n = super::storage::edit_checked(&p.workspace, pid, |fresh| -> Result<u32, String> {
+            crate::jobs::check_cancelled()?;
+            if fresh.blocks().find(|block| block.id == id) != Some(source) || block_key(p, fresh, &b)? != key {
+                return Err(t!("speech-fragment-edited"));
+            }
             let block = fresh.block_mut(id).ok_or_else(|| t!("speech-no-block", id = id.to_string()))?;
             let n = block.takes.iter().map(|t| t.n).max().unwrap_or(0) + 1;
             let file = format!("{}-{n}.flac", b.id);
@@ -3309,7 +3343,7 @@ pub fn ab_takes(p: &SpeechPaths, pid: &str, id: &str, sides: &[sp::AbSide], prog
             take.source = "ab".into();
             block.takes.push(take);
             Ok(n)
-        })??;
+        })?;
         made.push(n);
     }
     Ok(json!({ "takes": made }))
@@ -5085,6 +5119,83 @@ mod tests {
         let b = project.blocks().find(|b| b.id == "b7").unwrap();
         assert!(!render_current(&paths, &project, b, &all["b7"]).unwrap());
         assert_eq!(after["b5"], all["b5"]);
+    }
+
+    #[test]
+    fn google_plans_only_rendered_takes_with_a_valid_dictionary() {
+        let root = tempfile::tempdir().unwrap();
+        let p = SpeechPaths { repo_root: root.path().into(), workspace: root.path().join("ws"), voices_dir: root.path().join("voices"), models_root: root.path().join("models") };
+        let mut project = sp::from_text("t", "Hello.", "Narrator");
+        project.settings.engine = "google".into();
+        project.settings.cloud_voice = "Kore".into();
+        let id = project.chapters[0].blocks[0].id.clone();
+        let ids = HashSet::from([&id]);
+        let plan = |project: &SpeechProject, scope: &Scope| google_phrases(&p, project, &ids, scope, 2, "Kore");
+        let scope = Scope { force: true, ..Default::default() };
+        let block = &project.chapters[0].blocks[0];
+        let plain = block_key(&p, &project, block).unwrap();
+        let path = pron_dict::global_path(root.path());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "{").unwrap();
+        assert!(plan(&project, &scope).err().unwrap().contains("pronunciation.json"));
+        let entry = pron_dict::Entry { id: "e".into(), find: "Hello".into(), say: "Greetings".into(), voice: "Kore".into(), ..Default::default() };
+        pron_dict::save_global(root.path(), &[entry]).unwrap();
+        let phrases = plan(&project, &scope).unwrap();
+        assert_eq!(phrases.iter().map(|w| (w.text.as_str(), w.n)).collect::<Vec<_>>(), [("Greetings.", 1), ("Greetings.", 2)]);
+        assert_eq!(engine_text_of(&p, &project, block, &block.text).unwrap(), "Greetings.");
+        assert!(!render_current(&p, &project, block, &plain).unwrap());
+        let changed = block_key(&p, &project, block).unwrap();
+        assert_eq!(keys_cached(&p, &project)[&id], changed);
+        assert_eq!(key_for_text(&p, &project, block, &block.text), changed);
+        let block = &mut project.chapters[0].blocks[0];
+        block.takes.push(Take { n: 1, ..Default::default() });
+        block.active = Some(1);
+        block.review = "approved".into();
+        assert!(plan(&project, &scope).unwrap().is_empty());
+        let explicit = Scope { ids: Some(vec![id.clone()]), ..scope };
+        assert_eq!(plan(&project, &explicit).unwrap().iter().map(|w| w.n).collect::<Vec<_>>(), [2, 3]);
+        project.dictionary.push(pron_dict::Entry::default());
+        assert!(plan(&project, &explicit).is_err());
+    }
+
+    #[test]
+    fn inherited_render_parameters_invalidate_all_key_paths() {
+        let root = tempfile::tempdir().unwrap();
+        let p = SpeechPaths { repo_root: root.path().into(), workspace: root.path().join("ws"), voices_dir: root.path().join("voices"), models_root: root.path().join("models") };
+        let mut project = sp::from_text("t", "Hello.", "Narrator");
+        let b = project.chapters[0].blocks[0].clone();
+        let key = |project: &SpeechProject| {
+            let key = block_key(&p, project, &b).unwrap();
+            assert_eq!(key, keys_cached(&p, project)[&b.id]);
+            assert_eq!(key, keys(&p, project)[&b.id]);
+            assert_eq!(key, key_for_text(&p, project, &b, &b.text));
+            key
+        };
+        let base = key(&project);
+        project.settings.params.seed += 1;
+        assert_eq!(key(&project), base, "a random seed ignores the saved value");
+        project.settings.params.max_tokens = 256;
+        assert!(!render_current(&p, &project, &b, &base).unwrap());
+        let limited = key(&project);
+        project.settings.params.seed_mode = "inc".into();
+        let inc = key(&project);
+        project.settings.params.seed += 1;
+        let shifted = key(&project);
+        project.settings.params.seed_mode = "dec".into();
+        let dec = key(&project);
+        project.settings.params.top_p -= 0.0001;
+        assert_eq!(HashSet::from([base, limited, inc, shifted, dec, key(&project)]).len(), 6);
+        project.settings.engine = crate::engines::supertonic::ENGINE.into();
+        let voice = key(&project);
+        let mut cast = project.settings.params.clone();
+        cast.speed += 0.05;
+        project.cast_params.insert(b.speaker.clone(), cast);
+        assert!(!render_current(&p, &project, &b, &voice).unwrap());
+        let faster = key(&project);
+        project.cast_params.get_mut(&b.speaker).unwrap().steps += 1;
+        assert_ne!(key(&project), faster);
+        project.settings.one_voice = true;
+        assert_eq!(key(&project), voice);
     }
 
     #[test]

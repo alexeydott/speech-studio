@@ -524,9 +524,9 @@ pub fn global_path(repo_root: &Path) -> PathBuf {
     repo_root.join("dictionaries").join("pronunciation.json")
 }
 
-#[derive(Serialize, Deserialize, Default)]
-#[serde(default)]
+#[derive(Serialize, Deserialize)]
 struct File {
+    #[serde(default)]
     version: u32,
     entries: Vec<Entry>,
 }
@@ -559,6 +559,7 @@ pub fn compiled_with_global(repo_root: &Path, local: &[Entry]) -> Result<std::sy
         }
     }
     let file: File = serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    validate(&file.entries).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut entries = local.to_vec();
     entries.extend(file.entries);
     let rules = compiled(&entries);
@@ -780,8 +781,10 @@ mod tests {
         save_global(root.path(), std::slice::from_ref(&b)).unwrap();
         assert_eq!(std::fs::metadata(&path).unwrap().len(), size);
         assert_eq!(load(std::slice::from_ref(&local)).unwrap(), content_key(&[local, b]));
-        std::fs::write(&path, b"{").unwrap();
-        assert!(load(&[]).is_err());
+        for invalid in [r#"{"#, r#"{}"#, r#"{"entries":[{"id":"test","kind":"word","find":""}]}"#] {
+            std::fs::write(&path, invalid).unwrap();
+            assert!(load(&[]).unwrap_err().contains("pronunciation.json"));
+        }
         std::fs::remove_file(path).unwrap();
         assert_eq!(load(&[]).unwrap(), content_key(&[]));
     }
