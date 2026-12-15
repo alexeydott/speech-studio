@@ -99,10 +99,16 @@ fn affine(x: &[f32], l: &mut [u8]) -> Result<(f32, f32), String> {
         w[i] = av + x[i].abs();
         sum_w += w[i];
         sum_x += w[i] * x[i];
-        min = min.min(x[i]);
-        max = max.max(x[i]);
+        if x[i] < min {
+            min = x[i];
+        }
+        if x[i] > max {
+            max = x[i];
+        }
     }
-    min = min.min(0.0);
+    if min > 0.0 {
+        min = 0.0;
+    }
     if max == min {
         l.fill(0);
         return Ok((0.0, -min));
@@ -223,8 +229,13 @@ pub(super) fn encode(x: &[f32], dtype: u32, block: &mut [u8]) -> Result<(), Stri
             let (s, m) = affine(&x[j * 32..j * 32 + 32], &mut l[j * 32..j * 32 + 32])?;
             scales[j] = s;
             mins[j] = m;
-            max_scale = max_scale.max(s);
-            max_min = max_min.max(m);
+            // GGML keeps +0 on ties. f32::max can select -0 and change the FP16 header.
+            if s > max_scale {
+                max_scale = s;
+            }
+            if m > max_min {
+                max_min = m;
+            }
         }
         let inv_s = if max_scale > 0.0 {
             63.0 / max_scale
@@ -456,6 +467,19 @@ mod tests {
             }
             assert_eq!(hash(quant_bytes), quant_hash, "dtype {dtype} quant");
             assert_eq!(hash(dequant_bytes), dequant_hash, "dtype {dtype} dequant");
+        }
+    }
+
+    #[test]
+    fn q4_zero_header_is_independent_of_input_zero_signs() {
+        for x in [
+            [0.0; 256],
+            [-0.0; 256],
+            std::array::from_fn(|i| if i % 2 == 0 { -0.0 } else { 0.0 }),
+        ] {
+            let mut block = [0xff; 144];
+            encode(&x, 12, &mut block).unwrap();
+            assert_eq!(block, [0; 144]);
         }
     }
 
