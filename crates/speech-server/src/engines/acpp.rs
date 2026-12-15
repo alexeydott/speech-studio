@@ -113,12 +113,8 @@ pub fn diar_onnx(models_root: &Path) -> PathBuf {
 }
 
 /// The Higgs GGUF of the quantization the settings pick.
-pub fn higgs_gguf(models_root: &Path) -> PathBuf {
-    if let Some(custom) = crate::engines::models::higgs_custom(models_root) {
-        return custom;
-    }
-    let (dir, quant) = crate::engines::models::resolve_tts(models_root, &crate::engines::models::load_selection(models_root));
-    dir.join(format!("{quant}.gguf"))
+pub fn higgs_gguf(models_root: &Path) -> Result<PathBuf, String> {
+    crate::engines::models::higgs_source(models_root).map(|(file, _)| file)
 }
 
 /// Whether the speech in `piece` (16 kHz mono, the phrase's last seconds up to its end) sounds like a finished turn, by
@@ -137,16 +133,22 @@ pub fn turn_finished(repo_root: &Path, models_root: &Path, piece: &[f32], thresh
     Ok((p > threshold, p))
 }
 
-/// Every model the server can carry now: the catalogue of `speech_engines::acpp`, with Higgs at the quantization the
-/// settings pick and the diarization ONNX its constants name, each left out when its file is not on disk.
+/// Custom model changes must also invalidate the server's model configuration.
+fn higgs_id(key: &str) -> String {
+    if key.starts_with("custom-") { format!("{HIGGS}-{key}") } else { HIGGS.to_string() }
+}
+
 fn models(models_root: &Path) -> Vec<ModelEntry> {
-    let higgs = higgs_gguf(models_root);
+    let higgs = crate::engines::models::higgs_source(models_root).ok();
     let diar = diar_onnx(models_root);
     let mut models = speech_engines::acpp::server_models(
         models_root,
-        higgs.is_file().then_some(higgs.as_path()),
+        higgs.as_ref().map(|(path, _)| path.as_path()).filter(|p| p.is_file()),
         diar.is_file().then_some(diar.as_path()),
     );
+    if let (Some((_, key)), Some(entry)) = (higgs, models.iter_mut().find(|entry| entry.id == HIGGS)) {
+        entry.id = higgs_id(&key);
+    }
     if crate::engines::voxcpm::installed(models_root) {
         let mut session = Map::new();
         if let Some((lora, scale)) = crate::engines::models::voxcpm_lora(models_root) {
@@ -353,20 +355,20 @@ fn pending_unloads() -> &'static PendingUnloads {
 }
 
 pub(crate) fn defer_unload(server: Arc<Server>, ids: &'static [&'static str]) {
-    defer_unload_owned(server, ids.to_vec());
+    defer_unload_owned(server, ids.iter().map(|id| (*id).to_string()).collect());
 }
 
 /// The same for one model: a recogniser let go on a Live stop knows only the id it was loaded with.
 pub(crate) fn defer_unload_one(server: Arc<Server>, id: &'static str) {
-    defer_unload_owned(server, vec![id]);
+    defer_unload_owned(server, vec![id.to_string()]);
 }
 
-fn defer_unload_owned(server: Arc<Server>, ids: Vec<&'static str>) {
+fn defer_unload_owned(server: Arc<Server>, ids: Vec<String>) {
     let backend = server.config().backend;
     let class = unload_class(backend);
     match std::thread::Builder::new().name("acpp-unload".into()).spawn(move || {
         let _one = one_at_a_time(backend_key(backend));
-        if let Err(e) = server.unload(&ids) {
+        if let Err(e) = server.unload(&ids.iter().map(String::as_str).collect::<Vec<_>>()) {
             tracing::error!("[ERROR] audiocpp_server {} did not unload {ids:?}: {e}", server.pid());
         }
     }) {
@@ -409,6 +411,7 @@ fn out_of_memory(error: &str) -> bool {
 /// Higgs Audio v3 on the server; dropping it frees its memory there.
 pub struct Higgs {
     server: std::sync::Mutex<Arc<Server>>,
+    id: String,
     rate: u32,
     cancel: AtomicBool,
     /// Where its server is started again from when it ends mid-phrase.
@@ -540,16 +543,16 @@ pub(crate) fn stream_phrase(
 impl Higgs {
     /// On the build of the voicing device chosen in the settings (`tts_backend`, else `local_backend`; «auto» — see
     /// [`build_for`]).
-    pub fn load(repo_root: &Path, models_root: &Path) -> Result<Higgs, String> {
-        let gguf = higgs_gguf(models_root);
+    pub(crate) fn load(repo_root: &Path, models_root: &Path, (gguf, key): &(PathBuf, String)) -> Result<Higgs, String> {
         if !gguf.is_file() {
             return Err(t!("render-higgs-model-missing", path = gguf.display().to_string()));
         }
         let build = build_for(crate::engines::models::server_choice(models_root, "tts_backend"))?;
-        let server = server(repo_root, models_root, build, HIGGS)?;
-        let rate = server.speech_rate(HIGGS).map_err(|e| localize(&e))?;
+        let id = higgs_id(key);
+        let server = server(repo_root, models_root, build, &id)?;
+        let rate = server.speech_rate(&id).map_err(|e| localize(&e))?;
         prune_higgs_cache(&reference_cache(repo_root), HIGGS_CACHE_KEEPS);
-        Ok(Higgs { server: std::sync::Mutex::new(server), rate, cancel: AtomicBool::new(false), repo_root: repo_root.to_path_buf(), models_root: models_root.to_path_buf(), build })
+        Ok(Higgs { server: std::sync::Mutex::new(server), id, rate, cancel: AtomicBool::new(false), repo_root: repo_root.to_path_buf(), models_root: models_root.to_path_buf(), build })
     }
 
     fn server(&self) -> Arc<Server> {
@@ -581,7 +584,7 @@ impl Higgs {
         let _speaking = one_at_a_time_or_cancel(backend_key(self.backend()), &self.cancel)?;
         let reference = reference.map(|r| prepared_reference(&reference_cache(&self.repo_root), r)).transpose()?;
         let req = SpeechRequest {
-            model: HIGGS.to_string(),
+            model: self.id.clone(),
             input: text.to_string(),
             voice_ref: reference.map(VoiceRef::Path),
             reference_text: reference_text.filter(|t| !t.trim().is_empty()).map(str::to_string),
@@ -598,7 +601,7 @@ impl Higgs {
             }).map(|_| ()).map_err(|e| localize(&e))
         };
         let mut again = || -> Result<(), String> {
-            let fresh = server(&self.repo_root, &self.models_root, self.build, HIGGS)?;
+            let fresh = server(&self.repo_root, &self.models_root, self.build, &self.id)?;
             *self.server.lock().unwrap_or_else(|p| p.into_inner()) = fresh;
             Ok(())
         };
@@ -611,7 +614,7 @@ impl Drop for Higgs {
     fn drop(&mut self) {
         // Higgs is in the configuration of every build's server, but only the one it was loaded on carries its weights:
         // unloading it everywhere would wait for another stage's gate while tts_host holds the model swap.
-        defer_unload(self.server(), &[HIGGS]);
+        defer_unload_owned(self.server(), vec![self.id.clone()]);
     }
 }
 
@@ -652,6 +655,75 @@ mod tests {
         let chosen = super::models(root.path());
         let q8 = chosen.iter().find(|m| m.id == speech_engines::qwen::ENGINE).unwrap();
         assert!(q8.path.ends_with("qwen-talker-1.7b-base-Q8_0.gguf"), "the chosen quantisation: {}", q8.path.display());
+    }
+
+    #[test]
+    fn higgs_switches_between_download_and_merged_weights_without_a_session_adapter() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let base = root.join("higgs-q8_0/q8_0.gguf");
+        touch(&base);
+        let custom = root.join("custom");
+        let merged = custom.join("merged-Demo.gguf");
+        for name in ["config.json", "tokenizer.json", "merged-Demo.gguf"] {
+            touch(&custom.join(name));
+        }
+        let entry = || super::models(root).into_iter().find(|m| m.id.starts_with(super::HIGGS));
+        assert_eq!(entry().unwrap().path, base);
+        crate::engines::models::set_selection(root, "higgs_model", custom.to_str().unwrap()).unwrap();
+        let selected = entry().unwrap();
+        assert_eq!(selected.path, merged);
+        assert_ne!(selected.id, super::HIGGS);
+        assert!(!selected.session_options.keys().any(|key| key.contains("lora")));
+        std::fs::write(&merged, b"updated").unwrap();
+        assert_ne!(entry().unwrap().id, selected.id);
+        std::fs::remove_file(&merged).unwrap();
+        assert!(entry().is_none());
+        assert!(super::higgs_gguf(root).is_err());
+        crate::engines::models::set_selection(root, "higgs_model", "none").unwrap();
+        let restored = entry().unwrap();
+        assert_eq!(restored.path, base);
+        assert_eq!(restored.id, super::HIGGS);
+        std::fs::write(root.join("active.json"), r#"{"higgs_model":42}"#).unwrap();
+        assert!(super::higgs_gguf(root).is_err());
+        assert!(entry().is_none());
+    }
+
+    #[test]
+    #[ignore = "requires audio.cpp, a downloaded Q8_0 package and its merged voice"]
+    fn higgs_real_merged_voice_round_trip() {
+        struct StopServers;
+        impl Drop for StopServers {
+            fn drop(&mut self) {
+                acpp_server::SERVERS.stop_all();
+            }
+        }
+        let root = tempfile::tempdir().unwrap();
+        let _stop = StopServers;
+        let models = root.path().join("models");
+        let base = std::path::PathBuf::from(std::env::var_os("HIGGS_BASE").expect("HIGGS_BASE"));
+        let merged = std::env::var("HIGGS_MERGED").expect("HIGGS_MERGED");
+        let downloaded = models.join("higgs-q8_0");
+        std::fs::create_dir_all(&downloaded).unwrap();
+        for name in ["q8_0.gguf", "config.json", "tokenizer.json", "tokenizer_config.json", "chat_template.jinja", "higgs_audio_v2_tokenizer_config.json"] {
+            std::fs::hard_link(base.join(name), downloaded.join(name)).unwrap();
+        }
+        let render = |folder: &str| {
+            crate::engines::models::set_selection(&models, "higgs_model", folder).unwrap();
+            let source = crate::engines::models::higgs_source(&models).unwrap();
+            let voice = super::Higgs::load(root.path(), &models, &source).unwrap();
+            let options = serde_json::json!({"seed":123, "top_k":1}).as_object().unwrap().clone();
+            let samples = voice.speak("Hello from Higgs Audio.", None, None, options, &mut |_| {}, false, &|| {}).unwrap();
+            assert!(samples.iter().all(|v| v.is_finite()) && samples.iter().any(|v| v.abs() > 0.001));
+            eprintln!("{}: {} samples at {} Hz", voice.id, samples.len(), voice.sample_rate());
+            let backend = voice.backend();
+            drop(voice);
+            super::wait_pending_unloads(super::unload_class(backend)).unwrap();
+            samples
+        };
+        let first = render("none");
+        assert!(render(&merged) != first);
+        assert!(render("none") == first);
     }
 
     #[test]
@@ -805,11 +877,13 @@ mod tests {
         let short = work.path().join("short.wav");
         let ok = std::process::Command::new("ffmpeg").args(["-v", "error", "-y", "-ss", "1", "-t", "0.6", "-i"]).arg(&voice).args(["-ac", "1", "-ar", "44100", "-c:a", "pcm_s16le"]).arg(&short).status().unwrap();
         assert!(ok.success());
-        let higgs = super::Higgs::load(&root, &root.join("models")).unwrap();
+        let models = root.join("models");
+        let source = crate::engines::models::higgs_source(&models).unwrap();
+        let higgs = super::Higgs::load(&root, &models, &source).unwrap();
         let text = "Проверка голоса на коротком образце.";
         let opts = || serde_json::json!({ "seed": 7, "temperature": 0.7 }).as_object().unwrap().clone();
         let req = super::SpeechRequest {
-            model: super::HIGGS.to_string(),
+            model: higgs.id.clone(),
             input: text.to_string(),
             voice_ref: Some(super::VoiceRef::Path(short.clone())),
             reference_text: None,
