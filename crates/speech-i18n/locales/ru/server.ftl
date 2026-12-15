@@ -713,6 +713,7 @@ setup-comp-wake-word-purpose = Универсальный распознават
 setup-comp-smart-turn-name = Конец фразы (Smart Turn v3.2)
 setup-comp-smart-turn-purpose = Слышит в Live, договорили ли вы фразу, а не только что замолчали
 live-turn-failed = Smart Turn не ответил, эта фраза закончена по паузе: { $error }
+live-turn-backend-busy = Распознавание в Live занимает тот же сервер audio.cpp
 live-turn-downloading = Smart Turn качается (32 МБ); пока он не скачан, фразы кончаются по паузе.
 setup-comp-ruaccent-purpose = Ставит ударения и букву ё в русском тексте и различает омографы по контексту
 setup-comp-ruaccent-omograph-big-name = Большая сеть омографов RUAccent

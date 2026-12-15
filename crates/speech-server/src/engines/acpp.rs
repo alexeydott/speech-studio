@@ -120,10 +120,10 @@ pub fn higgs_gguf(models_root: &Path) -> Result<PathBuf, String> {
 /// Whether the speech in `piece` (16 kHz mono, the phrase's last seconds up to its end) sounds like a finished turn, by
 /// Smart Turn v3.2 on the server the voicing engines use (the same build, no second copy for a 32 MB model): the
 /// model's probability, finished when it is over `threshold`. The audio goes inline as Base64 WAV, no file on disk.
-pub fn turn_finished(repo_root: &Path, models_root: &Path, piece: &[f32], threshold: f64, stop: &AtomicBool) -> Result<(bool, f64), String> {
+pub fn turn_finished(repo_root: &Path, models_root: &Path, piece: &[f32], threshold: f64, stop: &AtomicBool, live_backend: Option<Backend>) -> Result<(bool, f64), String> {
     let build = build_for(crate::engines::models::server_choice(models_root, "tts_backend"))?;
-    let server = server(repo_root, models_root, build, SMART_TURN)?;
-    let _alone = one_at_a_time_or_cancel(backend_key(build.backend()), stop)?;
+    let alone = turn_gate(build.backend(), live_backend, stop)?;
+    let server = server_under_gate(repo_root, models_root, build, SMART_TURN, &alone)?;
     let encoded = base64::engine::general_purpose::STANDARD.encode(crate::audio::wavio::encode_wav(piece, 16_000, 1));
     let answer = server
         .run_task(SMART_TURN, serde_json::json!({ "audio_base64": encoded, "options": { "threshold": threshold.to_string() } }), stop)
@@ -131,6 +131,14 @@ pub fn turn_finished(repo_root: &Path, models_root: &Path, piece: &[f32], thresh
     let data = answer.get("custom_schema_output").or_else(|| answer.get("result").and_then(|r| r.get("custom_schema_output"))).and_then(|o| o.get("data"));
     let p = data.and_then(|d| d.get("probability")).and_then(Value::as_f64).ok_or_else(|| format!("Smart Turn answered without a probability: {answer}"))?;
     Ok((p > threshold, p))
+}
+
+fn turn_gate(backend: Backend, live_backend: Option<Backend>, stop: &AtomicBool) -> Result<std::sync::MutexGuard<'static, ()>, String> {
+    // Live ASR holds the backend until this very decision ends the phrase.
+    if live_backend == Some(backend) {
+        return Err(t!("live-turn-backend-busy"));
+    }
+    one_at_a_time_or_cancel(backend_key(backend), stop)
 }
 
 /// Custom model changes must also invalidate the server's model configuration.
@@ -189,25 +197,25 @@ fn config(repo_root: &Path, models_root: &Path, build: Build) -> ServerConfig {
     }
 }
 
-/// A registry replacement kills the old process even while another owner holds its Arc.
-fn registry_gate(backend: Backend) -> &'static std::sync::RwLock<()> {
-    static CUDA: std::sync::RwLock<()> = std::sync::RwLock::new(());
-    static VULKAN: std::sync::RwLock<()> = std::sync::RwLock::new(());
-    static CPU: std::sync::RwLock<()> = std::sync::RwLock::new(());
-    static METAL: std::sync::RwLock<()> = std::sync::RwLock::new(());
-    match backend {
-        Backend::Cuda => &CUDA,
-        Backend::Vulkan => &VULKAN,
-        Backend::Cpu => &CPU,
-        Backend::Metal => &METAL,
-    }
-}
-
 /// The running server of this build carrying `model`: the one there is, or a new one in its place when the models
 /// on disk changed or the process ended. An error, before the program starts, when the processor lacks the build's
 /// floor, the program or its CUDA libraries are missing, or `model` is not on disk.
 pub fn server(repo_root: &Path, models_root: &Path, build: Build, model: &str) -> Result<Arc<Server>, String> {
-    let _registry = registry_gate(build.backend()).write().unwrap_or_else(|p| p.into_inner());
+    server_or_cancel(repo_root, models_root, build, model, None)
+}
+
+pub(crate) fn server_or_cancel(repo_root: &Path, models_root: &Path, build: Build, model: &str, stop: Option<&AtomicBool>) -> Result<Arc<Server>, String> {
+    let key = backend_key(build.backend());
+    let alone = match stop {
+        Some(stop) => one_at_a_time_or_cancel(key, stop)?,
+        None => one_at_a_time(key),
+    };
+    server_under_gate(repo_root, models_root, build, model, &alone)
+}
+
+// SERVERS.get kills a process with an obsolete config even while a client owns its Arc.
+// Reconfiguration must share the request gate with every model on that backend.
+pub(crate) fn server_under_gate(repo_root: &Path, models_root: &Path, build: Build, model: &str, _held: &std::sync::MutexGuard<'_, ()>) -> Result<Arc<Server>, String> {
     let config = config(repo_root, models_root, build);
     check_executable(repo_root, build, &config.exe)?;
     if !config.models.iter().any(|m| m.id == model) {
@@ -596,7 +604,7 @@ impl Higgs {
     pub fn speak(&self, text: &str, reference: Option<&Path>, reference_text: Option<&str>, options: Map<String, Value>, piece: &mut dyn FnMut(&[f32]), aloud: bool, rewind: &dyn Fn()) -> Result<Vec<f32>, String> {
         self.cancel.store(false, Ordering::SeqCst);
         // A cancel that arrives while the gate is held by someone else must not be thrown away when the gate opens.
-        let _speaking = one_at_a_time_or_cancel(backend_key(self.backend()), &self.cancel)?;
+        let speaking = one_at_a_time_or_cancel(backend_key(self.backend()), &self.cancel)?;
         let reference = reference.map(|r| prepared_reference(&reference_cache(&self.repo_root), r)).transpose()?;
         let req = SpeechRequest {
             model: self.id.clone(),
@@ -609,7 +617,6 @@ impl Higgs {
         };
         let cancel = &self.cancel;
         let mut ask = |deliver: &mut dyn FnMut(&[f32])| {
-            let _registry = registry_gate(self.backend()).read().unwrap_or_else(|p| p.into_inner());
             self.server().speech_stream(&req, cancel, &mut |d| {
                 piece(d);
                 deliver(d);
@@ -617,7 +624,7 @@ impl Higgs {
             }).map(|_| ()).map_err(|e| localize(&e))
         };
         let mut again = || -> Result<(), String> {
-            let fresh = server(&self.repo_root, &self.models_root, self.build, &self.id)?;
+            let fresh = server_under_gate(&self.repo_root, &self.models_root, self.build, &self.id, &speaking)?;
             *self.server.lock().unwrap_or_else(|p| p.into_inner()) = fresh;
             Ok(())
         };
@@ -639,14 +646,31 @@ mod tests {
     use super::{out_of_memory, VOXCPM2, UnloadClass};
 
     #[test]
-    fn registry_replacement_waits_for_higgs_streams_on_the_same_backend() {
-        use std::sync::TryLockError;
-        let cuda = super::registry_gate(super::Backend::Cuda);
-        let stream = cuda.read().unwrap();
-        assert!(matches!(cuda.try_write(), Err(TryLockError::WouldBlock)));
-        assert!(super::registry_gate(super::Backend::Cpu).try_write().is_ok());
-        drop(stream);
-        assert!(cuda.try_write().is_ok());
+    fn smart_turn_does_not_wait_for_its_own_live_asr_phrase() {
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let cpu = super::Backend::Cpu;
+        assert!(super::turn_gate(cpu, Some(cpu), &stop).is_err());
+        assert!(super::turn_gate(cpu, Some(super::Backend::Cuda), &stop).is_ok());
+    }
+
+    #[test]
+    fn registry_replacement_waits_for_any_stream_and_can_be_cancelled() {
+        let root = tempfile::tempdir().unwrap();
+        let build = super::Build::Cpu;
+        let stream = super::one_at_a_time(super::backend_key(build.backend()));
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let result = super::server_or_cancel(root.path(), root.path(), build, super::HIGGS, Some(&stop));
+                tx.send(result.err()).unwrap();
+            });
+            assert!(rx.recv_timeout(std::time::Duration::from_millis(100)).is_err());
+            stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            let error = rx.recv_timeout(std::time::Duration::from_secs(10));
+            drop(stream);
+            assert_eq!(error.unwrap().as_deref(), Some(crate::jobs::CANCELLED));
+        });
     }
 
     fn touch(path: &std::path::Path) {
@@ -1027,7 +1051,7 @@ mod tests {
         for (k, end) in (8 * 16_000..x.len()).step_by(4 * 16_000).take(25).enumerate() {
             let clip = &x[end - 8 * 16_000..end];
             let started = std::time::Instant::now();
-            let (done, _) = super::turn_finished(&root, &models, clip, 0.5, &std::sync::atomic::AtomicBool::new(false)).unwrap();
+            let (done, _) = super::turn_finished(&root, &models, clip, 0.5, &std::sync::atomic::AtomicBool::new(false), None).unwrap();
             if k > 0 {
                 ms.push(started.elapsed().as_secs_f64() * 1000.0);
             }

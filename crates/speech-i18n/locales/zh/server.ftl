@@ -541,6 +541,7 @@ setup-comp-wake-word-purpose = 通用音素识别器：用您设定的任意语�
 setup-comp-smart-turn-name = 句末判断（Smart Turn v3.2）
 setup-comp-smart-turn-purpose = 在 Live 中听出您是否说完一句话，而不只是停顿
 live-turn-failed = Smart Turn 没有回应，这句话按停顿结束：{ $error }
+live-turn-backend-busy = 实时识别正在使用同一个 audio.cpp 服务器
 live-turn-downloading = Smart Turn 正在下载（32 MB）；下载完成前，句子按停顿结束。
 setup-comp-ruaccent-purpose = 为俄语文本标注重音和字母 ё，并根据上下文区分同形异音词
 setup-comp-ruaccent-omograph-big-name = RUAccent 大型多音词模型

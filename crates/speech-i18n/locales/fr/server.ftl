@@ -703,6 +703,7 @@ setup-comp-wake-word-purpose = Reconnaisseur universel de phonèmes : Live se r�
 setup-comp-smart-turn-name = Fin de phrase (Smart Turn v3.2)
 setup-comp-smart-turn-purpose = Entend si vous avez fini une phrase dans Live, pas seulement que vous avez fait une pause
 live-turn-failed = Smart Turn n’a pas répondu, cette phrase a été close par la pause : { $error }
+live-turn-backend-busy = La reconnaissance en direct utilise le même serveur audio.cpp
 live-turn-downloading = Smart Turn se télécharge (32 Mo) ; d’ici là, vos phrases finissent par la pause.
 setup-comp-ruaccent-purpose = Place l’accent tonique et la lettre ё dans un texte russe et distingue les homographes selon le contexte
 setup-comp-ruaccent-omograph-big-name = Grand modèle d’homographes RUAccent

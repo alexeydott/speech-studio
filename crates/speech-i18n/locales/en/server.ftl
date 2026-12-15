@@ -706,6 +706,7 @@ setup-comp-wake-word-purpose = Universal phone recogniser so Live wakes on a phr
 setup-comp-smart-turn-name = End of phrase (Smart Turn v3.2)
 setup-comp-smart-turn-purpose = Hears whether you finished a phrase in Live, not only that you paused
 live-turn-failed = Smart Turn did not answer, this phrase was ended by the pause: { $error }
+live-turn-backend-busy = Live recognition is using the same audio.cpp server
 live-turn-downloading = Smart Turn is downloading (32 MB); until it is here, your phrases end by the pause.
 setup-comp-ruaccent-purpose = Puts stress marks and the letter ё into Russian text and resolves homographs by context
 setup-comp-ruaccent-omograph-big-name = Large RUAccent homograph model

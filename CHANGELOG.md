@@ -18,6 +18,7 @@ release notes on GitHub are taken from the release's section.
 
 ### Fixed
 
+- **Voice model switching** waits for the current audio.cpp request on the same device. When live recognition holds that server, Smart Turn reports the conflict and ends the phrase on a pause.
 - **Narration settings** now invalidate outdated takes when the token limit, incremental seed, sampling precision or Supertonic speed and steps change. Unapproved takes made with these custom settings may need to be rendered again.
 - **Google speech** checks pronunciation dictionaries before sending paid requests and skips approved takes during a forced book render. Cloud voice rules now apply consistently to narration, take status and recognition checks.
 - **Book narration** checks only the requested block before rendering a take and reuses pronunciation rules while the dictionary stays unchanged.
