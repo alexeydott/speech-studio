@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
-import { AlignJustify, Pause, PencilLine, Play, RotateCcw, RotateCw, SkipBack, SkipForward, Square, Volume2, VolumeX } from "lucide-react";
+import { ListMusic, Pause, PencilLine, Play, RotateCcw, RotateCw, SkipBack, SkipForward, Square, Volume2, VolumeX } from "lucide-react";
 import { named } from "../../lib/a11y";
 import { masterVolume, setMasterVolume, MASTER_VOLUME_EVENT } from "../../lib/masterVolume";
 
@@ -131,6 +131,14 @@ export default function Transport({ blocks, audio, playing, paused, waiting, wai
         {on && !held ? <Pause size={15} /> : <Play size={15} />}
       </button>
       <button onClick={() => onSkip(1)} disabled={!playing || index >= blocks.length - 1} className={round} {...named(t("transport.next"))}><SkipForward size={15} /></button>
+      <button type="button" role="switch" aria-checked={continuous} onClick={onContinuous} aria-label={t("transport.continuous")} title={t("transport.continuousHint")}
+        className={`flex items-center gap-1.5 shrink-0 rounded-md px-1.5 h-8 text-xs font-medium hover:bg-[var(--color-surface-2)] ${continuous ? "text-[var(--color-accent)]" : "text-[var(--color-muted)]"}`}>
+        <ListMusic size={15} className="sm:hidden" />
+        <span className="max-sm:hidden">{t("transport.inSequence")}</span>
+        <span aria-hidden="true" className={`flex w-7 h-4 rounded-full p-0.5 ${continuous ? "bg-[var(--color-accent)] justify-end" : "bg-[var(--color-muted)] justify-start"}`}>
+          <span className="size-3 rounded-full bg-[var(--color-surface)]" />
+        </span>
+      </button>
       <button onClick={() => seek(time.at - 5)} disabled={!playing} className={`${round} max-md:hidden`} {...named(t("transport.back5"))}><RotateCcw size={14} /></button>
       <button onClick={() => seek(time.at + 5)} disabled={!playing} className={`${round} max-md:hidden`} {...named(t("transport.forward5"))}><RotateCw size={14} /></button>
       {current ? (
@@ -175,7 +183,6 @@ export default function Transport({ blocks, audio, playing, paused, waiting, wai
         className="shrink-0 bg-[var(--color-surface-2)] border border-[var(--color-border)] rounded-md px-1.5 py-1 text-[12px] tabnum">
         {RATES.map((r) => <option key={r} value={r}>{r}×</option>)}
       </select>
-      <button onClick={onContinuous} aria-pressed={continuous} disabled={!anyReady} className={`${round} ${continuous ? "text-[var(--color-accent)]" : ""}`} {...named(t("transport.continuous"))}><AlignJustify size={15} /></button>
       {playing && <button onClick={onEdit} className={round} {...named(t("transport.edit"))}><PencilLine size={14} /></button>}
       {on && <button onClick={onStop} className={round} {...named(t("transport.stop"))}><Square size={14} /></button>}
     </div>

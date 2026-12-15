@@ -6,6 +6,15 @@ release notes on GitHub are taken from the release's section.
 
 ## Unreleased
 
+### Added
+
+- **Block delivery** — right-click a block to edit its delivery instructions, tone, expression tags, pauses, tempo and playback effect together.
+- **Continuous playback of ready blocks** — the switch beside Play also controls row playback. It skips missing, hidden and outdated takes without starting synthesis.
+
+### Fixed
+
+- **Drama 3 directions** — punctuation in a direction could make the engine generate a stray syllable and a long pause before the first word. Excess silence at the edges of a generated phrase is capped before written pauses are added.
+
 ## 0.6.1-preview.3 — 2026-12-16
 
 ### Added

@@ -709,10 +709,29 @@ pub struct Synth {
 }
 
 fn drama_prompt(text: String, direction: Option<&str>) -> String {
-    match direction.map(str::trim).filter(|d| !d.is_empty()) {
-        Some(direction) => format!("[{direction}] {text}"),
-        None => text,
+    let Some(direction) = direction else { return text };
+    // Drama splits sentences even inside [...] and synthesizes a detached direction as its own utterance.
+    // Keep decimal points and abbreviations inside words, but never pass a sentence boundary in the cue.
+    let mut cue = String::new();
+    let mut chars = direction.chars().peekable();
+    let mut boundary = false;
+    while let Some(c) = chars.next() {
+        match c {
+            '.' if chars.peek().is_some_and(|next| next.is_alphanumeric()) && cue.ends_with(char::is_alphanumeric) => cue.push(c),
+            '.' | '!' | '?' | '。' | '！' | '？' | '\n' | '\r' => boundary = true,
+            '[' | ']' => {}
+            _ if c.is_whitespace() && boundary => {}
+            _ => {
+                if boundary && !cue.trim().is_empty() {
+                    cue.push_str(", ");
+                }
+                boundary = false;
+                cue.push(c);
+            }
+        }
     }
+    let cue = cue.trim();
+    if cue.chars().any(char::is_alphanumeric) { format!("[{cue}] {text}") } else { text }
 }
 
 pub struct Request<'a> {
@@ -829,7 +848,10 @@ fn run_guarded(engine: &Tts, call: Call, timeout: Duration, live: Option<Arc<cra
                         }
                         _ => e.speak(&t, &rw, rt, &dp),
                     };
-                    spoken.map(|a| (a, sr as i32)).map_err(|err| match err {
+                    spoken.map(|mut a| {
+                        crate::audio::trim::cap_silent_edges(&mut a, sr);
+                        (a, sr as i32)
+                    }).map_err(|err| match err {
                         drama::DramaError::Cancelled => crate::jobs::CANCELLED.to_string(),
                         other => other.to_string(),
                     })
@@ -1125,10 +1147,23 @@ mod tests {
     }
 
     #[test]
+    fn drama_never_sends_a_direction_as_a_separate_sentence() {
+        let line = "Но ты всё же подумай,";
+        assert_eq!(drama_prompt(line.into(), Some("Спокойно, разговорно, без нажима.")), "[Спокойно, разговорно, без нажима] Но ты всё же подумай,");
+        for end in [".", "?!", "...", "。", "！", "？", "\r\n"] {
+            let cue = format!("[Quiet{end} Slowly{end}]");
+            assert_eq!(drama_prompt("What?! Yes.".into(), Some(&cue)), "[Quiet, Slowly] What?! Yes.");
+        }
+        assert_eq!(drama_prompt("好！".into(), Some("轻声。慢一点！")), "[轻声, 慢一点] 好！");
+        assert_eq!(drama_prompt(line.into(), Some("1.2x.")), "[1.2x] Но ты всё же подумай,");
+        assert_eq!(drama_prompt(line.into(), Some("...?!")), line);
+    }
+
+    #[test]
     fn drama_direction_is_prompt_only() {
         let text = "Точка отсчёта.";
         let prompt = drama_prompt(text.into(), Some(" Спокойно, ровно, в умеренном темпе. "));
-        assert_eq!(prompt, "[Спокойно, ровно, в умеренном темпе.] Точка отсчёта.");
+        assert_eq!(prompt, "[Спокойно, ровно, в умеренном темпе] Точка отсчёта.");
         assert_eq!(drama_prompt(text.into(), Some("  ")), text);
         assert_eq!(drama_prompt("[смех] Да".into(), None), "[смех] Да");
         let count = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).count();
