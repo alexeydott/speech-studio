@@ -66,6 +66,7 @@ _devdata/
 # Локальные данные портативного запуска
 /journal.jsonl
 /studio-hub.json
+/studio-hub-news.json
 /ui-lang.txt
 /listen-watch.json
 /cloud/

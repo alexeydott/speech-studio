@@ -78,10 +78,15 @@ export default function VoiceLibrary({ onClose, onPick }: { onClose: () => void;
   // can untick.
   const current = useMemo(() => new Set([...selected].filter((n) => names.has(n))), [selected, names]);
 
+  const editVoice = (name: string) => {
+    audio.current?.pause();
+    setPlaying(null);
+    setEditing(name);
+  };
   const play = (v: VoiceEntry) => {
     audio.current?.pause();
     if (playing === v.name) { setPlaying(null); return; }
-    const a = new Audio(api.voiceSampleUrl(v.name, false, v.size));
+    const a = new Audio(api.voiceSampleUrl(v.name, false, v.audio_revision ?? v.size));
     audio.current = a;
     setPlaying(v.name);
     a.onended = () => setPlaying(null);
@@ -98,7 +103,7 @@ export default function VoiceLibrary({ onClose, onPick }: { onClose: () => void;
       pushActivity(t("voices.imported", { names: r.names.map(prettyVoice).join(", ") }), "done");
       reload();
       for (const j of r.jobs) {
-        if ("job_id" in j) await followJob(j.job_id, clean ? "voice_clean" : "voice_transcript").catch(() => undefined);
+        if ("job_id" in j) await followJob(j.job_id, clean ? "voice_clean" : "voice_transcript").catch((e: unknown) => setError(errorText(e)));
         else setError(errorText(new ApiError("job", JSON.stringify(j.error))));
       }
       reload();
@@ -114,7 +119,7 @@ export default function VoiceLibrary({ onClose, onPick }: { onClose: () => void;
     try {
       for (const v of untranscribed) {
         const { job_id } = await api.voiceTranscribe(v.name);
-        await followJob(job_id, "voice_transcript").catch(() => undefined);
+        await followJob(job_id, "voice_transcript").catch((e: unknown) => setError(errorText(e)));
       }
       reload();
     } catch (e) { setError(errorText(e)); } finally { setBusy(null); }
@@ -244,9 +249,9 @@ export default function VoiceLibrary({ onClose, onPick }: { onClose: () => void;
             {shown.map((v) => (
               <li key={v.name} data-mcp-row={`voice ${voiceLabel(v)}${v.transcript ? "" : " (no reference text)"}`} className={`group relative rounded-xl border p-3 transition-colors ${current.has(v.name) ? "border-[var(--color-accent)] bg-[color-mix(in_oklab,var(--color-accent)_7%,var(--color-surface))]" : "border-[var(--color-border)] bg-[var(--color-surface)] hover:border-[color-mix(in_oklab,var(--color-accent)_45%,var(--color-border))]"}`}>
                 <div className="flex items-start gap-2.5">
-                  <button onClick={() => setEditing(v.name)} className="rounded-full" {...named(t("voices.edit"))}><VoiceAvatar voice={v} /></button>
+                  <button onClick={() => editVoice(v.name)} className="rounded-full" {...named(t("voices.edit"))}><VoiceAvatar voice={v} /></button>
                   <div className="min-w-0 flex-1">
-                    <button onClick={() => setEditing(v.name)} className="block w-full text-left text-[13px] font-semibold truncate hover:text-[var(--color-accent)]" title={v.name}>{voiceLabel(v)}</button>
+                    <button onClick={() => editVoice(v.name)} className="block w-full text-left text-[13px] font-semibold truncate hover:text-[var(--color-accent)]" title={v.name}>{voiceLabel(v)}</button>
                     <div className="mt-1 flex flex-wrap gap-1">
                       {v.card.gender && <span className={chip}>{t(`voices.gender_${v.card.gender}`)}</span>}
                       {v.card.age && <span className={chip}>{t(`voices.age_${v.card.age}`)}</span>}
@@ -282,7 +287,7 @@ export default function VoiceLibrary({ onClose, onPick }: { onClose: () => void;
       </div>
 
       {editingVoice && (
-        <VoiceEditor key={editingVoice.name} voice={editingVoice} all={voices} onClose={() => setEditing(null)} onChanged={patch}
+        <VoiceEditor key={editingVoice.name} voice={editingVoice} all={voices} onClose={() => setEditing(null)} onChanged={patch} onReload={reload}
           onRenamed={(to) => { setEditing(to); reload(); }} onDeleted={() => { setEditing(null); reload(); }} />
       )}
       {confirmingDelete && (

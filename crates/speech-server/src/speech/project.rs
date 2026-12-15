@@ -970,21 +970,50 @@ pub fn continuation_source<'a>(project: &'a SpeechProject, b: &Block) -> Option<
         return None;
     }
     let voice = project.voice_of(b);
-    let blocks: Vec<&Block> = project.blocks().collect();
+    let blocks: Vec<_> = project.blocks().collect();
     let at = blocks.iter().position(|x| x.id == b.id)?;
-    blocks[..at]
-        .iter()
-        .rev()
-        .filter(|x| !x.hidden && !says_nothing_in(project, x) && project.voice_of(x) == voice)
-        .find_map(|src| {
-            let take = src.active.and_then(|n| src.takes.iter().find(|t| t.n == n))?;
-            (take.voice == voice.clone().unwrap_or_default() && !take.spoken.trim().is_empty()).then_some((*src, take))
-        })
+    blocks[..at].iter().rev().find_map(|src| {
+        let (candidate, source) = recorded_source(project, src)?;
+        (candidate == voice).then_some(source)
+    })
+}
+
+type Source<'a> = (&'a Block, &'a Take);
+
+fn recorded_source<'a>(project: &SpeechProject, block: &'a Block) -> Option<(Option<String>, Source<'a>)> {
+    let active = block.active?;
+    let take = block.takes.iter().find(|take| take.n == active)?;
+    if block.hidden || take.spoken.trim().is_empty() {
+        return None;
+    }
+    let voice = project.voice_of(block);
+    if take.voice != voice.as_deref().unwrap_or_default() || says_nothing_in(project, block) {
+        return None;
+    }
+    Some((voice, (block, take)))
+}
+
+/// Build from the complete snapshot, even when the caller only needs keys for a filtered listing.
+/// An approved take can be the reference of a later unapproved block, including across chapters.
+pub(super) fn continuation_index(project: &SpeechProject) -> std::collections::HashMap<&str, Source<'_>> {
+    let mut sources = std::collections::HashMap::new();
+    if project.settings.continuation {
+        let mut last = std::collections::HashMap::new();
+        for block in project.blocks() {
+            if let Some(&source) = last.get(&project.voice_of(block)) {
+                sources.insert(block.id.as_str(), source);
+            }
+            if let Some((voice, source)) = recorded_source(project, block) {
+                last.insert(voice, source);
+            }
+        }
+    }
+    sources
 }
 
 /// Ключ синтеза блока: всё, от чего зависит звук. `engine` — движок и его модель с квантом.
 pub fn synth_key(project: &SpeechProject, b: &Block, voice_tag: &str, engine: &str, ref_limit: f64, prep: &str) -> String {
-    synth_key_with_version(project, b, voice_tag, engine, ref_limit, prep, KEY_VERSION)
+    synth_key_with_version(project, b, voice_tag, engine, ref_limit, prep, KEY_VERSION, continuation_source(project, b))
 }
 
 /// Whether automatic stress changes synthesis for this block's effective language.
@@ -992,11 +1021,17 @@ pub fn stress_applies(project: &SpeechProject, b: &Block, text: &str) -> bool {
     project.settings.auto_stress && crate::text::stress::is_russian(text, project.lang_of(b))
 }
 
+#[cfg(test)]
 pub(crate) fn synth_key_v1(project: &SpeechProject, b: &Block, voice_tag: &str, engine: &str, ref_limit: f64, prep: &str) -> String {
-    synth_key_with_version(project, b, voice_tag, engine, ref_limit, prep, LEGACY_KEY_VERSION)
+    synth_key_with_version(project, b, voice_tag, engine, ref_limit, prep, LEGACY_KEY_VERSION, continuation_source(project, b))
 }
 
-fn synth_key_with_version(project: &SpeechProject, b: &Block, voice_tag: &str, engine: &str, ref_limit: f64, prep: &str, version: &str) -> String {
+pub(super) fn indexed_key(project: &SpeechProject, b: &Block, voice_tag: &str, engine: &str, ref_limit: f64, prep: &str, source: Option<Source<'_>>, legacy: bool) -> String {
+    let version = if legacy { LEGACY_KEY_VERSION } else { KEY_VERSION };
+    synth_key_with_version(project, b, voice_tag, engine, ref_limit, prep, version, source)
+}
+
+fn synth_key_with_version(project: &SpeechProject, b: &Block, voice_tag: &str, engine: &str, ref_limit: f64, prep: &str, version: &str, source: Option<Source<'_>>) -> String {
     let p = project.params_of(b);
     let seed = if p.seed_mode == "fixed" { p.seed.to_string() } else { "random".into() };
     let mut h = blake3::Hasher::new();
@@ -1017,7 +1052,7 @@ fn synth_key_with_version(project: &SpeechProject, b: &Block, voice_tag: &str, e
     }
     if let Some(r) = &b.own_ref {
         h.update(format!("own-ref:{}:{}:{}\x1f", r.file, r.text.trim(), r.whole).as_bytes());
-    } else if let Some((src, take)) = continuation_source(project, b) {
+    } else if let Some((src, take)) = source {
         h.update(format!("continue:{}:{}\x1f", src.id, take.file).as_bytes());
     }
     if !prep.is_empty() {

@@ -414,7 +414,10 @@ fn segments(text: &str) -> Vec<(String, bool)> {
 
 /// Применить записи сверху вниз; `phonemes_ok` — движок принимает фонемы `[[…]]`.
 pub fn apply(text: &str, entries: &[Entry], scope: &Scope, phonemes_ok: bool) -> Applied {
-    let compiled = compiled(entries);
+    apply_compiled(text, &compiled(entries), scope, phonemes_ok)
+}
+
+pub fn apply_compiled(text: &str, compiled: &Compiled, scope: &Scope, phonemes_ok: bool) -> Applied {
     let mut segs = segments(text);
     let mut res = Applied::default();
     // Кандидаты ищутся по каждому свободному куску отдельно: замена может убрать разделитель, и тогда соседние куски

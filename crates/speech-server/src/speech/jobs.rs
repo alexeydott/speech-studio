@@ -121,6 +121,7 @@ fn keys_for_blocks<'a>(
     voice_tag: impl Fn(&Path, Option<&str>) -> String,
 ) -> BTreeMap<String, String> {
     let mut blocks = blocks.peekable();
+    let sources = sp::continuation_index(project);
     if blocks.peek().is_none() {
         return BTreeMap::new();
     }
@@ -143,8 +144,9 @@ fn keys_for_blocks<'a>(
                 .clone();
             let opts = prep_opts(p, project, project.lang_of(b), own, voice.as_deref(), entries, project.settings.auto_stress);
             let prep = preparation::batch_fingerprint(&b.text, &opts, &compiled, &stress_model);
-            let current = sp::synth_key(project, b, &tag, &engine, limit, &prep);
-            let key = preserved_legacy_key(project, b, &tag, &engine, limit, &prep, &opts).unwrap_or(current);
+            let source = sources.get(b.id.as_str()).copied();
+            let current = sp::indexed_key(project, b, &tag, &engine, limit, &prep, source, false);
+            let key = preserved_legacy_key(project, b, &tag, &engine, limit, &prep, &opts, source, &compiled).unwrap_or(current);
             (b.id.clone(), key)
         })
         .collect()
@@ -158,16 +160,18 @@ fn preserved_legacy_key(
     limit: f64,
     prep: &str,
     opts: &preparation::Opts<'_>,
+    source: Option<(&Block, &Take)>,
+    compiled: &crate::text::pron_dict::Compiled,
 ) -> Option<String> {
     let take = block.active.and_then(|n| block.takes.iter().find(|take| take.n == n))?;
     if take.spoken.trim().is_empty() {
         return None;
     }
-    let legacy = sp::synth_key_v1(project, block, tag, engine, limit, prep);
+    let legacy = sp::indexed_key(project, block, tag, engine, limit, prep, source, true);
     if take.key != legacy {
         return None;
     }
-    let prepared = preparation::prepare(&block.text, opts).ok()?;
+    let prepared = preparation::prepare_compiled(&block.text, opts, compiled).ok()?;
     (stx::visible(&prepared.engine_text) == take.spoken).then_some(legacy)
 }
 
@@ -244,7 +248,7 @@ pub fn keys_cached(p: &SpeechPaths, project: &SpeechProject) -> BTreeMap<String,
                 let opts = prep_opts(p, project, project.lang_of(b), own, voice.as_deref(), &entries, project.settings.auto_stress);
                 let prep = preparation::batch_fingerprint(&b.text, &opts, &compiled, &stress_model);
                 let current = sp::synth_key(project, b, &tag, &engine, limit, &prep);
-                preserved_legacy_key(project, b, &tag, &engine, limit, &prep, &opts).unwrap_or(current)
+                preserved_legacy_key(project, b, &tag, &engine, limit, &prep, &opts, None, &compiled).unwrap_or(current)
             }
         };
         stored.insert(b.id.clone(), (inputs, key.clone()));
@@ -513,6 +517,7 @@ fn google_prefetch(p: &SpeechPaths, pid: &str, ids: &[String], force: bool, take
     let project = crate::speech::load(&p.workspace, pid)?;
     let g = crate::app::google::setup(&p.models_root, &project.settings.cloud_model, &project.settings.cloud_voice)?;
     let entries = dictionary(p, &project);
+    let compiled = crate::text::pron_dict::compiled(&entries);
     let mut keys = keys(p, &project);
     let mut phrases = Vec::new();
     for b in project.blocks().filter(|b| ids.contains(&b.id) && project.engine_of(b) == "google") {
@@ -521,7 +526,7 @@ fn google_prefetch(p: &SpeechPaths, pid: &str, ids: &[String], force: bool, take
             continue;
         }
         let stress = sp::stress_applies(&project, b, &b.text);
-        let prepared = preparation::prepare(&b.text, &prep_opts(p, &project, project.lang_of(b), project.engine_of(b), Some(g.voice.as_str()), &entries, stress)).map_err(|e| t!("stress-failed", detail = e))?;
+        let prepared = preparation::prepare_compiled(&b.text, &prep_opts(p, &project, project.lang_of(b), project.engine_of(b), Some(g.voice.as_str()), &entries, stress), &compiled).map_err(|e| t!("stress-failed", detail = e))?;
         let lang = crate::text::prep::block_lang(&b.text, project.lang_of(&b));
         let first = b.takes.iter().map(|t| t.n).max().unwrap_or(0) + 1;
         for piece in stx::pieces(&prepared.text) {
@@ -3322,6 +3327,7 @@ pub fn check_ready(p: &SpeechPaths, pid: &str, ids: Option<&[String]>, progress:
 pub fn lint(p: &SpeechPaths, project: &SpeechProject) -> Vec<Value> {
     let entries = dictionary(p, project);
     let library = crate::voices::list(&p.voices_dir).0;
+    let compiled = crate::text::pron_dict::compiled(&entries);
     let mut out = Vec::new();
     let mut issue = |block: &str, level: &str, kind: &str, detail: Value| out.push(json!({ "block": block, "level": level, "kind": kind, "detail": detail }));
     for b in project.blocks().filter(|b| !b.hidden) {
@@ -3358,7 +3364,8 @@ pub fn lint(p: &SpeechPaths, project: &SpeechProject) -> Vec<Value> {
         if !b.direction.trim().is_empty() && !engine.direction {
             issue(&b.id, "warn", "direction_ignored", json!({ "engine": engine.name }));
         }
-        let prepared = match preparation::prepare(&b.text, &prep_opts(p, project, project.lang_of(b), engine_id, voice.as_deref(), &entries, false)) {
+        let opts = prep_opts(p, project, project.lang_of(b), engine_id, voice.as_deref(), &entries, false);
+        let prepared = match preparation::prepare_compiled(&b.text, &opts, &compiled) {
             Ok(x) => x,
             Err(e) => {
                 issue(&b.id, "error", "prepare", json!(e));
@@ -4958,6 +4965,55 @@ mod tests {
         assert_eq!(loudness("video"), Some((-14.0, -1.0, 11.0)));
         assert_eq!(loudness("acx").map(|l| l.1), Some(-3.0));
         assert_eq!(loudness("off"), None);
+    }
+
+    #[test]
+    fn indexed_continuations_match_individual_keys_across_chapters_and_filtered_listings() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = SpeechPaths { repo_root: root.path().into(), workspace: root.path().join("ws"), voices_dir: root.path().join("voices"), models_root: root.path().join("models") };
+        let mut project = SpeechProject::default();
+        project.settings.continuation = true;
+        project.settings.lang = "en".into();
+        project.settings.engine = "higgs".into();
+        project.cast.insert("A".into(), "one".into());
+        project.cast.insert("B".into(), "two".into());
+        let mut blocks = Vec::new();
+        for n in 0..10 {
+            let mut block = Block { id: format!("b{n}"), speaker: "A".into(), text: "Some words.".into(), ..Default::default() };
+            if n == 1 { block.speaker = "B".into(); }
+            if n == 2 { block.hidden = true; }
+            if n == 5 { block.voice = Some("two".into()); }
+            if n == 0 { block.review = "approved".into(); }
+            if n != 6 {
+                let voice = if n == 4 { "wrong".into() } else { project.voice_of(&block).unwrap() };
+                let spoken = if n == 3 { " " } else { "Some words." };
+                block.takes.push(Take { n: 1, file: format!("{n}.flac"), voice, spoken: spoken.into(), ..Default::default() });
+                block.active = Some(1);
+            }
+            blocks.push(block);
+        }
+        let rest = blocks.split_off(5);
+        project.chapters = vec![
+            sp::Chapter { id: "a".into(), title: String::new(), blocks },
+            sp::Chapter { id: "b".into(), title: String::new(), blocks: rest },
+        ];
+        let index = sp::continuation_index(&project);
+        assert_eq!(index["b5"].0.id, "b1");
+        assert_eq!(index["b7"].0.id, "b0");
+        let all = keys_cached(&paths, &project);
+        let listing = keys_for_listing(&paths, &project, &[]);
+        for b in project.blocks() {
+            assert_eq!(index.get(b.id.as_str()).copied(), sp::continuation_source(&project, b));
+            if let Some(key) = listing.get(&b.id) {
+                assert_eq!(*key, all[&b.id]);
+            }
+        }
+        assert!(!listing.contains_key("b0"));
+        assert!(listing.contains_key("b7"));
+        project.chapters[0].blocks[0].takes[0].file = "replaced.flac".into();
+        let after = keys_cached(&paths, &project);
+        assert_ne!(after["b7"], all["b7"]);
+        assert_eq!(after["b5"], all["b5"]);
     }
 
     #[test]

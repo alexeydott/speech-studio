@@ -4,6 +4,19 @@ What changed, newest first. Dates are release dates; the app is versioned by its
 build. Every change a user can see is written here in the commit that makes it, and the
 release notes on GitHub are taken from the release's section.
 
+## Unreleased
+
+### Changed
+
+- **Studio Hub privacy** requires separate opt-ins for external news and anonymous statistics. Both start off, including on upgrade. Bundled news and GitHub updates remain available.
+
+### Fixed
+
+- **Large books** open, save and reopen after restoration without searching the entire book for every continuation. Project checks reuse the compiled dictionary. The editor lets you return to the project list while loading.
+- **MCP project saves** accept requests up to 64 MiB so a complete book can be sent back to the studio.
+- **Voice cleanup** keeps automatic reference selection on the cleaned recording. Preview and synthesis refresh after equal-size replacements, and stale cleanup jobs reject changed recordings.
+- **Desktop version** in the title bar, About panel and problem reports now follows the running executable even when the web interface was built for a different version.
+
 ## 0.6.1-preview.2 — 2026-12-14
 
 ### Fixed
