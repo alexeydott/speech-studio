@@ -14,7 +14,7 @@ pub(super) fn tools() -> &'static [Tool] {
             Tool {
                 name: "studio_wait",
                 description: "Wait for work to finish instead of polling: a job (job_id, as project_synth, project_export, project_cast_characters, project_enrich, podcast_write, listen_transcribe, listen_cut, voice_transcribe, voice_clean, voices_download_pack or a one-call tool answering done false returned it, or the fetch.id of a download by link), or until one kind of work is over - synth, export, analyze (recognition), remix (cut by text), write (podcast script), cast (characters), enrich (the director's tags), voice_transcript, voice_clean, separate, download, voices_pack - or everything (until: idle, the default). Returns when it is done or after seconds (30 by default, at most 55, under the minute clients allow a call) with how far it got; call it again to keep waiting.",
-                schema: || object(json!({ "job_id": { "type": "string" }, "until": { "type": "string", "enum": ["idle", "synth", "export", "analyze", "remix", "write", "cast", "enrich", "music", "voice_transcript", "voice_clean", "voice_design", "separate", "download", "voices_pack"] }, "seconds": { "type": "integer" } }), &[]),
+                schema: || object(json!({ "job_id": { "type": "string" }, "until": { "type": "string", "enum": ["idle", "synth", "export", "analyze", "remix", "write", "cast", "enrich", "music", "voice_transcript", "voice_clean", "voice_design", "higgs_merge", "separate", "download", "voices_pack"] }, "seconds": { "type": "integer" } }), &[]),
                 call: |_| composite("wait"),
             },
             Tool {
@@ -96,6 +96,18 @@ pub(super) fn tools() -> &'static [Tool] {
                 description: "Use a downloaded variant for its stage (id from models_status): a quantisation of Higgs (higgs, higgs-q6_k, higgs-q4_k_m), of Gemma (gemma, gemma-q5_0, gemma-q6_k, gemma-q8_0) or of the separator (roformer, roformer-q5, roformer-q4), or a speech recogniser (parakeet, parakeet-ultra, asr-gguf-nemotron, asr-gguf-gigaam-v4, asr-gguf-gigaam-multilingual, crisperwhisper-turbo). Applies from the next job, no restart.",
                 schema: || id_only("id", "component id from models_status"),
                 call: |args| post("/engine/select".into(), json!({ "id": text(args, "id")? })),
+            },
+            Tool {
+                name: "higgs_lora_merge",
+                description: "Merge a local Higgs LoRA into an installed quantization. Creates a new folder under models/higgs-custom without selecting it or overwriting files. Returns a job_id; use studio_wait for the result path and tensor count. Adapter is an absolute local folder, safetensors file or GGUF file.",
+                schema: || object(json!({
+                    "quant": { "type": "string", "enum": ["q8_0", "q6_k", "q4_k_m"] },
+                    "adapter": { "type": "string" },
+                    "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+                    "scale": { "type": "number", "minimum": -2, "maximum": 2 },
+                    "mode": { "type": "string", "enum": ["delta_f32", "rankwise_f32", "rounded_bf16_delta"] }
+                }), &["quant", "adapter", "name", "scale", "mode"]),
+                call: |args| post("/engine/higgs/merge".into(), args.clone()),
             },
             Tool {
                 name: "settings_get",

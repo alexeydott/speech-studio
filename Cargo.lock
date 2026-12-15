@@ -5076,6 +5076,7 @@ dependencies = [
  "unicode-normalization",
  "ureq",
  "uuid",
+ "voice-merge",
  "vs-providers",
  "windows-sys 0.61.2",
  "zip 9.9.0",
@@ -6180,6 +6181,7 @@ name = "voice-merge"
 version = "0.6.1-preview.2"
 dependencies = [
  "half",
+ "rayon",
  "safetensors",
  "serde_json",
  "tempfile",

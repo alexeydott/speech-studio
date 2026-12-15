@@ -1,5 +1,19 @@
 use half::{bf16, f16};
 
+mod k_quants;
+
+/// Elements and bytes per GGML storage block.
+pub fn block_layout(dtype: u32) -> Option<(usize, usize)> {
+    match dtype {
+        0 => Some((1, 4)),
+        1 | 30 => Some((1, 2)),
+        8 => Some((32, 34)),
+        12 => Some((256, 144)),
+        14 => Some((256, 210)),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum Mode {
     DeltaF32,
@@ -51,13 +65,14 @@ pub fn merge(
     scale: f32,
     mode: Mode,
 ) -> Result<(), String> {
-    let width = match dtype {
-        0 if row.len().is_multiple_of(4) => row.len() / 4,
-        1 | 30 if row.len().is_multiple_of(2) => row.len() / 2,
-        8 if row.len().is_multiple_of(34) => (row.len() / 34) * 32,
-        0 | 1 | 8 | 30 => return Err("invalid weight row size".into()),
-        _ => return Err(format!("unsupported weight dtype {dtype}")),
-    };
+    let (elements, bytes) =
+        block_layout(dtype).ok_or_else(|| format!("unsupported weight dtype {dtype}"))?;
+    if !row.len().is_multiple_of(bytes) {
+        return Err("invalid weight row size".into());
+    }
+    let width = (row.len() / bytes)
+        .checked_mul(elements)
+        .ok_or("weight row size overflow")?;
     if width == 0 || b_row.is_empty() || b_row.len().checked_mul(width) != Some(a.len()) {
         return Err("invalid low-rank factor dimensions".into());
     }
@@ -66,7 +81,11 @@ pub fn merge(
         finite(x)?;
     }
     let mut values = Vec::with_capacity(width);
-    if dtype == 8 {
+    if matches!(dtype, 12 | 14) {
+        for block in row.chunks_exact(bytes) {
+            values.extend(k_quants::decode(block, dtype)?);
+        }
+    } else if dtype == 8 {
         for block in row.chunks_exact(34) {
             let d = f16::from_bits(u16::from_le_bytes([block[0], block[1]])).to_f32();
             finite(d)?;
@@ -117,7 +136,11 @@ pub fn merge(
     }
 
     let mut output = row.to_vec();
-    if dtype == 8 {
+    if matches!(dtype, 12 | 14) {
+        for (block, values) in output.chunks_exact_mut(bytes).zip(values.chunks_exact(256)) {
+            k_quants::encode(values, dtype, block)?;
+        }
+    } else if dtype == 8 {
         for (block, values) in output.chunks_exact_mut(34).zip(values.chunks_exact(32)) {
             let mut max_abs = 0.0_f32;
             for &value in values {

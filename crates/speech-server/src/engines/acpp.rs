@@ -741,7 +741,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires audio.cpp, a downloaded Q8_0 package and its merged voice"]
+    #[ignore = "requires audio.cpp, a downloaded Higgs package and its merged voice"]
     fn higgs_real_merged_voice_round_trip() {
         struct StopServers;
         impl Drop for StopServers {
@@ -754,16 +754,24 @@ mod tests {
         let models = root.path().join("models");
         let base = std::path::PathBuf::from(std::env::var_os("HIGGS_BASE").expect("HIGGS_BASE"));
         let merged = std::env::var("HIGGS_MERGED").expect("HIGGS_MERGED");
-        let downloaded = models.join("higgs-q8_0");
+        let quant = std::env::var("HIGGS_QUANT").unwrap_or_else(|_| "q8_0".into());
+        assert!(matches!(quant.as_str(), "q8_0" | "q6_k" | "q4_k_m"));
+        let downloaded = models.join(format!("higgs-{quant}"));
         std::fs::create_dir_all(&downloaded).unwrap();
-        for name in ["q8_0.gguf", "config.json", "tokenizer.json", "tokenizer_config.json", "chat_template.jinja", "higgs_audio_v2_tokenizer_config.json"] {
+        let weights = format!("{quant}.gguf");
+        for name in [weights.as_str(), "config.json", "tokenizer.json", "tokenizer_config.json", "chat_template.jinja", "higgs_audio_v2_tokenizer_config.json"] {
             std::fs::hard_link(base.join(name), downloaded.join(name)).unwrap();
         }
         let render = |folder: &str| {
             crate::engines::models::set_selection(&models, "higgs_model", folder).unwrap();
             let source = crate::engines::models::higgs_source(&models).unwrap();
             let voice = super::Higgs::load(root.path(), &models, &source).unwrap();
-            let options = serde_json::json!({"seed":123, "top_k":1}).as_object().unwrap().clone();
+            let options = if quant == "q8_0" {
+                serde_json::json!({"seed":123, "top_k":1})
+            } else {
+                serde_json::json!({"seed":7, "top_k":50, "max_tokens":500})
+            };
+            let options = options.as_object().unwrap().clone();
             let samples = voice.speak("Hello from Higgs Audio.", None, None, options, &mut |_| {}, false, &|| {}).unwrap();
             assert!(samples.iter().all(|v| v.is_finite()) && samples.iter().any(|v| v.abs() > 0.001));
             eprintln!("{}: {} samples at {} Hz", voice.id, samples.len(), voice.sample_rate());
@@ -772,6 +780,7 @@ mod tests {
             super::wait_pending_unloads(super::unload_class(backend)).unwrap();
             samples
         };
+        assert_eq!(crate::engines::models::higgs_source(&models).unwrap().1, quant);
         let first = render("none");
         assert!(render(&merged) != first);
         assert!(render("none") == first);

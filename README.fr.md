@@ -229,7 +229,7 @@ Ce qui a changé et quand se trouve dans [CHANGELOG.md](CHANGELOG.md), et le bou
 
 ## Voix Higgs personnalisées
 
-[Intégrez une LoRA vocale à un modèle Higgs](docs/CUSTOM-VOICE-LORA.md) avec la commande hors ligne `voice-merge`. Sélectionnez le dossier obtenu dans **Paramètres → Modèles → Voix**. Effacez la sélection pour revenir au modèle téléchargé.
+Dans **Paramètres → Modèles → Voix · TTS**, [intégrez une LoRA vocale à Higgs](docs/CUSTOM-VOICE-LORA.md) avec Q8_0, Q6_K ou Q4_K_M. Suivez la progression ou annulez la fusion. Sélectionnez le modèle une fois prêt. La commande `voice-merge` et l’outil MCP `higgs_lora_merge` sont aussi disponibles.
 
 Les agents peuvent consulter [le guide MCP](docs/CUSTOM-VOICE-LORA.md#agent-control) via `studio://guide/higgs-lora`.
 

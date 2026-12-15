@@ -7,7 +7,8 @@ Tailwind single-page UI (`frontend/`).
 ## Custom Higgs voices
 
 - Start with `studio_status`. Read `studio://guide/higgs-lora` through MCP or call `studio_guide` with `{"topic":"higgs-lora"}`. The same [guide](docs/CUSTOM-VOICE-LORA.md) contains the exact local command, inputs and failure checks.
-- Use `studio_paths`, `models_status` and `settings_get` to find the Q8_0 package and record the current choice. Run `cargo build --locked --release -p voice-merge` and the offline CLI from the fork checkout. Keep the base and adapter intact. A failed merge must leave the selection alone.
+- Use `studio_paths`, `models_status` and `settings_get` to find an installed Higgs base and record the current choice. Call `higgs_lora_merge` with `{"quant":"q6_k","adapter":"D:/adapters/voice","name":"Demo","scale":1,"mode":"delta_f32"}`. Valid bases are `q8_0`, `q6_k` and `q4_k_m`. Wait with `studio_wait` using the returned `job_id`, or stop with `job_cancel`. Read `job_get` for the final result. Only use `result.path` after success. Keep the selection unchanged on failure or cancellation. The offline `voice-merge` CLI is also available.
+- The desktop links `speech-server` and its `voice-merge` library. Use the built-in MCP tool without installing an extra executable. CI builds the CLI with the workspace. Only the base weights and the synthesis engine use the existing model downloads.
 - A requested switch uses `settings_set` with `{"key":"higgs_model","value":"D:/voices/Demo"}` and the actual absolute output directory. Read back `settings.higgs_model` with `settings_get`. Use `"none"` for the downloaded model. Avoid direct edits to `active.json`. Wait for active synthesis before switching.
 - Run `cargo test --locked -p voice-merge` and the server’s Higgs and runtime-adapter tests after changes. The guide covers the optional real-engine round trip. Keep the CLI, MCP guide, agent skill, `llms.txt` and localized fork pages consistent.
 

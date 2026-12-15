@@ -219,7 +219,7 @@ On an NVIDIA machine the only thing you install by hand is a recent **[NVIDIA dr
 ## Quick start
 
 <!-- fork-release:start -->
-**Windows fork preview: [v0.6.1-preview.2](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.2).** This preview brings upstream 0.6 together with the fork’s editing and voice tools. **Spell out numbers** expands numbers, dates and degrees in selected blocks and can be undone in one step. Dictionary conflicts let you keep your draft or load the saved rules. A custom Higgs model folder can be selected under **Settings → Models → Voicing**. RUAccent and WeSpeaker can run together in the same process.
+**Windows fork preview: [v0.6.1-preview.2](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.2).** This preview brings upstream 0.6 together with the fork’s editing and voice tools. **Spell out numbers** expands numbers, dates and degrees in selected blocks and can be undone in one step. Dictionary conflicts let you keep your draft or load the saved rules. A custom Higgs model folder can be selected under **Settings → Models → Voice · TTS**. RUAccent and WeSpeaker can run together in the same process.
 
 1. Download the NSIS installer, or extract the entire portable ZIP and run `speech-studio.exe` from the extracted folder. The standalone EXE is for an existing folder with the matching resources, not a fresh installation.
 2. When upgrading, back up the app’s data and close Speech Studio. Install over the same location to keep its existing data. On first run, choose which models and engines to download.
@@ -234,7 +234,7 @@ What changed and when is in [CHANGELOG.md](CHANGELOG.md), and the sparkles butto
 
 ## Custom Higgs voices
 
-[Merge a voice LoRA into a Higgs model](docs/CUSTOM-VOICE-LORA.md) with the offline `voice-merge` command. Select the resulting folder in **Settings → Models → Voicing**. Clear the selection to return to the downloaded model.
+In **Settings → Models → Voice · TTS**, [merge a voice LoRA into Higgs](docs/CUSTOM-VOICE-LORA.md) using Q8_0, Q6_K or Q4_K_M. Track or cancel the merge, then select the finished model when ready. The offline `voice-merge` command and MCP `higgs_lora_merge` are also available.
 
 Agents can use [the MCP guide](docs/CUSTOM-VOICE-LORA.md#agent-control) via `studio://guide/higgs-lora`.
 

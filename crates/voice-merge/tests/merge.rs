@@ -4,6 +4,7 @@ use std::{
     process::{Command, Output},
 };
 use tempfile::TempDir;
+use voice_merge::{execute_with_progress, Mode, Options, Stage};
 
 const TARGET: &str = "body.layers.0.self_attn.q_proj.weight";
 const PEFT: &str = "base_model.model.model.layers.0.self_attn.q_proj";
@@ -185,6 +186,19 @@ impl Fixture {
             .output()
             .unwrap()
     }
+    fn options(&self) -> Options {
+        let adapter = self._dir.path().join("peft");
+        peft(&adapter, false, false);
+        Options {
+            base: self.base.clone(),
+            adapter,
+            output: self.out.clone(),
+            name: "Demo".into(),
+            scale: 1.,
+            mode: Mode::DeltaF32,
+            overwrite: false,
+        }
+    }
     fn merged(&self) -> PathBuf {
         self.out.join("merged-Demo.gguf")
     }
@@ -216,6 +230,162 @@ fn assert_merged(f: &Fixture) {
         .collect();
     assert_eq!(actual, vec![18., 27., 36., 23., 34., 45.]);
     assert_eq!(&base[start + 24..], &merged[start + 24..]);
+}
+
+#[test]
+fn mixed_k_quants_keep_layout_and_process_the_last_partial_batch() {
+    let f = Fixture::new();
+    let mut opts = f.options();
+    let mut header = b"GGUF".to_vec();
+    u32le(&mut header, 3);
+    u64le(&mut header, 2);
+    u64le(&mut header, 4);
+    for (key, value) in [
+        ("audiocpp.format", "tensor-archive"),
+        ("audiocpp.policy", "higgs_tts"),
+    ] {
+        string(&mut header, key);
+        u32le(&mut header, 8);
+        string(&mut header, value);
+    }
+    string(&mut header, "audiocpp.tensor_names");
+    u32le(&mut header, 9);
+    u32le(&mut header, 8);
+    u64le(&mut header, 2);
+    string(&mut header, TARGET);
+    string(&mut header, &TARGET.replace("q_proj", "k_proj"));
+    string(&mut header, "audiocpp.tensor_ranks");
+    u32le(&mut header, 9);
+    u32le(&mut header, 5);
+    u64le(&mut header, 2);
+    u32le(&mut header, 2);
+    u32le(&mut header, 2);
+
+    let mut data = Vec::new();
+    let mut adapter_header = serde_json::Map::new();
+    let mut factors = Vec::new();
+    let mut ranges = Vec::new();
+    for (kind, stride, projection) in [(12, 144, "q_proj"), (14, 210, "k_proj")] {
+        align(&mut data);
+        let offset = data.len();
+        string(&mut header, &format!("t{}", ranges.len()));
+        u32le(&mut header, 2);
+        u64le(&mut header, 256);
+        u64le(&mut header, 257);
+        u32le(&mut header, kind);
+        u64le(&mut header, offset as u64);
+        ranges.push((offset, stride));
+        data.resize(offset + stride * 257, 0);
+        for (factor, shape) in [("A", [1, 256]), ("B", [257, 1])] {
+            let start = factors.len();
+            for _ in 0..shape[0] * shape[1] {
+                factors.extend(0.5f32.to_le_bytes());
+            }
+            let name = format!(
+                "{}.lora_{factor}.weight",
+                PEFT.replace("q_proj", projection)
+            );
+            adapter_header.insert(
+                name,
+                serde_json::json!({
+                    "dtype": "F32", "shape": shape, "data_offsets": [start, factors.len()]
+                }),
+            );
+        }
+    }
+    let json = serde_json::to_vec(&adapter_header).unwrap();
+    let mut adapter = Vec::new();
+    u64le(&mut adapter, json.len() as u64);
+    adapter.extend(json);
+    adapter.extend(factors);
+    fs::write(opts.adapter.join("adapter_model.safetensors"), adapter).unwrap();
+    align(&mut header);
+    let base = [header.as_slice(), data.as_slice()].concat();
+    for field in [
+        "higgs_tts",
+        "tensor-archive",
+        "audiocpp.tensor_ranks",
+        "audiocpp.tensor_names",
+    ] {
+        let mut damaged = base.clone();
+        let pos = header
+            .windows(field.len())
+            .position(|b| b == field.as_bytes())
+            .unwrap();
+        damaged[pos] = b'X';
+        fs::write(&f.base, &damaged).unwrap();
+        let (stage, _) = execute_with_progress(&opts, |_, _, _| Ok(())).unwrap_err();
+        assert!(matches!(stage, Stage::Base));
+        assert!(!f.out.exists());
+    }
+    fs::write(&f.base, &base).unwrap();
+    assert_eq!(execute_with_progress(&opts, |_, _, _| Ok(())).unwrap(), 2);
+    let merged = fs::read(f.merged()).unwrap();
+    assert_eq!(merged.len(), base.len());
+    assert_eq!(&merged[..header.len()], &header);
+    for (offset, stride) in ranges {
+        let start = header.len() + offset;
+        let first = &merged[start..start + stride];
+        assert!(first.iter().any(|&b| b != 0));
+        for row in merged[start..start + stride * 257].chunks_exact(stride) {
+            assert_eq!(row, first);
+        }
+    }
+    opts.scale = 0.0;
+    opts.overwrite = true;
+    execute_with_progress(&opts, |_, _, _| Ok(())).unwrap();
+    assert_eq!(fs::read(f.merged()).unwrap(), base);
+}
+
+#[test]
+fn cancellation_and_source_changes_do_not_publish() {
+    let f = Fixture::new();
+    let opts = f.options();
+    let initial = fs::read_dir(f._dir.path()).unwrap().count();
+    for at_publish in [false, true] {
+        let mut last = 0;
+        let (_, error) = execute_with_progress(&opts, |stage, done, total| {
+            if matches!(stage, Stage::Merge) {
+                assert!(last <= done && done <= total);
+                last = done;
+                if !at_publish && done > 0 && done < total {
+                    return Err("cancelled".into());
+                }
+            }
+            if at_publish && matches!(stage, Stage::Publish) {
+                assert_eq!(last as u64, f.base.metadata().unwrap().len());
+                return Err("cancelled".into());
+            }
+            Ok(())
+        })
+        .unwrap_err();
+        assert_eq!(error, "cancelled");
+        assert!(!f.out.exists());
+        assert_eq!(fs::read_dir(f._dir.path()).unwrap().count(), initial);
+    }
+    let (_, error) = execute_with_progress(&opts, |stage, _, _| {
+        if matches!(stage, Stage::Publish) {
+            fs::write(opts.adapter.join("adapter_config.json"), "{}").unwrap();
+        }
+        Ok(())
+    })
+    .unwrap_err();
+    assert!(error.contains("adapter changed"));
+    assert!(!f.out.exists());
+}
+
+#[test]
+fn library_checks_input_before_io() {
+    let f = Fixture::new();
+    let mut opts = f.options();
+    for scale in [f32::NAN, f32::INFINITY, -2.01, 2.01] {
+        opts.scale = scale;
+        assert!(execute_with_progress(&opts, |_, _, _| panic!()).is_err());
+    }
+    opts.scale = 1.;
+    opts.name = "../outside".into();
+    assert!(execute_with_progress(&opts, |_, _, _| panic!()).is_err());
+    assert!(!f.out.exists());
 }
 
 #[test]

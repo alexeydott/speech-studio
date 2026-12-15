@@ -20,11 +20,11 @@ Russian stress (RUAccent) and voice similarity (WeSpeaker) can be enabled togeth
 
 ## Custom Higgs voice from a LoRA
 
-Use [the fork’s offline merge guide](CUSTOM-VOICE-LORA.md) to build `voice-merge` from source and combine a compatible voice adapter with the downloaded Higgs Audio v3 Q8_0 package. The merge writes a separate folder with one GGUF and its configuration files. Allow at least 6 GB of free disk space. Keep the original model for comparison.
+In **Settings → Models → Voice · TTS → Merge a Higgs voice LoRA**, choose an adapter file or folder and an installed Higgs Audio v3 base (Q8_0, Q6_K or Q4_K_M). Enter a new name and choose **Start merge**. Allow 6 GB of free disk space. You can cancel before the new folder is published. See [supported adapters and modes](CUSTOM-VOICE-LORA.md) for details.
 
-When the current render finishes, open **Settings → Models → Voicing**. Paste the absolute output folder into **A Higgs model of mine (LoRA merged)** and press **Apply**. Listen to a newly voiced sentence. Choose **Back to the download** to restore the installed model. If the folder moves or disappears, select its new location or clear the choice.
+After the merge and any active render finish, choose **Use this model**. For a model created separately with `voice-merge`, paste its absolute folder path into **A Higgs model of mine (LoRA merged)** and press **Apply**. Listen to a newly voiced sentence. Choose **Back to the download** to restore the installed model.
 
-For agent control, open `studio://guide/higgs-lora` or call `studio_guide` with `{"topic":"higgs-lora"}`. The guide covers the offline command and the MCP calls to select, verify and restore a model.
+For agent control, open `studio://guide/higgs-lora` or call `studio_guide` with `{"topic":"higgs-lora"}`. The guide covers the offline command and `higgs_lora_merge` and the MCP calls to select, verify and restore a model.
 
 ## An audiobook from a text file
 

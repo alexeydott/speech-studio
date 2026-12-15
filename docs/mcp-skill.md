@@ -27,7 +27,7 @@ when the text preview reaches its length limit.
 
 Start with `studio_status` and call `studio_guide` with `{"topic":"higgs-lora"}` or read `studio://guide/higgs-lora`. The [offline guide](https://github.com/alexeydott/speech-studio/blob/main/docs/CUSTOM-VOICE-LORA.md) is also available in the fork checkout.
 
-Use `studio_paths` and `models_status` to locate the Q8_0 base. Save `settings.higgs_model` from `settings_get`. Merge locally with `voice-merge` if needed. An MCP-only client can select a prepared folder. Leave settings unchanged if the command fails. Wait for synthesis to finish before a requested switch.
+Use `studio_paths`, `models_status` and `settings_get` to find an installed Higgs base and record the current choice. Call `higgs_lora_merge` with `{"quant":"q6_k","adapter":"D:/adapters/voice","name":"Demo","scale":1,"mode":"delta_f32"}`. Valid bases are `q8_0`, `q6_k` and `q4_k_m`. Wait with `studio_wait` using the returned `job_id`, or stop with `job_cancel`. Read `job_get` for the final result. Only use `result.path` after success. Keep the selection unchanged on failure or cancellation. The offline `voice-merge` CLI is also available. Use `file_pick` for a local GGUF or safetensors dialog and `folder_pick` for a directory when the user is present. Wait for synthesis to finish before a requested switch.
 
 Call `settings_set` with `{"key":"higgs_model","value":"D:/voices/Demo"}`, substituting the absolute output directory. Verify with `settings_get` and a short new synthesis. Use `{"key":"higgs_model","value":"none"}` for the downloaded model. For a temporary comparison, restore the previous choice if the selection still points to your test model.
 

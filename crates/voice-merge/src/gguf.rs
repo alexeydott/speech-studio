@@ -72,23 +72,15 @@ fn skip(r: &mut impl Read, kind: u32, n: u64) -> io::Result<()> {
 }
 
 fn tensor_bytes(name: &str, dims: &[usize], kind: u32) -> io::Result<u64> {
-    let (block, size) = match kind {
-        0 => (1, 4),
-        1 | 30 => (1, 2),
-        8 => (32, 34),
-        _ => {
-            return Err(invalid(format!(
-                "{name}: unsupported GGML type {kind} (F32, F16, BF16, Q8_0)"
-            )))
-        }
-    };
+    let (block, size) = math::block_layout(kind)
+        .ok_or_else(|| invalid(format!("{name}: unsupported GGML type {kind}")))?;
     if !dims[0].is_multiple_of(block) {
         return Err(invalid(format!("{name}: invalid block width")));
     }
     dims.iter()
         .skip(1)
         .try_fold((dims[0] / block) as u64, |n, &v| n.checked_mul(v as u64))
-        .and_then(|n| n.checked_mul(size))
+        .and_then(|n| n.checked_mul(size as u64))
         .ok_or_else(|| invalid(format!("{name}: size overflow")))
 }
 
@@ -121,6 +113,8 @@ pub fn read(file: &mut (impl Read + Seek), is_adapter: bool) -> io::Result<Model
             (
                 "general.architecture"
                 | "audiocpp.model_spec.family"
+                | "audiocpp.format"
+                | "audiocpp.policy"
                 | "general.type"
                 | "adapter.type",
                 8,
@@ -174,6 +168,8 @@ pub fn read(file: &mut (impl Read + Seek), is_adapter: bool) -> io::Result<Model
             (
                 "general.architecture"
                 | "audiocpp.model_spec.family"
+                | "audiocpp.format"
+                | "audiocpp.policy"
                 | "adapter.type"
                 | "general.type"
                 | "adapter.lora.alpha"
@@ -196,11 +192,21 @@ pub fn read(file: &mut (impl Read + Seek), is_adapter: bool) -> io::Result<Model
     let arch = field("general.architecture");
     let family = field("audiocpp.model_spec.family");
     let higgs = |s: &str| matches!(s, "higgs_tts" | "higgs_audio_tts");
+    // The distributed Q6_K base predates general.architecture. Its archive policy
+    // identifies the family, and both parallel arrays describe the physical t0…tN tensors.
+    let policy = field("audiocpp.policy");
+    let archive = !is_adapter
+        && arch.is_none()
+        && field("audiocpp.format") == Some("tensor-archive")
+        && policy == Some("higgs_tts")
+        && !names.is_empty()
+        && !ranks.is_empty();
     if family.is_some_and(|s| !higgs(s))
-        || !(arch.is_some_and(higgs) || arch == Some("audiocpp") && family.is_some())
+        || policy.is_some_and(|s| !higgs(s))
+        || !(archive || arch.is_some_and(higgs) || arch == Some("audiocpp") && family.is_some())
     {
         return Err(invalid(format!(
-            "expected Higgs Audio v3, general.architecture={arch:?}, family={family:?}"
+            "expected Higgs Audio v3, general.architecture={arch:?}, family={family:?}, policy={policy:?}"
         )));
     }
     if is_adapter {

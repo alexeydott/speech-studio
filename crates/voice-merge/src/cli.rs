@@ -1,7 +1,6 @@
-use crate::math::Mode;
-use crate::output::{execute, Options, Stage};
 use std::ffi::OsString;
 use std::path::PathBuf;
+use voice_merge::{execute_with_progress, validate_name, Mode, Options, Stage};
 
 #[derive(Clone, Copy)]
 struct Language(usize);
@@ -41,7 +40,7 @@ macro_rules! message {
             "binding" => ["Binding tensors", "Сопоставление тензоров", "匹配张量", "Vinculando tensores", "Association des tenseurs", "Associando tensores"],
             "merge" => ["Merging weights", "Объединение весов", "合并权重", "Fusionando pesos", "Fusion des poids", "Mesclando pesos"],
             "publish" => ["Publishing output", "Сохранение результата", "发布输出", "Publicando la salida", "Publication du résultat", "Publicando a saída"],
-            "bad_base" => ["Check the Higgs Q8_0 file and its configuration files.", "Проверьте файл Higgs Q8_0 и файлы конфигурации рядом с ним.", "请检查 Higgs Q8_0 文件及其配置文件。", "Compruebe el archivo Higgs Q8_0 y su configuración.", "Vérifiez le fichier Higgs Q8_0 et ses fichiers de configuration.", "Verifique o arquivo Higgs Q8_0 e seus arquivos de configuração."],
+            "bad_base" => ["Check the Higgs (Q8_0 / Q6_K / Q4_K_M) file and its configuration files.", "Проверьте файл Higgs (Q8_0 / Q6_K / Q4_K_M) и файлы конфигурации рядом с ним.", "请检查 Higgs (Q8_0 / Q6_K / Q4_K_M) 文件及其配置文件。", "Compruebe el archivo Higgs (Q8_0 / Q6_K / Q4_K_M) y su configuración.", "Vérifiez le fichier Higgs (Q8_0 / Q6_K / Q4_K_M) et ses fichiers de configuration.", "Verifique o arquivo Higgs (Q8_0 / Q6_K / Q4_K_M) e seus arquivos de configuração."],
             "bad_adapter" => ["Check the LoRA files, rank and alpha.", "Проверьте файлы LoRA, ранг и коэффициент альфа.", "请检查 LoRA 文件、秩和 alpha 值。", "Compruebe los archivos LoRA, el rango y el valor alfa.", "Vérifiez les fichiers LoRA, le rang et le coefficient alpha.", "Verifique os arquivos LoRA, o posto e o valor alfa."],
             "bad_binding" => ["Tensor names and shapes must match the base.", "Имена и размеры тензоров должны соответствовать базовой модели.", "张量名称和形状必须与基础模型匹配。", "Los nombres y dimensiones de los tensores deben coincidir con el modelo base.", "Les noms et dimensions des tenseurs doivent correspondre au modèle de base.", "Os nomes e as dimensões dos tensores devem corresponder ao modelo base."],
             "bad_merge" => ["Merge failed. No model was published.", "Слияние прервано. Новая модель не сохранена.", "合并失败。未保存新模型。", "Error al fusionar. No se guardó el modelo nuevo.", "Échec de la fusion. Le nouveau modèle n’a pas été enregistré.", "Falha na fusão. O novo modelo não foi salvo."],
@@ -131,12 +130,7 @@ fn parse(args: Vec<OsString>) -> Result<Parsed, String> {
                 match flag {
                     "--family" if text == "higgs_tts" => family = Some(()),
                     "--name" => {
-                        if text.is_empty()
-                            || text.len() > 80
-                            || !text
-                                .bytes()
-                                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-                        {
+                        if !validate_name(text) {
                             return Err(message!(lang, name).into());
                         }
                         name = Some(text.to_owned());
@@ -204,17 +198,22 @@ pub fn run() -> Result<(), String> {
                     .join(format!("merged-{}.gguf", opts.name))
                     .display()
             );
-            let count = execute(&opts, |stage| eprintln!("{}", stage_message(lang, stage)))
-                .map_err(|(stage, detail)| {
-                    let hint = match stage {
-                        Stage::Base => message!(lang, bad_base),
-                        Stage::Adapter => message!(lang, bad_adapter),
-                        Stage::Binding => message!(lang, bad_binding),
-                        Stage::Merge => message!(lang, bad_merge),
-                        Stage::Publish => message!(lang, bad_output),
-                    };
-                    format!("{} — {hint}\n{detail}", stage_message(lang, stage))
-                })?;
+            let count = execute_with_progress(&opts, |stage, done, _| {
+                if done == 0 {
+                    eprintln!("{}", stage_message(lang, stage));
+                }
+                Ok(())
+            })
+            .map_err(|(stage, detail)| {
+                let hint = match stage {
+                    Stage::Base => message!(lang, bad_base),
+                    Stage::Adapter => message!(lang, bad_adapter),
+                    Stage::Binding => message!(lang, bad_binding),
+                    Stage::Merge => message!(lang, bad_merge),
+                    Stage::Publish => message!(lang, bad_output),
+                };
+                format!("{} — {hint}\n{detail}", stage_message(lang, stage))
+            })?;
             println!(
                 "{}: {count}\n{}: {}",
                 message!(lang, done),

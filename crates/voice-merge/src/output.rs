@@ -4,6 +4,7 @@ use crate::{
     math::{self, Mode},
     Pair,
 };
+use rayon::prelude::*;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs::{self, File},
@@ -166,9 +167,20 @@ fn bind(
     Ok(updates)
 }
 
-fn copy_bytes(input: &mut impl Read, out: &mut impl Write, n: u64) -> io::Result<()> {
-    if io::copy(&mut input.take(n), out)? != n {
-        return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
+fn copy_until(
+    input: &mut impl Read,
+    out: &mut impl Write,
+    mut cursor: u64,
+    end: u64,
+    advance: &mut impl FnMut(u64) -> io::Result<()>,
+) -> io::Result<()> {
+    while cursor < end {
+        let n = (end - cursor).min(4 << 20);
+        if io::copy(&mut input.take(n), out)? != n {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        cursor += n;
+        advance(cursor)?;
     }
     Ok(())
 }
@@ -179,10 +191,16 @@ fn merge(
     dest: &Path,
     updates: Vec<Update>,
     mode: Mode,
+    mut advance: impl FnMut(u64) -> io::Result<()>,
 ) -> io::Result<()> {
     file.rewind()?;
     let mut input = BufReader::with_capacity(1 << 20, file);
     let mut out = BufWriter::with_capacity(1 << 20, File::create_new(dest)?);
+    let workers = std::thread::available_parallelism()?.get().clamp(1, 8);
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(workers)
+        .build()
+        .map_err(io::Error::other)?;
     let mut cursor = 0;
     for Update {
         w,
@@ -193,18 +211,29 @@ fn merge(
         if coefficient == 0.0 {
             continue;
         }
-        copy_bytes(&mut input, &mut out, w.start - cursor)?;
-        let mut row = vec![0; (w.bytes / pair.b.rows as u64) as usize];
-        for b in pair.b.data.chunks_exact(pair.a.rows) {
-            input.read_exact(&mut row)?;
-            math::merge(&mut row, w.kind, &pair.a.data, b, coefficient, mode).map_err(|e| {
-                io::Error::new(io::ErrorKind::InvalidData, format!("{}: {e}", w.name))
-            })?;
-            out.write_all(&row)?;
+        copy_until(&mut input, &mut out, cursor, w.start, &mut advance)?;
+        cursor = w.start;
+        let stride = (w.bytes / pair.b.rows as u64) as usize;
+        // Keep the cancellation interval bounded even for wide or high-rank layers.
+        let batch = ((1 << 20) / stride).clamp(1, 256).min(pair.b.rows);
+        let mut buffer = vec![0; stride * batch];
+        for b in pair.b.data.chunks(pair.a.rows * batch) {
+            let rows = &mut buffer[..stride * (b.len() / pair.a.rows)];
+            input.read_exact(rows)?;
+            pool.install(|| {
+                rows.par_chunks_exact_mut(stride)
+                    .zip_eq(b.par_chunks_exact(pair.a.rows))
+                    .try_for_each(|(row, factors)| {
+                        math::merge(row, w.kind, &pair.a.data, factors, coefficient, mode)
+                    })
+            })
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {e}", w.name)))?;
+            out.write_all(rows)?;
+            cursor += rows.len() as u64;
+            advance(cursor)?;
         }
-        cursor = w.start + w.bytes;
     }
-    copy_bytes(&mut input, &mut out, length - cursor)?;
+    copy_until(&mut input, &mut out, cursor, length, &mut advance)?;
     out.flush()?;
     out.get_ref().sync_all()
 }
@@ -263,10 +292,23 @@ fn destination(
     stamp(&dir.join(filename)).map(Some)
 }
 
-pub fn execute(opts: &Options, mut progress: impl FnMut(Stage)) -> Result<usize, (Stage, String)> {
+/// The observer may abort before publication. Merge progress counts bytes of the base GGUF.
+pub fn execute_with_progress(
+    opts: &Options,
+    mut progress: impl FnMut(Stage, usize, usize) -> Result<(), String>,
+) -> Result<usize, (Stage, String)> {
+    if !crate::validate_name(&opts.name) {
+        return Err((Stage::Publish, "invalid output name".into()));
+    }
+    if !(-2.0..=2.0).contains(&opts.scale) {
+        return Err((
+            Stage::Binding,
+            "scale must be finite and between -2 and 2".into(),
+        ));
+    }
     let base_err = |e: io::Error| (Stage::Base, format!("{}: {e}", opts.base.display()));
     let output_err = |e: io::Error| (Stage::Publish, format!("{}: {e}", opts.output.display()));
-    progress(Stage::Base);
+    progress(Stage::Base, 0, 0).map_err(|e| (Stage::Base, e))?;
     let before = stamp(&opts.base).map_err(base_err)?;
     let mut file = File::open(&opts.base).map_err(base_err)?;
     let model = gguf::read(&mut file, false).map_err(base_err)?;
@@ -278,7 +320,7 @@ pub fn execute(opts: &Options, mut progress: impl FnMut(Stage)) -> Result<usize,
         sidecars(folder).map_err(|e| (Stage::Base, format!("{}: {e}", folder.display())))?;
     let filename = format!("merged-{}.gguf", opts.name);
     let previous = destination(opts, &filename, &sides).map_err(output_err)?;
-    progress(Stage::Adapter);
+    progress(Stage::Adapter, 0, 0).map_err(|e| (Stage::Adapter, e))?;
     let path = &opts.adapter;
     let converted = path
         .extension()
@@ -309,7 +351,7 @@ pub fn execute(opts: &Options, mut progress: impl FnMut(Stage)) -> Result<usize,
         adapter::load(path)
     }
     .map_err(|e| (Stage::Adapter, format!("{}: {e}", path.display())))?;
-    progress(Stage::Binding);
+    progress(Stage::Binding, 0, 0).map_err(|e| (Stage::Binding, e))?;
     let updates = bind(&model, pairs, opts.scale, converted)
         .map_err(|e| (Stage::Binding, format!("{}: {e}", path.display())))?;
     let count = updates.len();
@@ -319,11 +361,23 @@ pub fn execute(opts: &Options, mut progress: impl FnMut(Stage)) -> Result<usize,
         .ok_or_else(|| output_err(io::Error::other("missing parent")))?;
     fs::create_dir_all(parent).map_err(output_err)?;
     let stage = tempfile::tempdir_in(parent).map_err(output_err)?;
-    progress(Stage::Merge);
+    let total =
+        usize::try_from(model.length).map_err(|_| (Stage::Base, "model too large".into()))?;
+    progress(Stage::Merge, 0, total).map_err(|e| (Stage::Merge, e))?;
     let part = stage.path().join("model.part");
-    merge(&mut file, model.length, &part, updates, opts.mode)
-        .map_err(|e| (Stage::Merge, format!("{}: {e}", opts.output.display())))?;
-    progress(Stage::Publish);
+    merge(&mut file, model.length, &part, updates, opts.mode, |done| {
+        progress(Stage::Merge, done as usize, total).map_err(io::Error::other)
+    })
+    .map_err(|e| (Stage::Merge, e.to_string()))?;
+    if previous.is_none() {
+        for (name, data) in &sides {
+            let mut f = File::create_new(stage.path().join(name)).map_err(output_err)?;
+            f.write_all(data).map_err(output_err)?;
+            f.sync_all().map_err(output_err)?;
+        }
+        fs::rename(&part, stage.path().join(&filename)).map_err(output_err)?;
+    }
+    progress(Stage::Publish, 0, 0).map_err(|e| (Stage::Publish, e))?;
     if before != stamp(&opts.base).map_err(base_err)?
         || sides != sidecars(folder).map_err(|e| (Stage::Base, e))?
     {
@@ -340,12 +394,6 @@ pub fn execute(opts: &Options, mut progress: impl FnMut(Stage)) -> Result<usize,
     if previous.is_some() {
         fs::rename(part, opts.output.join(filename)).map_err(output_err)?;
     } else {
-        for (name, data) in sides {
-            let mut f = File::create_new(stage.path().join(name)).map_err(output_err)?;
-            f.write_all(&data).map_err(output_err)?;
-            f.sync_all().map_err(output_err)?;
-        }
-        fs::rename(part, stage.path().join(filename)).map_err(output_err)?;
         fs::rename(stage.path(), &opts.output).map_err(output_err)?;
         let _ = stage.keep();
     }

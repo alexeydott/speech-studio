@@ -214,7 +214,7 @@ Live——与 AI 智能体语音对话：你说了什么、它回答了什么，
 ## 快速开始
 
 <!-- fork-release:start -->
-**Windows 分支预览版: [v0.6.1-preview.2](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.2).** 此预览版将原项目 0.6 与分支的编辑和语音工具合并。选中语音块后，可以把数字、日期和度数转换为文字，并一步撤销。字典发生冲突时，可以保留草稿或加载已保存的规则。在**设置 → 模型 → 配音**中可以选择自定义 Higgs 模型文件夹。RUAccent 和 WeSpeaker 可以在同一进程中运行。
+**Windows 分支预览版: [v0.6.1-preview.2](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.2).** 此预览版将原项目 0.6 与分支的编辑和语音工具合并。选中语音块后，可以把数字、日期和度数转换为文字，并一步撤销。字典发生冲突时，可以保留草稿或加载已保存的规则。在**设置 → 模型 → 配音 · TTS**中可以选择自定义 Higgs 模型文件夹。RUAccent 和 WeSpeaker 可以在同一进程中运行。
 
 1. 下载安装程序，或完整解压便携 ZIP，再从解压后的文件夹运行 `speech-studio.exe`。单独的 EXE 只适用于已有配套资源的文件夹，不适合全新安装。
 2. 更新前请备份数据并关闭 Speech Studio。安装到原有位置即可保留现有数据。首次运行时，按需选择要下载的模型和引擎。
@@ -229,7 +229,7 @@ Live——与 AI 智能体语音对话：你说了什么、它回答了什么，
 
 ## 自定义 Higgs 声音
 
-用离线命令 `voice-merge` [将语音 LoRA 合并到 Higgs 模型中](docs/CUSTOM-VOICE-LORA.md)。在**设置 → 模型 → 配音**中选择生成的文件夹。清除选择即可恢复使用下载的模型。
+在**设置 → 模型 → 配音 · TTS**中，选择 Q8_0、Q6_K 或 Q4_K_M [将语音 LoRA 合并到 Higgs 模型中](docs/CUSTOM-VOICE-LORA.md)。可以查看进度或取消操作，完成后再选择新模型。也可使用 `voice-merge` 命令或 MCP 工具 `higgs_lora_merge`。
 
 智能体可通过以下地址访问 [MCP 操作指南](docs/CUSTOM-VOICE-LORA.md#agent-control) `studio://guide/higgs-lora`。
 

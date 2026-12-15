@@ -6,7 +6,7 @@ export const ORDER = ['en', 'ru', 'es', 'fr', 'pt', 'zh'];
 export const STRINGS = {
   en: {
     forkPreviewTitle: "Windows fork preview",
-    forkVoiceGuide: "Fork source guide for Higgs LoRA and MCP control",
+    forkVoiceGuide: "Merge Higgs LoRA in Studio, with the CLI or via MCP",
     forkPreviewNote: "Windows x64: NSIS installer and portable ZIP. This preview is published by the fork; the upstream downloads above are separate.",
     label: 'English',
     title: 'Speech Studio — free offline AI voice studio: text to speech, voice cloning, transcription',
@@ -106,7 +106,7 @@ export const STRINGS = {
   },
   ru: {
     forkPreviewTitle: "Предварительный выпуск форка для Windows",
-    forkVoiceGuide: "Как собрать голос Higgs с LoRA из исходников форка и управлять им через MCP",
+    forkVoiceGuide: "Слияние LoRA с Higgs в Студии, командной строке и через MCP",
     forkPreviewNote: "Windows x64: установщик NSIS и портативный ZIP. Это предварительный выпуск форка; ссылки выше ведут на сборки исходного проекта.",
     label: 'Русский',
     title: 'Speech Studio — бесплатная офлайн-студия озвучки: синтез речи, клонирование голоса, распознавание',
@@ -206,7 +206,7 @@ export const STRINGS = {
   },
   es: {
     forkPreviewTitle: "Versión preliminar del fork para Windows",
-    forkVoiceGuide: "Guía del código fuente del fork para usar LoRA en Higgs y controlarlo por MCP",
+    forkVoiceGuide: "Integrar una LoRA en Higgs desde Studio, la línea de comandos o MCP",
     forkPreviewNote: "Windows x64: instalador NSIS y ZIP portátil. Esta versión preliminar pertenece al fork; las descargas de arriba son del proyecto original.",
     label: 'Español',
     title: 'Speech Studio — estudio de voz con IA gratuito y sin conexión: texto a voz, clonación de voz, transcripción',
@@ -306,7 +306,7 @@ export const STRINGS = {
   },
   fr: {
     forkPreviewTitle: "Version préliminaire Windows du fork",
-    forkVoiceGuide: "Guide du code source du fork pour intégrer une LoRA à Higgs et le piloter via MCP",
+    forkVoiceGuide: "Fusionner une LoRA avec Higgs dans Studio, en ligne de commande ou via MCP",
     forkPreviewNote: "Windows x64 : installeur NSIS et ZIP portable. Cette préversion provient du fork ; les téléchargements ci-dessus viennent du projet d’origine.",
     label: 'Français',
     title: 'Speech Studio — studio vocal IA gratuit et hors ligne : synthèse vocale, clonage de voix, transcription',
@@ -406,7 +406,7 @@ export const STRINGS = {
   },
   pt: {
     forkPreviewTitle: "Versão prévia do fork para Windows",
-    forkVoiceGuide: "Guia do código-fonte do fork para usar LoRA no Higgs e controlá-lo via MCP",
+    forkVoiceGuide: "Incorporar uma LoRA ao Higgs no Studio, na linha de comando ou via MCP",
     forkPreviewNote: "Windows x64: instalador NSIS e ZIP portátil. Esta prévia é do fork; os downloads acima são do projeto original.",
     label: 'Português',
     title: 'Speech Studio — estúdio de voz com IA gratuito e offline: texto para fala, clonagem de voz, transcrição',
@@ -506,7 +506,7 @@ export const STRINGS = {
   },
   zh: {
     forkPreviewTitle: "Windows 分支预览版",
-    forkVoiceGuide: "分支源码指南：合并 Higgs LoRA 并通过 MCP 控制模型",
+    forkVoiceGuide: "在 Studio 中、通过命令行或 MCP 将 LoRA 合并到 Higgs",
     forkPreviewNote: "Windows x64：提供 NSIS 安装程序和便携 ZIP。此预览版由分支发布，上方下载链接属于原项目。",
     label: '中文',
     title: 'Speech Studio — 免费离线 AI 语音工作室：文本转语音、声音克隆、语音识别',
