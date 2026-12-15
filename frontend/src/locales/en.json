@@ -846,6 +846,15 @@
     "talkHint": "Talk with an agent by voice ({{keys}})"
   },
   "voices": {
+    "pairPitch": "Pitch {{hz}} Hz",
+    "pair": "Find a voice pair",
+    "similar": "Similar",
+    "complementary": "Complementary",
+    "pairHint": "Compares filtered voices. Dialogue favors similar tone with a distinct pitch. Scores are estimates.",
+    "acoustics": "Acoustics",
+    "skippedPairs": "Skipped",
+    "sampleFailed": "Could not read speech sample",
+    "jevUnknown": "Could not check Jev availability",
     "refVariantSuffix": "reference",
     "refSelectionSource": "Source recording",
     "refPreferCleaned": "Auto — cleaned recording",

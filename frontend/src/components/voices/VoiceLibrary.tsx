@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Archive, Check, Cloud, FileAudio, FolderInput, Languages, Loader2, Mic, Package, Pause, Play, ScanText, Sparkles, Star, Trash2, Wand2, X } from "lucide-react";
+import { Archive, Check, Cloud, FileAudio, FolderInput, Languages, Loader2, Mic, Package, AudioLines, ScanText, Sparkles, Star, Trash2, Wand2, X } from "lucide-react";
 import { api, ApiError, slot, type Selection, type VoiceEntry } from "../../lib/api";
 import { askCloneTerms } from "../../lib/cloudConsent";
 import { named } from "../../lib/a11y";
@@ -13,6 +13,9 @@ import VoiceFilterBar from "./VoiceFilterBar";
 import ConfirmDialog from "../ConfirmDialog";
 import { followJob } from "../../lib/followJob";
 import { useStore } from "../../store";
+import VoicePreview from "./VoicePreview";
+import { stopPreview } from "../../lib/voicePreview";
+import VoicePairs from "./VoicePairs";
 import VoiceAvatar from "./VoiceAvatar";
 import VoiceEditor from "./VoiceEditor";
 import VoiceRecorder from "./VoiceRecorder";
@@ -43,9 +46,8 @@ export default function VoiceLibrary({ onClose, onPick }: { onClose: () => void;
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [cleanBlocked, setCleanBlocked] = useState<File[] | null>(null);
-  const [playing, setPlaying] = useState<string | null>(null);
+  const [pair, setPair] = useState<string | null>(null);
   const [sel, setSel] = useState<Selection | null>(null);
-  const audio = useRef<HTMLAudioElement | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const zipInput = useRef<HTMLInputElement>(null);
   const pushActivity = useStore((s) => s.pushActivity);
@@ -53,7 +55,6 @@ export default function VoiceLibrary({ onClose, onPick }: { onClose: () => void;
   const loadSel = () => { api.capabilities().then((c) => setSel(c.selection ?? {}), (e: unknown) => setError(errorText(e))); };
   useEffect(loadSel, []);
   useChanged(SETTINGS_CHANGED, loadSel);
-  useEffect(() => () => { audio.current?.pause(); }, []);
   useEscapeLayer(onClose, !editing && !recording && !catalog && !designing && !transfer && !cleanBlocked);
   const cleanOn = (slot(sel ?? undefined, "voice_clean") ?? "1") !== "0";
   const setCleanOn = (on: boolean) => { api.setSelection("voice_clean", on ? "1" : "0").then(setSel, (e: unknown) => setError(errorText(e))); };
@@ -72,6 +73,8 @@ export default function VoiceLibrary({ onClose, onPick }: { onClose: () => void;
   // favourites stay on top in every order
   const shown = applyVoiceFilter(voices, facts, filter).sort((a, b) => Number(b.card.favorite) - Number(a.card.favorite));
   const editingVoice = editing ? voices.find((v) => v.name === editing) ?? null : null;
+  const source = pair && voices.find(v => v.name === pair);
+  const candidates = source ? shown.filter(v => v.name !== source.name) : [];
   const names = useMemo(() => new Set(voices.map((v) => v.name)), [voices]);
   // A ticked name can be renamed or deleted in the editor while it stays ticked: only names the library still lists
   // take part in exporting and deleting, or the delete preflight would refuse the whole batch over a name no checkbox
@@ -79,18 +82,8 @@ export default function VoiceLibrary({ onClose, onPick }: { onClose: () => void;
   const current = useMemo(() => new Set([...selected].filter((n) => names.has(n))), [selected, names]);
 
   const editVoice = (name: string) => {
-    audio.current?.pause();
-    setPlaying(null);
+    stopPreview();
     setEditing(name);
-  };
-  const play = (v: VoiceEntry) => {
-    audio.current?.pause();
-    if (playing === v.name) { setPlaying(null); return; }
-    const a = new Audio(api.voiceSampleUrl(v.name, false, v.audio_revision ?? v.size));
-    audio.current = a;
-    setPlaying(v.name);
-    a.onended = () => setPlaying(null);
-    a.play().catch((e: unknown) => { setPlaying(null); setError(errorText(e)); });
   };
   const toggle = (n: string) => setSelected((s) => { const x = new Set(s); if (x.has(n)) x.delete(n); else x.add(n); return x; });
 
@@ -227,6 +220,8 @@ export default function VoiceLibrary({ onClose, onPick }: { onClose: () => void;
           </div>
         )}
 
+        {source && <VoicePairs key={JSON.stringify([source, ...candidates].map(v => [v.name, v.audio_revision ?? v.size]))}
+          source={source} candidates={candidates} close={() => setPair(null)} />}
         <div className="flex-1 overflow-y-auto p-5">
           {listing === null && !loadError && <div className="grid place-items-center py-16"><Loader2 size={20} className="animate-spin text-[var(--color-muted)]" /></div>}
           {listing && voices.length === 0 && (
@@ -268,12 +263,13 @@ export default function VoiceLibrary({ onClose, onPick }: { onClose: () => void;
                 </div>
                 {v.card.tags.length > 0 && <div className="mt-2 text-[11px] text-[var(--color-muted)] truncate">#{v.card.tags.join(" #")}</div>}
                 <div className="mt-2.5 flex items-center gap-1.5">
-                  <button onClick={() => play(v)} {...named(playing === v.name ? t("voices.stop") : t("voice.preview"))}
-                    className="p-1.5 rounded-md bg-[var(--color-surface-2)] text-[var(--color-text)] hover:text-[var(--color-accent)]">{playing === v.name ? <Pause size={13} /> : <Play size={13} />}</button>
+                  <VoicePreview voice={v} />
+                  <button type="button" {...named(t("voices.pair"))} onClick={() => { stopPreview(); setPair(v.name); }}
+                    className="p-1 text-[var(--color-muted)] hover:text-[var(--color-accent)]"><AudioLines size={15} /></button>
                   <span className={`text-[11px] truncate flex-1 ${v.transcript ? "text-[var(--color-muted)]" : "text-[var(--color-warn)]"}`} title={v.transcript ?? ""}>
                     {v.transcript ? <><Check size={11} className="inline mr-0.5 -mt-0.5" />{t("voices.transcriptReady")}</> : t("voices.transcriptNone")}
                   </span>
-                  <button type="button" onClick={() => { audio.current?.pause(); setPlaying(null); setTransfer(v); }} {...named(t("voices.transfer"))}
+                  <button type="button" onClick={() => { stopPreview(); setTransfer(v); }} {...named(t("voices.transfer"))}
                     className="p-1 rounded-md text-[var(--color-muted)] hover:text-[var(--color-accent)]"><Languages size={14} /></button>
                   <button onClick={() => api.voiceSetCard(v.name, { favorite: !v.card.favorite }).then((r) => patch(r.voice), (e: unknown) => setError(errorText(e)))}
                     aria-pressed={v.card.favorite} {...named(t("voices.favorite"))}

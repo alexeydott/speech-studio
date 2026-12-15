@@ -846,6 +846,15 @@
     "talkHint": "用语音与智能体对话（{{keys}}）"
   },
   "voices": {
+    "pairPitch": "音高 {{hz}} 赫兹",
+    "pair": "寻找搭配声音",
+    "similar": "相似",
+    "complementary": "互补",
+    "pairHint": "比较筛选出的声音。对话优先选择音色相近但音高有区别的声音。分数仅供参考。",
+    "acoustics": "声学分析",
+    "skippedPairs": "已跳过",
+    "sampleFailed": "无法读取语音样本",
+    "jevUnknown": "无法检查 Jev 是否可用",
     "refVariantSuffix": "参考音频",
     "refSelectionSource": "录音来源",
     "refPreferCleaned": "自动选择清理后的录音",

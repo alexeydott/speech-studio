@@ -846,6 +846,15 @@
     "talkHint": "Habla con un agente por voz ({{keys}})"
   },
   "voices": {
+    "pairPitch": "Tono {{hz}} Hz",
+    "pair": "Buscar pareja de voz",
+    "similar": "Similares",
+    "complementary": "Complementarias",
+    "pairHint": "Compara las voces filtradas. Para diálogos se busca un timbre similar con distinta altura. Puntuaciones orientativas.",
+    "acoustics": "Acústica",
+    "skippedPairs": "Omitidas",
+    "sampleFailed": "No se pudo leer la muestra",
+    "jevUnknown": "No se pudo comprobar la disponibilidad de Jev",
     "refVariantSuffix": "referencia",
     "refSelectionSource": "Grabación de origen",
     "refPreferCleaned": "Automático — grabación limpia",
