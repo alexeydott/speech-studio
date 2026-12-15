@@ -471,7 +471,7 @@ pub struct ValidationRules<'a> {
 }
 
 impl SpeechProject {
-    pub fn blocks(&self) -> impl Iterator<Item = &Block> {
+    pub fn blocks(&self) -> impl DoubleEndedIterator<Item = &Block> {
         self.chapters.iter().flat_map(|c| c.blocks.iter())
     }
 
@@ -970,9 +970,9 @@ pub fn continuation_source<'a>(project: &'a SpeechProject, b: &Block) -> Option<
         return None;
     }
     let voice = project.voice_of(b);
-    let blocks: Vec<_> = project.blocks().collect();
-    let at = blocks.iter().position(|x| x.id == b.id)?;
-    blocks[..at].iter().rev().find_map(|src| {
+    let mut preceding = project.blocks().rev();
+    preceding.find(|x| x.id == b.id)?;
+    preceding.find_map(|src| {
         let (candidate, source) = recorded_source(project, src)?;
         (candidate == voice).then_some(source)
     })

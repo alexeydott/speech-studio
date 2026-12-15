@@ -17,6 +17,8 @@ release notes on GitHub are taken from the release's section.
 
 ### Fixed
 
+- **Book narration** checks only the requested block before rendering a take and reuses pronunciation rules while the dictionary stays unchanged.
+- **Drama 3** no longer counts the director’s instructions as spoken words when checking for cut-off speech.
 - **Large books** open, save and reopen after restoration without searching the entire book for every continuation. Project checks reuse the compiled dictionary. The editor lets you return to the project list while loading.
 - **MCP project saves** accept requests up to 64 MiB so a complete book can be sent back to the studio.
 - **Voice cleanup** keeps automatic reference selection on the cleaned recording. Preview and synthesis refresh after equal-size replacements, and stale cleanup jobs reject changed recordings.

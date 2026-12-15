@@ -535,6 +535,37 @@ pub fn load_global(repo_root: &Path) -> Vec<Entry> {
     std::fs::read_to_string(global_path(repo_root)).ok().and_then(|t| serde_json::from_str::<File>(&t).ok()).map(|f| f.entries).unwrap_or_default()
 }
 
+/// A render checks the file again at commit. Hash the bytes read, since a replacement can
+/// have the same size and modification time, and parse exactly those bytes on a miss.
+pub fn compiled_with_global(repo_root: &Path, local: &[Entry]) -> Result<std::sync::Arc<Compiled>, String> {
+    struct Snapshot {
+        global: blake3::Hash,
+        local: u64,
+        rules: std::sync::Arc<Compiled>,
+    }
+    static LAST: std::sync::Mutex<Option<Snapshot>> = std::sync::Mutex::new(None);
+    let path = global_path(repo_root);
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(compiled(local)),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    let global = blake3::hash(&bytes);
+    let key = content_key(local);
+    {
+        let guard = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(hit) = guard.as_ref().filter(|s| s.global == global && s.local == key) {
+            return Ok(hit.rules.clone());
+        }
+    }
+    let file: File = serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut entries = local.to_vec();
+    entries.extend(file.entries);
+    let rules = compiled(&entries);
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(Snapshot { global, local: key, rules: rules.clone() });
+    Ok(rules)
+}
+
 pub fn save_global(repo_root: &Path, entries: &[Entry]) -> Result<(), String> {
     validate(entries)?;
     let path = global_path(repo_root);
@@ -732,6 +763,28 @@ mod tests {
     }
 
     const ANY: Scope = Scope { lang: "ru", voice: None, engine: "higgs" };
+
+    #[test]
+    fn compiled_snapshot_tracks_both_dictionaries_and_rejects_invalid_replacements() {
+        let root = tempfile::tempdir().unwrap();
+        let path = global_path(root.path());
+        let local = e("word", "cat", "fox");
+        let load = |entries: &[Entry]| compiled_with_global(root.path(), entries).map(|rules| rules.content_key());
+        assert_eq!(load(&[]).unwrap(), content_key(&[]));
+        let a = e("word", "red", "one");
+        let b = e("word", "red", "two");
+        save_global(root.path(), std::slice::from_ref(&a)).unwrap();
+        let size = std::fs::metadata(&path).unwrap().len();
+        assert_eq!(load(&[]).unwrap(), content_key(std::slice::from_ref(&a)));
+        assert_eq!(load(std::slice::from_ref(&local)).unwrap(), content_key(&[local.clone(), a]));
+        save_global(root.path(), std::slice::from_ref(&b)).unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), size);
+        assert_eq!(load(std::slice::from_ref(&local)).unwrap(), content_key(&[local, b]));
+        std::fs::write(&path, b"{").unwrap();
+        assert!(load(&[]).is_err());
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(load(&[]).unwrap(), content_key(&[]));
+    }
 
     #[test]
     fn words_are_whole_case_free_and_wildcards_keep_the_rest() {
