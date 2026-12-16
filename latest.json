@@ -1,15 +1,15 @@
 {
-  "version": "0.6.1-preview.4",
-  "notes": "### Added\n\n- **Block delivery** — right-click a block to edit its delivery instructions, tone, expression tags, pauses, tempo and playback effect together.\n- **Continuous playback of ready blocks** — the switch beside Play also controls row playback. It skips missing, hidden and outdated takes without starting synthesis.\n\n### Fixed\n\n- **Drama 3 directions** — punctuation in a direction could make the engine generate a stray syllable and a long pause before the first word. Excess silence at the edges of a generated phrase is capped before written pauses are added.",
-  "pub_date": "2026-12-15T23:23:05.8258315Z",
+  "version": "0.6.1-preview.5",
+  "notes": "### Fixed\n\n- **Chapter filenames** retain the chapter’s position in the book when exporting a single chapter with numbering enabled.\n- **ACX chapter export** accounts for quiet passages when setting the file’s average level and keeps block timestamps aligned with subtitles after the opening room tone.\n- **Mixed-language books** keep their audio and similarity checks when an optional transcript would require an unsupported language. The affected take is marked for listening. Explicit recognition still reports unsupported languages.\n- **Project voicing progress** reconnects after a window reload and shows the number of voiced blocks across the entire project, including takes with quality warnings.\n- **Continuous playback** now includes active takes with quality errors in the queue and on the timeline. The quality warning stays visible and listening does not trigger a retake.\n- **Quality checks on trimmed takes** now recognize speech and compare the voice only within the kept audio. Word times stay aligned with the original recording for edits and subtitles.",
+  "pub_date": "2026-12-16T10:48:57.6430526Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTMzVDRmJ4ZlNQZTNOSUczTWdaY2xaQUJBd21JVVBMNVh2cEdxNUtJYm1QL0xnMW8xOXM3dUYzNzRXOExEWFpSR2xWUEFhb3kvU1ArZHVrVngweW9xdStxdC9saTQwZXdrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3Mzc2OTgzCWZpbGU6U3BlZWNoIFN0dWRpb18wLjYuMS1wcmV2aWV3LjRfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuNi4xLXByZXZpZXcuNAo4UlRBZDNzMmQwMVhPVm5RZEo5Nzl0RWpzOTRqeVhIWUNVV093MDNPWWZNeTY5Y1A3UjJKOEgxM3pkeEN0djAyOHMrY1QvNXJ2ZGorbk9UaG55Q0REUT09Cg==",
-      "url": "https://github.com/alexeydott/speech-studio/releases/download/v0.6.1-preview.4/Speech.Studio_0.6.1-preview.4_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTMzVDRmJ4ZlNQZTRXZHFFaUhHSHFZVDJZSExnR3pQVDNtUHJlLy9LUVpzK0wzblFqZmFzazI1NmorcEd0aGFoOFNlc0hweUVyaDlCd1IzcHQ4Uk5oWVRCaG1EK1ZuNkEwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDE4MTM2CWZpbGU6U3BlZWNoIFN0dWRpb18wLjYuMS1wcmV2aWV3LjVfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuNi4xLXByZXZpZXcuNQp3cjF2V1FDZ2duZlo4aXBYR0grTyt3bmE3R2FEcFMzZlQzTnY0MWsraHZzSEtmVkhDUGt0eWdqWGEyQnNMMXZnbEpSL0ovS3FWcTk2ZFlocjVtUXdCZz09Cg==",
+      "url": "https://github.com/alexeydott/speech-studio/releases/download/v0.6.1-preview.5/Speech.Studio_0.6.1-preview.5_x64-setup.exe"
     },
     "windows-x86_64-nsis": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTMzVDRmJ4ZlNQZTNOSUczTWdaY2xaQUJBd21JVVBMNVh2cEdxNUtJYm1QL0xnMW8xOXM3dUYzNzRXOExEWFpSR2xWUEFhb3kvU1ArZHVrVngweW9xdStxdC9saTQwZXdrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3Mzc2OTgzCWZpbGU6U3BlZWNoIFN0dWRpb18wLjYuMS1wcmV2aWV3LjRfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuNi4xLXByZXZpZXcuNAo4UlRBZDNzMmQwMVhPVm5RZEo5Nzl0RWpzOTRqeVhIWUNVV093MDNPWWZNeTY5Y1A3UjJKOEgxM3pkeEN0djAyOHMrY1QvNXJ2ZGorbk9UaG55Q0REUT09Cg==",
-      "url": "https://github.com/alexeydott/speech-studio/releases/download/v0.6.1-preview.4/Speech.Studio_0.6.1-preview.4_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTMzVDRmJ4ZlNQZTRXZHFFaUhHSHFZVDJZSExnR3pQVDNtUHJlLy9LUVpzK0wzblFqZmFzazI1NmorcEd0aGFoOFNlc0hweUVyaDlCd1IzcHQ4Uk5oWVRCaG1EK1ZuNkEwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDE4MTM2CWZpbGU6U3BlZWNoIFN0dWRpb18wLjYuMS1wcmV2aWV3LjVfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuNi4xLXByZXZpZXcuNQp3cjF2V1FDZ2duZlo4aXBYR0grTyt3bmE3R2FEcFMzZlQzTnY0MWsraHZzSEtmVkhDUGt0eWdqWGEyQnNMMXZnbEpSL0ovS3FWcTk2ZFlocjVtUXdCZz09Cg==",
+      "url": "https://github.com/alexeydott/speech-studio/releases/download/v0.6.1-preview.5/Speech.Studio_0.6.1-preview.5_x64-setup.exe"
     }
   }
 }
