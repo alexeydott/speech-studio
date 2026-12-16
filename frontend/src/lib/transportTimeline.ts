@@ -6,9 +6,10 @@ export type TransportBlock = { id: string; speaker: string; text: string; durati
 /** A block's place on the project's own scale: where it starts, how long it sounds, and the pause before the next. */
 export type TimedBlock = { id: string; start: number; duration: number; pause: number };
 
-export function readyOrder(blocks: readonly TransportBlock[], start: string, step: 1 | -1 = 1): string[] {
+export function playableOrder(blocks: readonly TransportBlock[], start: string, step: 1 | -1 = 1, continuous = true): string[] {
   const at = blocks.findIndex((b) => b.id === start);
   if (at < 0) return [];
+  if (!continuous) return blocks[at].skipped || blocks[at].duration == null ? [] : [start];
   let first = at;
   while (blocks[first] && (blocks[first].skipped || blocks[first].duration == null)) first += step;
   if (!blocks[first]) return [];

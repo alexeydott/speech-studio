@@ -6,12 +6,14 @@ const pending: BlockState = "pending";
 const ready: BlockState = "ready";
 
 describe("what the queue does with its head when nothing sounds", () => {
-  it("skips newly missing or stale audio during ready-only playback even while another job runs", () => {
+  it("skips newly missing or stale audio during playback of existing takes even while another job runs", () => {
     for (const busy of [true, false]) {
       expect(queueMove({ state: "ready", hasTake: true }, busy, true)).toBe("play");
       expect(queueMove({ state: "ready", hasTake: false }, busy, true)).toBe("skip");
       expect(queueMove({ state: "stale", hasTake: true }, busy, true)).toBe("skip");
-      expect(queueMove({ state: "failed", hasTake: true }, busy, true)).toBe("skip");
+      expect(queueMove({ state: "failed", hasTake: true }, busy, true)).toBe("play");
+      expect(queueMove({ state: "failed", hasTake: false }, busy, true)).toBe("skip");
+      expect(queueMove({ state: "skipped", hasTake: true }, busy, true)).toBe("skip");
       expect(queueMove({ state: "pending", hasTake: false }, busy, true)).toBe("skip");
     }
   });

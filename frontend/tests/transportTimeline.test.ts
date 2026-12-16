@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readyOrder, pausePosition, seekProject, timelineOf } from "../src/lib/transportTimeline";
+import { playableOrder, pausePosition, seekProject, timelineOf } from "../src/lib/transportTimeline";
 import type { TransportBlock } from "../src/lib/transportTimeline";
 
 const block = (id: string, speaker: string, duration: number | null, pauseAfter: number | null = null): TransportBlock =>
@@ -8,17 +8,19 @@ const block = (id: string, speaker: string, duration: number | null, pauseAfter:
 const pauses = { pause_same_ms: 300, pause_switch_ms: 600 };
 
 describe("the project on a continuous player's scale", () => {
-  it("uses ready audio in both directions, without a pause for a missing or hidden block", () => {
+  it("uses existing audio in both directions, without a pause for a missing or hidden block", () => {
     const blocks = [
       block("start", "A", null), block("first", "A", 2), block("middle", "B", null),
       { ...block("hidden", "B", 1), skipped: true }, block("last", "A", 1), block("end", "B", null),
     ];
-    expect(readyOrder(blocks, "start")).toEqual(["first", "last"]);
-    expect(readyOrder(blocks, "middle")).toEqual(["last"]);
-    expect(readyOrder(blocks, "hidden", -1)).toEqual(["first", "last"]);
-    expect(readyOrder(blocks, "start", -1)).toEqual([]);
-    expect(readyOrder(blocks, "end")).toEqual([]);
-    expect(readyOrder(blocks, "deleted")).toEqual([]);
+    expect(playableOrder(blocks, "start")).toEqual(["first", "last"]);
+    expect(playableOrder(blocks, "middle")).toEqual(["last"]);
+    expect(playableOrder(blocks, "middle", 1, false)).toEqual([]);
+    expect(playableOrder(blocks, "first", 1, false)).toEqual(["first"]);
+    expect(playableOrder(blocks, "hidden", -1)).toEqual(["first", "last"]);
+    expect(playableOrder(blocks, "start", -1)).toEqual([]);
+    expect(playableOrder(blocks, "end")).toEqual([]);
+    expect(playableOrder(blocks, "deleted")).toEqual([]);
     const scale = timelineOf(blocks, pauses, true);
     expect(scale.entries.map((e) => [e.id, e.pause])).toEqual([["first", 0.3], ["last", 0]]);
     expect(scale.total).toBeCloseTo(3.3);

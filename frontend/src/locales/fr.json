@@ -2422,7 +2422,7 @@
     "label": "Lecteur",
     "continuous": "Lecture continue",
     "inSequence": "En continu",
-    "continuousHint": "Lire les blocs prêts à partir de la sélection en sautant les blocs sans audio. Désactivez cette option pour écouter un seul bloc à la fois.",
+    "continuousHint": "Lire à partir de la sélection, y compris les prises qui ont échoué au contrôle qualité. Les blocs sans audio sont ignorés. Désactivez cette option pour écouter un seul bloc à la fois.",
     "prev": "Bloc précédent",
     "next": "Bloc suivant",
     "back5": "Reculer de 5 s",

@@ -2422,7 +2422,7 @@
     "label": "Reproductor",
     "continuous": "Reproducción continua",
     "inSequence": "Continuo",
-    "continuousHint": "Reproducir los bloques listos a partir de la selección, omitiendo los que no tienen audio. Desactiva esta opción para escuchar un bloque a la vez.",
+    "continuousHint": "Reproducir desde la selección, incluidas las tomas que no superaron el control de calidad. Se omiten los bloques sin audio. Desactiva esta opción para escuchar un bloque a la vez.",
     "prev": "Bloque anterior",
     "next": "Bloque siguiente",
     "back5": "Atrás 5 s",

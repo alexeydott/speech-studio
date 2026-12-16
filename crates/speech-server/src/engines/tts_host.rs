@@ -916,7 +916,7 @@ fn run_guarded(engine: &Tts, call: Call, timeout: Duration, live: Option<Arc<cra
             phrase_count = context.phrase_count, chars = context.chars, expected_secs = context.expected_secs,
             deadline_secs = timeout.as_secs(), elapsed_secs = started.elapsed().as_secs_f64(),
             first_phrase_guard = context.cold_start, attempt = context.attempt, attempts = context.attempts,
-            job_cancelled = cancelled, outcome = "worker_ended_without_result", "voicing guard deadline exceeded"
+            job_cancelled = cancelled, outcome = "worker_ended_without_result", "voicing worker ended without a result"
         );
         return Err(t!("render-synth-thread-ended"));
     }
@@ -925,19 +925,17 @@ fn run_guarded(engine: &Tts, call: Call, timeout: Duration, live: Option<Arc<cra
         (Some(status), Err(mpsc::RecvTimeoutError::Timeout)) => DramaWorkerLease::mark_stuck(&DRAMA_WORKERS, status),
         _ => false,
     };
-    let outcome = if native_stuck {
-        "native_worker_stuck"
-    } else if cancelled {
-        "cancelled_worker_returned"
-    } else {
-        "timed_out_worker_returned"
-    };
+    if cancelled && !native_stuck {
+        tracing::debug!(engine = engine.name(), operation = context.operation, "voicing cancelled");
+        return Err(crate::jobs::CANCELLED.to_string());
+    }
+    let outcome = if native_stuck { "native_worker_stuck" } else { "timed_out_worker_returned" };
     tracing::warn!(
         engine = engine.name(), operation = context.operation, phrase_index = context.phrase_index,
         phrase_count = context.phrase_count, chars = context.chars, expected_secs = context.expected_secs,
         deadline_secs = timeout.as_secs(), elapsed_secs = started.elapsed().as_secs_f64(),
         first_phrase_guard = context.cold_start, attempt = context.attempt, attempts = context.attempts,
-        job_cancelled = cancelled, outcome, "voicing guard deadline exceeded"
+        job_cancelled = cancelled, outcome, "{}", if cancelled { "voicing worker did not stop after cancellation" } else { "voicing guard deadline exceeded" }
     );
     if stuck {
         unload();
@@ -945,8 +943,6 @@ fn run_guarded(engine: &Tts, call: Call, timeout: Duration, live: Option<Arc<cra
     } else if native_stuck {
         unload();
         Err(format!("{ENGINE_STUCK}: {}", t!("render-engine-stuck", engine = engine.name(), seconds = started.elapsed().as_secs())))
-    } else if cancelled {
-        Err(crate::jobs::CANCELLED.to_string())
     } else {
         Err(t!("render-synth-timeout", engine = engine.name(), seconds = timeout.as_secs()))
     }

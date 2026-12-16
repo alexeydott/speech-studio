@@ -63,8 +63,14 @@ For agent control, open `studio://guide/higgs-lora` or call `studio_guide` with 
 
 ### Listening and adjusting delivery
 
-Turn on **Continuous** beside Play and start from a ready row or the player. The player follows
-the project order, respects pauses and skips hidden blocks and blocks without current audio.
+During synthesis the status bar shows how many blocks have current audio across the whole
+project, even when you start midway through a chapter. Takes with quality warnings count.
+Reloading the window reconnects to the running job. The activity log shows individual steps
+within that job. Closing the application also stops the local server.
+
+Turn on **Continuous** beside Play and start from a voiced row or the player. Active takes
+that failed a quality check still play and keep their warnings. The player follows the project
+order, respects pauses and skips hidden blocks and blocks without current audio.
 It leaves gaps unvoiced. Turn it off to stop at the end of the current block.
 
 Right-click a block's status or row outside its text field and choose **How to speak…**.

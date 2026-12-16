@@ -2422,7 +2422,7 @@
     "label": "Player",
     "continuous": "Continuous playback",
     "inSequence": "Continuous",
-    "continuousHint": "Play ready blocks from the selection onward, skipping unvoiced blocks. Turn off to play one block at a time.",
+    "continuousHint": "Play from the selection, including takes that failed quality checks. Skip unvoiced blocks. Turn off to play one block at a time.",
     "prev": "Previous block",
     "next": "Next block",
     "back5": "Back 5 s",
