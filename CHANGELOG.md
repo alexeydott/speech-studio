@@ -6,6 +6,15 @@ release notes on GitHub are taken from the release's section.
 
 ## Unreleased
 
+### Fixed
+
+- **Project voicing** keeps the chosen take and review state when a selection changes during synthesis or quality checks. A failed render can no longer put audio from a previous script on the playback timeline. Progress survives intermediate takes and reconnects.
+- **Reference edits** preserve the recording, transcript, timings and voice card together on failure. Automatic transcription respects concurrent edits. Unapproved takes using old voice keys become stale once unless the reference is a WAV with an exact whole-second timestamp. Approved takes remain available.
+- **Recognition** reconnects to the current audio.cpp process for each request. Optional checks flag unsupported languages for listening and process trimmed audio in bounded batches.
+- **Chapter export** levels and checks each ACX file separately, aligns subtitles and timings with its own opening room tone, and keeps duplicate titles and temporary filenames from overwriting other chapters.
+- **Higgs LoRA merging** rejects replaced inputs and output files and accepts cancellation until the final commit begins.
+- **Studio Hub** keeps reporting disabled when an upgrade cannot save the telemetry opt-out.
+
 ## 0.6.1-preview.5 — 2026-12-16
 
 ### Fixed
