@@ -6,6 +6,15 @@ release notes on GitHub are taken from the release's section.
 
 ## Unreleased
 
+### Fixed
+
+- **Linked Drama 3 blocks** follow the take selected by quality control, including retries. Projects keep valid links after voice renames and imports. Duplicating a block starts it without a link.
+- **Director and A/B comparisons** check the voice actually used for each recording and reject changed references. Both A/B takes are saved together. A vote leaves the project unchanged if applying it would affect other blocks. Unlink a block before approving an unrelated candidate.
+- **Playback and progress** follow the active job while others queue and skip outdated linked recordings after edits.
+- **Local synthesis** reconnects to audio.cpp after model changes, checks the selected Higgs weights and uses VoxCPM2 when chosen for a project. Cancelling a pending WAV response releases the shared server.
+- **Voice library edits** protect recordings, transcripts and word timings during trimming, cleaning, recognition and restoration. Saved recordings remain visible if optional processing fails. Voice pairing reads only the first 12 seconds of each recording.
+- **Privacy settings** report a failed telemetry save and stop sending when consent is withdrawn. Disabling external news clears cached items from the window.
+
 ## 0.6.1-preview.6 — 2026-12-16
 
 ### Added
