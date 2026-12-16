@@ -8,7 +8,7 @@
 
 [![License](https://img.shields.io/github/license/timoncool/speech-studio?style=flat-square)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/timoncool/speech-studio?style=flat-square)](https://github.com/timoncool/speech-studio/stargazers)
-[![Version Windows](https://img.shields.io/github/v/release/alexeydott/speech-studio?include_prereleases&label=Windows%20fork&style=flat-square)](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.6)
+[![Version Windows](https://img.shields.io/github/v/release/alexeydott/speech-studio?include_prereleases&label=Windows%20fork&style=flat-square)](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.7)
 [![Upstream release](https://img.shields.io/github/v/release/timoncool/speech-studio?include_prereleases&label=upstream%20release&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Upstream downloads](https://img.shields.io/github/downloads/timoncool/speech-studio/total?label=upstream%20downloads&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Last commit](https://img.shields.io/github/last-commit/alexeydott/speech-studio?style=flat-square)](https://github.com/alexeydott/speech-studio/commits)
@@ -214,13 +214,13 @@ Sur une machine NVIDIA, la seule chose à installer à la main est un **[pilote 
 ## Démarrage rapide
 
 <!-- fork-release:start -->
-**Version préliminaire Windows du fork: [v0.6.1-preview.6](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.6).** Drama 3 peut suivre la prise active du bloc précédent à chaque génération. Si vous changez de narrateur, générez d’abord le bloc précédent. Les comparaisons A/B respectent la voix choisie. Les modifications préservent les validations et la mise à jour conserve les prises. Les repères temporels des chapitres et le volume sonore des exports ACX ont été corrigés. Pour mettre à jour la version portable, extrayez toute l’archive ZIP afin que l’interface et l’exécutable soient de la même version.
+**Version préliminaire Windows du fork: [v0.6.1-preview.7](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.7).** Les blocs liés de Drama 3 utilisent la prise retenue après le contrôle qualité, même après un nouvel essai. La modification d’une voix protège la transcription et les repères temporels des mots. Les deux prises d’une comparaison A/B sont enregistrées ensemble. Vous pouvez continuer à utiliser une voix déjà chargée après un changement de modèle. Pour mettre à jour la version portable, extrayez toute l’archive ZIP afin que l’interface et l’exécutable soient de la même version.
 
 1. Téléchargez l’installeur NSIS ou décompressez entièrement le ZIP portable, puis lancez `speech-studio.exe` depuis le dossier extrait. L’EXE seul est destiné à un dossier existant contenant les ressources correspondantes, pas à une installation neuve.
 2. Avant la mise à jour, sauvegardez les données et fermez Speech Studio. Installez la nouvelle version au même emplacement pour conserver les données existantes. Au premier lancement, choisissez les modèles et moteurs à télécharger.
 3. Collez le texte et choisissez **Créer**, ou passez à **Listening** et déposez un enregistrement.
 
-[Version Windows](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.6) · [Canal de mise à jour Windows](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [Compiler depuis les sources](desktop/src-tauri/STAGING.md)
+[Version Windows](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.7) · [Canal de mise à jour Windows](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [Compiler depuis les sources](desktop/src-tauri/STAGING.md)
 <!-- fork-release:end -->
 
 > Sous Windows, la version portable conserve les données à côté de l’EXE et nécessite un dossier accessible en écriture. La version installée utilise aussi le dossier de l’application s’il est accessible en écriture ; sinon, elle utilise `%LOCALAPPDATA%\Speech Studio`. Sous Linux, les données sont dans `~/.local/share/speech-studio` ; sous macOS, dans `~/Library/Application Support/Speech Studio`.

@@ -8,7 +8,7 @@
 
 [![License](https://img.shields.io/github/license/timoncool/speech-studio?style=flat-square)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/timoncool/speech-studio?style=flat-square)](https://github.com/timoncool/speech-studio/stargazers)
-[![Windows 预览版](https://img.shields.io/github/v/release/alexeydott/speech-studio?include_prereleases&label=Windows%20fork&style=flat-square)](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.6)
+[![Windows 预览版](https://img.shields.io/github/v/release/alexeydott/speech-studio?include_prereleases&label=Windows%20fork&style=flat-square)](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.7)
 [![Upstream release](https://img.shields.io/github/v/release/timoncool/speech-studio?include_prereleases&label=upstream%20release&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Upstream downloads](https://img.shields.io/github/downloads/timoncool/speech-studio/total?label=upstream%20downloads&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Last commit](https://img.shields.io/github/last-commit/alexeydott/speech-studio?style=flat-square)](https://github.com/alexeydott/speech-studio/commits)
@@ -214,13 +214,13 @@ Live——与 AI 智能体语音对话：你说了什么、它回答了什么，
 ## 快速开始
 
 <!-- fork-release:start -->
-**Windows 分支预览版: [v0.6.1-preview.6](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.6).** Drama 3 每次为台词配音时都可以跟随上一块当前选中的录音。更换旁白后，请先为上一块配音。A/B 对比会使用指定的声音。编辑时保留审核结果，升级后保留已有录音。本次更新还修正了章节时间标记和 ACX 导出的响度。更新便携版时，请完整解压 ZIP 文件，确保界面与可执行文件的版本一致。
+**Windows 分支预览版: [v0.6.1-preview.7](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.7).** Drama 3 的关联文本块现在会使用质检后选定的录音，即使重新配音也能跟随最新选择。编辑声音时会保护转写文本和各词的时间标记。A/B 对比的两份录音会一并保存。切换模型后仍可继续使用已加载的声音。更新便携版时，请完整解压 ZIP 文件，确保界面与可执行文件的版本一致。
 
 1. 下载安装程序，或完整解压便携 ZIP，再从解压后的文件夹运行 `speech-studio.exe`。单独的 EXE 只适用于已有配套资源的文件夹，不适合全新安装。
 2. 更新前请备份数据并关闭 Speech Studio。安装到原有位置即可保留现有数据。首次运行时，按需选择要下载的模型和引擎。
 3. 粘贴文本并选择**创建**，或切换到 **Listening** 并拖入录音。
 
-[Windows 预览版](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.6) · [Windows 更新源](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [从源代码构建](desktop/src-tauri/STAGING.md)
+[Windows 预览版](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.7) · [Windows 更新源](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [从源代码构建](desktop/src-tauri/STAGING.md)
 <!-- fork-release:end -->
 
 > 在 Windows 上，便携版把数据保存在 EXE 旁，所在文件夹必须可写。安装版优先使用可写的程序文件夹，否则使用 `%LOCALAPPDATA%\Speech Studio`。Linux 的数据目录为 `~/.local/share/speech-studio`，macOS 的数据目录为 `~/Library/Application Support/Speech Studio`。

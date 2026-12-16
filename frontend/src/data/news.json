@@ -1,5 +1,26 @@
 [
   {
+    "id": "speech-studio-0-6-1-preview-7",
+    "date": "2026-12-16",
+    "release": "https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.7",
+    "title": {
+      "en": "Speech Studio 0.6.1-preview.7",
+      "ru": "Speech Studio 0.6.1-preview.7",
+      "zh": "Speech Studio 0.6.1-preview.7",
+      "es": "Speech Studio 0.6.1-preview.7",
+      "fr": "Speech Studio 0.6.1-preview.7",
+      "pt": "Speech Studio 0.6.1-preview.7"
+    },
+    "body": {
+      "en": "Linked Drama 3 lines now follow the take selected after quality checks, even after a retry. Voice edits protect your transcript and word timings. A/B comparisons save both takes together. Switching models no longer interrupts the next request to an already loaded voice.",
+      "ru": "Связанные блоки Drama 3 теперь используют дубль, выбранный после проверки качества, в том числе после повторной озвучки. При редактировании голоса защищены расшифровка и тайминги слов. Оба дубля A/B сохраняются вместе. После смены модели можно продолжить озвучку уже загруженным голосом.",
+      "zh": "Drama 3 的关联文本块现在会使用质检后选定的录音，即使重新配音也能跟随最新选择。编辑声音时会保护转写文本和各词的时间标记。A/B 对比的两份录音会一并保存。切换模型后仍可继续使用已加载的声音。",
+      "es": "Los bloques enlazados de Drama 3 usan la toma elegida tras el control de calidad, incluso si se repite la narración. Al editar una voz se protegen la transcripción y los tiempos de cada palabra. Las dos tomas de una comparación A/B se guardan juntas. Tras cambiar de modelo puedes seguir usando una voz ya cargada.",
+      "fr": "Les blocs liés de Drama 3 utilisent la prise retenue après le contrôle qualité, même après un nouvel essai. La modification d’une voix protège la transcription et les repères temporels des mots. Les deux prises d’une comparaison A/B sont enregistrées ensemble. Vous pouvez continuer à utiliser une voix déjà chargée après un changement de modèle.",
+      "pt": "Os blocos ligados do Drama 3 usam a tomada escolhida após o controlo de qualidade, mesmo depois de uma nova tentativa. A edição de voz protege a transcrição e os tempos de cada palavra. As duas tomadas de uma comparação A/B são guardadas em conjunto. Depois de mudar de modelo, pode continuar a usar uma voz já carregada."
+    }
+  },
+  {
     "id": "speech-studio-0-6-1-preview-6",
     "date": "2026-12-16",
     "release": "https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.6",
