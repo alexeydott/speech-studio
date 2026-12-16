@@ -6,7 +6,7 @@ a voice, export the result.
 
 ## Install or upgrade the Windows fork
 
-Download [v0.6.1-preview.4](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.4). For a new installation, use the NSIS installer or
+Download [v0.6.1-preview.5](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.5). For a new installation, use the NSIS installer or
 extract the complete portable ZIP and run `speech-studio.exe`. The standalone EXE is not a
 complete installation. Back up your data and close the app before upgrading. For an existing NSIS
 installation, use the same install location. To refresh a portable copy, keep a backup and
@@ -80,6 +80,24 @@ Add pauses and expression tags, then choose **Apply**. Only that block changes. 
 again to hear new text, tags or directions. A playback effect works on existing audio.
 Approved blocks are locked. For an older Drama 3 take with an extra syllable before the line,
 render the affected block again. Updating the app leaves saved audio intact.
+
+### Checking and exporting a multilingual book
+
+With one take per block and recognition checks off, Speech Studio can still request a
+transcript when a recording sounds unusual. If the selected recognizer cannot handle
+the language, the take gets a note asking you to listen. For example, a German line
+no longer interrupts a Russian book checked with GigaAM v4. Voice similarity checks
+stay enabled if you selected them. Explicit recognition and automatic selection
+between multiple takes still need a model that supports the language.
+
+Listen to flagged takes before approving them. A trimmed take is checked only within
+the part you kept. The word times still refer to the original recording.
+
+For a single listening level across the book, export the whole book by chapter.
+For a separate ACX check and opening and closing room tone on each file, export
+one chapter at a time with chapter numbering enabled. Each file keeps the chapter’s
+position in the book. The ACX preset measures the average level across the full
+recording, pauses included. Review the export report for any remaining warnings.
 
 ### How long a book takes
 

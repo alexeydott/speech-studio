@@ -1,5 +1,26 @@
 [
   {
+    "id": "speech-studio-0-6-1-preview-5",
+    "date": "2026-12-16",
+    "release": "https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.5",
+    "title": {
+      "en": "Speech Studio 0.6.1-preview.5",
+      "ru": "Speech Studio 0.6.1-preview.5",
+      "zh": "Speech Studio 0.6.1-preview.5",
+      "es": "Speech Studio 0.6.1-preview.5",
+      "fr": "Speech Studio 0.6.1-preview.5",
+      "pt": "Speech Studio 0.6.1-preview.5"
+    },
+    "body": {
+      "en": "Reloading the window restores voicing progress for the whole project. Continuous playback includes takes with quality warnings. When optional recognition cannot handle a line’s language, Speech Studio flags it for listening and continues. ACX exports account for pauses when adjusting loudness. Chapter numbers and subtitle timing stay aligned with the book and audio.",
+      "ru": "После перезагрузки окна восстанавливается прогресс озвучки всей книги. В режиме «Подряд» звучат и дубли с предупреждениями. Если распознаватель не поддерживает язык реплики, при необязательной проверке приложение помечает её для прослушивания и продолжает работу. При экспорте ACX громкость учитывает паузы. Исправлены нумерация глав и синхронизация меток с субтитрами.",
+      "zh": "重新加载窗口后会恢复整个项目的配音进度。连续播放也会播放带有质量警告的录音。若可选的语音识别检查不支持某句台词的语言，应用会标记该句供试听并继续处理。ACX 导出时会将停顿计入响度调整。修正了章节编号问题，音频时间标记也与字幕同步。",
+      "es": "Al recargar la ventana se recupera el progreso de la narración de todo el proyecto. La reproducción continua incluye las tomas con avisos de calidad. Si el reconocimiento opcional no admite el idioma de una frase, la aplicación la marca para escucharla y continúa. La exportación ACX tiene en cuenta las pausas al ajustar el volumen. Se corrigieron la numeración de los capítulos y la sincronización de las marcas con los subtítulos.",
+      "fr": "Le rechargement de la fenêtre rétablit la progression de la narration pour tout le projet. La lecture en continu inclut les prises avec avertissement de qualité. Si la reconnaissance facultative ne prend pas en charge la langue d’une réplique, l’application la signale pour écoute et poursuit le travail. L’export ACX tient compte des pauses pour régler le volume. La numérotation des chapitres et la synchronisation des repères avec les sous-titres ont été corrigées.",
+      "pt": "Ao recarregar a janela, você volta a ver o progresso da narração de todo o projeto. A reprodução contínua inclui tomadas com avisos de qualidade. Se o reconhecimento opcional não aceitar o idioma de uma fala, o aplicativo a marca para audição e continua. A exportação ACX leva as pausas em conta ao ajustar o volume. Corrigimos a numeração dos capítulos e a sincronização dos marcadores com as legendas."
+    }
+  },
+  {
     "id": "speech-studio-0-6-1-preview-4",
     "date": "2026-12-16",
     "release": "https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.4",

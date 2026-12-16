@@ -1589,6 +1589,7 @@
     "qcNote_loud": "比平常响",
     "qcNote_quiet": "比平常轻",
     "qcNote_pause_noise": "停顿中有噪声",
+    "qcNote_unsupported_language": "识别模型不支持该语言，请试听确认",
     "qcNote_listen": "需人耳确认",
     "qcNote_too_long": "偏长，但识别出了文本",
     "qcNote_too_short": "偏短，但识别出了文本",

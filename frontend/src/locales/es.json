@@ -1589,6 +1589,7 @@
     "qcNote_loud": "más alta de lo habitual",
     "qcNote_quiet": "más baja de lo habitual",
     "qcNote_pause_noise": "ruido en las pausas",
+    "qcNote_unsupported_language": "el reconocedor no admite este idioma. Revisa la toma de oído",
     "qcNote_listen": "revisar de oído",
     "qcNote_too_long": "larga, pero se oye el texto",
     "qcNote_too_short": "corta, pero se oye el texto",

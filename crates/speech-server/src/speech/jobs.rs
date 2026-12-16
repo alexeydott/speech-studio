@@ -1973,7 +1973,11 @@ pub(crate) fn check_takes(p: &SpeechPaths, pid: &str, made: &BTreeMap<String, Ve
                         crate::audio::flags::Role::Suspect => suspects.push(flag),
                     }
                 }
-                if !suspects.is_empty() {
+                if !suspects.is_empty() && !asr_on && !crate::app::recognition::supports_optional_check(&p.repo_root, &p.models_root, &lang) {
+                    check.notes.extend(suspects);
+                    check.notes.push("unsupported_language".to_string());
+                    tracing::warn!(block = %b.id, %lang, "optional speech check needs manual listening: unsupported recognition language");
+                } else if !suspects.is_empty() {
                     // a suspect is recognised by the pair, as in Game Dub: the studio's model and the other one when it is here
                     let first = if asr_on {
                         check.heard.clone()
@@ -3603,7 +3607,6 @@ pub fn export(p: &SpeechPaths, pid: &str, opts: &ExportOpts, progress: &dyn Fn(V
     }
     let mut mix: Vec<f32> = Vec::new();
     let mut placer = Placer::new(&project, SR);
-    let mut marks: Vec<Value> = Vec::new();
     let mut prev_audio: Option<(usize, Vec<f32>)> = None;
     let mut cues: Vec<(f64, f64, String, String)> = Vec::new();
     // each block's place in the file and the words recognition timed in its take, for synced text
@@ -3626,9 +3629,6 @@ pub fn export(p: &SpeechPaths, pid: &str, opts: &ExportOpts, progress: &dyn Fn(V
                 cut_tail(track, *prev_at, prev, at);
             }
             let cut = at as f64 / SR as f64;
-            if let Some(m) = marks.last_mut() {
-                m["end"] = json!(cut);
-            }
             if let Some(c) = cues.last_mut() {
                 c.1 = cut;
             }
@@ -3638,7 +3638,6 @@ pub fn export(p: &SpeechPaths, pid: &str, opts: &ExportOpts, progress: &dyn Fn(V
             }
             prev_end = Some(at);
         }
-        marks.push(json!({ "block": b.id, "start": at as f64 / SR as f64, "end": (at + samples.len()) as f64 / SR as f64 }));
         if let Some(ci) = chapter_of.get(b.id.as_str()) {
             if chapter_starts.last().is_none_or(|(last, _)| last != ci) {
                 chapter_starts.push((*ci, at as f64 / SR as f64));
@@ -3691,7 +3690,7 @@ pub fn export(p: &SpeechPaths, pid: &str, opts: &ExportOpts, progress: &dyn Fn(V
     progress(json!({ "type": "progress", "stage": "speech_export", "msg": t!("speech-export-loudness"), "pct": 92 }));
     let unlevelled = opts.stems.then(|| mix.clone());
     let dual_mono = opts.format == "mp3" || (opts.format == "flac" && opts.quality.bits != Some(16));
-    let levelled = match loudness(&project.settings.loudness) {
+    let mut levelled = match loudness(&project.settings.loudness) {
         Some((i, tp, _)) => Some(crate::audio::loudness::level(&mut mix, SR, i, peak_for(&opts.format, tp), dual_mono)?),
         None => None,
     };
@@ -3716,7 +3715,18 @@ pub fn export(p: &SpeechPaths, pid: &str, opts: &ExportOpts, progress: &dyn Fn(V
     } else if project.settings.room_tone {
         crate::speech::acx::room_tone(&mut mix, SR, 0.0, 0.0);
     }
-    let acx_report = if acx { Some(crate::speech::acx::report(&mix, SR)?) } else { None };
+    let marks: Vec<Value> = blocks.iter().zip(&cues)
+        .map(|(b, (start, end, _, _))| json!({ "block": b.id, "start": start, "end": end }))
+        .collect();
+    let acx_report = if acx {
+        let (report, gain) = crate::speech::acx::finish(&mut mix, SR, peak_for(&opts.format, crate::speech::acx::PEAK_MAX))?;
+        if let Some(level) = &mut levelled {
+            level.after += gain;
+        }
+        Some(report)
+    } else {
+        None
+    };
     if let Some(before) = &unlevelled {
         let after = &mix[if acx { (0.8 * SR as f64) as usize } else { 0 }..];
         let head = mix.len() - after.len();
@@ -3738,7 +3748,7 @@ pub fn export(p: &SpeechPaths, pid: &str, opts: &ExportOpts, progress: &dyn Fn(V
         .map(|(k, (ci, a))| {
             let z = chapter_starts.get(k + 1).map(|n| n.1).unwrap_or(total);
             let title = project.chapters[*ci].title.trim();
-            (*a, z, if title.is_empty() { t!("speech-chapter-n", n = (k + 1) as i64) } else { title.to_string() })
+            (*a, z, if title.is_empty() { t!("speech-chapter-n", n = (ci + 1) as i64) } else { title.to_string() })
         })
         .collect();
     let cuts = match opts.part_minutes.filter(|m| *m > 0 && total > *m as f64 * 60.0) {
@@ -3761,12 +3771,13 @@ pub fn export(p: &SpeechPaths, pid: &str, opts: &ExportOpts, progress: &dyn Fn(V
     let mut tag_problems: Vec<String> = Vec::new();
     for (k, (a, z)) in bounds.iter().enumerate() {
         let chapter_title = opts.per_chapter.then(|| chapters[k].2.clone());
+        let number = if opts.per_chapter { chapter_starts[k].0 + 1 } else { k + 1 };
         let name = match &chapter_title {
             _ if !project.settings.export_name.is_empty() => {
                 let chapter = chapter_title.clone().or_else(|| chapters.iter().find(|c| c.0 >= *a - 1e-6).map(|c| c.2.clone())).unwrap_or_default();
-                fill_name(&project.settings.export_name, &[("project", &project.name), ("chapter", &chapter), ("n", &format!("{:02}", k + 1)), ("date", &today)])
+                fill_name(&project.settings.export_name, &[("project", &project.name), ("chapter", &chapter), ("n", &format!("{number:02}")), ("date", &today)])
             }
-            Some(title) => format!("{:02} {}", k + 1, file_stem(&project.name, Some(title))),
+            Some(title) => format!("{number:02} {}", file_stem(&project.name, Some(title))),
             None if bounds.len() > 1 => format!("{base} ({})", t!("speech-part-n", n = (k + 1) as i64)),
             None => base.clone(),
         };
@@ -4693,6 +4704,11 @@ mod tests {
         };
         let exported = export(&p, "pid", &options, &|_| {}).unwrap();
         assert_eq!(exported["skipped"], 0);
+        let timings = p.workspace.join("pid/exports").join(exported["timings"].as_str().unwrap());
+        let timeline: Value = serde_json::from_slice(&std::fs::read(timings).unwrap()).unwrap();
+        assert_eq!(exported["marks"][0]["start"], 0.8);
+        assert_eq!(exported["marks"][0]["start"], timeline["blocks"][0]["start"]);
+        assert_eq!(exported["marks"][0]["end"], timeline["blocks"][0]["end"]);
         let output = p.workspace.join("pid/exports").join(exported["file"].as_str().unwrap());
         let decoded = root.path().join("decoded.wav");
         crate::audio::media::extract_audio(&output, &decoded, 44_100, 2).unwrap();
@@ -4723,6 +4739,13 @@ mod tests {
         let options = ExportOpts { format: "mp3".into(), chapter: None, per_block: false, part_minutes: None, per_chapter: true, stems: false, allow_duration: false, allow_unvoiced: false, quality: Default::default() };
         let exported = export(&p, "pid", &options, &|_| {}).unwrap();
         assert_eq!(exported["file"], "01 Book - Introduction.mp3");
+
+        let chapter = project.chapters[0].id.clone();
+        project.chapters.insert(0, sp::Chapter { id: "preface".into(), title: "Preface".into(), blocks: Vec::new() });
+        crate::speech::save(&p.workspace, "pid", &project).unwrap();
+        let selected = ExportOpts { chapter: Some(chapter), ..options };
+        let exported = export(&p, "pid", &selected, &|_| {}).unwrap();
+        assert_eq!(exported["file"], "02 Book - Introduction.mp3");
     }
 
     #[test]
@@ -5454,6 +5477,32 @@ mod tests {
         assert_eq!(ids(&cache), ["book-1", "book-2", "book-3", "book-4"], "the fifth project pushes out the one read first, and keeps its own keys");
         remember_keys(&mut cache, "book-1".into(), entry());
         assert_eq!(ids(&cache), ["book-2", "book-3", "book-4", "book-1"], "a project read again becomes the newest answer");
+    }
+
+    #[test]
+    fn qc_keeps_acoustic_notes_when_gigaam_cannot_check_a_german_take() {
+        let root = tempfile::tempdir().unwrap();
+        let p = SpeechPaths { repo_root: root.path().into(), workspace: root.path().join("ws"), voices_dir: root.path().join("voices"), models_root: root.path().join("models") };
+        std::fs::create_dir_all(&p.models_root).unwrap();
+        std::fs::write(p.models_root.join("active.json"), r#"{"asr_engine":"gigaam","asr":"v4","asr_backend":"cpu","sep_backend":"cpu"}"#).unwrap();
+        let mut project = sp::from_files_split("Book", &[("Kapitel.txt".into(), "Guten Tag.".into())], "Narrator", "paragraphs");
+        project.settings.qc.heuristics = vec!["edge".into()];
+        project.chapters[0].blocks[0].lang = "de".into();
+        let keys = keys(&p, &project);
+        let dir = takes_dir(&p, "pid");
+        std::fs::create_dir_all(&dir).unwrap();
+        let samples: Vec<_> = (0..SR).map(|i| 0.2 * (i as f32 * 0.05).sin()).collect();
+        crate::audio::wavio::write_mono_f32(&dir.join("edge.wav"), &samples, SR).unwrap();
+        let b = &mut project.chapters[0].blocks[0];
+        b.takes.push(Take { n: 1, source: "own".into(), file: "edge.wav".into(), key: keys[&b.id].clone(), text: b.text.clone(), duration: 1.0, ..Default::default() });
+        b.active = Some(1);
+        let made = BTreeMap::from([(b.id.clone(), vec![1])]);
+        crate::speech::save(&p.workspace, "pid", &project).unwrap();
+        check_takes(&p, "pid", &made, false, false, &|_| {}).unwrap();
+        let saved = crate::speech::load(&p.workspace, "pid").unwrap();
+        let qc = saved.chapters[0].blocks[0].takes[0].qc.as_ref().unwrap();
+        assert_eq!(qc.notes, ["edge", "unsupported_language"]);
+        assert!(!qc.text_checked && qc.heard.is_empty());
     }
 
     #[test]

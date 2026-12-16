@@ -1589,6 +1589,7 @@
     "qcNote_loud": "louder than usual",
     "qcNote_quiet": "quieter than usual",
     "qcNote_pause_noise": "noise in pauses",
+    "qcNote_unsupported_language": "the recognizer does not support this language, check the take by ear",
     "qcNote_listen": "check by ear",
     "qcNote_too_long": "long, but heard as the text",
     "qcNote_too_short": "short, but heard as the text",

@@ -6404,7 +6404,7 @@ dependencies = [
 
 [[package]]
 name = "speech-engines"
-version = "0.6.1-preview.4"
+version = "0.6.1-preview.5"
 dependencies = [
  "acpp-server",
  "dub-tcpp",
@@ -6415,14 +6415,14 @@ dependencies = [
 
 [[package]]
 name = "speech-i18n"
-version = "0.6.1-preview.4"
+version = "0.6.1-preview.5"
 dependencies = [
  "fluent-templates",
 ]
 
 [[package]]
 name = "speech-server"
-version = "0.6.1-preview.4"
+version = "0.6.1-preview.5"
 dependencies = [
  "acpp-server",
  "anyhow",
@@ -6513,7 +6513,7 @@ dependencies = [
 
 [[package]]
 name = "speech-setup"
-version = "0.6.1-preview.4"
+version = "0.6.1-preview.5"
 dependencies = [
  "acpp-server",
  "dub-llm",
@@ -6536,7 +6536,7 @@ dependencies = [
 
 [[package]]
 name = "speech-studio-desktop"
-version = "0.6.1-preview.4"
+version = "0.6.1-preview.5"
 dependencies = [
  "rfd",
  "serde",
@@ -6554,7 +6554,7 @@ dependencies = [
 
 [[package]]
 name = "speech-sys"
-version = "0.6.1-preview.4"
+version = "0.6.1-preview.5"
 dependencies = [
  "dub-core",
  "libc",
@@ -6567,7 +6567,7 @@ dependencies = [
 
 [[package]]
 name = "speech-text"
-version = "0.6.1-preview.4"
+version = "0.6.1-preview.5"
 dependencies = [
  "blake3",
  "dub-core",
@@ -8122,7 +8122,7 @@ dependencies = [
 
 [[package]]
 name = "voice-merge"
-version = "0.6.1-preview.4"
+version = "0.6.1-preview.5"
 dependencies = [
  "half",
  "rayon",

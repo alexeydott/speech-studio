@@ -8,7 +8,7 @@
 
 [![License](https://img.shields.io/github/license/timoncool/speech-studio?style=flat-square)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/timoncool/speech-studio?style=flat-square)](https://github.com/timoncool/speech-studio/stargazers)
-[![Выпуск для Windows](https://img.shields.io/github/v/release/alexeydott/speech-studio?include_prereleases&label=Windows%20fork&style=flat-square)](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.4)
+[![Выпуск для Windows](https://img.shields.io/github/v/release/alexeydott/speech-studio?include_prereleases&label=Windows%20fork&style=flat-square)](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.5)
 [![Upstream release](https://img.shields.io/github/v/release/timoncool/speech-studio?include_prereleases&label=upstream%20release&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Upstream downloads](https://img.shields.io/github/downloads/timoncool/speech-studio/total?label=upstream%20downloads&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Last commit](https://img.shields.io/github/last-commit/alexeydott/speech-studio?style=flat-square)](https://github.com/alexeydott/speech-studio/commits)
@@ -214,13 +214,13 @@ Live — голосовой разговор с ИИ-агентом: что вы
 ## Быстрый старт
 
 <!-- fork-release:start -->
-**Предварительный выпуск форка для Windows: [v0.6.1-preview.4](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.4).** Включите «Подряд» рядом с кнопкой воспроизведения, чтобы слушать готовые блоки и пропускать неозвученные без запуска синтеза. Щёлкните по блоку правой кнопкой и выберите «Как произносить…», чтобы задать тембр, темп, паузы и теги экспрессии. Исправлена ошибка Drama 3, из-за которой точка в указании добавляла лишний слог перед репликой. При обновлении портативной версии распакуйте весь ZIP, чтобы интерфейс соответствовал исполняемому файлу.
+**Предварительный выпуск форка для Windows: [v0.6.1-preview.5](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.5).** После перезагрузки окна восстанавливается прогресс озвучки всей книги. В режиме «Подряд» звучат и дубли с предупреждениями. Если распознаватель не поддерживает язык реплики, при необязательной проверке приложение помечает её для прослушивания и продолжает работу. При экспорте ACX громкость учитывает паузы. Исправлены нумерация глав и синхронизация меток с субтитрами. При обновлении портативной версии распакуйте весь ZIP, чтобы интерфейс соответствовал исполняемому файлу.
 
 1. Скачайте установщик NSIS или распакуйте весь портативный ZIP и запустите `speech-studio.exe` из распакованной папки. Отдельный EXE предназначен для существующей папки с подходящими ресурсами, а не для установки с нуля.
 2. Перед обновлением сохраните резервную копию данных и закройте Speech Studio. Установите новую версию в ту же папку, чтобы сохранить существующие данные. При первом запуске выберите, какие модели и движки скачать.
 3. Вставьте текст и нажмите **Создать** или откройте **Listening** и перетащите запись.
 
-[Выпуск для Windows](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.4) · [Канал обновлений Windows](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [Сборка из исходников](desktop/src-tauri/STAGING.md)
+[Выпуск для Windows](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.5) · [Канал обновлений Windows](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [Сборка из исходников](desktop/src-tauri/STAGING.md)
 <!-- fork-release:end -->
 
 > В Windows портативная сборка хранит данные рядом с EXE, в папке с правом записи. Установленная версия тоже использует папку программы, если запись разрешена; иначе используется `%LOCALAPPDATA%\Speech Studio`. В Linux данные находятся в `~/.local/share/speech-studio`, в macOS — в `~/Library/Application Support/Speech Studio`.

@@ -6,8 +6,13 @@ release notes on GitHub are taken from the release's section.
 
 ## Unreleased
 
+## 0.6.1-preview.5 — 2026-12-16
+
 ### Fixed
 
+- **Chapter filenames** retain the chapter’s position in the book when exporting a single chapter with numbering enabled.
+- **ACX chapter export** accounts for quiet passages when setting the file’s average level and keeps block timestamps aligned with subtitles after the opening room tone.
+- **Mixed-language books** keep their audio and similarity checks when an optional transcript would require an unsupported language. The affected take is marked for listening. Explicit recognition still reports unsupported languages.
 - **Project voicing progress** reconnects after a window reload and shows the number of voiced blocks across the entire project, including takes with quality warnings.
 - **Continuous playback** now includes active takes with quality errors in the queue and on the timeline. The quality warning stays visible and listening does not trigger a retake.
 - **Quality checks on trimmed takes** now recognize speech and compare the voice only within the kept audio. Word times stay aligned with the original recording for edits and subtitles.

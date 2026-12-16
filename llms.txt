@@ -16,7 +16,7 @@ For an agent given this repository: install the Windows fork from its download p
 
 - [Agent skill](https://raw.githubusercontent.com/alexeydott/speech-studio/main/docs/mcp-skill.md): every tool by area and the ground rules (the same text the server serves as `studio://skill`)
 - [README](https://github.com/alexeydott/speech-studio#readme): what the studio does, what it needs, how it works
-- [Windows fork v0.6.1-preview.4](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.4): NSIS installer and portable archive
+- [Windows fork v0.6.1-preview.5](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.5): NSIS installer and portable archive
 - [Upstream releases](https://github.com/timoncool/speech-studio/releases): separate upstream builds
 - [Site](https://timoncool.github.io/speech-studio/): examples of every engine and the engines measured on an RTX 4090
 
@@ -28,6 +28,8 @@ For an agent given this repository: install the Windows fork from its download p
 
 ## Block delivery and playback
 
+- A take with `qc.notes` containing `unsupported_language` needs listening. Optional recognition could not check that language. Keep the user's model selection and verify the audio before requesting approval. Explicit `project_check_takes` still requires a compatible recognizer.
+- Run `project_export_check` before a complete export. For individual ACX reports with the ACX preset selected, call `project_export` once per chapter with `{"pid":"project","chapter":"chapter_id","format":"mp3","per_chapter":true}`. Wait with `studio_wait`, verify `result.skipped` is zero and inspect `result.acx.checks`. Match `result.marks` and the recipe to the chapter’s block IDs in order. Omit `chapter` to level the book as a whole and split it into files.
 - To play existing audio only, use `editor_open`, `editor_select` and `ui_read_page`. Use `ui_click` to enable **Continuous** if needed and press Play. Verify progress with `editor_state`. Takes with quality errors play without clearing the errors. Gaps are skipped. For one block use `player_play` without `on`. Only use `on=true` when synthesis of missing blocks is wanted.
 - For **How to speak…**, read `studio_guide` with `{"topic":"tags"}` and fetch `project_get`. Edit the requested unapproved block's `direction` for supported voices and its `text` for expression, pause and rate tags. Preserve other blocks and takes. Send the whole project with `project_update`. On `project_changed` read it again and reconcile the edit. Render changed speech separately when requested.
 
