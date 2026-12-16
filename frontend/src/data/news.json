@@ -1,5 +1,26 @@
 [
   {
+    "id": "speech-studio-0-6-1-preview-6",
+    "date": "2026-12-16",
+    "release": "https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.6",
+    "title": {
+      "en": "Speech Studio 0.6.1-preview.6",
+      "ru": "Speech Studio 0.6.1-preview.6",
+      "zh": "Speech Studio 0.6.1-preview.6",
+      "es": "Speech Studio 0.6.1-preview.6",
+      "fr": "Speech Studio 0.6.1-preview.6",
+      "pt": "Speech Studio 0.6.1-preview.6"
+    },
+    "body": {
+      "en": "Drama 3 can follow the preceding block’s active take each time you voice a line. After changing narrators, voice the preceding block first. A/B comparisons respect the selected voice. This update also protects approvals during edits, preserves existing takes on upgrade and fixes chapter timing and ACX loudness.",
+      "ru": "В Drama 3 можно подстраивать каждую новую озвучку под активный дубль предыдущего блока. После смены диктора сначала озвучьте предыдущий блок. В сравнении A/B используется выбранный голос. При редактировании сохраняются одобрения, а при обновлении — готовые дубли. Исправлены метки времени глав и громкость при экспорте ACX.",
+      "zh": "Drama 3 每次为台词配音时都可以跟随上一块当前选中的录音。更换旁白后，请先为上一块配音。A/B 对比会使用指定的声音。编辑时保留审核结果，升级后保留已有录音。本次更新还修正了章节时间标记和 ACX 导出的响度。",
+      "es": "Drama 3 puede seguir la toma activa del bloque anterior cada vez que narras una línea. Si cambias de narrador, graba primero el bloque anterior. Las comparaciones A/B respetan la voz elegida. Se conservan las aprobaciones al editar y las tomas al actualizar. Se han corregido las marcas de tiempo de los capítulos y la sonoridad en ACX.",
+      "fr": "Drama 3 peut suivre la prise active du bloc précédent à chaque génération. Si vous changez de narrateur, générez d’abord le bloc précédent. Les comparaisons A/B respectent la voix choisie. Les modifications préservent les validations et la mise à jour conserve les prises. Les repères temporels des chapitres et le volume sonore des exports ACX ont été corrigés.",
+      "pt": "O Drama 3 pode seguir a tomada ativa do bloco anterior a cada nova narração. Ao trocar de narrador, gere primeiro o bloco anterior. As comparações A/B respeitam a voz escolhida. As aprovações são preservadas ao editar e as tomadas são mantidas ao atualizar. Foram corrigidas as marcações de tempo dos capítulos e a sonoridade na exportação ACX."
+    }
+  },
+  {
     "id": "speech-studio-0-6-1-preview-5",
     "date": "2026-12-16",
     "release": "https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.5",

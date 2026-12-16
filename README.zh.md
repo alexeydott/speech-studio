@@ -8,7 +8,7 @@
 
 [![License](https://img.shields.io/github/license/timoncool/speech-studio?style=flat-square)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/timoncool/speech-studio?style=flat-square)](https://github.com/timoncool/speech-studio/stargazers)
-[![Windows 预览版](https://img.shields.io/github/v/release/alexeydott/speech-studio?include_prereleases&label=Windows%20fork&style=flat-square)](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.5)
+[![Windows 预览版](https://img.shields.io/github/v/release/alexeydott/speech-studio?include_prereleases&label=Windows%20fork&style=flat-square)](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.6)
 [![Upstream release](https://img.shields.io/github/v/release/timoncool/speech-studio?include_prereleases&label=upstream%20release&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Upstream downloads](https://img.shields.io/github/downloads/timoncool/speech-studio/total?label=upstream%20downloads&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Last commit](https://img.shields.io/github/last-commit/alexeydott/speech-studio?style=flat-square)](https://github.com/alexeydott/speech-studio/commits)
@@ -56,7 +56,7 @@ Speech Studio 打开时，会在 `http://127.0.0.1:8797/mcp` 提供 MCP：Claude
 | `project_director_tempo_mark_set`, `project_director_tempo_mark_delete` | 为一组连续文本块设置或删除目标语速。 |
 | `project_director_issue_set` | 在复听队列中记录审听决定和备注。 |
 | `block_director_pronunciation` | 同时显示识别文本及 Jev 对听感口音和清晰度的评估。Jev 最多评估开头 24 秒。 |
-| `block_director_candidate`, `block_director_compare`, `block_director_accept` | 用另一参考声音或起始语速生成候选录音，与已确认或当前启用的版本对比，并在审听后确认。 |
+| `block_director_candidate`, `block_director_compare`, `block_director_accept` | 用另一参考声音或起始语速生成候选录音，与已确认或当前启用的版本对比，并在审听后确认。 使用 Drama 3 时，请在 `match_previous` 中提供上一段的 ID 和当前录音编号。选择**平滑过渡…**，再选择**匹配上一段**，结合前后文试听两个版本。 |
 | `project_director_baseline_get`, `project_director_baseline_set` | 保存章节基准版本，并与之后的编辑结果对比。 |
 
 使用 MCP 提示词 `select_cloned_take_with_jev` 按口音或清晰度推荐录音。只有明确要求应用结果且评估达到选择标准时，流程才会切换录音。
@@ -214,13 +214,13 @@ Live——与 AI 智能体语音对话：你说了什么、它回答了什么，
 ## 快速开始
 
 <!-- fork-release:start -->
-**Windows 分支预览版: [v0.6.1-preview.5](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.5).** 重新加载窗口后会恢复整个项目的配音进度。连续播放也会播放带有质量警告的录音。若可选的语音识别检查不支持某句台词的语言，应用会标记该句供试听并继续处理。ACX 导出时会将停顿计入响度调整。修正了章节编号问题，音频时间标记也与字幕同步。更新便携版时，请完整解压 ZIP 文件，确保界面与可执行文件的版本一致。
+**Windows 分支预览版: [v0.6.1-preview.6](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.6).** Drama 3 每次为台词配音时都可以跟随上一块当前选中的录音。更换旁白后，请先为上一块配音。A/B 对比会使用指定的声音。编辑时保留审核结果，升级后保留已有录音。本次更新还修正了章节时间标记和 ACX 导出的响度。更新便携版时，请完整解压 ZIP 文件，确保界面与可执行文件的版本一致。
 
 1. 下载安装程序，或完整解压便携 ZIP，再从解压后的文件夹运行 `speech-studio.exe`。单独的 EXE 只适用于已有配套资源的文件夹，不适合全新安装。
 2. 更新前请备份数据并关闭 Speech Studio。安装到原有位置即可保留现有数据。首次运行时，按需选择要下载的模型和引擎。
 3. 粘贴文本并选择**创建**，或切换到 **Listening** 并拖入录音。
 
-[Windows 预览版](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.5) · [Windows 更新源](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [从源代码构建](desktop/src-tauri/STAGING.md)
+[Windows 预览版](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.6) · [Windows 更新源](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [从源代码构建](desktop/src-tauri/STAGING.md)
 <!-- fork-release:end -->
 
 > 在 Windows 上，便携版把数据保存在 EXE 旁，所在文件夹必须可写。安装版优先使用可写的程序文件夹，否则使用 `%LOCALAPPDATA%\Speech Studio`。Linux 的数据目录为 `~/.local/share/speech-studio`，macOS 的数据目录为 `~/Library/Application Support/Speech Studio`。

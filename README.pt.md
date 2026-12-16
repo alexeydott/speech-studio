@@ -8,7 +8,7 @@
 
 [![License](https://img.shields.io/github/license/timoncool/speech-studio?style=flat-square)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/timoncool/speech-studio?style=flat-square)](https://github.com/timoncool/speech-studio/stargazers)
-[![Versão para Windows](https://img.shields.io/github/v/release/alexeydott/speech-studio?include_prereleases&label=Windows%20fork&style=flat-square)](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.5)
+[![Versão para Windows](https://img.shields.io/github/v/release/alexeydott/speech-studio?include_prereleases&label=Windows%20fork&style=flat-square)](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.6)
 [![Upstream release](https://img.shields.io/github/v/release/timoncool/speech-studio?include_prereleases&label=upstream%20release&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Upstream downloads](https://img.shields.io/github/downloads/timoncool/speech-studio/total?label=upstream%20downloads&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Last commit](https://img.shields.io/github/last-commit/alexeydott/speech-studio?style=flat-square)](https://github.com/alexeydott/speech-studio/commits)
@@ -56,7 +56,7 @@ Defina o idioma da gravação de cada variante. O editor prioriza as variantes n
 | `project_director_tempo_mark_set`, `project_director_tempo_mark_delete` | Definem ou removem o ritmo desejado em uma sequência de blocos. |
 | `project_director_issue_set` | Registra uma decisão de escuta e uma observação na fila de revisão. |
 | `block_director_pronunciation` | Mostra o texto reconhecido e as avaliações do Jev para sotaque percebido e clareza. Jev avalia até os primeiros 24 segundos. |
-| `block_director_candidate`, `block_director_compare`, `block_director_accept` | Geram uma tomada com outra voz de referência ou outro ritmo inicial, comparam com a tomada aprovada ou ativa e permitem aprovar a nova após a revisão. |
+| `block_director_candidate`, `block_director_compare`, `block_director_accept` | Geram uma tomada com outra voz de referência ou outro ritmo inicial, comparam com a tomada aprovada ou ativa e permitem aprovar a nova após a revisão. No Drama 3, use `match_previous` com o identificador do bloco anterior e o número da tomada ativa. Escolha **Suavizar transição…** e **Ajustar ao bloco anterior** para ouvir as duas versões em contexto. |
 | `project_director_baseline_get`, `project_director_baseline_set` | Salvam uma versão de referência do capítulo e a comparam com edições posteriores. |
 
 O prompt MCP `select_cloned_take_with_jev` pede ao Jev que recomende uma tomada com base no sotaque ou na clareza. Ele pode aplicar a escolha mediante solicitação explícita se os resultados atenderem aos critérios de seleção.
@@ -214,13 +214,13 @@ Numa máquina NVIDIA, a única coisa instalada à mão é um **[driver NVIDIA](h
 ## Início rápido
 
 <!-- fork-release:start -->
-**Versão prévia do fork para Windows: [v0.6.1-preview.5](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.5).** Ao recarregar a janela, você volta a ver o progresso da narração de todo o projeto. A reprodução contínua inclui tomadas com avisos de qualidade. Se o reconhecimento opcional não aceitar o idioma de uma fala, o aplicativo a marca para audição e continua. A exportação ACX leva as pausas em conta ao ajustar o volume. Corrigimos a numeração dos capítulos e a sincronização dos marcadores com as legendas. Ao atualizar a versão portátil, extraia todo o ZIP para que a interface e o executável sejam da mesma versão.
+**Versão prévia do fork para Windows: [v0.6.1-preview.6](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.6).** O Drama 3 pode seguir a tomada ativa do bloco anterior a cada nova narração. Ao trocar de narrador, gere primeiro o bloco anterior. As comparações A/B respeitam a voz escolhida. As aprovações são preservadas ao editar e as tomadas são mantidas ao atualizar. Foram corrigidas as marcações de tempo dos capítulos e a sonoridade na exportação ACX. Ao atualizar a versão portátil, extraia todo o ZIP para que a interface e o executável sejam da mesma versão.
 
 1. Baixe o instalador NSIS ou extraia todo o ZIP portátil e execute `speech-studio.exe` na pasta extraída. O EXE separado é para uma pasta existente com os recursos correspondentes, não para uma instalação nova.
 2. Antes de atualizar, faça uma cópia de segurança dos dados e feche o Speech Studio. Instale a nova versão no mesmo local para manter os dados existentes. Na primeira execução, escolha os modelos e mecanismos que deseja baixar.
 3. Cole o texto e selecione **Criar**, ou abra **Listening** e arraste uma gravação.
 
-[Versão para Windows](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.5) · [Canal de atualizações do Windows](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [Compilar a partir do código-fonte](desktop/src-tauri/STAGING.md)
+[Versão para Windows](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.6) · [Canal de atualizações do Windows](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [Compilar a partir do código-fonte](desktop/src-tauri/STAGING.md)
 <!-- fork-release:end -->
 
 > No Windows, a versão portátil guarda os dados ao lado do EXE e precisa de uma pasta gravável. A versão instalada também usa a pasta do aplicativo quando é possível gravar nela; caso contrário, usa `%LOCALAPPDATA%\Speech Studio`. No Linux, os dados ficam em `~/.local/share/speech-studio`; no macOS, em `~/Library/Application Support/Speech Studio`.

@@ -6,10 +6,17 @@ release notes on GitHub are taken from the release's section.
 
 ## Unreleased
 
+## 0.6.1-preview.6 — 2026-12-16
+
+### Added
+
+- **Smoother transitions in Drama 3** let authors use the previous recording to voice a new take, match its pace within 8% and compare both versions with their neighbors before deciding. Playback starts with the lead-in. Accepting a match links future renders to the preceding block’s current take. Turn the link on or off in the block settings.
+
 ### Fixed
 
+- **Voice comparisons** respect the voice and engine chosen for each side of an A/B test, even with a single project voice or a block reference. Similarity checks use the alternate recording’s own library voice.
 - **Project voicing** keeps the chosen take and review state when a selection changes during synthesis or quality checks. Continuous playback skips outdated audio after a failed render, including when started from the affected row. Progress survives intermediate takes and reconnects.
-- **Reference edits** preserve the recording, transcript, timings and voice card together on failure. Automatic transcription respects concurrent edits. Unapproved takes using old voice keys become stale once unless the reference is a WAV with an exact whole-second timestamp. Approved takes remain available.
+- **Reference edits** preserve the recording, transcript, timings and voice card together on failure. Automatic transcription respects concurrent edits. Existing takes retain their ready status when the only difference is how the reference timestamp was recorded. The project list, editor and export use the same compatibility check.
 - **Recognition** reconnects to the current audio.cpp process for each request. Optional checks flag unsupported languages for listening and process trimmed audio in bounded batches.
 - **Chapter export** levels and checks each ACX file separately, aligns subtitles and timings with its own opening room tone, and keeps duplicate titles and temporary filenames from overwriting other chapters.
 - **Higgs LoRA merging** rejects replaced inputs and output files and accepts cancellation until the final commit begins.

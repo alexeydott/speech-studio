@@ -8,7 +8,7 @@
 
 [![License](https://img.shields.io/github/license/timoncool/speech-studio?style=flat-square)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/timoncool/speech-studio?style=flat-square)](https://github.com/timoncool/speech-studio/stargazers)
-[![Windows preview](https://img.shields.io/github/v/release/alexeydott/speech-studio?include_prereleases&label=Windows%20fork&style=flat-square)](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.5)
+[![Windows preview](https://img.shields.io/github/v/release/alexeydott/speech-studio?include_prereleases&label=Windows%20fork&style=flat-square)](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.6)
 [![Upstream release](https://img.shields.io/github/v/release/timoncool/speech-studio?include_prereleases&label=upstream%20release&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Upstream downloads](https://img.shields.io/github/downloads/timoncool/speech-studio/total?label=upstream%20downloads&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Last commit](https://img.shields.io/github/last-commit/alexeydott/speech-studio?style=flat-square)](https://github.com/alexeydott/speech-studio/commits)
@@ -56,7 +56,7 @@ Set the recording language on each voice variant. The block editor offers matchi
 | `project_director_tempo_mark_set`, `project_director_tempo_mark_delete` | Set or remove a target pace for a range of blocks. |
 | `project_director_issue_set` | Record a listening decision and a note in the review queue. |
 | `block_director_pronunciation` | Check recognized text alongside Jev's ratings for perceived accent and clarity. Jev assesses up to the first 24 seconds. |
-| `block_director_candidate`, `block_director_compare`, `block_director_accept` | Generate an alternate take with a different reference voice or opening rate, compare it to the approved or active take, and accept it after review. |
+| `block_director_candidate`, `block_director_compare`, `block_director_accept` | Generate an alternate take with a different reference voice or opening rate, compare it to the approved or active take, and accept it after review. For Drama 3, use `match_previous` with the preceding block ID and active take number. Choose **Smooth transition…** and **Match previous block** in the Director to compare both versions with their neighbors. |
 | `project_director_baseline_get`, `project_director_baseline_set` | Save a chapter snapshot and compare later edits with it. |
 
 Use the MCP prompt `select_cloned_take_with_jev` to ask Jev to recommend a take based on accent or clarity. It can apply the result when explicitly requested and the evidence meets the selection criteria.
@@ -219,13 +219,13 @@ On an NVIDIA machine the only thing you install by hand is a recent **[NVIDIA dr
 ## Quick start
 
 <!-- fork-release:start -->
-**Windows fork preview: [v0.6.1-preview.5](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.5).** Reloading the window restores voicing progress for the whole project. Continuous playback includes takes with quality warnings. When optional recognition cannot handle a line’s language, Speech Studio flags it for listening and continues. ACX exports account for pauses when adjusting loudness. Chapter numbers and subtitle timing stay aligned with the book and audio. For portable upgrades, extract the entire ZIP so the interface and executable match.
+**Windows fork preview: [v0.6.1-preview.6](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.6).** Drama 3 can follow the preceding block’s active take each time you voice a line. After changing narrators, voice the preceding block first. A/B comparisons respect the selected voice. This update also protects approvals during edits, preserves existing takes on upgrade and fixes chapter timing and ACX loudness. For portable upgrades, extract the entire ZIP so the interface and executable match.
 
 1. Download the NSIS installer, or extract the entire portable ZIP and run `speech-studio.exe` from the extracted folder. The standalone EXE is for an existing folder with the matching resources, not a fresh installation.
 2. When upgrading, back up the app’s data and close Speech Studio. Install over the same location to keep its existing data. On first run, choose which models and engines to download.
 3. Paste text and choose **Create**, or switch to **Listening** and drop a recording.
 
-[Windows preview](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.5) · [Windows update feed](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [Build from source](desktop/src-tauri/STAGING.md)
+[Windows preview](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.6) · [Windows update feed](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [Build from source](desktop/src-tauri/STAGING.md)
 <!-- fork-release:end -->
 
 > On Windows, the portable build keeps data next to the EXE and needs a writable folder. The installer also uses the app folder when writable; otherwise it uses `%LOCALAPPDATA%\Speech Studio`. On Linux the data folder is `~/.local/share/speech-studio`; on macOS it is `~/Library/Application Support/Speech Studio`.

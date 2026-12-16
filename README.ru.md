@@ -8,7 +8,7 @@
 
 [![License](https://img.shields.io/github/license/timoncool/speech-studio?style=flat-square)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/timoncool/speech-studio?style=flat-square)](https://github.com/timoncool/speech-studio/stargazers)
-[![Выпуск для Windows](https://img.shields.io/github/v/release/alexeydott/speech-studio?include_prereleases&label=Windows%20fork&style=flat-square)](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.5)
+[![Выпуск для Windows](https://img.shields.io/github/v/release/alexeydott/speech-studio?include_prereleases&label=Windows%20fork&style=flat-square)](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.6)
 [![Upstream release](https://img.shields.io/github/v/release/timoncool/speech-studio?include_prereleases&label=upstream%20release&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Upstream downloads](https://img.shields.io/github/downloads/timoncool/speech-studio/total?label=upstream%20downloads&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Last commit](https://img.shields.io/github/last-commit/alexeydott/speech-studio?style=flat-square)](https://github.com/alexeydott/speech-studio/commits)
@@ -56,7 +56,7 @@
 | `project_director_tempo_mark_set`, `project_director_tempo_mark_delete` | Задают или удаляют целевой темп для диапазона блоков. |
 | `project_director_issue_set` | Записывает решение по результатам прослушивания и заметку в очередь проверки. |
 | `block_director_pronunciation` | Показывает распознанный текст и отдельно оценки слышимого акцента и разборчивости от Jev. Модель оценивает до 24 секунд с начала дубля. |
-| `block_director_candidate`, `block_director_compare`, `block_director_accept` | Создают дубль с другим референсным голосом или начальным темпом, сравнивают его с утверждённым или активным дублем и позволяют утвердить результат после проверки. |
+| `block_director_candidate`, `block_director_compare`, `block_director_accept` | Создают дубль с другим референсным голосом или начальным темпом, сравнивают его с утверждённым или активным дублем и позволяют утвердить результат после проверки. Для Drama 3 передайте `match_previous` с ID предыдущего блока и номером активного дубля. В «Режиссёре» выберите «Выровнять стык…», затем «Подстроить под предыдущий блок». Прослушайте оба варианта с соседними репликами. |
 | `project_director_baseline_get`, `project_director_baseline_set` | Сохраняют контрольную версию главы и показывают изменения относительно неё. |
 
 Промпт MCP `select_cloned_take_with_jev` просит Jev подобрать дубль по акценту или разборчивости. Сценарий может применить результат по явному запросу, если оценки удовлетворяют критериям отбора.
@@ -214,13 +214,13 @@ Live — голосовой разговор с ИИ-агентом: что вы
 ## Быстрый старт
 
 <!-- fork-release:start -->
-**Предварительный выпуск форка для Windows: [v0.6.1-preview.5](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.5).** После перезагрузки окна восстанавливается прогресс озвучки всей книги. В режиме «Подряд» звучат и дубли с предупреждениями. Если распознаватель не поддерживает язык реплики, при необязательной проверке приложение помечает её для прослушивания и продолжает работу. При экспорте ACX громкость учитывает паузы. Исправлены нумерация глав и синхронизация меток с субтитрами. При обновлении портативной версии распакуйте весь ZIP, чтобы интерфейс соответствовал исполняемому файлу.
+**Предварительный выпуск форка для Windows: [v0.6.1-preview.6](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.6).** В Drama 3 можно подстраивать каждую новую озвучку под активный дубль предыдущего блока. После смены диктора сначала озвучьте предыдущий блок. В сравнении A/B используется выбранный голос. При редактировании сохраняются одобрения, а при обновлении — готовые дубли. Исправлены метки времени глав и громкость при экспорте ACX. При обновлении портативной версии распакуйте весь ZIP, чтобы интерфейс соответствовал исполняемому файлу.
 
 1. Скачайте установщик NSIS или распакуйте весь портативный ZIP и запустите `speech-studio.exe` из распакованной папки. Отдельный EXE предназначен для существующей папки с подходящими ресурсами, а не для установки с нуля.
 2. Перед обновлением сохраните резервную копию данных и закройте Speech Studio. Установите новую версию в ту же папку, чтобы сохранить существующие данные. При первом запуске выберите, какие модели и движки скачать.
 3. Вставьте текст и нажмите **Создать** или откройте **Listening** и перетащите запись.
 
-[Выпуск для Windows](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.5) · [Канал обновлений Windows](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [Сборка из исходников](desktop/src-tauri/STAGING.md)
+[Выпуск для Windows](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.6) · [Канал обновлений Windows](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [Сборка из исходников](desktop/src-tauri/STAGING.md)
 <!-- fork-release:end -->
 
 > В Windows портативная сборка хранит данные рядом с EXE, в папке с правом записи. Установленная версия тоже использует папку программы, если запись разрешена; иначе используется `%LOCALAPPDATA%\Speech Studio`. В Linux данные находятся в `~/.local/share/speech-studio`, в macOS — в `~/Library/Application Support/Speech Studio`.

@@ -6,7 +6,7 @@ a voice, export the result.
 
 ## Install or upgrade the Windows fork
 
-Download [v0.6.1-preview.5](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.5). For a new installation, use the NSIS installer or
+Download [v0.6.1-preview.6](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.6). For a new installation, use the NSIS installer or
 extract the complete portable ZIP and run `speech-studio.exe`. The standalone EXE is not a
 complete installation. Back up your data and close the app before upgrading. For an existing NSIS
 installation, use the same install location. To refresh a portable copy, keep a backup and
@@ -78,6 +78,10 @@ Use a direction for tone or timbre when the voice supports it. These are suggest
 engine. Select words to change their rate, or start at the beginning for the whole line.
 Add pauses and expression tags, then choose **Apply**. Only that block changes. Render it
 again to hear new text, tags or directions. A playback effect works on existing audio.
+To smooth a transition in Drama 3, open the second block’s settings and enable **Use the previous block’s voice every time**. You can also match a candidate in the director and listen with both neighbors before accepting it. Acceptance enables the link. The previous visible block must be in the same chapter and use the same speaker, language and voice. Choose an up-to-date, untrimmed take without errors or its own match, between 0.5 seconds and the configured reference limit (at most 12 seconds).
+
+After changing the narrator, voice the preceding block first. The next render uses the active recording and its transcript. If the source is unavailable, the studio keeps the existing takes and explains what to fix. Turn off the link to use the block’s own uploaded sample again. Choosing a specific comparison voice overrides the link for that audition only.
+
 Approved blocks are locked. For an older Drama 3 take with an extra syllable before the line,
 render the affected block again. Updating the app leaves saved audio intact.
 
