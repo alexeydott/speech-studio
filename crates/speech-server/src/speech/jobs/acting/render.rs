@@ -180,7 +180,10 @@ pub(super) fn check(
     };
     if asr || prefs.asr_check || prefs.takes > 1 || take.alignment.is_some() {
         tts_host::make_room(&p.models_root);
-        let heard = recognize(p, path, lang).map_err(|e| stage(e, "acting_asr_failed"))?;
+        let mut heard = recognize(p, path, lang).map_err(|e| stage(e, "acting_asr_failed"))?;
+        if d.line.is_some() {
+            line::lexical_pause_timings(&mut heard.words);
+        }
         qc = qc_shared::heard_check_with_reviewed_gaps(
             take,
             spoken,

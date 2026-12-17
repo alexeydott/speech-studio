@@ -28,6 +28,54 @@ fn gap_matches_target(actual_ms: f64, target_ms: u32) -> bool {
     (actual_ms - f64::from(target_ms)).abs() <= ASR_TOLERANCE_MS + 1e-9
 }
 
+/// A recognizer may give a comma its own duration. The comma remains in the
+/// transcript, but it is not a spoken word and must not split a confirmed
+/// lexical boundary into two QC gaps. Never infer times inside a token.
+pub(super) fn lexical_pause_timings(words: &mut Vec<crate::voices::ref_pick::Word>) {
+    let clause_mark = |word: &str| matches!(word.trim(), "," | ";" | "，" | "、" | "；");
+    let mut omit = vec![false; words.len()];
+    let mut i = 1;
+    while i + 1 < words.len() {
+        if !clause_mark(&words[i].word) {
+            i += 1;
+            continue;
+        }
+        let left = &words[i - 1];
+        let start = i;
+        let mut prev = left.end;
+        let mut well_formed = left.start.is_finite() && left.end.is_finite() && left.end > left.start;
+        while i < words.len() && clause_mark(&words[i].word) {
+            let mark = &words[i];
+            well_formed &= mark.start.is_finite()
+                && mark.end.is_finite()
+                && prev <= mark.start
+                && mark.start < mark.end;
+            prev = mark.end;
+            i += 1;
+        }
+        if let Some(right) = words.get(i) {
+            // Keep malformed timing, leading/trailing punctuation and all
+            // non-clause tokens on the normal fail-closed path.
+            if well_formed
+                && right.start.is_finite()
+                && right.end.is_finite()
+                && prev <= right.start
+                && right.start < right.end
+                && left.word.chars().any(char::is_alphanumeric)
+                && right.word.chars().any(char::is_alphanumeric)
+            {
+                omit[start..i].fill(true);
+            }
+        }
+    }
+    let mut i = 0;
+    words.retain(|_| {
+        let keep = !omit[i];
+        i += 1;
+        keep
+    });
+}
+
 /// Ephemeral proof for the exact, newly staged output of an already verified line.
 /// It is never persisted on a Take and is not accepted from a request or archive.
 pub(super) struct CheckedPause<'a> {
@@ -525,6 +573,34 @@ mod tests {
         let words = vec![("one".into(), 0., 0.25), ("two".into(), 0.5, 0.8)];
         (projection, samples, words)
     }
+    #[test]
+    fn separate_clause_punctuation_does_not_split_a_lexical_boundary() {
+        use crate::voices::ref_pick::Word;
+        let w = |word: &str, start, end| Word { word: word.into(), start, end };
+        let mut words = vec![
+            w("上", 0.78, 0.98),
+            w(",", 0.98, 1.2),
+            w("等", 1.96, 2.14),
+            w(".", 2.14, 2.21),
+        ];
+        lexical_pause_timings(&mut words);
+        assert_eq!(
+            words.iter().map(|x| (x.word.as_str(), x.start, x.end)).collect::<Vec<_>>(),
+            [("上", 0.78, 0.98), ("等", 1.96, 2.14), (".", 2.14, 2.21)]
+        );
+    }
+
+    #[test]
+    fn pause_projection_does_not_skip_words_or_mask_malformed_timings() {
+        use crate::voices::ref_pick::Word;
+        let w = |word: &str, start, end| Word { word: word.into(), start, end };
+        for (middle, start, end) in [("心", 0.2, 0.3), (",", 0.05, 0.3), (",", 0.2, 0.45)] {
+            let mut words = vec![w("信", 0., 0.15), w(middle, start, end), w("等", 0.4, 0.6)];
+            lexical_pause_timings(&mut words);
+            assert_eq!(words.len(), 3);
+        }
+    }
+
     #[test]
     fn timing_tolerance_is_symmetric() {
         for actual_ms in [200., 300., 400.] {

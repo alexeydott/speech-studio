@@ -1158,6 +1158,7 @@ fn reviewed_line_qc_allows_only_the_fresh_inserted_boundary() {
 
     for case in [
         "exact",
+        "clause_punctuation",
         "wrong",
         "oversized",
         "dry_long_pause",
@@ -1223,7 +1224,7 @@ fn reviewed_line_qc_allows_only_the_fresh_inserted_boundary() {
                 } else {
                     0
                 };
-                let words: Vec<_> = spoken
+                let mut words: Vec<_> = spoken
                     .iter()
                     .enumerate()
                     .map(|(i, w)| {
@@ -1239,6 +1240,10 @@ fn reviewed_line_qc_allows_only_the_fresh_inserted_boundary() {
                         }
                     })
                     .collect();
+                if case == "clause_punctuation" {
+                    let start = words[0].end;
+                    words.insert(1, Word { word: ",".into(), start, end: start + 0.02 });
+                }
                 let features = Features {
                     speech_end_s: words.last().unwrap().end,
                     max_pause_s: if reviewed.is_some() { 2. } else { 0.15 },
@@ -1291,7 +1296,11 @@ fn reviewed_line_qc_allows_only_the_fresh_inserted_boundary() {
                     "ru",
                     "ru",
                     "strict",
-                    heard(),
+                    {
+                        let mut heard = heard();
+                        line::lexical_pause_timings(&mut heard.words);
+                        heard
+                    },
                     Some(&features),
                     |words| {
                         reviewed.map_or_else(
@@ -1325,7 +1334,7 @@ fn reviewed_line_qc_allows_only_the_fresh_inserted_boundary() {
         let p = s.load();
         let b = block(&p, "b17").unwrap();
         assert!(b.active.is_none() && b.approved_take.is_none());
-        if case == "exact" {
+        if matches!(case, "exact" | "clause_punctuation") {
             assert!(answer.is_ok(), "{answer:?}");
             assert_eq!(b.takes.len(), 1);
             assert!(b.takes[0].qc.as_ref().unwrap().ok());
