@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { PERFORMANCE_REQUESTS_CHANGED, useChanged } from "../../lib/mcpBridge";
@@ -13,6 +13,7 @@ type Props = { pid: string; project: SpeechProject; actions?: ProposalActions; c
 
 export default function AgentProposals({ pid, project, actions, canOpen, open }: Props) {
   const { t } = useTranslation();
+  const declineHint = useId();
   const [listed, setListed] = useState<{ owner: ProposalActions; rows: ActingProposal[] }>();
   const [notice, setNotice] = useState<{owner: ProposalActions; value: Notice}>();
   const [busy, setBusy] = useState<ProposalActions>();
@@ -97,6 +98,7 @@ export default function AgentProposals({ pid, project, actions, canOpen, open }:
   return <section aria-label={t("actingProposal.title")} className="mx-5 my-2 space-y-2 rounded border border-[var(--color-border)] p-2 text-xs">
     <h3 className="font-medium">{t("actingProposal.title")} <Hint text={t("actingProposal.safe")} /></h3>
     <p>{t("actingProposal.safe")}</p>
+    <span className="sr-only" id={declineHint}>{t("actingProposal.declineHint")}</span>
     {status && <p role="status">{t(`actingProposal.${status}`)}</p>}
     <ul className="space-y-1">{rows.map(row => {
       const target = proposalDestination(project,row);
@@ -111,7 +113,7 @@ export default function AgentProposals({ pid, project, actions, canOpen, open }:
         {!!row.selected_ids?.length && <span>{t("actingProposal.count", { number: row.selected_ids.length })}</span>}
         <button type="button" className={reviewButton} title={t("actingProposal.safe")} {...PERSON_ONLY} disabled={!target || canOpen?.(target) === false || busy === actions}
           onClick={e => { if (byPerson(e)) void respond(row,"open"); }}>{t("actingProposal.open")}</button>
-        <button type="button" className={reviewButton} {...PERSON_ONLY} disabled={busy === actions}
+        <button type="button" className={reviewButton} title={t("actingProposal.declineHint")} aria-describedby={declineHint} {...PERSON_ONLY} disabled={busy === actions}
           onClick={e => { if (byPerson(e)) void respond(row,"decline"); }}>{t("actingProposal.decline")}</button>
       </li>;
     })}</ul>

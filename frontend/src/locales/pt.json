@@ -126,6 +126,7 @@
     "session": "A gravação de sessão pode ser verificada e, se houver suporte, ouvida em privado. Não pode virar uma tomada salva."
   },
   "actingProposal": {
+    "declineHint": "Recusa a proposta sem alterar o projeto nem iniciar uma tarefa.",
     "title": "Propostas do assistente",
     "safe": "Abrir só exibe o painel solicitado. Não grava, gera, consulta Jev, salva, aprova nem exporta.",
     "style": "Revisão de estilo",

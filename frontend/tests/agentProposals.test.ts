@@ -36,6 +36,11 @@ it("lists a proposal privately and navigates only after a deliberate choice, nev
   expect(m.el.textContent).toContain("actingProposal.style");
   expect(m.el.textContent).not.toContain("private manuscript");
   expect(m.el.innerHTML).not.toContain(row.proposal_id);
+  const decline = m.button("actingProposal.decline");
+  expect(decline.title).toBe("actingProposal.declineHint");
+  expect(document.getElementById(decline.getAttribute("aria-describedby")!)?.textContent).toBe("actingProposal.declineHint");
+  await act_(() => decline.focus());
+  await m.click("actingProposal.decline",false);
   await act_(() => m.button("actingProposal.open").focus());
   await m.click("actingProposal.open",false);
   expect(actions.respond).not.toHaveBeenCalled();

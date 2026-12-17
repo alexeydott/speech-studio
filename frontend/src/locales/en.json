@@ -126,6 +126,7 @@
     "session": "A session recording can be checked and, when supported, auditioned privately. It cannot become a saved take."
   },
   "actingProposal": {
+    "declineHint": "Decline this proposal without changing the project or starting a job.",
     "title": "Assistant proposals",
     "safe": "Opening only opens the requested editor panel. It does not record, render, check with Jev, save, approve, or export anything.",
     "style": "Style review",
