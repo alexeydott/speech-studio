@@ -1,3 +1,6 @@
+import { api } from "../../lib/api";
+import Hint from "../Hint";
+import { makeReferenceReview, type ReferenceCard, type ReferenceMode } from "../../lib/performance/referenceReview";
 import { useActingHelp } from "../../lib/performance/actingHelp";
 import { ActingHelpNotes } from "./ActingHelp";
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
@@ -27,6 +30,7 @@ export function ActingSource({ source, previous, masked, reason }: {
 type Props = {
   startOpen?: boolean;
   initialGoal?: "role" | "paired_style";
+  referenceCard?: ReferenceCard;
   pid: string; block: Block; scope: ActingScope; input: RefObject<HTMLTextAreaElement | null>;
   onSaved: () => void; onCompare: (take: number, pair?: AuditionPair) => void;
 };
@@ -42,7 +46,7 @@ export default function StyleEditor(props: Props) {
   </section>;
 }
 
-function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal }: Props) {
+function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, referenceCard }: Props) {
   const help = useActingHelp("style", "source", "losses");
   const { t } = useTranslation();
   const b = scope.binding;
@@ -54,6 +58,9 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal }
   const [sample, setSample] = useState(false);
   const [measured, setMeasured] = useState<StyleRevision>();
   const [paired, setPaired] = useState(initialGoal === "paired_style");
+  const [referenceMode, setReferenceMode] = useState<ReferenceMode>("auto");
+  const [referenceHeard, setReferenceHeard] = useState(false);
+  const [referenceConfirmed, confirmReference] = useState(false);
   const [preview, setPreview] = useState<StylePreview>();
   const [accepted, setAccepted] = useState(false);
   const [confirmedRussianIntent, confirmRussianIntent] = useState(false);
@@ -61,6 +68,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal }
   const [error, setError] = useState("");
   const [ms, setMs] = useState(300);
   const active = useRef<AbortController | null>(null);
+  const activeReference = useRef<string | undefined>(undefined);
   useLayoutEffect(() => () => { active.current?.abort(); active.current = null; }, []);
   const styles = scope.styles.filter(s => s.purpose === "style" && (!measured || revision(s) !== revision(measured)));
   if (measured) styles.push(measured);
@@ -71,13 +79,34 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal }
   const rendered = plan && !("manual" in plan) ? plan : undefined;
   const languages = rendered?.snapshot.languagePlan;
   const showInstructionConfirmation = !character && edit.mode !== "off" && !!edit.intent?.trim() && (edit.intensity ?? 1) > 0;
-  const personAudition = (scope.personOnly && paired) || (confirmedRussianIntent && !!languages?.directionLang);
+  const eligibleReference = referenceCard && !paired && !character && edit.mode !== "off" &&
+    !capture && !(confirmedRussianIntent && showInstructionConfirmation) ? referenceCard : undefined;
+  const referenceKey = eligibleReference && JSON.stringify([eligibleReference.voice.name, eligibleReference.revision,
+    eligibleReference.voice.card.lang, eligibleReference.voice.card.consent, eligibleReference.transcript]);
+  const [priorReference, setPriorReference] = useState(referenceKey);
+  if (priorReference !== referenceKey) {
+    setPriorReference(referenceKey);
+    if (referenceMode !== "auto") {
+      setBusy(false); setPreview(undefined); setAccepted(false);
+      setReferenceMode("auto"); setReferenceHeard(false); confirmReference(false);
+    }
+  }
+  useLayoutEffect(() => {
+    if (activeReference.current && activeReference.current !== referenceKey) {
+      active.current?.abort(); active.current = null; activeReference.current = undefined;
+    }
+  }, [referenceKey]);
+  const explicitReference = referenceMode !== "auto";
+  const canPreviewReference = !explicitReference || (!!eligibleReference && referenceHeard && referenceConfirmed &&
+    (referenceMode !== "in_context" || !!eligibleReference.transcript));
+  const personAudition = explicitReference || (scope.personOnly && paired) || (confirmedRussianIntent && !!languages?.directionLang);
   const canProceed = (!plan?.losses.length || accepted) && !rendered?.snapshot.transition.unavailable;
   const change = (patch: Partial<StyleEdit>) => {
     setPreview(undefined);
     setAccepted(false);
     setError("");
     confirmRussianIntent(false);
+    confirmReference(false);
     setEdit({ ...edit, ...patch, ...(Object.hasOwn(patch, "styleRev") && patch.styleRev !== edit.styleRev ? { axesOff: undefined } : {}) });
   };
   const mark = (pause: boolean) => {
@@ -90,9 +119,10 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal }
     } catch { setError(t("styleEditor.selection")); }
   };
   async function run(action: "analyze" | "preview" | "apply" | "audition") {
-    if (active.current) return;
+    if (active.current || (action === "preview" && !canPreviewReference)) return;
     const op = new AbortController();
     active.current = op;
+    activeReference.current = explicitReference ? referenceKey : undefined;
     setBusy(true);
     setError("");
     try {
@@ -108,7 +138,11 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal }
       } else if (action === "preview") {
         setPreview(undefined);
         setAccepted(false);
-        const result = confirmedRussianIntent && showInstructionConfirmation
+        const reference = explicitReference && eligibleReference
+          ? await makeReferenceReview(referenceMode,eligibleReference) : undefined;
+        op.signal.throwIfAborted();
+        const result = reference ? await scope.preview(edit,op.signal,undefined,undefined,reference)
+          : confirmedRussianIntent && showInstructionConfirmation
           ? await scope.preview(edit, op.signal, paired ? true : undefined, "ru")
           : paired ? await scope.preview(edit, op.signal, true) : await scope.preview(edit, op.signal);
         if (op.signal.aborted) return;
@@ -126,7 +160,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal }
           (edit.unlink && snapshot.transition.source === "match_previous")) throw new Error(t("speech.deliveryChanged"));
         setPreview(result);
       } else if (plan && canProceed && !preview?.blocked.length) {
-        if (action === "apply" && preview?.canApply) {
+        if (action === "apply" && preview?.canApply && !explicitReference) {
           await scope.apply(plan.id, plan.losses, op.signal);
           if (!op.signal.aborted) onSaved();
         } else if (action === "audition" && preview?.canAudition) {
@@ -140,9 +174,12 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal }
         }
       }
     } catch (e) {
-      if (!op.signal.aborted) { setPreview(undefined); setError(errorText(e)); }
+      if (!op.signal.aborted) {
+        if (action === "preview" && explicitReference) { setReferenceHeard(false); confirmReference(false); }
+        setPreview(undefined); setError(errorText(e));
+      }
     } finally {
-      if (active.current === op) { active.current = null; setBusy(false); }
+      if (active.current === op) { active.current = null; activeReference.current = undefined; setBusy(false); }
     }
   }
 
@@ -204,7 +241,32 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal }
         {block.match_previous && <label><input {...help.control("source")} type="checkbox" checked={edit.unlink} onChange={e => change({ unlink: e.target.checked })} /> {t("styleEditor.unlink")}</label>}
       </>}
       <label><input {...help.control("style")} type="checkbox" checked={paired} onChange={e => { setPaired(e.target.checked); change({}); }} /> {t("actingPair.request")}</label>
-      <button {...help.control("style")} type="button" className={control} disabled={edit.mode === "explicit" && (!selected || (!!edit.axesOff?.length && edit.axesOff.length === Object.keys(selected.features).length))} onClick={() => void run("preview")}>{t("styleEditor.preview")}</button>
+      {eligibleReference && <section className="space-y-2 rounded border border-[var(--color-border)] p-2 text-xs">
+        <label>{t("actingReference.mode")} <Hint text={t("actingReference.hint")} />
+          <select {...help.control("style")} className={control} value={referenceMode} onChange={e => {
+            const next = e.target.value;
+            if (next !== "auto" && next !== "in_context" && next !== "x_vector_only") return;
+            setReferenceMode(next); setReferenceHeard(false); confirmReference(false); setPreview(undefined); setAccepted(false);
+          }}>
+            <option value="auto">{t("actingReference.auto")}</option>
+            {!!eligibleReference.transcript && <option value="in_context">{t("actingReference.context")}</option>}
+            <option value="x_vector_only">{t("actingReference.vector")}</option>
+          </select>
+        </label>
+        {explicitReference && <>
+          <p>{eligibleReference.voice.card.display || eligibleReference.voice.name} · {eligibleReference.voice.card.lang}</p>
+          <audio key={JSON.stringify([referenceKey,referenceMode])} controls preload="none" aria-label={t("actingReference.whole")}
+            src={api.voiceSampleUrl(eligibleReference.voice.name,false,eligibleReference.revision)}
+            onSeeking={() => {setReferenceHeard(false);confirmReference(false);setPreview(undefined);setAccepted(false);}}
+            onEnded={() => setReferenceHeard(true)} />
+          {referenceMode === "in_context" && <blockquote className="max-h-40 overflow-auto whitespace-pre-wrap">{eligibleReference.transcript}</blockquote>}
+          <label><input {...PERSON_ONLY} type="checkbox" checked={referenceConfirmed} disabled={!referenceHeard}
+            onChange={e => { if (!byPerson(e)) return; confirmReference(e.target.checked);setPreview(undefined);setAccepted(false); }} />
+            {t(referenceMode === "in_context" ? "actingReference.confirmContext" : "actingReference.confirmVector")}
+          </label>
+        </>}
+      </section>}
+      <button {...help.control("style")} type="button" className={control} disabled={!canPreviewReference || (edit.mode === "explicit" && (!selected || (!!edit.axesOff?.length && edit.axesOff.length === Object.keys(selected.features).length)))} {...(explicitReference ? PERSON_ONLY : {})} onClick={e => { if (!explicitReference || byPerson(e)) void run("preview"); }}>{t("styleEditor.preview")}</button>
       {preview && plan && <>
         {manual && <p role="status">{t("styleEditor.manualPlan")} {manual.reason}</p>}
         {rendered && languages && <>
@@ -225,7 +287,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal }
         <p>{t("styleEditor.affected")}: {preview.affected.join(", ")}</p>
         {[...preview.axes, ...rendered?.commands ?? [], ...rendered?.constraints ?? [], ...plan.losses, ...preview.blocked].map((item,i) => <p key={i}>{item}</p>)}
         {plan.losses.length > 0 && <label><input {...help.control("losses")} type="checkbox" checked={accepted} onChange={e => setAccepted(e.target.checked)} /> {t("styleEditor.losses")}</label>}
-        <button {...help.control("style")} type="button" className={control} {...(scope.personOnly ? PERSON_ONLY : {})} disabled={scope.protectedBlock || !canProceed || !preview.canApply || !!preview.blocked.length} onClick={e => { if (!scope.personOnly || byPerson(e)) void run("apply"); }}>{t("styleEditor.apply")}</button>
+        <button {...help.control("style")} type="button" className={control} {...(scope.personOnly ? PERSON_ONLY : {})} disabled={explicitReference || scope.protectedBlock || !canProceed || !preview.canApply || !!preview.blocked.length} onClick={e => { if (!scope.personOnly || byPerson(e)) void run("apply"); }}>{t("styleEditor.apply")}</button>
         <button {...help.control("style")} type="button" className={control} disabled={!canProceed || !preview.canAudition || !!manual || !!preview.blocked.length} {...(personAudition ? PERSON_ONLY : {})} onClick={e => { if (!personAudition || byPerson(e)) void run("audition"); }}>{t("directorReview.newCandidate")}</button>
       </>}
     </fieldset>

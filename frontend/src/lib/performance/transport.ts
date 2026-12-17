@@ -13,11 +13,11 @@ import type { Storage, StyleRevision } from "./types";
 
 export type Session = { pid: string; editor: string; nonce: string; revision: number };
 type Candidate = { take: number; planId: string; reason?: string; canReattest?: true; reattested?: true };
-export type ScopeRead = Pick<ActingScope, "key" | "binding" | "effectiveStyle" | "characterStyle" | "source" | "previous" | "unavailable"> & {
+export type ScopeRead = Pick<ActingScope, "key" | "binding" | "effectiveStyle" | "characterStyle" | "source" | "previous" | "unavailable" | "referenceReviewEnabled"> & {
   pairs?: Candidate[];
   first?: Candidate;
 };
-export type ContextRead = Pick<Session, "nonce" | "revision"> & { styles: StyleRevision[]; blocks: Record<string, ScopeRead>; lineEnabled?: boolean; linePrivateAuditionEnabled?: boolean; batchEnabled?: boolean; agentProposalsEnabled?: boolean; jevAdvisoryEnabled?: boolean };
+export type ContextRead = Pick<Session, "nonce" | "revision"> & { styles: StyleRevision[]; blocks: Record<string, ScopeRead>; lineEnabled?: boolean; linePrivateAuditionEnabled?: boolean; batchEnabled?: boolean; agentProposalsEnabled?: boolean; jevAdvisoryEnabled?: boolean; referenceReviewEnabled?: boolean };
 
 const route = (pid: string) => BASE + "/projects/" + encodeURIComponent(pid) + "/performance";
 const fail = (key: "speech.deliveryChanged" | "styleEditor.unavailable" | "styleEditor.noAnalysis" = "speech.deliveryChanged") => new Error(i18n.t(key));
@@ -402,14 +402,16 @@ export const actingTransport: ActingTransport = {
         const result = await job<{ style: StyleRevision }>(post(s, "/samples/" + encodeURIComponent(sample) + "/analyze", {}), signal, "analyze");
         return result.style;
       },
-      async preview(edit: StyleEdit, signal, pair, instructionLanguage) {
+      async preview(edit: StyleEdit, signal, pair, instructionLanguage, reference) {
+        previewed.clear();
+        if (reference && (dto.referenceReviewEnabled !== true || pair || instructionLanguage || edit.target !== "block" || edit.mode === "off")) throw fail();
         const result = await send<StylePreview>("/plan", {
-          block, edit, ...(pair ? { variant: "pair", budget: 2 } : {}),
+          block, edit, ...reference, ...(pair ? { variant: "pair", budget: 2 } : {}),
           ...(instructionLanguage ? { instruction_language: instructionLanguage } : {}),
         }, signal);
-        if (protectedBlock) result.canApply = false;
+        if (reference && ("manual" in result.plan || result.plan.snapshot?.referenceMode !== reference.reference_mode)) throw fail();
+        if (protectedBlock || reference) result.canApply = false;
         if ("manual" in result.plan) result.canAudition = false;
-        previewed.clear();
         previewed.set(result.plan.id, {view: result,pair});
         return result;
       },

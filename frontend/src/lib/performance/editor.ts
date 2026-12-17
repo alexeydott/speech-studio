@@ -1,3 +1,4 @@
+import type { ReferenceReview } from "./referenceReview";
 import type { LineProfile, LineScope } from "./lineEditor";
 import type { ProposalActions } from "./proposals";
 import type { BatchActions } from "./batch";
@@ -45,6 +46,7 @@ export interface ActingScope {
   key: string;
   protectedBlock?: boolean;
   personOnly?: boolean;
+  referenceReviewEnabled?: boolean;
   revision: number;
   binding?: BlockBinding;
   effectiveStyle?: string;
@@ -59,7 +61,7 @@ export interface ActingScope {
   line?: LineScope;
   openLine?(profile: LineProfile, signal: AbortSignal): Promise<LineScope>;
   analyze(signal: AbortSignal): Promise<StyleRevision>;
-  preview(edit: StyleEdit, signal: AbortSignal, pair?: true, instructionLanguage?: "ru"): Promise<StylePreview>;
+  preview(edit: StyleEdit, signal: AbortSignal, pair?: true, instructionLanguage?: "ru", reference?: ReferenceReview): Promise<StylePreview>;
   apply(planId: string, acceptedLosses: string[], signal: AbortSignal): Promise<void>;
   audition(planId: string, acceptedLosses: string[], signal: AbortSignal): Promise<number | AuditionPair>;
 }

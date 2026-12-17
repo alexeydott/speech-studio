@@ -113,3 +113,18 @@ request at the current revision. Only an exact, valid Open receipt can open the
 corresponding existing editor panel. No capture, synthesis, request to Jev,
 retention, adoption, or export is initiated. A different revision or closed
 editor discards the pending response and cannot navigate the new editor.
+
+### Human-only reviewed Qwen reference
+
+Only the editor capability `referenceReviewEnabled: true` exposes the explicit
+selector for eligible committed whole-library references. Automatic mode sends
+neither review field. A human can request a single style audition preview with
+top-level `reference_mode` (`in_context` or `x_vector_only`) and
+`reference_review: {audioRevision, consent:true, transcriptDigest?}`. The
+digest is lowercase SHA-256 of exact UTF-8 shown after trimming Unicode
+whitespace, required for `in_context` and omitted for `x_vector_only`.
+The server validates the current permitted audio revision, metadata language
+and text; a mismatch is stale, never an automatic retry. An explicit reference
+choice is not a saved assignment or adoption. Automation/MCP may not supply
+this attestation, start playback, or infer consent. Standard audition and
+human adoption checks still apply.

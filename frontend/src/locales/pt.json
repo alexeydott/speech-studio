@@ -239,6 +239,16 @@
     "manual": "Edição manual preservada",
     "undo": "Desfazer alterações nas cenas"
   },
+  "actingReference": {
+    "mode": "Referência de voz do Qwen",
+    "auto": "Automático",
+    "context": "Áudio e texto exato da referência",
+    "vector": "Só identidade vocal (x-vector)",
+    "hint": "Escute todo o WAV atual da biblioteca. Esta opção vale para um teste verificado e não salva uma atribuição.",
+    "whole": "Áudio de referência completo",
+    "confirmContext": "Escutei a gravação completa e verifiquei que corresponde ao texto.",
+    "confirmVector": "Escutei a gravação completa e confirmo a voz de referência."
+  },
   "styleEditor": {
     "applied": "Estilo de Acting salvo.",
     "undo": "Desfazer estilo",

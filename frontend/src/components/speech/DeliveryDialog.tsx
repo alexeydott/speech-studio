@@ -1,3 +1,5 @@
+import type { VoiceEntry } from "../../lib/api";
+import { reviewedReferenceCard } from "../../lib/performance/referenceReview";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AudioLines, X } from "lucide-react";
@@ -15,11 +17,11 @@ import TagPalette from "./TagPalette";
 const field = "w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-2 text-sm focus:border-[var(--color-accent)]";
 const suggestions = ["calm", "tense", "warm", "low", "bright", "rough"] as const;
 
-export default function DeliveryDialog({ initialActingPane, proposal, pid, onCompare, block, engine, voice, number, onApply, onClose }: {
+export default function DeliveryDialog({ initialActingPane, proposal, pid, onCompare, block, engine, voice, voiceEntry, continuation, number, onApply, onClose }: {
   initialActingPane?: "style" | "line";
   proposal?: Extract<ProposalDestination, {pane:"delivery"}>;
   pid: string; onCompare: (take: number, pair?: AuditionPair) => void;
-  block?: Block; engine: string; voice: string | null; number: number;
+  block?: Block; engine: string; voice: string | null; voiceEntry?: VoiceEntry; continuation?: boolean; number: number;
   onApply: (change: Partial<Pick<Block, "text" | "direction" | "fx">>) => void; onClose: () => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -34,6 +36,9 @@ export default function DeliveryDialog({ initialActingPane, proposal, pid, onCom
   const caps = useEngines()?.find((e) => e.id === start.engine);
   const presetOnly = caps?.direction_presets_only && start.voice !== null && !caps.presets.some((p) => p.id === start.voice);
   const allowsDirection = caps?.direction && !presetOnly;
+  const referenceCard = scope?.referenceReviewEnabled && scope.source === "library" && !continuation &&
+    !block?.own_ref && !block?.match_previous && voiceEntry?.name === voice
+    ? reviewedReferenceCard(voiceEntry,caps) : undefined;
   const changed = !block || !start.block || block.id !== start.block.id || engine !== start.engine || voice !== start.voice ||
     block.text !== start.block.text || block.direction !== start.block.direction || block.fx !== start.block.fx;
   const patch: Partial<Pick<Block, "text" | "direction" | "fx">> = {};
@@ -82,7 +87,7 @@ export default function DeliveryDialog({ initialActingPane, proposal, pid, onCom
           <p className="text-[var(--color-muted)]">{t("hint.voiceFx")}</p>
           </fieldset>
           {scope && block && !changed && !Object.keys(patch).length &&
-            <StyleEditor startOpen={(proposal?.section ?? initialActingPane) === "style"} initialGoal={proposal?.section === "style" ? proposal.goal : undefined} key={scope.key} pid={pid} scope={scope} block={block} input={input} onSaved={onClose} onCompare={onCompare} />}
+            <StyleEditor startOpen={(proposal?.section ?? initialActingPane) === "style"} initialGoal={proposal?.section === "style" ? proposal.goal : undefined} referenceCard={referenceCard} key={scope.key} pid={pid} scope={scope} block={block} input={input} onSaved={onClose} onCompare={onCompare} />}
           {(scope?.line || scope?.openLine) && block && !changed && !Object.keys(patch).length &&
             <LineReviewEditor startOpen={(proposal?.section ?? initialActingPane) === "line"} initialProfile={proposal?.section === "line" ? proposal.profile : undefined} key={scope.key + ":line-review"} pid={pid} block={block} scope={scope} onCompare={onCompare} />}
         </div>

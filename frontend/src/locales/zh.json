@@ -239,6 +239,16 @@
     "manual": "保留手动修改",
     "undo": "撤销场景更改"
   },
+  "actingReference": {
+    "mode": "Qwen 声音参考",
+    "auto": "自动",
+    "context": "音频和准确的参考文本",
+    "vector": "仅声音身份（x-vector）",
+    "hint": "请完整试听声音库当前的 WAV。此选项仅用于一次审核试听，不会保存到分配设置。",
+    "whole": "完整参考音频",
+    "confirmContext": "我已听完录音并确认它与文本一致。",
+    "confirmVector": "我已听完录音并确认这是参考声音。"
+  },
   "styleEditor": {
     "applied": "演绎风格已保存。",
     "undo": "撤销风格",

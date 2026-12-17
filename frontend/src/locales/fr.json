@@ -239,6 +239,16 @@
     "manual": "Modification manuelle conservée",
     "undo": "Annuler les changements de scène"
   },
+  "actingReference": {
+    "mode": "Référence vocale Qwen",
+    "auto": "Automatique",
+    "context": "Audio et texte exact de référence",
+    "vector": "Identité vocale seule (x-vector)",
+    "hint": "Écoutez le WAV actuel de la bibliothèque en entier. Ce choix vaut pour un essai vérifié, pas pour une affectation enregistrée.",
+    "whole": "Audio de référence intégral",
+    "confirmContext": "J’ai écouté tout l’enregistrement et vérifié que le texte correspond.",
+    "confirmVector": "J’ai écouté tout l’enregistrement et je confirme la voix de référence."
+  },
   "styleEditor": {
     "applied": "Style Acting enregistré.",
     "undo": "Annuler le style",

@@ -16,3 +16,15 @@ The post-choice service in crates/speech-server/src/speech/acting/evidence.rs re
 Each side permits one entire retained window of at most 8 seconds from a source of at most 16 MiB. The service does not silently truncate. The shared raw decoder checks and hashes the bytes of one open file before and after decode, with bounded reads and cancellation. It does not save transcripts, audio, or embeddings.
 
 Legacy and unmatched takes provide only available per-side observations. A comparative report requires both immutable render records, common style_pair_control/style_pair_budget, complementary style_pair_arm values, and concordant engine, voice, reference, seed, neighbors and language. Eligibility on paper does not imply measured acoustic agreement or identity. Missing goals, local ASR, independent speaker evidence and listener checks stay missing; therefore the adapter does not produce an automatic winner, even for a matched pair.
+
+### Проверка референса Qwen
+
+В редакторе манеры можно оставить автоматический выбор. Если блок использует
+совместимый локальный Qwen, а выбранный голос имеет разрешённый цельный WAV
+в библиотеке, можно явно выбрать «Аудио и точный текст референса» или «Только
+голос (x-vector)». Прослушайте запись целиком. В первом режиме сравните её
+с показанным текстом и подтвердите совпадение; во втором подтвердите только
+запись. Язык берётся из карточки голоса, а не из интерфейса и не вводится
+вручную. Затем запросите предварительный план; отдельная кнопка создаёт
+проверочный дубль. Ни выбор режима, ни прослушивание не запускают синтез
+и не заменяют текущий или утверждённый дубль. Режим не сохраняется в проекте.

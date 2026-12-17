@@ -239,6 +239,16 @@
     "manual": "Manual edit retained",
     "undo": "Undo scene changes"
   },
+  "actingReference": {
+    "mode": "Qwen voice reference",
+    "auto": "Automatic",
+    "context": "Audio and exact reference text",
+    "vector": "Voice identity only (x-vector)",
+    "hint": "Listen to the complete current library WAV. This choice is for one checked audition, not a saved assignment.",
+    "whole": "Complete reference audio",
+    "confirmContext": "I listened to the full recording and verified that the text matches.",
+    "confirmVector": "I listened to the full recording and confirm this is the reference voice."
+  },
   "styleEditor": {
     "applied": "Acting style saved.",
     "undo": "Undo style",

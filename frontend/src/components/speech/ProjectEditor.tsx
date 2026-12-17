@@ -2094,7 +2094,8 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
       {linting && <LintDialog pid={pid} blocks={blocks} onClose={() => setLinting(false)} onJump={(id) => { setSelected([id]); revealBlock(id); }} />}
       {exporting && <ExportDialog pid={pid} project={project} onChange={edit} flush={flush} onClose={() => setExporting(false)} onVoiceMissing={(ids) => { setExporting(false); void runSynth({ ids, force: true }); }} onDone={(file) => { setExported(true); pushActivity(t("speech.exported", { file }), "done"); }} />}
       {delivery && <DeliveryDialog proposal={proposalDelivery} pid={pid} onCompare={(audition, pair) => { setProposalDelivery(undefined); setDelivery(null); setDirectorCompare({ block: delivery, audition, pair }); }} key={delivery} block={deliveryBlock} number={(blockIndex.get(delivery) ?? 0) + 1}
-        engine={deliveryBlock ? engineOf(project, deliveryBlock) : ""} voice={deliveryBlock ? voiceOf(project, deliveryBlock) : null}
+        engine={deliveryBlock ? engineOf(project, deliveryBlock) : ""} voice={deliveryBlock ? voiceOf(project, deliveryBlock) : null} continuation={project.settings.continuation}
+        voiceEntry={deliveryBlock ? library?.voices.find(v => v.name === voiceOf(project, deliveryBlock)) : undefined}
         onClose={() => { setProposalDelivery(undefined); setDelivery(null); }} onApply={(change) => {
           if (deliveryBlock && deliveryBlock.review !== "approved") actions(deliveryBlock).patch(change);
           setProposalDelivery(undefined); setDelivery(null);

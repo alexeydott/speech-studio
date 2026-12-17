@@ -68,7 +68,7 @@ export function useActingSession({ pid, project, revision, disabled, isPending, 
         if (!Object.hasOwn(blocks, block.id)) return [];
         const dto = blocks[block.id];
         const key = JSON.stringify([editor, revision, block.id, dto.key]);
-        return [[block.id, transport.bind(session, block.id, { ...dto, key }, styles, requireCurrent, () => callbacks.current.refresh(),
+        return [[block.id, transport.bind(session, block.id, { ...dto, key, referenceReviewEnabled:data.referenceReviewEnabled === true }, styles, requireCurrent, () => callbacks.current.refresh(),
           block.review === "approved" || block.approved_take != null, data.lineEnabled === true, data.linePrivateAuditionEnabled === true, data.jevAdvisoryEnabled === true,
           receipt => {
             const active = lease.current;
