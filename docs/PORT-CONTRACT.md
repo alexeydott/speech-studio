@@ -679,7 +679,8 @@ not implied; these trials do not enable automatic adoption.
 4. /line/recheck takes block, review, transcript, timings [{id,from,to}] and anchors
    [{kind,selection,audioFrame}], where kind is pause or focus and selection is a Focus.
    A successful recheck returns an updated review with a fresh ID. Client timing rows are not
-   ASR proof. Before retention only, a text change requires anchors:[] and identical timing
+   ASR proof. Offer a transcript edit only for canEditTranscript:true on this private review.
+   Before retention only, a text change requires anchors:[] and identical timing
    rows. Russian letter case, repeated spaces and a final full stop can be reviewed only if
    both texts exactly align with every recognized unit without changing stress or tone.
    Clear previous confirmations and review the replacement ID. Other edits require a new

@@ -286,6 +286,8 @@ impl Review {
         if self.sample.sample_lang != self.src.seed.language_plan.speech_lang.effective {
             issues.push("wrongLanguage")
         }
+        let editable =
+            !self.retained && issues.is_empty() && c.presentation_edit(&self.text, &self.text);
         let mut timings = Vec::new();
         // Expansions and Han words share endpoints. Show one reviewed interval per
         // indivisible word group; never invent subword timing by interpolation.
@@ -317,7 +319,7 @@ impl Review {
         Ok(
             json!({"id":self.id,"reading":self.src.seed.reading.selected,"projectId":s.pid,
             "blockId":self.src.block,"revision":self.rev,"audio":self.sample.audio,
-            "transcript":self.text,"timings":timings,"issues":issues}),
+            "transcript":self.text,"timings":timings,"issues":issues,"canEditTranscript":editable}),
         )
     }
 }
@@ -971,6 +973,7 @@ mod tests {
         let fresh_words = review.words.clone();
         let view = review.view(&s).unwrap();
         assert_eq!(view["issues"], json!([]));
+        assert_eq!(view["canEditTranscript"], true);
         assert_eq!(view["timings"][0]["from"], 1760);
         let mut body = json!({"block":bid,"review":review.id,"language":true,"pronunciation":true,"confirmed":true});
         let authority = review.current.clone();
@@ -1058,6 +1061,7 @@ mod tests {
         editor.line.lock().unwrap().review = Some(fresh);
         assert!(dispatch(&st, &editor, &s, "line/plan", &body).is_err());
         let reopened = dispatch(&st, &editor, &s, "line/recheck", &correction).unwrap();
+        assert_eq!(reopened["canEditTranscript"], false);
         body["review"] = reopened["id"].clone();
         let response = dispatch(&st, &editor, &s, "line/plan", &body).unwrap();
         assert_eq!(response["canAudition"], true);
