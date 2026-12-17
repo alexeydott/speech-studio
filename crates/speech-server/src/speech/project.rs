@@ -1333,10 +1333,9 @@ fn own_engine_ok(engine: &str, project_engine: &str, rules: &ValidationRules) ->
 
 /// Прогноз до синтеза для блока по таймкодам: `fits`, `tight` (уложится ускорением) или `impossible` — по
 /// оценке длины текста при темпе языка (механизм `dub_core::fit::verdict`).
-pub fn fit_forecast(project: &SpeechProject, b: &Block) -> Option<&'static str> {
-    let (true, Some(start), Some(end)) = (project.settings.timeline, b.start, b.end) else { return None };
-    let timed: Vec<&Block> = project.blocks().filter(|x| !x.hidden && x.start.is_some()).collect();
-    let next = timed.iter().position(|x| x.id == b.id).and_then(|i| timed.get(i + 1)).and_then(|x| x.start).unwrap_or(end + 3600.0);
+fn fit_forecast(project: &SpeechProject, b: &Block, next: Option<f64>) -> Option<&'static str> {
+    let (Some(start), Some(end)) = (b.start, b.end) else { return None };
+    let next = next.unwrap_or(end + 3600.0);
     let rules = dub_core::fit::FitRules { speech_rate_on: false, qc_duration: true, max_stretch: project.settings.max_stretch, lead_into_silence: false };
     let slot = dub_core::fit::slot(start, end, start, next, &rules);
     let lang = if project.settings.lang == "auto" { if crate::text::stress::is_russian(&b.text, "auto") { "ru" } else { "en" } } else { project.settings.lang.as_str() };
@@ -1348,8 +1347,21 @@ pub fn fit_forecast(project: &SpeechProject, b: &Block) -> Option<&'static str> 
     })
 }
 
+/// Index the next visible block with a start, in stored chapter/block order (not chronological order).
+/// Replacing duplicate IDs in reverse order preserves the first visible match of the old lookup.
+fn next_timed_starts(project: &SpeechProject) -> std::collections::HashMap<&str, Option<f64>> {
+    let mut starts = std::collections::HashMap::new();
+    let mut next = None;
+    for block in project.blocks().rev().filter(|b| !b.hidden && b.start.is_some()) {
+        starts.insert(block.id.as_str(), next);
+        next = block.start;
+    }
+    starts
+}
+
 pub fn with_status(project: &SpeechProject, keys: &BTreeMap<String, String>) -> Value {
     let mut v = serde_json::to_value(project).unwrap_or(Value::Null);
+    let next_starts = project.settings.timeline.then(|| next_timed_starts(project));
     let st: serde_json::Map<String, Value> = project
         .blocks()
         .map(|b| {
@@ -1358,7 +1370,10 @@ pub fn with_status(project: &SpeechProject, keys: &BTreeMap<String, String>) -> 
             if b.active.is_some() && matches!(project.lang_of(b), "" | "auto") {
                 entry["review_lang"] = json!(review_language(project, b));
             }
-            if let Some(fit) = fit_forecast(project, b) {
+            if let Some(fit) = next_starts
+                .as_ref()
+                .and_then(|starts| fit_forecast(project, b, starts.get(b.id.as_str()).copied().flatten()))
+            {
                 entry["fit"] = json!(fit);
             }
             (b.id.clone(), entry)
@@ -1371,6 +1386,127 @@ pub fn with_status(project: &SpeechProject, keys: &BTreeMap<String, String>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Previous with_status loop and lookup, retained as a JSON-parity/benchmark oracle.
+    fn prior_timed_status(project: &SpeechProject, keys: &BTreeMap<String, String>) -> Value {
+        let mut v = serde_json::to_value(project).unwrap_or(Value::Null);
+        let st: serde_json::Map<String, Value> = project.blocks().map(|b| {
+            let key = keys.get(&b.id).cloned().unwrap_or_default();
+            let mut entry = json!({ "state": status(project, b, &key), "key": key });
+            if b.active.is_some() && matches!(project.lang_of(b), "" | "auto") {
+                entry["review_lang"] = json!(review_language(project, b));
+            }
+            if project.settings.timeline && b.start.is_some() && b.end.is_some() {
+                let timed: Vec<_> = project.blocks().filter(|x| !x.hidden && x.start.is_some()).collect();
+                let next = timed.iter().position(|x| x.id == b.id)
+                    .and_then(|i| timed.get(i + 1)).and_then(|x| x.start);
+                entry["fit"] = json!(fit_forecast(project, b, next));
+            }
+            (b.id.clone(), entry)
+        }).collect();
+        v["status"] = Value::Object(st);
+        v
+    }
+
+    #[test]
+    fn fit_forecast_keeps_legacy_order_visibility_and_json_statuses() {
+        let row = |id: &str, times: [Option<f64>; 2], hidden| Block {
+            id: id.into(),
+            text: if id == "last" { "Слово.".into() } else { "A longer spoken line.".into() },
+            start: times[0],
+            end: times[1],
+            hidden,
+            ..Default::default()
+        };
+        let mut project = from_text("Timeline", "Sample", "Narrator");
+        project.settings.lang = "auto".into();
+        project.settings.timeline = true;
+        project.chapters = vec![
+            Chapter { blocks: vec![
+                row("first", [Some(1.0), Some(1.1)], false),
+                row("hidden", [Some(1.05), Some(6.0)], true),
+                row("dup", [Some(1.2), Some(1.21)], false),
+                row("no-start", [None, Some(1.25)], false),
+                row("start-only", [Some(1.3), None], false),
+            ], ..Default::default() },
+            Chapter { blocks: vec![
+                row("duplicate-time", [Some(1.3), Some(2.5)], false),
+                row("unsorted", [Some(0.5), Some(2.0)], false),
+                row("dup", [Some(4.0), Some(4.25)], false),
+                row("last", [Some(9.0), Some(11.0)], false),
+            ], ..Default::default() },
+        ];
+        let starts = next_timed_starts(&project);
+        assert!(!starts.contains_key("hidden"));
+        assert!(!starts.contains_key("no-start"));
+        assert_eq!(starts["first"], Some(1.2));
+        assert_eq!(starts["dup"], Some(1.3), "legacy lookup uses the first visible duplicate ID");
+        assert_eq!(starts["start-only"], Some(1.3), "an equal start across chapters still follows");
+        assert_eq!(starts["duplicate-time"], Some(0.5), "do not sort by time");
+        assert_eq!(starts["last"], None);
+        let keys = BTreeMap::from([("first".to_string(), "sentinel".to_string())]);
+        let actual = with_status(&project, &keys);
+        assert_eq!(actual, prior_timed_status(&project, &keys));
+        assert_eq!(actual["status"]["first"]["key"], "sentinel");
+        assert_eq!(actual["status"]["hidden"]["state"], "skipped");
+        assert!(actual["status"]["hidden"]["fit"].is_string(), "hidden rows used to receive a fallback fit");
+        assert!(actual["status"]["last"]["fit"].is_string());
+        for incomplete in ["no-start", "start-only"] {
+            assert!(actual["status"][incomplete].get("fit").is_none());
+        }
+
+        project.settings.timeline = false;
+        let ordinary = with_status(&project, &keys);
+        assert_eq!(ordinary, prior_timed_status(&project, &keys));
+        assert!(ordinary["status"].as_object().unwrap().values().all(|s| s.get("fit").is_none()));
+    }
+
+    #[test]
+    #[ignore = "diagnostic: runs the old quadratic scan on 5,000 synthetic subtitle rows"]
+    fn timed_status_forecast_benchmark_preserves_five_thousand_rows() {
+        use std::time::Instant;
+
+        let mut project = from_text("Synthetic subtitles", "Sample", "Narrator");
+        project.settings.timeline = true;
+        project.chapters = (0..10).map(|section| Chapter {
+            id: format!("part-{section}"),
+            blocks: (0..500).map(|row| {
+                let i = section * 500 + row;
+                Block {
+                    id: format!("row-{i}"),
+                    text: "A synthetic subtitle for a timed project.".into(),
+                    start: Some(i as f64 * 2.0),
+                    end: (i % 11 != 0).then_some(i as f64 * 2.0 + (i % 4 + 1) as f64 * 0.3),
+                    hidden: i % 7 == 0,
+                    ..Default::default()
+                }
+            }).collect(),
+            ..Default::default()
+        }).collect();
+        let keys = BTreeMap::new();
+        let mut prior_ms = Vec::new();
+        let mut indexed_ms = Vec::new();
+        let measure = |f: fn(&SpeechProject, &BTreeMap<String, String>) -> Value| {
+            let start = Instant::now();
+            let result = f(&project, &keys);
+            (start.elapsed().as_secs_f64() * 1000.0, result)
+        };
+        for i in 0..7 {
+            let ((before_ms, before), (after_ms, after)) = if i % 2 == 0 {
+                (measure(prior_timed_status), measure(with_status))
+            } else {
+                let after = measure(with_status);
+                (measure(prior_timed_status), after)
+            };
+            assert_eq!(after["status"].as_object().unwrap().len(), 5000);
+            assert_eq!(after, before);
+            prior_ms.push(before_ms);
+            indexed_ms.push(after_ms);
+        }
+        prior_ms.sort_by(f64::total_cmp);
+        indexed_ms.sort_by(f64::total_cmp);
+        eprintln!("5,000 synthetic rows, full in-memory with_status median: {:.2} ms prior -> {:.2} ms indexed", prior_ms[3], indexed_ms[3]);
+    }
 
     #[test]
     fn a_paragraph_between_blank_lines_stays_one_block_when_asked() {
