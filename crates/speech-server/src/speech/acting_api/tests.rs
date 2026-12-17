@@ -2156,7 +2156,11 @@ async fn retained_line_replay_requires_current_review_ticket_and_frozen_recordin
     let pcm: Vec<_> = (0..24_000).map(|i| (i as f32 * 0.1).sin() * 0.2).collect();
     crate::audio::wavio::write_mono_f32(&st.voices_dir.join("Fixture.wav"), &pcm, 24_000).unwrap();
     crate::voices::write_transcript(&st.voices_dir, "Fixture", text).unwrap();
-    let wav = crate::audio::wavio::encode_wav(&pcm, 24_000, 1);
+    let mut recorded = pcm;
+    // A renderable line plan requires a real, verified quiet target. Keep
+    // that in the first word gap and leave the second ASR gap loud.
+    recorded[5_280..9_120].fill(0.);
+    let wav = crate::audio::wavio::encode_wav(&recorded, 24_000, 1);
     let mut project = project::from_text("Line replay", text, "A");
     project.settings.engine = "qwen3-tts".into();
     project.settings.lang = "ru".into();
@@ -2285,7 +2289,8 @@ async fn retained_line_replay_requires_current_review_ticket_and_frozen_recordin
         body["anchors"] = anchors;
         body
     };
-    let checked = check(&frozen, json!([]));
+    let pause = |view: &Value, word: usize, frame| json!([{"kind":"pause","selection":view["timings"][word]["expected"],"audioFrame":frame}]);
+    let checked = check(&frozen, pause(&frozen, 0, 7_200));
     let review = send("line/recheck", &checked, StatusCode::OK).await;
     assert_eq!(send("line/recheck", &checked, StatusCode::OK).await, review);
     let initial = confirmation(rev, &review);
@@ -2323,11 +2328,8 @@ async fn retained_line_replay_requires_current_review_ticket_and_frozen_recordin
         current_plan
     );
 
-    // The time is in an ASR gap, but our native waveform is loud throughout.
-    let rejected = check(
-        &review,
-        json!([{"kind":"pause","selection":review["timings"][0]["expected"],"audioFrame":7200}]),
-    );
+    // The next ASR gap is still loud; only the first gap verifies.
+    let rejected = check(&review, pause(&review, 1, 14_160));
     assert_eq!(
         send("line/recheck", &rejected, StatusCode::UNPROCESSABLE_ENTITY).await["error"],
         "source_pause_unverified"
@@ -2365,7 +2367,7 @@ async fn retained_line_replay_requires_current_review_ticket_and_frozen_recordin
     clip["to"] = json!(24_001);
     send("line/listen", &clip, StatusCode::BAD_REQUEST).await;
 
-    let again = check(&review, json!([]));
+    let again = check(&review, pause(&review, 0, 7_200));
     let recovered = send("line/recheck", &again, StatusCode::OK).await;
     assert_ne!(recovered["id"], review["id"]);
     let new_plan = confirmation(rev, &recovered);
