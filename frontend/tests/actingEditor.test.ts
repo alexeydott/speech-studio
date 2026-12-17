@@ -295,3 +295,28 @@ it("prefills role or paired style without previewing, rendering or saving", asyn
     expect(s.audition).not.toHaveBeenCalled();
   }
 });
+
+it("leaves the scene addressee alone and never exposes raw plan diagnostic codes", async () => {
+  const s = scope();
+  s.unavailable = "missing_model";
+  s.preview = vi.fn(async () => ({
+    ...plan(), axes:["pace_ratio","future_axis_67"], blocked:["unsupported_addressee","c"],
+    canApply:false, canAudition:false,
+    plan:{manual:true as const,id:"manual",losses:["synthesis:unverified_trial","new_engine_limit"],projectId:"book",blockId:"b",revision:10,reason:"missing_profile"},
+  }));
+  const m = await mount(s);
+  expect(m.div.textContent).toContain("styleEditor.sceneAddresseeHint");
+  expect(m.div.textContent).toContain("styleEditor.modelRequired");
+  expect([...m.div.querySelectorAll("label")].some(label => label.textContent?.includes("styleEditor.addressee"))).toBe(false);
+  await m.click("styleEditor.preview");
+  expect(s.preview).toHaveBeenCalledWith(expect.not.objectContaining({ addressee: expect.anything() }),expect.anything());
+  for (const key of ["styleEditor.axisPace","styleEditor.unknownAxis","styleEditor.profileRequired","styleEditor.axisLimitation","styleEditor.unknownDetail","styleEditor.protectedNamed"]) {
+    expect(m.div.textContent).toContain(key);
+  }
+  for (const code of ["missing_model","missing_profile","unsupported_addressee","synthesis:unverified_trial","new_engine_limit","future_axis_67"]) {
+    expect(m.div.textContent).not.toContain(code);
+  }
+  await m.check("styleEditor.losses");
+  expect(m.button("styleEditor.apply").disabled).toBe(true);
+  expect(m.button("directorReview.newCandidate").disabled).toBe(true);
+});

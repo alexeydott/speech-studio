@@ -2,6 +2,7 @@ import ReviewedReferencePlayer from "./ReviewedReferencePlayer";
 import Hint from "../Hint";
 import { makeReferenceReview, type ReferenceCard, type ReferenceMode, type ReferenceWitness } from "../../lib/performance/referenceReview";
 import { useActingHelp } from "../../lib/performance/actingHelp";
+import { styleAxis, styleDetail, styleError } from "../../lib/performance/styleLabels";
 import { ActingHelpNotes } from "./ActingHelp";
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
@@ -24,7 +25,7 @@ export function ActingSource({ source, previous, masked, reason }: {
   return <div className="text-xs break-words">
     <p>{t(`styleEditor.${source}`)} {previous && <bdi>{previous.block} #{previous.take}</bdi>}</p>
     {masked && <p>{t("styleEditor.masked")}</p>}
-    {reason && <p className="text-[var(--color-warn)]">{reason}</p>}
+    {reason && <p className="text-[var(--color-warn)]">{styleDetail(t, reason)}</p>}
   </div>;
 }
 
@@ -81,6 +82,8 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
   if (measured) styles.push(measured);
   const selected = styles.find(s => revision(s) === edit.styleRev);
   const character = edit.target === "character";
+  const resettingRole = character && edit.mode === "inherit";
+  const emptyRoleReset = resettingRole && !edit.mood?.trim() && !scope.characterStyle;
   const plan = preview?.plan;
   const manual = plan && "manual" in plan ? plan : undefined;
   const rendered = plan && !("manual" in plan) ? plan : undefined;
@@ -159,7 +162,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
     }
   }
   async function run(action: "analyze" | "preview" | "apply" | "audition") {
-    if (active.current || (action === "preview" && !canPreviewReference)) return;
+    if (active.current || (action === "preview" && (!canPreviewReference || emptyRoleReset))) return;
     const op = new AbortController();
     active.current = op;
     activeReference.current = explicitReference ? referenceKey : undefined;
@@ -238,9 +241,20 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
       <label><input {...help.control("style")} type="checkbox" checked={character} onChange={e => {
         if (e.target.checked) change({ target: "character", mode: "explicit", styleRev: selected ? edit.styleRev : scope.characterStyle ?? scope.effectiveStyle,
           intensity: undefined, intent: undefined, focus: undefined, pauses: undefined, addressee: undefined, unlink: false });
-        else change({ target: "block", mood: undefined, intensity: b?.intensity ?? 1, intent: b?.intent, focus: b?.focus, pauses: b?.pauses });
+        else change({ target: "block", mode: b?.mode ?? "inherit", styleRev: b?.styleRev,
+          mood: undefined, intensity: b?.intensity ?? 1, intent: b?.intent, focus: b?.focus, pauses: b?.pauses });
       }} /> {t("styleEditor.character")} · {block.speaker} ({scope.characterStyle ?? t("styleEditor.off")})</label>
-      {character ? <label>{t("styleEditor.mood")} <input {...help.control("style")} className={control} value={edit.mood ?? ""} onChange={e => change({ mood: e.target.value || undefined })} /></label>
+      {character ? <>
+        <label>{t("styleEditor.mood")} <input {...help.control("style")} className={control} value={edit.mood ?? ""} onChange={e => change({ mood: e.target.value || undefined })} /></label>
+        <label>{t("styleEditor.roleAction")} <select {...help.control("style")} className={control} value={edit.mode} onChange={e => {
+          const reset = e.target.value === "inherit";
+          change({ mode: reset ? "inherit" : "explicit", styleRev: reset ? undefined : scope.characterStyle ?? scope.effectiveStyle, axesOff: undefined });
+        }}>
+          <option value="explicit">{t("styleEditor.explicit")}</option>
+          <option value="inherit">{t("styleEditor.clearRoleStyle")}</option>
+        </select></label>
+        {resettingRole && <p className="text-xs">{t("styleEditor.roleResetHint")}</p>}
+      </>
         : <select {...help.control("style")} aria-label={t("styleEditor.title")} className={control} value={edit.mode} onChange={e => {
           const mode = e.target.value as StyleEdit["mode"];
           change({ mode, styleRev: mode === "explicit" ? scope.effectiveStyle : undefined });
@@ -255,8 +269,8 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
       {selected && Object.entries(selected.features).map(([axis,f]) =>
         <label key={axis}><input {...help.control("style")} type="checkbox" checked={!edit.axesOff?.includes(axis)} onChange={e => change({
           axesOff: e.target.checked ? edit.axesOff?.filter(other => other !== axis) : [...edit.axesOff ?? [], axis],
-        })} /> {axis}: {f.low}…{f.high} · {t("styleEditor.confidence")} {Math.round(f.confidence * 100)}%
-          {!!f.observations.length && ` · ${f.observations.join(", ")}`}</label>)}
+        })} /> {styleAxis(t, axis)}: {f.low}…{f.high} · {t("styleEditor.confidence")} {Math.round(f.confidence * 100)}%
+          {!!f.observations.length && ` · ${t("styleEditor.observations", { count: f.observations.length })}`}</label>)}
       {!character && <>
         {edit.mode !== "off" && <label>{t("styleEditor.intensity")} {edit.intensity}
           <input {...help.control("style")} type="range" min="0" max="1" step="0.05" value={edit.intensity} onChange={e => change({ intensity: e.target.valueAsNumber })} /></label>}
@@ -270,7 +284,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
             confirmRussianIntent(e.target.checked);
           }} /> {t("styleEditor.confirmRussianIntent")}
         </label>}
-        <label>{t("styleEditor.addressee")} <input {...help.control("style")} className={control} value={edit.addressee ?? ""} onChange={e => change({ addressee: e.target.value || undefined })} /></label>
+        <p className="text-xs">{t("styleEditor.sceneAddresseeHint")}</p>
         <div className="flex gap-2 flex-wrap">
           <button {...help.control("style")} type="button" className={control} onClick={() => mark(false)}>{t("styleEditor.focus")}</button>
           <label>{t("styleEditor.pause")} <input {...help.control("style")} type="number" className={control} min={1} max={10000} value={ms} onChange={e => setMs(Number(e.target.value))} /></label>
@@ -309,9 +323,9 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
           </>}
         </>}
       </section>}
-      <button {...help.control("style")} type="button" className={control} disabled={!canPreviewReference || (edit.mode === "explicit" && (!selected || (!!edit.axesOff?.length && edit.axesOff.length === Object.keys(selected.features).length)))} {...(explicitReference ? PERSON_ONLY : {})} onClick={e => { if (!explicitReference || byPerson(e)) void run("preview"); }}>{t("styleEditor.preview")}</button>
+      <button {...help.control("style")} type="button" className={control} disabled={!canPreviewReference || emptyRoleReset || (edit.mode === "explicit" && (!selected || (!!edit.axesOff?.length && edit.axesOff.length === Object.keys(selected.features).length)))} {...(explicitReference ? PERSON_ONLY : {})} onClick={e => { if (!explicitReference || byPerson(e)) void run("preview"); }}>{t("styleEditor.preview")}</button>
       {preview && plan && <>
-        {manual && <p role="status">{t("styleEditor.manualPlan")} {actingError(manual.reason) ?? manual.reason}</p>}
+        {manual && <p role="status">{t("styleEditor.manualPlan")} {manual.reason && (actingError(manual.reason) ?? styleDetail(t, manual.reason))}</p>}
         {rendered && languages && <>
         {paired && <>
           <p>{t("actingPair.maxRenders")}</p>
@@ -325,16 +339,18 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
         {languages.segments.map(s => <p key={s.from}>{s.expected}: {s.textLang.effective} → {s.speechLang.effective}</p>)}
         <ActingSource source={rendered.snapshot.transition.source} previous={rendered.snapshot.transition.previous}
           masked={rendered.snapshot.transition.source === "match_previous" && !!block.own_ref?.file} />
-        {rendered.snapshot.transition.unavailable && <p role="alert">{rendered.snapshot.transition.unavailable}</p>}
+        {rendered.snapshot.transition.unavailable && <p role="alert">{styleDetail(t, rendered.snapshot.transition.unavailable)}</p>}
         </>}
         <p>{t("styleEditor.affected")}: {preview.affected.join(", ")}</p>
-        {[...preview.axes, ...rendered?.commands ?? [], ...rendered?.constraints ?? [], ...plan.losses, ...preview.blocked].map((item,i) => <p key={i}>{item}</p>)}
+        {preview.axes.map((axis, i) => <p key={i}>{styleAxis(t, axis)}</p>)}
+        {[...rendered?.commands ?? [], ...rendered?.constraints ?? [], ...plan.losses, ...preview.blocked]
+          .map((item,i) => <p key={i}>{styleDetail(t, item, [...preview.affected, block.id])}</p>)}
         {plan.losses.length > 0 && <label><input {...help.control("losses")} type="checkbox" checked={accepted} onChange={e => setAccepted(e.target.checked)} /> {t("styleEditor.losses")}</label>}
         <button {...help.control("style")} type="button" className={control} {...(scope.personOnly ? PERSON_ONLY : {})} disabled={explicitReference || scope.protectedBlock || !canProceed || !preview.canApply || !!preview.blocked.length} onClick={e => { if (!scope.personOnly || byPerson(e)) void run("apply"); }}>{t("styleEditor.apply")}</button>
         <button {...help.control("style")} type="button" className={control} disabled={!canProceed || !preview.canAudition || !!manual || !!preview.blocked.length} {...(personAudition ? PERSON_ONLY : {})} onClick={e => { if (!personAudition || byPerson(e)) void run("audition"); }}>{t("directorReview.newCandidate")}</button>
       </>}
     </fieldset>
     {busy && <button {...help.control("style")} type="button" className={control} onClick={() => { active.current?.abort(); active.current = null; setBusy(false); setPreview(undefined); }}>{t("audioTools.cancel")}</button>}
-    {error && <p role="alert">{error}</p>}
+    {error && <p role="alert">{styleError(t, error)}</p>}
   </>;
 }
