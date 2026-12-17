@@ -521,13 +521,16 @@ fn preview_impl(
         return Err(stale());
     }
     let guard = guard_key(&project)?;
+    // The immutable baseline is the saved block, not the proposed reading or
+    // character. Even a newly bootstrapped role can change acting::update_key
+    // on a block with an existing line sample. verify() checks both identities.
+    let original_key = block_key(p, &project, block(&project, bid)?)?;
     let added = register(&mut project, &o.binding)?;
     overlay(&mut project, &o.binding, o.draft.as_ref())?;
     let original = block(&project, bid)?;
     if o.binding.mode == Mode::Off || o.variant.trim().is_empty() {
         return Err(unsupported());
     }
-    let original_key = block_key(p, &project, original)?;
     let number = next_take_number(original)?;
     let engine = project.engine_of(original).to_string();
     let voice = project

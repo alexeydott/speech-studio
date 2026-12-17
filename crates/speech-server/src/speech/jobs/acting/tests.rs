@@ -297,6 +297,30 @@ fn candidate_file_substitution_blocks_use() {
     assert_eq!(block(&s.load(), "b17").unwrap().active, None);
 }
 #[test]
+fn first_character_draft_checks_saved_key_before_overlay_on_an_existing_binding() {
+    let mut s = setup("qwen3-tts");
+    let mut project = s.load();
+    let perf = project.performance.as_mut().unwrap();
+    let mut o = s.options();
+    o.draft = Some(Draft {
+        character: Some(perf.characters.take().unwrap().remove(0)),
+        style: None,
+    });
+    perf.bindings = Some(vec![o.binding.clone()]);
+    s.pid = sp::new_id();
+    storage::save(&s.p.workspace, &s.pid, &project).unwrap();
+    let original = block_key(&s.p, &project, block(&project, "b17").unwrap()).unwrap();
+    let d = preview(&s.p, &s.pid, "b17", crate::app::revision(&s.pid), o).unwrap();
+    assert_eq!(d.plan.snapshot.original_key, original);
+    assert_ne!(d.plan.snapshot.proposed_key, original);
+    assert!(s.load().performance.unwrap().characters.is_none());
+    s.run(&d, backend).unwrap();
+    assert!(s.load().performance.unwrap().characters.is_none());
+    s.use_first(&d).unwrap();
+    assert!(s.load().performance.unwrap().characters.is_some());
+}
+
+#[test]
 fn draft_for_a_legacy_project_registers_only_provenance_before_use() {
     let mut s = setup("qwen3-tts");
     let mut project = s.load();
