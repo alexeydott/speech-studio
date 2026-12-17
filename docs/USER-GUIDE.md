@@ -181,8 +181,11 @@ unsupported cues remain manual rather than being rendered with a silent fallback
 You can also open **Character styles** from a role's voice picker or from
 **Recast** when that role has an eligible block. This opens the same checked
 style editor; it does not select a different voice or apply a pending recast.
-Preview which blocks would change before saving. To clear a role's default
-or one mood, select that role action and preview it before saving.
+Preview which blocks would change before saving. To copy an existing manner,
+choose another saved role's default or mood and use it in the current draft.
+The original role, voice and recordings remain unchanged. To clear a role's
+default or one mood, select that action and preview it before saving. A mood
+used by a saved scene must be changed in the scene first.
 
 After ten minutes of inactivity, an expired Acting session can be reopened
 from the project or the dialog. Unsaved private samples and previews cannot

@@ -302,20 +302,23 @@ pub(crate) fn preview(
             if b.speaker.trim().is_empty() {
                 blocked.push("missing_character".into());
             }
-            affected = project
-                .blocks()
-                .filter(|line| {
-                    line.speaker == b.speaker
-                        && get_binding(&project, &line.id).is_none_or(|v| v.mode == Mode::Inherit)
-                })
-                .map(|line| line.id.clone())
+            // Index block overrides once; a role can span thousands of lines.
+            // Report both affected and protected IDs in source order.
+            let manual: BTreeSet<&str> = project.performance.iter()
+                .flat_map(|p| p.bindings.iter().flatten())
+                .filter(|binding| binding.mode != Mode::Inherit)
+                .map(|binding| binding.block_id.as_str())
                 .collect();
-            blocked.extend(
-                project
-                    .blocks()
-                    .filter(|line| affected.contains(&line.id) && protected(line))
-                    .map(|line| line.id.clone()),
-            );
+            affected.clear();
+            for line in project.blocks() {
+                if line.speaker != b.speaker || manual.contains(line.id.as_str()) {
+                    continue;
+                }
+                affected.push(line.id.clone());
+                if protected(line) {
+                    blocked.push(line.id.clone());
+                }
+            }
             if protected(b) && !blocked.iter().any(|id| id == bid) {
                 blocked.push(bid.into());
             }
@@ -716,6 +719,29 @@ mod tests {
         assert_eq!(get_character(&changed, "Source"), Some(&source));
         assert_eq!(get_character(&changed, "A"), Some(&destination));
         assert!(undo(ws, pid, revision, &receipt).is_err(), "a later independent edit makes the old receipt stale");
+    }
+
+    #[test]
+    fn large_role_preview_preserves_source_order_and_skips_block_overrides() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path();
+        let pid = "longrole";
+        let lines = (0..2000).map(|n| format!("Строка {n}.")).collect::<Vec<_>>().join("\n");
+        let mut p = crate::speech::project::from_lines("Test", &lines, "A");
+        let ids = p.blocks().map(|b| b.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids.len(), 2000);
+        let bindings = ids.iter().step_by(2).map(|id| {
+            let mut off = empty_binding(id);
+            off.mode = Mode::Off;
+            off
+        }).collect();
+        perf(&mut p).bindings = Some(bindings);
+        storage::save(ws, pid, &p).unwrap();
+        let (_, rev) = storage::load_with_revision(ws, pid).unwrap();
+        let plan = preview(ws, pid, &ids[1], rev, edit("character", false), Some(&style())).unwrap();
+        assert!(plan.can_apply);
+        assert!(plan.blocked.is_empty());
+        assert_eq!(plan.affected, ids.iter().skip(1).step_by(2).cloned().collect::<Vec<_>>());
     }
 
     #[test]
