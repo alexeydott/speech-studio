@@ -121,7 +121,7 @@
     "openReading": "Abrir lectura",
     "asrTranscript": "Lo que se ha reconocido",
     "retain": "Guardar la grabación y la transcripción revisada en el proyecto",
-    "retainHint": "Después de guardar, vuelve a abrir la frase y compruébala antes de generar una toma.",
+    "retainHint": "Después de guardar, vuelve a abrir la frase y compruébala antes de generar una toma. Las marcas manuales de pausa y énfasis que añadas en esta revisión no se guardan; vuelve a añadirlas al reabrir la frase.",
     "sessionOnly": "La grabación de sesión solo sirve para revisar, no para generar tomas.",
     "reopened": "Grabación del proyecto. Analízala y confírmala de nuevo antes de generar una toma.",
     "recheckRequired": "Vuelve a comprobar la grabación. Editar palabras o tiempos no confirma una discrepancia.",

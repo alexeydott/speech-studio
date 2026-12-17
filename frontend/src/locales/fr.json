@@ -121,7 +121,7 @@
     "openReading": "Ouvrir la lecture",
     "asrTranscript": "Ce qui a été reconnu",
     "retain": "Enregistrer la prise et la transcription vérifiée dans le projet",
-    "retainHint": "Après l’enregistrement, rouvrez la réplique et vérifiez-la avant de créer une prise.",
+    "retainHint": "Après l’enregistrement, rouvrez la réplique et vérifiez-la avant de créer une prise. Les repères de pause et d’accentuation ajoutés manuellement pendant cette vérification ne sont pas conservés ; ajoutez-les de nouveau après la réouverture.",
     "sessionOnly": "La prise de session sert uniquement à la vérification, pas à la génération.",
     "reopened": "Prise enregistrée dans le projet. Analysez-la et confirmez-la à nouveau avant de générer une prise.",
     "recheckRequired": "Revérifiez la prise. Modifier les mots ou les temps ne valide pas un écart.",

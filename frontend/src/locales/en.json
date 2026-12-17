@@ -121,7 +121,7 @@
     "openReading": "Open reading",
     "asrTranscript": "What the app heard",
     "retain": "Save the recording and checked transcript to the project",
-    "retainHint": "After saving, reopen the line and check it again before making a take.",
+    "retainHint": "After saving, reopen the line and check it again before making a take. Manual pause and emphasis markers added during this review are not saved; add them again after reopening.",
     "sessionOnly": "This session recording is review-only and cannot produce a take.",
     "reopened": "Saved project recording. Analyze and confirm it again before generating a take.",
     "recheckRequired": "The recording must be checked again. Editing words or timings cannot confirm a mismatch.",
