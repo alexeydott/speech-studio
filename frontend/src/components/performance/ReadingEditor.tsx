@@ -144,7 +144,10 @@ function ReadingForm({action, onSaved, onUnconfirmed}: {
       onClick={e => {if (byPerson(e)) void load();}}>{t("readingEditor.open")}</button>
     {error && <p role="alert" className={warning}>{error}</p>}
   </>;
-  const reason = preview ? preview.adapterReason : view.adapterReason;
+  const unchanged = text === view.selectedText && profile === (view.profile ?? "") &&
+    confirmed === view.translationConfirmed && segments === view.segments && annotationOnly === view.annotationOnly;
+  const checked = preview ?? (unchanged ? view : undefined);
+  const reason = checked?.adapterReason;
   return <fieldset className="space-y-2" disabled={busy || saved}>
     <label className="block font-medium" htmlFor={id+"original"}>{t("readingEditor.original")}</label>
     <textarea id={id+"original"} className={field} rows={2} value={view.sourceText} readOnly />
@@ -204,9 +207,11 @@ function ReadingForm({action, onSaved, onUnconfirmed}: {
     </label>
     <dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-1">
       <dt>{t("readingEditor.sourceLanguage")}</dt><dd>{language(preview?.sourceLanguage ?? view.sourceLanguage)}</dd>
-      <dt>{t("readingEditor.effectiveLanguage")}</dt><dd>{language(preview?.effectiveLanguage ?? view.effectiveLanguage)}</dd>
-      <dt>{t("readingEditor.provenance")}</dt><dd>{t(provenanceKeys[preview?.profileSource ?? view.profileSource])}</dd>
-      <dt>{t("readingEditor.adapter")}</dt><dd>{language(preview ? preview.engineCode : view.engineCode)}</dd>
+      {checked && <>
+        <dt>{t("readingEditor.effectiveLanguage")}</dt><dd>{language(checked.effectiveLanguage)}</dd>
+        <dt>{t("readingEditor.provenance")}</dt><dd>{t(provenanceKeys[checked.profileSource])}</dd>
+        <dt>{t("readingEditor.adapter")}</dt><dd>{language(checked.engineCode)}</dd>
+      </>}
     </dl>
     {reason && <p className={warning}>{t(readingErrorKey(reason))}</p>}
     {error && <p role="alert" className={warning}>{error}</p>}

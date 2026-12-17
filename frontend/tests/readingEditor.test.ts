@@ -126,7 +126,10 @@ it("keeps the original unchanged, explicitly confirms alternate text, annotates 
     expect(page.button("preview")?.disabled).toBe(true);
     expect(page.calls.at(-1)).toMatchObject({path:"/projects/book/performance/reading/view",method:"POST",
       nonce:"owned",data:{block:"b",expected_revision:4,request_id:expect.any(String)}});
+    expect(page.panel()?.textContent).toContain("readingEditor.origin.inherited");
     await page.select(0,"ru@1");
+    expect(page.panel()?.textContent).not.toContain("readingEditor.effectiveLanguage");
+    expect(page.panel()?.textContent).toContain("readingEditor.sourceLanguage");
     await page.type(selected);
     expect(page.button("preview")?.disabled).toBe(true);
     await page.tick("confirmTranslation");
@@ -143,6 +146,7 @@ it("keeps the original unchanged, explicitly confirms alternate text, annotates 
     await page.tick("annotationOnly");
     await page.click("preview");
     expect(page.panel()?.textContent).toContain("readingEditor.mixedUnsupported");
+    expect(page.panel()?.textContent).toContain("readingEditor.origin.explicit");
     expect(page.calls.at(-1)?.data.annotation_only).toBe(true);
     await page.click("apply");
     expect(page.calls.at(-1)).toMatchObject({data:{block:"b",expected_revision:4,plan_id:token,confirmed:true}});
