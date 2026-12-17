@@ -691,12 +691,34 @@ not implied; these trials do not enable automatic adoption.
 5. /line/retain takes block, review, language:true, pronunciation:true and confirmed:true.
    This is a separate project edit, only for a project-consented source. The returned revision
    invalidates the old review. Reopen the retained source and check it again before preview.
-   Session-only material remains private and review-only. An import does not transfer approval.
+   Session-only material remains private and never enters retained candidate history.
+   An import does not transfer approval.
 6. /line/plan takes block, review, language:true and pronunciation:true for a retained source
    with a newly checked transcript, an unchanged reading and manually reviewed anchors.
    Returns {plan,limitations,canAudition}. Only after review, send /candidate with block, plan_id,
    accepted_losses, variant:line and budget:1. The same K7 comparison and separate /accept rules
    apply. Missing models, unsupported profiles or ambiguous anchors cannot trigger another route.
+
+### Private session line audition (when advertised)
+
+GET P advertises `linePrivateAuditionEnabled:true` only for an implementation with
+this editor path enabled. It is not available through MCP. The three calls below are
+POSTs under the existing scope, nonce, exact revision and request ID:
+
+| Operation | Additional fields and result |
+|---|---|
+| /line/audition/plan | `block`, `review`, `language:true`, `pronunciation:true`. A consented, unretained Session source with current server-checked timing is required. Returns a safe plan summary, losses, `canAudition:true` and `listenOnly:true`, not a retained proof. |
+| /line/audition/start | `block`, `plan_id`, exact `accepted_losses`, `variant:"line"`, `budget:1`. Returns `job_id`; the terminal job result is `{audition_id,listen_only:true}`. This is an opaque owner-scoped locator, never a take number or an approval token. |
+| /line/audition/listen | `block`, `audition_id`. Returns bounded nonempty `audio/flac` with `Cache-Control: no-store` for the same live scope. Do not put the nonce or locator in URLs, logs or reports. |
+
+Do not use `/candidate`, `/accept`, `/evidence`, generic take-file reads or a legacy
+Director operation with this result. There is no save-generated-only promotion in
+this path. A replaced review, changed source or project revision, expired lease, close
+or restart removes authority. A stale or cancelled plan does not resume rendering
+on a different lease. Backend output is limited to 8 MiB/90 seconds; the private
+player should revoke its temporary object URL. Starting and playback never write a
+sample, take or transcript into the project; retained candidate workflows above are
+separate. The result uses the assigned voice, never the demonstrator as a clone input.
 
 ### Reopen a local acting candidate (U08)
 With acting enabled, a history row may advertise canReattest:true (advisory). Explicitly

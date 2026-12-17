@@ -172,6 +172,23 @@ its only copy in an older build that cannot read the metadata.
    Local component availability, supported controls and audible quality are
    separate questions.
 
+### A small style and scene exercise
+
+Try this in a copy. Give a narrator and a character the same library voice, then
+give only the character a restrained style. In **Director review**, preview the
+scene and its affected blocks before applying anything. For example, direct
+“Leave the letter here” to sound reassuring rather than secretive. On the next
+marked turn, preview a brief change in the character's delivery. The narrator
+should not inherit it, and neither role should inherit the other role's audio
+continuation. A local cue is a proposal, not a change to the scene. Check which
+commands reached the selected adapter; if it cannot use a direction, save only
+the settings you can review or leave the old plan in place.
+
+To check the same line separately in Russian, try «Я **не** вернусь». Record it as
+written, listen to a checked word boundary, then try a deliberately different
+recording without «не». The second must not qualify for the same-line trial.
+Checking recognized words is not the same as confirming meaning, stress or tone.
+
 ### Listen before approving
 
 - A neutral/directed trial is optional and separate from the comparison against the
@@ -233,7 +250,49 @@ generation. The result is a candidate, not approved audio. The pilot does not
 change the voice of a recording (voice conversion), offer arbitrary transcript
 or timing edits, or guarantee an audible match on any engine.
 
+### After closing, reopening or moving a book
+
+Where the build offers restored-history review, open an eligible **local saved
+style candidate** in Director review. Ask the editor to verify it again and start
+a fresh neighbors comparison with the current reference. Listen, make an explicit
+choice, and, only when enabled, use the separate approval action. A saved sound
+is not permission to approve it. Failed or unavailable verification leaves the
+sound as history, not an adoptable trial. This path does not restore private
+session auditions, imported archive approval authority, a neutral comparison
+arm, an unpaired first use, or a line review without its current proof.
+
+Use the project's normal export on the version you actually listened to and
+approved. Project archives are copies, not transfers of local review authority.
+Raw demonstrations are excluded by default. Include recordings only if the editor
+offers the choice and you have permission; check the archive's contents before
+sharing. A transferred recipe can be non-reproducible without its demonstration.
+A previously saved take is distinct from its source recording. Deleting the
+source does not undo an already accepted result.
+
+### Missing components and the portable build
+
+An unavailable ASR, voice model, VAD or runtime is a setup decision, not an
+instruction to try a cloud service, switch models, or silently accept unchecked
+audio. Stop the trial and open **Settings → Models**. Install only the component
+shown as missing, or keep the current take. If a future or separately supplied
+portable build explicitly says it is self-contained at startup, its EXE can be
+the entry point for a new installation; downloads still happen only when you
+choose Setup/Models installation, not because the editor opens or an agent asks
+for a trial. Follow that build's verified installation instructions. The
+current [Windows fork instructions](#install-or-upgrade-the-windows-fork) above
+still call for the full portable ZIP or installer; this guide does not announce
+a new release or a self-contained EXE.
+
 ## Connecting an agent (MCP)
+
+For experimental acting, think of an agent request as a **proposal** for the
+local editor. If the MCP server advertises acting requests, the agent can target
+a role, chapter, line or saved take and tell you what still needs review. It
+cannot consent to recording or retention, hear private session audio, choose
+for you in a blind trial, or approve a candidate by setting fields. Continue
+from the proposal in your own Studio window. The [agent's capability and
+authority matrix](mcp-skill.md#acting-editor-boundary) describes the supported
+hand-offs and what to do when a build advertises nothing.
 
 The studio serves an MCP server at `http://127.0.0.1:8797/mcp`; it lives while the studio runs. Any
 MCP client — Claude Code, Claude Desktop, Cursor, Codex, your own script — connects to it and gets
