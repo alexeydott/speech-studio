@@ -44,6 +44,12 @@ export default function StyleEditor(props: Props) {
   const help = useActingHelp("style");
   const { t } = useTranslation();
   const [open, setOpen] = useState(!!props.startOpen);
+  const incoming = props.measuredStyle && revision(props.measuredStyle);
+  const [seenIncoming, setSeenIncoming] = useState(incoming);
+  if (seenIncoming !== incoming) {
+    setSeenIncoming(incoming);
+    if (incoming) setOpen(true);
+  }
   return <section className="space-y-2 rounded-lg bg-[var(--color-surface-2)] p-3">
     <ActingHelpNotes help={help} visible={open ? undefined : "style"} />
     <button {...help.control("style")} type="button" aria-expanded={open} className={control} onClick={() => setOpen(!open)}>{t("styleEditor.title")}</button>
@@ -78,7 +84,8 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
   const [proofAudio, setProofAudio] = useState<{key:string;mode:ReferenceMode;voice:ReferenceWitness;url:string}>();
   const proofURL = useRef<string | undefined>(undefined);
   const [preview, setPreview] = useState<StylePreview>();
-  const [rhythm, setRhythm] = useState<{ styleRev: string; result: RhythmPauseResult }>();
+  const [rhythm, setRhythm] = useState<{ key: string; result: RhythmPauseResult }>();
+  const rhythmGeneration = useRef(0);
   const [accepted, setAccepted] = useState(false);
   const [confirmedRussianIntent, confirmRussianIntent] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -86,6 +93,32 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
   const [ms, setMs] = useState(300);
   const active = useRef<AbortController | null>(null);
   const activeReference = useRef<string | undefined>(undefined);
+  const incoming = measuredStyle && revision(measuredStyle);
+  const [seenIncoming, setSeenIncoming] = useState(incoming);
+  if (seenIncoming !== incoming) {
+    setSeenIncoming(incoming);
+    setPreview(undefined);
+    setRhythm(undefined);
+    setAccepted(false);
+    confirmReference(false);
+    confirmRussianIntent(false);
+    setBusy(false);
+    setError("");
+    if (measuredStyle) {
+      setMeasured(measuredStyle);
+      // A measured profile is a block edit; transfer must not reset the
+      // existing block's authored wording, focus, pauses or intensity.
+      setEdit(old => ({ ...old, target:"block", mode:"explicit", styleRev:incoming, axesOff:undefined,
+        ...(old.target === "character" ? { mood:undefined } : {}) }));
+    } else if (measured && revision(measured) === seenIncoming) {
+      setMeasured(undefined);
+      setEdit(old => old.styleRev === seenIncoming ? { ...old, styleRev:undefined, mode:"inherit", axesOff:undefined } : old);
+    }
+  }
+  useLayoutEffect(() => () => {
+    active.current?.abort();
+    active.current = null;
+  }, [incoming]);
   useLayoutEffect(() => () => {
     active.current?.abort(); active.current = null;
     if (proofURL.current) URL.revokeObjectURL(proofURL.current);
@@ -133,9 +166,15 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
     (referenceMode !== "in_context" || !!eligibleReference.transcript));
   const personAudition = explicitReference || (scope.personOnly && paired) || (confirmedRussianIntent && !!languages?.directionLang);
   const canProceed = (!plan?.losses.length || accepted) && !rendered?.snapshot.transition.unavailable;
+  const rhythmKey = JSON.stringify([scope.key, edit.styleRev, edit.intensity ?? 1, edit.axesOff ?? []]);
+  const rhythmEnabled = (edit.intensity ?? 1) === 1 && !edit.axesOff?.some(axis => axis.startsWith("rhythm_"));
+  const currentRhythm = rhythmEnabled && rhythm?.key === rhythmKey ? rhythm.result : undefined;
   const change = (patch: Partial<StyleEdit>) => {
     setPreview(undefined);
-    if (Object.hasOwn(patch,"styleRev") || Object.hasOwn(patch,"mode") || Object.hasOwn(patch,"target")) setRhythm(undefined);
+    if (["styleRev","mode","target","axesOff","intensity"].some(key => Object.hasOwn(patch,key))) {
+      rhythmGeneration.current++;
+      setRhythm(undefined);
+    }
     setAccepted(false);
     setError("");
     confirmRussianIntent(false);
@@ -153,14 +192,15 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
     } catch { setError(t("styleEditor.selection")); }
   };
   async function loadRhythm() {
-    if (!scope.proposeRhythmPauses || !edit.styleRev || active.current || alternateReading || character || edit.mode === "off") return;
+    if (!rhythmEnabled || !scope.proposeRhythmPauses || !edit.styleRev || active.current || alternateReading || character || edit.mode === "off") return;
     const styleRev = edit.styleRev;
+    const generation = rhythmGeneration.current;
     const op = new AbortController();
     active.current = op;
     setBusy(true); setError(""); setRhythm(undefined);
     try {
       const result = await scope.proposeRhythmPauses(styleRev,op.signal);
-      if (!op.signal.aborted) setRhythm({styleRev,result});
+      if (!op.signal.aborted && generation === rhythmGeneration.current) setRhythm({key:rhythmKey,result});
     } catch (e) {
       if (!op.signal.aborted) setError(errorText(e));
     } finally {
@@ -330,11 +370,12 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
         </div>
         {!alternateReading && scope.proposeRhythmPauses && selected?.analyzerVersion === "acting-relative-rhythm-v1" && <section className="space-y-1 rounded border p-2">
           <p>{t("actingRhythmProposal.hint")}</p>
-          <button {...help.control("style")} {...PERSON_ONLY} type="button" className={control} onClick={e => { if (byPerson(e)) void loadRhythm(); }}>
+          <p>{t("actingRhythmProposal.controlHint")}</p>
+          <button {...help.control("style")} {...PERSON_ONLY} type="button" className={control} disabled={!rhythmEnabled} onClick={e => { if (byPerson(e)) void loadRhythm(); }}>
             {t("actingRhythmProposal.suggest")}
           </button>
-          {rhythm && rhythm.styleRev === edit.styleRev && rhythm.result.status === "unavailable" && <p role="status">{t(`actingRhythmProposal.${rhythm.result.reason}`)}</p>}
-          {rhythm && rhythm.styleRev === edit.styleRev && rhythm.result.status === "ready" && rhythm.result.suggestions.map(p => {
+          {currentRhythm?.status === "unavailable" && <p role="status">{t(`actingRhythmProposal.${currentRhythm.reason}`)}</p>}
+          {currentRhythm?.status === "ready" && currentRhythm.suggestions.map(p => {
             const text = Array.from(block.text);
             if (p.after >= text.length) return null;
             const detail = t("actingRhythmProposal.row",{text: text.slice(Math.max(0,p.after - 18),p.after).join(""),ms:p.ms,base:Math.round(p.baselineMs)});

@@ -78,7 +78,7 @@ export interface RhythmPauseSuggestion {
   baselineMs: number;
 }
 export type RhythmPauseResult = {status:"ready";suggestions:RhythmPauseSuggestion[]} |
-  {status:"unavailable";suggestions:[];reason:"style_required"|"baseline_required"|"wrong_language"|"no_verified_boundary"};
+  {status:"unavailable";suggestions:[];reason:"style_required"|"baseline_required"|"wrong_language"|"no_verified_boundary"|"timing_unverified"|"author_constraint"};
 
 export interface ScenePreview {
   plan_id: string;

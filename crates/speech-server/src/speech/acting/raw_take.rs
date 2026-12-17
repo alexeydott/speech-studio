@@ -147,7 +147,7 @@ fn open_take(
     Ok((file, bytes, format.ok_or(FORMAT)?))
 }
 
-pub(super) fn decode_kept_take_hashed(
+pub(in crate::speech) fn decode_kept_take_hashed(
     paths: &SpeechPaths,
     pid: &str,
     take: &Take,
@@ -185,6 +185,36 @@ pub(super) fn decode_kept_take_hashed(
         return Err(DECODE.into());
     }
     Ok((pcm, rate, before))
+}
+
+pub(in crate::speech) fn timing_candidate(take: &Take) -> bool {
+    take.source == "synth"
+        && take.direction.trim().is_empty()
+        && take.cut.is_none()
+        && take.alignment.is_none()
+        && (0.1..=30.).contains(&take.duration)
+        && !take.fit_over
+        && take.fit_stretch == 1.
+        && take.fit_lead == 0.
+        && take.native_speed == 1.
+        && take.flawed.is_empty()
+        && take.inserted_silence.unwrap_or_default() == 0.
+        && take.inserted_silence_inner.unwrap_or_default() == 0.
+}
+
+/// Stage the exact bytes that the existing queued ASR check will hear.
+pub(in crate::speech) fn stage_timing_input(paths: &SpeechPaths, pid: &str, take: &Take, dir: &Path) -> Result<(std::path::PathBuf, String), String> {
+    if !timing_candidate(take) {
+        return Err(FORMAT.into());
+    }
+    let (file, bytes, format) = open_take(paths, pid, take, 8 * 1024 * 1024)?;
+    let mut input = Vec::with_capacity(bytes as usize);
+    file.take(bytes + 1).read_to_end(&mut input).map_err(|_| DECODE)?;
+    if input.len() as u64 != bytes { return Err(DECODE.into()); }
+    let path = dir.join(format!("source.{format}"));
+    fs::write(&path, &input).map_err(|_| DECODE)?;
+    use sha2::{Digest, Sha256};
+    Ok((path, format!("{:x}", Sha256::digest(&input))))
 }
 
 fn decode(file: File, bytes: u64, format: &str, take: &Take) -> Result<(Vec<f32>, u32), String> {
@@ -372,6 +402,24 @@ mod tests {
                 }
             })
             .collect()
+    }
+
+    #[test]
+    fn rhythm_asr_snapshot_and_checked_playback_match_exact_bytes_not_duration() {
+        let (_tmp, paths) = fixture();
+        let name = "neutral.wav";
+        let file = jobs::takes_dir(&paths, "a03raw").join(name);
+        crate::audio::wavio::write_mono_f32(&file, &signal(24_000), 24_000).unwrap();
+        let take = Take { file: name.into(), source: "synth".into(), duration: 1.,
+            fit_stretch: 1., native_speed: 1., ..Default::default() };
+        let scratch = tempfile::tempdir().unwrap();
+        let (snapshot, original_hash) = stage_timing_input(&paths, "a03raw", &take, scratch.path()).unwrap();
+        let reference = fs::read(&snapshot).unwrap();
+        assert_eq!(reference, fs::read(&file).unwrap());
+        assert_eq!(decode_kept_take_hashed(&paths, "a03raw", &take, 8 * 1024 * 1024).unwrap().2, original_hash);
+        crate::audio::wavio::write_mono_f32(&file, &vec![0.25; 24_000], 24_000).unwrap();
+        assert_ne!(decode_kept_take_hashed(&paths, "a03raw", &take, 8 * 1024 * 1024).unwrap().2, original_hash);
+        assert_eq!(fs::read(snapshot).unwrap(), reference);
     }
 
     #[test]

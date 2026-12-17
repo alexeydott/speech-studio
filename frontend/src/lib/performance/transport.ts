@@ -351,7 +351,7 @@ export const actingTransport: ActingTransport = {
         const result = await send<RhythmPauseResult>("/line/rhythm-proposals",{block,style_rev},signal);
         if (!result || !Array.isArray(result.suggestions) || result.suggestions.length > 64) throw fail();
         if (result.status === "unavailable") {
-          if (result.suggestions.length || !["style_required","baseline_required","wrong_language","no_verified_boundary"].includes(result.reason)) throw fail();
+          if (result.suggestions.length || !["style_required","baseline_required","wrong_language","no_verified_boundary","timing_unverified","author_constraint"].includes(result.reason)) throw fail();
         } else if (result.status !== "ready" || !result.suggestions.length || result.suggestions.some((p,i,list) =>
           !p || !Number.isSafeInteger(p.after) || p.after < 1 || (i > 0 && list[i - 1].after >= p.after) ||
           !Number.isSafeInteger(p.ms) || p.ms < 1 || p.ms > 2000 || !Number.isFinite(p.baselineMs) ||

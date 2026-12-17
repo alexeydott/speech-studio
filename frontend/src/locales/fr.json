@@ -78,6 +78,9 @@
     "saveFailed": "Impossible d’enregistrer le réglage du mode de jeu."
   },
   "actingRhythmProposal": {
+    "controlHint": "Les suggestions utilisent le profil mesuré à pleine intensité. Réglez l’intensité à 100 % et laissez les réglages de rythme actifs. Rien ne change avant l’ajout à l’ébauche et son application.",
+    "timing_unverified": "La correspondance des repères de mots avec cet audio n’est pas vérifiée. Relancez la vérification locale du texte de la prise neutre.",
+    "author_constraint": "Les consignes ou contraintes de pause empêchent de suggérer un autre rythme.",
     "suggest": "Suggérer des pauses relatives",
     "hint": "Suggestions basées sur une prise neutre vérifiée de cette réplique. Elles ne modifient pas l’audio.",
     "row": "À « {{text}} » : {{ms}} ms (base {{base}} ms)",
@@ -88,6 +91,10 @@
     "no_verified_boundary": "Aucune limite fiable pour une pause n’a été trouvée."
   },
   "actingStyleMeasure": {
+    "wordRatio": "Rapport des pauses entre les mots",
+    "clauseRatio": "Rapport des pauses entre les propositions",
+    "sentenceRatio": "Rapport des pauses entre les phrases",
+    "manualReviewRequired": "Procédez à une vérification manuelle avant utilisation.",
     "reuse": "Vous pouvez choisir ce brouillon sur une autre réplique du même projet tant que celui-ci n’a pas changé.",
     "rhythmUnverified": "Les enregistrements vérifiés ne permettent pas d’établir un profil comparable.",
     "fullPace": "Débit avec pauses",

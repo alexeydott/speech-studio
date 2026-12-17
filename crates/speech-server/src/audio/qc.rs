@@ -38,6 +38,9 @@ pub struct Check {
     /// The words recognition heard with their start and end in the take, seconds: the export's word timings.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub timed: Vec<(String, f64, f64)>,
+    /// Versioned binding of the ASR timings to the exact local input bytes and language.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timing_proof: Option<String>,
     /// The words the check found said otherwise, as it compared them: numbers and the like read out on both sides.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub off: Vec<WordOp>,
@@ -50,6 +53,12 @@ pub const ISSUES: [&str; 13] = ["tail", "stretched", "gap", "repeat", "noise", "
 /// The defects in the interface's language, for a message.
 pub fn issue_names(issues: &[String]) -> String {
     issues.iter().map(|i| crate::i18n::tr(&format!("qc-issue-{i}"), Vec::new())).collect::<Vec<_>>().join(", ")
+}
+
+pub(crate) fn timing_proof(audio_sha256: &str, lang: &str, timed: &[(String, f64, f64)]) -> Option<String> {
+    if timed.is_empty() || timed.iter().any(|(_, a, b)| !a.is_finite() || !b.is_finite()) { return None; }
+    let bytes = serde_json::to_vec(&("rhythm-timing-v1", audio_sha256, lang, timed)).ok()?;
+    Some(blake3::hash(&bytes).to_hex().to_string())
 }
 
 impl Check {

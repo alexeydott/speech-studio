@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ActingContext, type ActingScope, type StylePreview } from "../src/lib/performance/editor";
 import { directorApi } from "../src/lib/directorReview";
 import DeliveryDialog from "../src/components/speech/DeliveryDialog";
+import StyleEditor from "../src/components/performance/StyleEditor";
 import DirectorCompare from "../src/components/speech/DirectorCompare";
 import { act_ } from "./support/mount";
 import { block, take } from "./support/factories";
@@ -60,6 +61,56 @@ it("keeps legacy delivery untouched without a scope", async () => {
   const m = await mount();
   expect(m.button("styleEditor.title")).toBeUndefined();
   expect(m.button("speech.deliveryApply").disabled).toBe(true);
+});
+
+it("drops rhythm proposals when the measured pause axis is disabled and does not resurrect them", async () => {
+  const person = await import("../src/lib/person");
+  vi.spyOn(person, "byPerson").mockReturnValue(true);
+  const s = scope();
+  s.binding = { schema: 1, blockId: "b", mode: "explicit", styleRev: "calm@3" };
+  s.styles = [{ ...s.styles[0], analyzerVersion: "acting-relative-rhythm-v1", features: {
+    rhythm_clause_pause_ratio: { low:1.6, high:1.6, confidence:1, origin:"measured", observations:["one","two"] },
+  } }];
+  s.proposeRhythmPauses = vi.fn(async () => ({
+    status:"ready" as const, suggestions:[{kind:"clause" as const, after:1,ms:180,baselineMs:120}],
+  }));
+  const m = await mount(s);
+  await m.click("actingRhythmProposal.suggest");
+  expect(m.button("actingRhythmProposal.add")).toBeDefined();
+  await m.check("actingStyleMeasure.clauseRatio");
+  expect(m.button("actingRhythmProposal.suggest").disabled).toBe(true);
+  expect(m.button("actingRhythmProposal.add")).toBeUndefined();
+  await m.check("actingStyleMeasure.clauseRatio");
+  expect(m.button("actingRhythmProposal.suggest").disabled).toBe(false);
+  expect(m.button("actingRhythmProposal.add")).toBeUndefined();
+  expect(s.apply).not.toHaveBeenCalled();
+});
+
+it("keeps an unsaved author cue when a measured profile replaces the selected style", async () => {
+  const div = document.createElement("div"), root = createRoot(div);
+  cleanup.push(() => act_(() => root.unmount()));
+  const s = scope(), input = { current: document.createElement("textarea") };
+  s.binding = { schema: 1, blockId:"b", mode:"explicit", styleRev:"calm@3" };
+  const render = (draft?: ActingScope["styles"][number]) => act_(() => root.render(h(StyleEditor, {
+    pid:"book", block:source, scope:s, input, startOpen:true, measuredStyle:draft, onSaved:vi.fn(), onCompare:vi.fn(),
+  })));
+  const cue = () => [...div.querySelectorAll("label")].find(el => el.textContent?.includes("styleEditor.intent"))!.querySelector("input")!;
+  const button = (key: string) => [...div.querySelectorAll("button")].find(b => b.textContent === key);
+  await render();
+  await act_(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(cue(), "Unsaved cue");
+    cue().dispatchEvent(new Event("input", { bubbles:true }));
+  });
+  await act_(() => button("styleEditor.preview")!.click());
+  expect(s.preview).toHaveBeenCalledTimes(1);
+  const draft = { ...s.styles[0], id:"measured", name:"Measured profile", analyzerVersion:"acting-relative-rhythm-v1" };
+  await render(draft);
+  expect(cue().value).toBe("Unsaved cue");
+  expect(button("styleEditor.apply")).toBeUndefined();
+  await act_(() => button("styleEditor.preview")!.click());
+  expect(s.preview).toHaveBeenLastCalledWith(
+    expect.objectContaining({styleRev:"measured@3",intent:"Unsaved cue"}), expect.anything(),
+  );
 });
 
 it("P06 previews unlink without changing the recording and requires explicit loss acceptance", async () => {

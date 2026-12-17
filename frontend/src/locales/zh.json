@@ -78,6 +78,9 @@
     "saveFailed": "无法保存演绎模式设置。"
   },
   "actingRhythmProposal": {
+    "controlHint": "建议使用完整的实测配置。请把强度设为 100%，并保留节奏设置。将建议添加到草稿并应用之前，不会有任何改动。",
+    "timing_unverified": "无法验证词语时间与此音频是否一致。请重新对中性版本执行本地文本检查。",
+    "author_constraint": "现有的导演提示或停顿限制阻止提出节奏建议。",
     "suggest": "建议相对停顿",
     "hint": "根据此台词已核对的中性音轨提出建议，不会更改音频。",
     "row": "在“{{text}}”处：{{ms}} 毫秒（基准 {{base}} 毫秒）",
@@ -88,6 +91,10 @@
     "no_verified_boundary": "未找到可靠的目标停顿边界。"
   },
   "actingStyleMeasure": {
+    "wordRatio": "词间停顿比例",
+    "clauseRatio": "分句间停顿比例",
+    "sentenceRatio": "句间停顿比例",
+    "manualReviewRequired": "使用前请手动核查。",
     "reuse": "在项目发生更改前，可在同一项目的其他台词中选择此草稿。",
     "rhythmUnverified": "已核对的录音不足以建立可比较的演绎风格。",
     "fullPace": "含停顿的语速",

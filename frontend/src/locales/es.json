@@ -78,6 +78,9 @@
     "saveFailed": "No se pudo guardar el ajuste del modo de interpretación."
   },
   "actingRhythmProposal": {
+    "controlHint": "Las sugerencias usan todo el perfil medido. Ajusta la intensidad al 100 % y mantén activados los controles de ritmo. No se cambia nada hasta añadir y aplicar la sugerencia.",
+    "timing_unverified": "No se pudo verificar que los tiempos de las palabras correspondan a este audio. Vuelve a comprobar el texto de la toma neutra localmente.",
+    "author_constraint": "La dirección o las restricciones de pausa impiden sugerir otro ritmo.",
     "suggest": "Sugerir pausas relativas",
     "hint": "Sugerencias basadas en una toma neutra verificada de esta frase. No cambian el audio.",
     "row": "En «{{text}}»: {{ms}} ms (base {{base}} ms)",
@@ -88,6 +91,10 @@
     "no_verified_boundary": "No se encontró un límite fiable para la pausa."
   },
   "actingStyleMeasure": {
+    "wordRatio": "Proporción de pausas entre palabras",
+    "clauseRatio": "Proporción de pausas entre cláusulas",
+    "sentenceRatio": "Proporción de pausas entre frases",
+    "manualReviewRequired": "Revísalo manualmente antes de utilizarlo.",
     "reuse": "Puedes elegir este borrador en otra frase del mismo proyecto mientras no cambie.",
     "rhythmUnverified": "Las grabaciones revisadas no permiten crear un perfil comparable.",
     "fullPace": "Ritmo con pausas",

@@ -78,6 +78,9 @@
     "saveFailed": "Could not save the acting-mode setting."
   },
   "actingRhythmProposal": {
+    "controlHint": "Suggestions use the full measured profile. Set intensity to 100% and keep its rhythm controls enabled. Nothing changes until you add a suggestion to the draft and apply it.",
+    "timing_unverified": "Word timings could not be verified against this audio. Run the local text check again on the neutral take.",
+    "author_constraint": "Existing direction or pause constraints prevent rhythm suggestions.",
     "suggest": "Suggest relative pauses",
     "hint": "Approximate suggestions from the checked neutral take of this line. They do not change the audio.",
     "row": "At “{{text}}”: {{ms}} ms (baseline {{base}} ms)",
@@ -88,6 +91,10 @@
     "no_verified_boundary": "No reliable target pause boundary was found."
   },
   "actingStyleMeasure": {
+    "wordRatio": "Pause ratio between words",
+    "clauseRatio": "Pause ratio between clauses",
+    "sentenceRatio": "Pause ratio between sentences",
+    "manualReviewRequired": "Review this manually before relying on it.",
     "reuse": "You can now choose this draft on another line in the same project before the project changes.",
     "rhythmUnverified": "The reviewed recordings do not establish a comparable delivery profile.",
     "fullPace": "Pace with pauses",

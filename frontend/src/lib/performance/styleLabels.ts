@@ -6,6 +6,9 @@ const axes = {
   rhythm_word_quiet_fraction: "actingStyleMeasure.between_words",
   rhythm_clause_quiet_fraction: "actingStyleMeasure.clause",
   rhythm_sentence_quiet_fraction: "actingStyleMeasure.sentence",
+  rhythm_word_pause_ratio: "actingStyleMeasure.wordRatio",
+  rhythm_clause_pause_ratio: "actingStyleMeasure.clauseRatio",
+  rhythm_sentence_pause_ratio: "actingStyleMeasure.sentenceRatio",
   contrast_db: "styleEditor.axisContrast",
   span_st: "styleEditor.axisPitch",
   final_st_per_s: "styleEditor.axisEnding",
@@ -44,6 +47,7 @@ const reasons = {
   no_gradation: "styleEditor.noGradation", no_direct_control: "styleEditor.rankOnly",
   style_rhythm_unverified: "actingStyleMeasure.rhythmUnverified",
   no_verified_rhythm_control: "actingStyleMeasure.noVerifiedControl",
+  manual_review_required: "actingStyleMeasure.manualReviewRequired",
   pace_requires_language_calibration: "actingStyleMeasure.needsLanguageCalibration",
   rank_only: "styleEditor.rankOnly",
 } as const;

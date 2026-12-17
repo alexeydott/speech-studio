@@ -5,7 +5,6 @@ use crate::performance::types::{Origin, StyleRevision};
 use crate::speech::{acting::raw_take, jobs, project::Take};
 
 const MAX_SUGGESTIONS: usize = 16;
-const MAX_BASELINE_SECONDS: f64 = 30.;
 
 #[derive(Clone, Copy)]
 enum Class {
@@ -144,19 +143,10 @@ fn unavailable(reason: &'static str) -> Value {
 }
 
 fn usable_take(take: &Take, text: &str, spoken: &str, voice: &str) -> bool {
-    take.source == "synth"
+    raw_take::timing_candidate(take)
         && take.text == text
         && take.spoken == spoken
         && take.voice == voice
-        && take.cut.is_none()
-        && take.alignment.is_none()
-        && take.duration.is_finite()
-        && (0.1..=MAX_BASELINE_SECONDS).contains(&take.duration)
-        && !take.fit_over
-        && take.fit_stretch == 1.
-        && take.native_speed == 1.
-        && take.flawed.is_empty()
-        && take.inserted_silence.unwrap_or_default() == 0.
         && take
             .qc
             .as_ref()
@@ -201,24 +191,29 @@ pub(super) fn dispatch(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Resul
         Some("zh") => "zh@1",
         _ => return Ok(unavailable("wrong_language")),
     };
-    let src = match source(st, s, bid, profile, None) {
-        Err(Error::Conflict) => return Err(Error::Conflict),
-        Err(_) => return Ok(unavailable("baseline_required")),
-        Ok(src) => src,
-    };
-    if src.seed.language_plan.speech_lang.effective != style.sample_lang {
+    let binding = crate::speech::project::acting::binding(&project, block);
+    let frozen = binding.and_then(|b| b.language_plan.as_ref());
+    let role = project.performance.iter().flat_map(|p| p.characters.iter().flatten())
+        .find(|c| c.speaker == block.speaker);
+    let spoken = frozen.map(|l| l.speech_lang.effective.as_str())
+        .or_else(|| (!block.lang.is_empty()).then_some(block.lang.as_str()))
+        .or_else(|| role.and_then(|c| c.speech_lang.as_deref()))
+        .unwrap_or_else(|| project.lang_of(block));
+    if !matches!(spoken, "" | "auto" | "und") && spoken != style.sample_lang {
         return Ok(unavailable("wrong_language"));
     }
-    if src.projection.source != block.text
-        || !src.seed.language_plan.segments.is_empty()
-        || src
-            .opts
-            .binding
-            .locks
-            .iter()
-            .flatten()
-            .any(|key| key == "pause")
+    let pause_locked = |key: &String| key == "pause" || key.starts_with("pause:");
+    if binding.is_some_and(|b| b.locks.iter().flatten().any(pause_locked))
+        || role.is_some_and(|role| role.locks.iter().any(pause_locked))
+        || !block.direction.trim().is_empty()
+        || block.pause_ms.is_some()
+        || binding.is_some_and(|b| b.intent.is_some())
+        || speech_text::markup::has_explicit_pause(&block.text)
+        || binding.is_some_and(|b| b.axes.iter().flatten().any(|(key, _)| key.starts_with("pause:")))
     {
+        return Ok(unavailable("author_constraint"));
+    }
+    if block.own_ref.is_some() || crate::speech::text::visible(&block.text) != block.text {
         return Ok(unavailable("baseline_required"));
     }
     let Some(voice) = project.voice_of(block) else {
@@ -230,19 +225,39 @@ pub(super) fn dispatch(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Resul
     else {
         return Ok(unavailable("baseline_required"));
     };
+    if !raw_take::timing_candidate(take) || take.text != block.text || take.voice != voice {
+        return Ok(unavailable("baseline_required"));
+    }
+    let Some(qc) = take.qc.as_ref().filter(|q| q.ok() && q.text_checked && !q.timed.is_empty()) else {
+        return Ok(unavailable("baseline_required"));
+    };
+    let Some(proof) = qc.timing_proof.as_ref() else {
+        return Ok(unavailable("timing_unverified"));
+    };
+    let src = match source(st, s, bid, profile, None) {
+        Err(Error::Conflict) => return Err(Error::Conflict),
+        Err(Error::Sample(code)) if code == "wrong_language" => return Ok(unavailable("wrong_language")),
+        Err(_) => return Ok(unavailable("baseline_required")),
+        Ok(src) => src,
+    };
+    if src.seed.language_plan.speech_lang.effective != style.sample_lang {
+        return Ok(unavailable("wrong_language"));
+    }
+    if src.projection.source != block.text || !src.seed.language_plan.segments.is_empty() {
+        return Ok(unavailable("baseline_required"));
+    }
     let paths = api::paths(st);
-    if !usable_take(
-        take,
-        &block.text,
-        &crate::speech::text::visible(&src.projection.engine),
-        &voice,
-    ) || !jobs::block_key(&paths, &project, block).is_ok_and(|key| key == take.key)
+    if !usable_take(take, &block.text, &crate::speech::text::visible(&src.projection.engine), &voice)
+        || !jobs::block_key(&paths, &project, block).is_ok_and(|key| key == take.key)
     {
         return Ok(unavailable("baseline_required"));
     }
-    let Ok((pcm, rate)) = raw_take::decode_kept_take(&paths, &s.pid, take) else {
-        return Ok(unavailable("baseline_required"));
+    let Ok((pcm, rate, audio_hash)) = raw_take::decode_kept_take_hashed(&paths, &s.pid, take, 8 * 1024 * 1024) else {
+        return Ok(unavailable("timing_unverified"));
     };
+    if crate::audio::qc::timing_proof(&audio_hash, &style.sample_lang, &qc.timed).as_ref() != Some(proof) {
+        return Ok(unavailable("timing_unverified"));
+    }
     let locked: Vec<_> = src
         .opts
         .binding
@@ -253,7 +268,7 @@ pub(super) fn dispatch(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Resul
         .collect();
     let suggestions = propose(
         &src.projection,
-        &take.qc.as_ref().ok_or(Error::Conflict)?.timed,
+        &qc.timed,
         &pcm,
         rate,
         &style,
@@ -272,6 +287,30 @@ mod tests {
     use super::*;
     use crate::performance::types::Feature;
     const SR: u32 = 16_000;
+
+    #[test]
+    fn baseline_excludes_directed_takes_and_proof_binds_audio_language_and_timings() {
+        let timed = ru_timed();
+        let mut take = Take {
+            source: "synth".into(), text: "Text".into(), spoken: "Text".into(),
+            voice: "voice".into(), duration: 1., native_speed: 1., fit_stretch: 1.,
+            qc: Some(crate::audio::qc::Check {
+                text_checked: true, passed: true, timed: timed.clone(), ..Default::default()
+            }), ..Default::default()
+        };
+        assert!(usable_take(&take, "Text", "Text", "voice"));
+        assert!(take.qc.as_ref().unwrap().timing_proof.is_none());
+        take.direction = "Whisper".into();
+        assert!(!usable_take(&take, "Text", "Text", "voice"));
+        let proof = crate::audio::qc::timing_proof;
+        let original = proof("file-a", "ru", &timed);
+        assert!(original.is_some());
+        assert_ne!(original, proof("file-b", "ru", &timed));
+        assert_ne!(original, proof("file-a", "zh", &timed));
+        let mut changed = timed;
+        changed[0].1 += 0.01;
+        assert_ne!(original, proof("file-a", "ru", &changed));
+    }
 
     fn projection(text: &str, lang: &str) -> Projection {
         let opts = speech_text::prep::Opts {

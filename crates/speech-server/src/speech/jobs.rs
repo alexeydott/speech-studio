@@ -2038,15 +2038,27 @@ fn check_run(p: &SpeechPaths, pid: &str, made: &BTreeMap<String, Vec<u32>>, reco
                 let mut files = Vec::new();
                 for &(id, take) in batch {
                     crate::jobs::check_cancelled()?;
-                    let input = CheckAudio::prepare(takes_dir(p, pid).join(&take.file), take)?;
+                    let snapshot = if super::acting::raw_take::timing_candidate(take) {
+                        tempfile::Builder::new().prefix("qc-timing-").tempdir().ok().and_then(|dir| {
+                            super::acting::raw_take::stage_timing_input(p, pid, take, dir.path()).ok()
+                                .map(|(path, hash)| (CheckAudio { path, _work: Some(dir) }, Some(hash)))
+                        })
+                    } else { None };
+                    let (input, hash) = match snapshot {
+                        Some(snapshot) => snapshot,
+                        None => (CheckAudio::prepare(takes_dir(p, pid).join(&take.file), take)?, None),
+                    };
                     files.push((input.path.clone(), lang.clone(), id.clone()));
-                    inputs.push(input);
+                    inputs.push((input, hash));
                 }
                 crate::jobs::check_cancelled()?;
                 let mut results = crate::app::recognition::transcribe_many(&p.repo_root, &p.models_root, &files)?;
-                for (&(id, take), input) in batch.iter().zip(inputs) {
+                for (&(id, take), (input, hash)) in batch.iter().zip(inputs) {
                     let heard = results.remove(&input.path).ok_or_else(|| format!("{}: not recognised", input.path.display()))?;
-                    heard_all.insert((id.clone(), take.n), (lang.clone(), heard));
+                    let hash = hash.filter(|expected| {
+                        crate::setup::sha256_file(&input.path, &|| false).ok().flatten().as_ref() == Some(expected)
+                    });
+                    heard_all.insert((id.clone(), take.n), (lang.clone(), heard, hash));
                 }
                 Ok(())
             })?;
@@ -2131,7 +2143,7 @@ fn check_run(p: &SpeechPaths, pid: &str, made: &BTreeMap<String, Vec<u32>>, reco
                 None
             };
             let mut check = if asr_on {
-                let Some((language, result)) = heard_all.remove(&(id.clone(), take.n)) else { continue };
+                let Some((language, result, hash)) = heard_all.remove(&(id.clone(), take.n)) else { continue };
                 if language != lang { continue; }
                 let heard = result?;
                 let own_without_words = take.source == "own" && heard.words.is_empty();
@@ -2140,6 +2152,7 @@ fn check_run(p: &SpeechPaths, pid: &str, made: &BTreeMap<String, Vec<u32>>, reco
                     take, &spoken, &b.text, &lang, &normalization_language, &strictness, heard,
                     sound.as_ref().map(|(_, (f, _))| f),
                 )?;
+                c.timing_proof = hash.and_then(|h| crate::audio::qc::timing_proof(&h, &lang, &c.timed));
                 if own_without_words || non_speech(p, &file)? {
                     c.issues.push("noise".to_string());
                 }
