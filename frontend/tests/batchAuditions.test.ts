@@ -2,7 +2,8 @@ import { createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import BatchAuditions from "../src/components/performance/BatchAuditions";
-import type { BatchActions } from "../src/lib/performance/batch";
+import * as person from "../src/lib/person";
+import type { BatchActions, BatchRun } from "../src/lib/performance/batch";
 import { block, chapter, speechProject } from "./support/factories";
 import { act_ } from "./support/mount";
 
@@ -76,4 +77,42 @@ it("prefills only the proposed chapter and visible stable IDs without previewing
     expect(actions.preview).toHaveBeenCalledExactlyOnceWith("c",["a"],undefined,expect.any(AbortSignal));
     expect(actions.start).not.toHaveBeenCalled();
   } finally {await act_(() => root.unmount());}
+});
+
+it("lets the same batch report and cancel after unrelated editor capabilities disappear", async () => {
+  const trust = vi.spyOn(person,"byPerson").mockReturnValue(true);
+  const el=document.createElement("div"), root=createRoot(el);
+  const project=speechProject({chapters:[chapter("c",[block("a","first"),block("b","next")])]});
+  const run:BatchRun={
+    id:"reviewed",abandon:vi.fn(),
+    status:vi.fn(async () => ({running:true,cancel_requested:false,outcome:null})),
+    cancel:vi.fn(async () => ({running:false,cancel_requested:true,
+      outcome:{stop:"cancelled",revision:8,published:[{blockId:"a",take:1,planId:"p",revision:8}],alreadyCurrent:[],nextBlock:"b"}})),
+  };
+  const actions:BatchActions={revision:7,preview:vi.fn(async () => ({batch_plan_id:"preview",revision:7,
+    rows:[{blockId:"a",staleHistory:false,outcome:{status:"ready",plan_id:"p",losses:[],cost:1}}]})),start:vi.fn(async () => run)};
+  const entry={chapter:"c",serial:1,selectedIds:["a"]};
+  const draw=(current?:BatchActions) => act_(() => root.render(createElement(BatchAuditions,{pid:"p",project,actions:current,entry,visible:true,onJump:vi.fn()})));
+  const button=(label:string) => [...el.querySelectorAll("button")].find(b => b.textContent === label)!;
+  try {
+    await draw(actions);
+    await act_(() => button("actingBatch.preview").click());
+    const ack=[...el.querySelectorAll("label")].find(row => row.textContent?.includes("actingBatch.acceptRow"))!.querySelector("input")!;
+    await act_(() => ack.click());
+    await act_(() => button("actingBatch.start").click());
+    expect(run.status).toHaveBeenCalled();
+    await draw(undefined);
+    expect(el.textContent).toContain("actingBatch.running");
+    expect(button("actingBatch.cancel").disabled).toBe(false);
+    expect(run.abandon).not.toHaveBeenCalled();
+    await act_(() => window.dispatchEvent(new Event("pagehide")));
+    expect(run.abandon).toHaveBeenCalledOnce();
+    await act_(() => button("actingBatch.cancel").click());
+    expect(run.cancel).toHaveBeenCalledOnce();
+    expect(el.textContent).toContain("actingBatch.cancelled");
+    expect(el.textContent).toContain("#1");
+    expect(actions.start).toHaveBeenCalledOnce();
+    await act_(() => window.dispatchEvent(new Event("pagehide")));
+    expect(run.abandon).toHaveBeenCalledOnce();
+  } finally { await act_(() => root.unmount()); trust.mockRestore(); }
 });

@@ -19,6 +19,7 @@ export interface BatchRun {
   id: string;
   status(signal: AbortSignal): Promise<BatchStatus>;
   cancel(signal: AbortSignal): Promise<BatchStatus>;
+  abandon(): void;
 }
 export interface BatchActions {
   revision: number;

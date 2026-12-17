@@ -699,11 +699,16 @@ common request fields.
 |---|---|
 | /batch/preview | `chapter`, `selected_ids` (1–32 stable block IDs), optional `resume` (visible block ID). Read-only project preview returns `batch_plan_id`, `revision`, and per-block `rows` with `staleHistory` and a `blocked`, `current` or `ready` outcome. A ready row carries exact ordered losses and its render cost. |
 | /batch/start | `batch_plan_id`, `accepted` rows `{block,losses}` from that exact preview, at its revision. The user explicitly grants a nonempty subset of ready rows. Returns `batch_id`. Use the same request ID and payload for a transport retry. |
-| /batch/status, /batch/cancel | `batch_id`; returns `running`, `cancel_requested`, and a nullable terminal `outcome`. Keep the same editor lease, issue a fresh request ID for each poll, and keep the preview revision across the job's own revision changes. Neither call allocates a replay slot or renews the lease; cancellation signals only a still-running batch and can be repeated safely. |
+| /batch/status, /batch/cancel | `batch_id`; returns `running`, `cancel_requested`, and a nullable terminal `outcome`. Keep the same editor lease, issue a fresh request ID for each poll, and keep the preview revision across the job's own revision changes. Neither call allocates a replay slot or renews the editor lease. The original owner/nonce, batch ID and start revision remain required after the editor expires. |
 
 The terminal outcome contains the stop reason, revision, published take receipts,
-already current block IDs, and `nextBlock` (possibly null). Cancellation stops
-future candidates without deleting published audio. Results are listen-only.
+already current block IDs, and `nextBlock` (possibly null). The explicit batch grant
+has an absolute two-hour deadline (including queue time), independent of the ten-minute
+private editor lease. A maximum of 64 scoped receipts is retained, through 30 minutes
+after that deadline; a new batch in the same editor replaces its prior receipt.
+Polling never preserves the microphone, private samples or other editor permissions.
+Cancellation and explicit project/window close stop future candidates without deleting
+published audio. Idle expiry alone does not cancel the batch. Results are listen-only.
 A next block is only a resume point: preview it against the new revision and
 obtain a fresh grant. No batch route changes active takes or approves them.
 

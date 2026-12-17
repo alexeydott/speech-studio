@@ -5,13 +5,13 @@ use crate::speech::{
     chapter_batch as chapter, jobs::acting as engine, scene_persistence::SceneError,
 };
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::{Duration, Instant}};
 
 const CAP: usize = 32;
 #[derive(Default)]
 pub(super) struct Slot {
     pending: Option<Pending>,
-    active: Option<Active>,
+    active: Option<Arc<Active>>,
 }
 struct Pending {
     id: String,
@@ -19,8 +19,9 @@ struct Pending {
     actor: String,
     scope: chapter::Batch,
 }
-struct Active {
-    id: String,
+pub(super) struct Active {
+    pub(super) id: String,
+    retain_until: Instant,
     revision: u64,
     cancel: batch::Cancel,
     outcome: Arc<Mutex<Option<batch::Outcome>>>,
@@ -28,7 +29,7 @@ struct Active {
 impl Slot {
     pub(super) fn cancel(&self) {
         if let Some(a) = &self.active {
-            a.cancel.request()
+            let _ = a.request_close();
         }
     }
     fn running(&self) -> Result<bool, Error> {
@@ -86,7 +87,7 @@ fn seed(p: &project::SpeechProject, bid: &str) -> u64 {
 
 fn inspect(
     st: &AppState,
-    e: &Editor,
+    closed: &Arc<AtomicBool>,
     s: &Scope,
     cid: &str,
     ids: &[String],
@@ -95,7 +96,8 @@ fn inspect(
     if ids.is_empty() || ids.len() > CAP {
         return Err(Error::Invalid);
     }
-    e.check()?;
+    let check = || if closed.load(Ordering::Acquire) { Err(Error::Conflict) } else { Ok(()) };
+    check()?;
     let p = current(st, s)?;
     let paths = api::paths(st);
     let no_goals = BTreeMap::new();
@@ -127,7 +129,7 @@ fn inspect(
         ) {
             continue;
         }
-        e.check()?;
+        check()?;
         let bid = &row.block_id;
         let binding = bindings[bid.as_str()];
         let b = p.blocks().find(|b| &b.id == bid).ok_or(Error::Conflict)?;
@@ -189,7 +191,7 @@ fn inspect(
         if render::check_installed(&paths, &ticket.plan).is_err() {
             continue;
         }
-        ticket.lease = Some(e.closed.clone());
+        ticket.lease = Some(closed.clone());
         tickets.insert(bid.clone(), Arc::new(ticket));
     }
     let goals = tickets
@@ -227,7 +229,7 @@ fn inspect(
             row.outcome = (*reason).into();
         }
     }
-    e.check()?;
+    check()?;
     Ok((review, tickets))
 }
 
@@ -239,7 +241,7 @@ pub(super) fn preview(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result
         .get("resume")
         .map(|v| v.as_str().filter(|s| !s.is_empty()).ok_or(Error::Invalid))
         .transpose()?;
-    let (view, _) = inspect(st, e, s, cid, &ids, resume)?;
+    let (view, _) = inspect(st, &e.closed, s, cid, &ids, resume)?;
     let mut slot = e.batch.lock().map_err(|_| Error::Busy)?;
     if slot.running()? {
         return Err(Error::Conflict);
@@ -260,6 +262,7 @@ pub(super) async fn start(
     e: Arc<Editor>,
     s: Scope,
     v: Value,
+    store: impl FnOnce(Arc<Active>) -> Result<(), Error>,
 ) -> Result<Value, Error> {
     let id = field(&v, "batch_plan_id")?;
     let acks: Vec<Ack> =
@@ -294,22 +297,22 @@ pub(super) async fn start(
         // Only ready preview rows have a compatible pinned reference. If the
         // model disappeared since preview, keep the pending authorization.
         render::check_wespeaker(&st.models_root, similarity)?;
-        let cancel = batch::Cancel::new();
-        let outcome = Arc::new(Mutex::new(None));
         let bid = Uuid::new_v4().to_string();
-        slot.active = Some(Active {
-            id: bid.clone(),
-            revision: s.expected_revision,
-            cancel: cancel.clone(),
-            outcome: outcome.clone(),
-        });
+        let active = Arc::new(Active::new(&bid, s.expected_revision, Instant::now()));
+        // Register while the reviewed start still owns the live editor and before
+        // consuming the authorization. A full table does not start anything.
+        store(active.clone())?;
+        let cancel = active.cancel.clone();
+        let outcome = active.outcome.clone();
+        slot.active = Some(active);
         slot.pending = None;
         (proof, cancel, outcome, bid)
     };
     let owner = s.owner;
+    let budget = e.budget.clone();
     tokio::spawn(async move {
         let result = batch::run(&st.jobs, proof, cancel.clone(), |n| {
-            let editor = e.clone();
+            let budget = budget.clone();
             let st = st.clone();
             let flag = cancel.clone();
             async move {
@@ -321,10 +324,10 @@ pub(super) async fn start(
                 };
                 let ss = scope.clone();
                 let st1 = st.clone();
-                let e1 = editor.clone();
+                let batch_closed = flag.flag().clone();
                 let b1 = bid.clone();
                 let (view, mut tickets) =
-                    blocking(move || inspect(&st1, &e1, &ss, &cid, &[b1], None))
+                    blocking(move || inspect(&st1, &batch_closed, &ss, &cid, &[b1], None))
                         .await
                         .map_err(stop)?;
                 let child = if let Some(t) = tickets.remove(&bid).filter(|_| {
@@ -350,7 +353,7 @@ pub(super) async fn start(
                         rate: None,
                     };
                     req.check(&t.plan).map_err(|_| batch::Stop::Rejected)?;
-                    let run = render::worker(st, editor, scope, t, req, losses, Some(flag))
+                    let run = render::worker(st, render::WorkerAuthority::Batch(flag, budget), scope, t, req, losses)
                         .await
                         .map_err(stop)?;
                     Some(batch::Child { plan_id, run })
@@ -369,27 +372,43 @@ pub(super) async fn start(
     Ok(json!({"batch_id":bid}))
 }
 
-pub(super) fn status(e: &Editor, s: &Scope, v: &Value, stop: bool) -> Result<Value, Error> {
-    let id = field(v, "batch_id")?;
-    let slot = e.batch.lock().map_err(|_| Error::Busy)?;
-    e.check()?;
-    let a = slot
-        .active
-        .as_ref()
-        .filter(|a| a.id == id)
-        .ok_or(Error::Missing)?;
-    // Check the revision that authorized the batch, not the current project
-    // revision: each completed listening take may advance the latter.
-    if s.expected_revision != a.revision {
-        return Err(Error::Conflict);
+impl Active {
+    fn new(id: &str, revision: u64, now: Instant) -> Self {
+        Self {
+            id: id.into(),
+            revision,
+            retain_until: now + batch::MAX_RUNTIME + Duration::from_secs(30 * 60),
+            cancel: batch::Cancel::at(now),
+            outcome: Arc::new(Mutex::new(None)),
+        }
     }
-    let outcome = a.outcome.lock().map_err(|_| Error::Busy)?;
-    if stop && outcome.is_none() {
-        a.cancel.request();
+
+    pub(super) fn retained(&self, now: Instant) -> bool {
+        now < self.retain_until
     }
-    Ok(
-        json!({"running":outcome.is_none(),"outcome":*outcome,"cancel_requested":a.cancel.requested()}),
-    )
+
+    pub(super) fn request_close(&self) -> Result<(), Error> {
+        let outcome = self.outcome.lock().map_err(|_| Error::Busy)?;
+        if outcome.is_none() {
+            self.cancel.request();
+        }
+        Ok(())
+    }
+
+    pub(super) fn status(&self, revision: u64, stop: bool) -> Result<Value, Error> {
+        // Check the revision that authorized the batch, not the current project
+        // revision: each completed listening take may advance the latter.
+        if revision != self.revision {
+            return Err(Error::Conflict);
+        }
+        let outcome = self.outcome.lock().map_err(|_| Error::Busy)?;
+        if stop && outcome.is_none() {
+            self.cancel.request();
+        }
+        // A terminal success remains a success even after its old deadline.
+        let cancelled = self.cancel.flag().load(Ordering::Acquire);
+        Ok(json!({"running":outcome.is_none(),"outcome":*outcome,"cancel_requested":cancelled}))
+    }
 }
 
 #[cfg(test)]
@@ -423,7 +442,7 @@ mod tests {
                 owner: e.nonce,
                 expected_revision: storage::load_with_revision(&st.workspace, &pid).unwrap().1,
             };
-            let (view, tickets) = inspect(&st, &e, &s, &chapter, &[bid.clone()], None).unwrap();
+            let (view, tickets) = inspect(&st, &e.closed, &s, &chapter, &[bid.clone()], None).unwrap();
             assert!(tickets.is_empty());
             assert_eq!(json!(view.rows[0].outcome), json!({"status":"blocked","reason":expected}));
             if !preset {
@@ -441,7 +460,7 @@ mod tests {
                 });
                 assert!(matches!(
                     start(st.clone(), e.clone(), s,
-                        json!({"batch_plan_id":"previous-preview","accepted":[{"block":bid,"losses":[]}]})).await,
+                        json!({"batch_plan_id":"previous-preview","accepted":[{"block":bid,"losses":[]}]}), |_| Ok(())).await,
                     Err(Error::Unavailable(render::MISSING_WESPEAKER)),
                 ));
                 let slot = e.batch.lock().unwrap();
@@ -454,13 +473,8 @@ mod tests {
 }
 
 #[cfg(test)]
-pub(super) fn seed_test_run(e: &Editor, id: &str, revision: u64) -> Arc<Mutex<Option<batch::Outcome>>> {
-    let outcome = Arc::new(Mutex::new(None));
-    e.batch.lock().unwrap().active = Some(Active {
-        id: id.into(),
-        revision,
-        cancel: batch::Cancel::new(),
-        outcome: outcome.clone(),
-    });
-    outcome
+pub(super) fn seed_test_run(e: &Editor, id: &str, revision: u64) -> (Arc<Active>, Arc<Mutex<Option<batch::Outcome>>>) {
+    let active = Arc::new(Active::new(id, revision, Instant::now()));
+    e.batch.lock().unwrap().active = Some(active.clone());
+    (active.clone(), active.outcome.clone())
 }

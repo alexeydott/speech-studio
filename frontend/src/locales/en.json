@@ -123,6 +123,7 @@
     "acting_store_failed": "The audition could not be saved. The active take was not replaced."
   },
   "actingBatch": {
+    "timeLimit": "A reviewed batch can run for up to two hours. Leaving the project stops future auditions; saved takes stay.",
     "title": "Chapter audition batch",
     "listenOnly": "Batch outputs are for listening only. The active takes stay unchanged.",
     "configure": "Select blocks for preview",

@@ -172,7 +172,10 @@ export const actingTransport: ActingTransport = {
           if (!result.running && !refreshed) { refreshed = true; started = false; verified = undefined; startRequest = undefined; refresh(); }
           return result;
         };
-        return {id:batch_id,status:signal => read("status",signal),cancel:signal => read("cancel",signal)};
+        return {
+          id:batch_id,status:signal => read("status",signal),cancel:signal => read("cancel",signal),
+          abandon() { void post(session,"/batch/cancel",{batch_id},undefined,undefined,true).catch(() => undefined); },
+        };
       },
     };
   },

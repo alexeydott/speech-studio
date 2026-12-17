@@ -57,7 +57,7 @@ struct Editor {
     batch: Mutex<batch_route::Slot>,
     ticket: Mutex<Option<render::Ticket>>,
     restored_proof: Mutex<Option<reattest::Proof>>,
-    budget: Mutex<render::Budget>,
+    budget: Arc<Mutex<render::Budget>>,
     draft: Mutex<Option<Draft>>,
     advisory_runs: Mutex<std::collections::BTreeSet<String>>,
     line: Mutex<line::Workspace>,
@@ -78,10 +78,18 @@ impl Editor {
         Ok(guard)
     }
     fn revoke(&self) {
+        self.revoke_with_batch(true);
+    }
+    fn expire(&self) {
+        self.revoke_with_batch(false);
+    }
+    fn revoke_with_batch(&self, cancel_batch: bool) {
         self.closed.store(true, Ordering::Release);
         self.clear_audition();
-        if let Ok(batch) = self.batch.lock() {
-            batch.cancel()
+        if cancel_batch {
+            if let Ok(batch) = self.batch.lock() {
+                batch.cancel()
+            }
         }
         let _guard = self.lifecycle.lock().unwrap_or_else(|p| p.into_inner());
         self.capture.close_owner(self.nonce);
@@ -124,7 +132,7 @@ impl Editor {
             batch: Mutex::default(),
             ticket: Mutex::default(),
             restored_proof: Mutex::default(),
-            budget: Mutex::default(),
+            budget: Arc::default(),
             draft: Mutex::new(None),
             advisory_runs: Mutex::default(),
             line: Mutex::default(),
@@ -460,16 +468,20 @@ fn intent(e: &Editor, v: &Value) -> Result<Intent, Error> {
     }
     Ok(i)
 }
-fn scope(e: &Editor, pid: String, v: &Value) -> Result<(Scope, Uuid), Error> {
+fn scope_fields(v: &Value) -> Result<(Uuid, u64), Error> {
     let id = Uuid::parse_str(field(v, "request_id")?).map_err(|_| Error::Invalid)?;
     if id.is_nil() {
         return Err(Error::Invalid);
     }
+    Ok((id, v["expected_revision"].as_u64().ok_or(Error::Invalid)?))
+}
+fn scope(e: &Editor, pid: String, v: &Value) -> Result<(Scope, Uuid), Error> {
+    let (id, expected_revision) = scope_fields(v)?;
     Ok((
         Scope {
             pid,
             owner: e.nonce,
-            expected_revision: v["expected_revision"].as_u64().ok_or(Error::Invalid)?,
+            expected_revision,
         },
         id,
     ))
@@ -743,7 +755,20 @@ async fn command(
     if op.starts_with("line/") && !rt.sessions.supports_line() {
         return Err(Error::Missing);
     }
-    let e = if matches!(op.as_str(), "agent/list" | "batch/status" | "batch/cancel") {
+    if matches!(op.as_str(), "batch/status" | "batch/cancel") {
+        envelope(&op, &v)?;
+        let (_, revision) = scope_fields(&v)?;
+        let id = field(&v, "batch_id")?;
+        let active = rt.sessions.batch_receipt(&h, &pid, id)?;
+        return Ok(Json(active.status(revision, op == "batch/cancel")?).into_response());
+    }
+    if op == "close" {
+        envelope(&op, &v)?;
+        scope_fields(&v)?;
+        blocking(move || rt.sessions.close_scope(&h, &pid)).await?;
+        return Ok(Json(json!({})).into_response());
+    }
+    let e = if op == "agent/list" {
         rt.sessions.peek(&h, &pid)?
     } else {
         rt.sessions.get(&h, &pid, false)?
@@ -753,12 +778,6 @@ async fn command(
         return Err(Error::Invalid);
     }
     let analyze = envelope(&op, &v)?;
-    if matches!(op.as_str(), "batch/status" | "batch/cancel") {
-        // The authorized batch ID + starting revision is the stable receipt.
-        // Polls allocate no request receipts, and cancellation is an idempotent
-        // signal to exactly that batch, also available at the replay limit.
-        return Ok(Json(batch_route::status(&e, &s, &v, op == "batch/cancel")?).into_response());
-    }
     if matches!(op.as_str(), "reference/review" | "reference/audio") {
         return blocking(move || reference_for_editor(&st, &e, &s, &v, op == "reference/audio")).await;
     }
@@ -773,10 +792,6 @@ async fn command(
     if matches!(op.as_str(), "line/reading" | "line/result" | "agent/list" | "reading/view" | "reading/preview") {
         let result = blocking(move || dispatch(&st, &rt, &e, &s, &op, &v, &h)).await?;
         return Ok(Json(result).into_response());
-    }
-    if op == "close" {
-        blocking(move || rt.sessions.close(&e)).await?;
-        return Ok(Json(json!({})).into_response());
     }
     if op == "evidence" && v.get("advisory").is_none() {
         let result = blocking(move || render::evidence(&st, &e, &s, &v)).await?;
@@ -839,7 +854,9 @@ async fn command(
     } else if matches!(op.as_str(), "line/analyze" | "line/reopen") {
         line::analyze(st, editor, s, v, op == "line/reopen").await
     } else if op == "batch/start" {
-        batch_route::start(st, editor, s, v).await
+        let pid = s.pid.clone();
+        let nonce = e.nonce;
+        batch_route::start(st, editor, s, v, |active| rt.sessions.store_batch(&h, &pid, nonce, active)).await
     } else if op == "evidence" {
         render::jev_advisory(st, editor, s, v).await
     } else if op == "suggest" {

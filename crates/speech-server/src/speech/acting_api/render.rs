@@ -387,22 +387,30 @@ pub(super) async fn candidate(
         match_previous: None,
     };
     req.check(&ticket.plan).map_err(|_| Error::Invalid)?;
-    let work = worker(st.clone(), e, s.clone(), ticket, req, losses, None).await?;
+    let work = worker(st.clone(), WorkerAuthority::Editor(e), s.clone(), ticket, req, losses).await?;
     st.jobs
         .enqueue(jobs::JobMeta::new(jobs::JobKind::Synth, Some(&s.pid)), work)
         .await
         .map(|job_id| json!({"job_id":job_id}))
         .map_err(|_| Error::Busy)
 }
+pub(super) enum WorkerAuthority {
+    Editor(Arc<Editor>),
+    Batch(super::batch::Cancel, Arc<Mutex<Budget>>),
+}
+
 pub(super) async fn worker(
     st: AppState,
-    e: Arc<Editor>,
+    authority: WorkerAuthority,
     s: Scope,
     ticket: Ticket,
     req: Candidate,
     losses: Vec<String>,
-    batch: Option<super::batch::Cancel>,
 ) -> Result<jobs::JobFn, Error> {
+    let (e, batch, reserve) = match authority {
+        WorkerAuthority::Editor(editor) => (Some(editor.clone()), None, editor.budget.clone()),
+        WorkerAuthority::Batch(cancel, budget) => (None, Some(cancel), budget),
+    };
     let bid = ticket.plan.snapshot.block_id.clone();
     if ticket.is_reattested() {
         return Err(Error::Conflict);
@@ -422,6 +430,7 @@ pub(super) async fn worker(
         check_similarity(&paths.models_root, &project, &selected)?;
         check_installed(&paths, &selected.plan)?;
         if private {
+            let admission_editor = admission_editor.as_ref().ok_or(Error::Forbidden)?;
             let bid = &selected.plan.snapshot.block_id;
             let lease = admission_editor
                 .audition
@@ -439,7 +448,6 @@ pub(super) async fn worker(
     .await?;
     let pid = s.pid.clone();
     Ok(Box::new(move |_| {
-        e.check().map_err(|_| "acting_conflict")?;
         jobs::check_cancelled()?;
         let live = if let Some(cancel) = &batch {
             if cancel.requested() {
@@ -448,8 +456,10 @@ pub(super) async fn worker(
             ticket
                 .lease
                 .as_ref()
-                .is_some_and(|lease| Arc::ptr_eq(lease, &e.closed))
+                .is_some_and(|lease| Arc::ptr_eq(lease, cancel.flag()))
         } else {
+            let e = e.as_ref().ok_or("acting_conflict")?;
+            e.check().map_err(|_| "acting_conflict")?;
             e.ticket
                 .lock()
                 .map_err(|_| "acting_busy")?
@@ -468,7 +478,7 @@ pub(super) async fn worker(
         if batch.is_some() || private {
             check_installed(&paths, &ticket.plan).map_err(|_| "acting_components_unavailable")?;
         }
-        e.budget
+        reserve
             .lock()
             .map_err(|_| "acting_busy")?
             .reserve(req.expected_revision, &bid, &ticket.plan.id, budget)
@@ -484,6 +494,7 @@ pub(super) async fn worker(
                 .map_err(job_error);
         }
         let err = |_: Error| "acting_conflict".to_owned();
+        let e = e.as_ref().ok_or("acting_conflict")?;
         let lease = e
             .audition
             .lock()
@@ -758,7 +769,7 @@ mod tests {
                     scope.clone(), bid.clone(), id.clone(), Arc::new(AtomicBool::new(true)), || true,
                 ));
             }
-            let result = worker(st.clone(), editor.clone(), scope.clone(), ticket.clone(), req, losses, None).await;
+            let result = worker(st.clone(), WorkerAuthority::Editor(editor.clone()), scope.clone(), ticket.clone(), req, losses).await;
             match result {
                 Err(Error::Unavailable(actual)) => assert_eq!(actual, expected),
                 Err(Error::Sample(actual)) => assert_eq!(actual, expected),

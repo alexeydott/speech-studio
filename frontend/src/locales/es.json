@@ -123,6 +123,7 @@
     "acting_store_failed": "No se pudo guardar la prueba. No se reemplazó la toma activa."
   },
   "actingBatch": {
+    "timeLimit": "Un lote revisado puede ejecutarse durante dos horas como máximo. Al salir del proyecto no se inician más audiciones y se conservan las tomas guardadas.",
     "title": "Lote de pruebas del capítulo",
     "listenOnly": "Las tomas del lote son solo para escuchar. No cambian las tomas activas.",
     "configure": "Elegir bloques para previsualizar",

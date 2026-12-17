@@ -58,6 +58,12 @@ export default function BatchAuditions({ pid, project, actions, visible, onJump,
 
   useEffect(() => () => { pending.current?.abort(); }, []);
   useEffect(() => {
+    if (!running) return;
+    const abandon = () => { if (!currentStatus.current?.outcome) running.abandon(); };
+    window.addEventListener("pagehide",abandon);
+    return () => { window.removeEventListener("pagehide",abandon); abandon(); };
+  }, [running]);
+  useEffect(() => {
     if (!running || terminal) return;
     const op = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
@@ -99,7 +105,7 @@ export default function BatchAuditions({ pid, project, actions, visible, onJump,
       if (!op.signal.aborted) {
         setPrepared(undefined); setApproved([]);
         setStatus(undefined); currentStatus.current = undefined; setRunning(run);
-      }
+      } else run.abandon();
     } catch (e) { if (!op.signal.aborted) setError(errorText(e)); }
     finally { pending.current = null; action.current = false; if (!op.signal.aborted) setBusy(false); }
   }
@@ -120,6 +126,7 @@ export default function BatchAuditions({ pid, project, actions, visible, onJump,
     <h3 className="font-medium">{t("actingBatch.title")}</h3>
     <ActingHelpNotes help={help} visible="batch" />
     <p>{t("actingBatch.listenOnly")}</p>
+    <p>{t("actingBatch.timeLimit")}</p>
     {frozen && <p role="status">{t(status?.cancel_requested ? "actingBatch.cancelPending" : "actingBatch.running")}</p>}
     {frozen && <>
       <button {...help.control("resume")} type="button" className={reviewButton} {...PERSON_ONLY} disabled={busy || status?.cancel_requested}

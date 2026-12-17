@@ -15,10 +15,11 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const MAX_BATCH_JOBS: usize = 32;
+pub(super) const MAX_RUNTIME: Duration = Duration::from_secs(2 * 60 * 60);
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -120,15 +121,28 @@ impl Proof {
 }
 
 #[derive(Clone)]
-pub(super) struct Cancel(Arc<AtomicBool>);
+pub(super) struct Cancel(Arc<AtomicBool>, Instant);
 impl Cancel {
+    #[cfg(test)]
     pub(super) fn new() -> Self {
-        Self(Arc::default())
+        Self::at(Instant::now())
+    }
+    pub(super) fn at(started: Instant) -> Self {
+        Self(Arc::default(), started + MAX_RUNTIME)
+    }
+    pub(super) fn flag(&self) -> &Arc<AtomicBool> {
+        &self.0
     }
     pub(super) fn request(&self) {
         self.0.store(true, Ordering::Release)
     }
     pub(super) fn requested(&self) -> bool {
+        self.requested_at(Instant::now())
+    }
+    pub(super) fn requested_at(&self, now: Instant) -> bool {
+        if now >= self.1 {
+            self.request();
+        }
         self.0.load(Ordering::Acquire)
     }
 }
@@ -345,6 +359,18 @@ mod tests {
     use crate::speech::chapter_batch::Entry;
     use serde_json::json;
     use std::sync::Mutex;
+
+    #[test]
+    fn detached_batch_deadline_is_absolute_and_latches_cancellation() {
+        let now = Instant::now();
+        let cancel = Cancel::at(now);
+        let checked_ticket = cancel.flag().clone();
+        assert!(!cancel.requested_at(now + Duration::from_secs(601)));
+        assert!(!checked_ticket.load(Ordering::Acquire));
+        assert!(cancel.requested_at(now + MAX_RUNTIME));
+        assert!(checked_ticket.load(Ordering::Acquire));
+        assert!(cancel.requested_at(now));
+    }
 
     fn entry(block: &str) -> Entry {
         Entry {

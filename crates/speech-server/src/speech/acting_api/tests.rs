@@ -53,7 +53,10 @@ async fn long_batch_polls_do_not_spend_mutation_receipts_and_cancel_is_scoped() 
     let e = rt.sessions.get(get().headers_ref().unwrap(), &pid, true).unwrap();
     let revision = view["revision"].as_u64().unwrap();
     let batch = Uuid::new_v4().to_string();
-    let outcome = batch_route::seed_test_run(&e, &batch, revision);
+    let (active, outcome) = batch_route::seed_test_run(&e, &batch, revision);
+    let mut headers = get().headers_ref().unwrap().clone();
+    headers.insert("x-acting-nonce", view["nonce"].as_str().unwrap().parse().unwrap());
+    rt.sessions.store_batch(&headers, &pid, e.nonce, active).unwrap();
     let body = |id: &str, revision| json!({"request_id": Uuid::new_v4().to_string(), "expected_revision": revision, "batch_id": id});
     let post = |op: &str, eid: &str, nonce: &Value| {
         req("POST", &format!("{base}/{op}"), eid)
@@ -91,7 +94,8 @@ async fn long_batch_polls_do_not_spend_mutation_receipts_and_cancel_is_scoped() 
     }
     assert!(matches!(e.replay.begin("test", Uuid::new_v4(), blake3::hash(b"busy")), Err(Error::Busy)));
     let next = Uuid::new_v4().to_string();
-    let outcome = batch_route::seed_test_run(&e, &next, revision);
+    let (active, outcome) = batch_route::seed_test_run(&e, &next, revision);
+    rt.sessions.store_batch(&headers, &pid, e.nonce, active).unwrap();
     call(&app, command("batch/cancel"), Body::from(body(&batch, revision).to_string()), StatusCode::NOT_FOUND).await;
     for _ in 0..2 {
         let v = call(&app, command("batch/cancel"), Body::from(body(&next, revision).to_string()), StatusCode::OK).await;

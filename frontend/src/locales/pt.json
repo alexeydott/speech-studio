@@ -123,6 +123,7 @@
     "acting_store_failed": "Não foi possível salvar o teste. A tomada ativa não foi substituída."
   },
   "actingBatch": {
+    "timeLimit": "Um lote revisado pode durar até duas horas. Sair do projeto impede novos testes e mantém as tomadas salvas.",
     "title": "Lote de testes do capítulo",
     "listenOnly": "As tomadas do lote são só para escuta. As tomadas ativas ficam intactas.",
     "configure": "Escolher blocos para prévia",

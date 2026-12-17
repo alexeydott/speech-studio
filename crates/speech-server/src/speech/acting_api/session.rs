@@ -58,6 +58,7 @@ fn owner(h: &HeaderMap, pid: &str, open: bool) -> Result<Owner, Error> {
     ))
 }
 type Table = Mutex<HashMap<Owner, (Instant, Arc<Editor>)>>;
+type Batches = Mutex<HashMap<(Owner, Uuid), Arc<batch_route::Active>>>;
 type Tombstones = Mutex<HashMap<(String, String, Uuid), (Instant, Uuid)>>;
 // Invalidate under the index lock, but never wait for a recorder, render
 // or pending publication while preventing unrelated editors from opening.
@@ -76,11 +77,11 @@ fn expired(table: &Table, now: Instant) -> Result<Vec<Arc<Editor>>, Error> {
 }
 fn cleanup(pending: Vec<Arc<Editor>>) {
     for e in pending {
-        e.revoke();
+        e.expire();
     }
 }
 
-pub(super) struct Sessions(Arc<Table>, Tombstones, Capture, bool);
+pub(super) struct Sessions(Arc<Table>, Tombstones, Capture, bool, Arc<Batches>);
 impl Sessions {
     pub fn supports_line(&self) -> bool {
         self.3
@@ -88,15 +89,23 @@ impl Sessions {
     pub fn new(capture: Capture, line_enabled: bool) -> Self {
         let leases = Arc::new(Table::default());
         let weak = Arc::downgrade(&leases);
+        let batches = Arc::new(Batches::default());
+        let weak_batches = Arc::downgrade(&batches);
         std::thread::spawn(move || loop {
             std::thread::sleep(Duration::from_secs(15));
             let Some(table) = weak.upgrade() else { break };
-            let Ok(pending) = expired(&table, Instant::now()) else {
+            let now = Instant::now();
+            if let Some(batches) = weak_batches.upgrade() {
+                if let Ok(mut batches) = batches.lock() {
+                    batches.retain(|_, batch| batch.retained(now));
+                }
+            }
+            let Ok(pending) = expired(&table, now) else {
                 break;
             };
             cleanup(pending);
         });
-        Self(leases, Tombstones::default(), capture, line_enabled)
+        Self(leases, Tombstones::default(), capture, line_enabled, batches)
     }
     pub fn close(&self, e: &Editor) -> Result<(), Error> {
         e.revoke();
@@ -106,6 +115,65 @@ impl Sessions {
             .retain(|_, (_, v)| v.nonce != e.nonce);
         Ok(())
     }
+    /// Explicit project/window close still cancels its batch even when the
+    /// short-lived private lease is gone. Idle reaping never calls this.
+    pub fn close_scope(&self, h: &HeaderMap, pid: &str) -> Result<(), Error> {
+        match self.get(h, pid, false) {
+            Ok(editor) => self.close(&editor),
+            Err(error @ (Error::LeaseExpired | Error::Forbidden)) => {
+                let key = (owner(h, pid, false)?, uuid(h, "x-acting-nonce")?);
+                let active = self.4.lock().map_err(|_| Error::Busy)?.get(&key)
+                    .filter(|batch| batch.retained(Instant::now()))
+                    .cloned()
+                    .ok_or(error)?;
+                active.request_close()
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    pub fn store_batch(&self, h: &HeaderMap, pid: &str, nonce: Uuid, batch: Arc<batch_route::Active>) -> Result<(), Error> {
+        let key = (owner(h, pid, false)?, uuid(h, "x-acting-nonce")?);
+        if key.1 != nonce {
+            return Err(Error::Forbidden);
+        }
+        let mut batches = self.4.lock().map_err(|_| Error::Busy)?;
+        let now = Instant::now();
+        batches.retain(|_, batch| batch.retained(now));
+        if batches.len() >= 64 && !batches.contains_key(&key) {
+            return Err(Error::Busy);
+        }
+        batches.insert(key, batch);
+        Ok(())
+    }
+
+    pub fn batch_receipt(&self, h: &HeaderMap, pid: &str, id: &str) -> Result<Arc<batch_route::Active>, Error> {
+        self.batch_receipt_at(h, pid, id, Instant::now())
+    }
+
+    fn batch_receipt_at(&self, h: &HeaderMap, pid: &str, id: &str, now: Instant) -> Result<Arc<batch_route::Active>, Error> {
+        let key = (owner(h, pid, false)?, uuid(h, "x-acting-nonce")?);
+        // Long-batch polling must neither renew the editor nor leave its
+        // samples around after ten minutes, even before the next sweep.
+        self.expire_idle(now)?;
+        self.4.lock().map_err(|_| Error::Busy)?.get(&key)
+            .filter(|batch| batch.id == id && batch.retained(now))
+            .cloned()
+            .ok_or(Error::Missing)
+    }
+
+    fn expire_idle(&self, now: Instant) -> Result<(), Error> {
+        let pending = expired(&self.0, now)?;
+        if !pending.is_empty() {
+            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                drop(runtime.spawn_blocking(move || cleanup(pending)));
+            } else {
+                cleanup(pending);
+            }
+        }
+        Ok(())
+    }
+
     // A fresh lease may neither replay another window's receipt nor repeat its side effect.
     pub fn claim(&self, pid: &str, op: &str, id: Uuid, e: &Editor) -> Result<(), Error> {
         let mut keys = self.1.lock().map_err(|_| Error::Busy)?;
@@ -151,14 +219,7 @@ impl Sessions {
         } else {
             None
         };
-        let pending = expired(&self.0, now)?;
-        if !pending.is_empty() {
-            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-                drop(runtime.spawn_blocking(move || cleanup(pending)));
-            } else {
-                cleanup(pending);
-            }
-        }
+        self.expire_idle(now)?;
         let mut all = self.0.lock().map_err(|_| Error::Busy)?;
         if open && nonce.is_none() && !all.contains_key(&k) {
             if all.len() >= 32 {
@@ -302,6 +363,57 @@ mod tests {
         s.get_at(&h, pid, false, true, deliberate).unwrap();
         assert_eq!(s.0.lock().unwrap().get(&key).unwrap().0, deliberate);
     }
+    #[test]
+    fn idle_private_lease_expires_while_its_exact_batch_remains_available() {
+        let mut h = headers();
+        let capture = Capture::new();
+        let sessions = Sessions::new(capture.clone(), false);
+        let now = Instant::now();
+        let pid = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let e = sessions.get_at(&h, pid, true, true, now).unwrap();
+        h.insert("x-acting-nonce", e.nonce.to_string().parse().unwrap());
+        let scope = Scope { pid: pid.into(), owner: e.nonce, expected_revision: 4 };
+        let wav = crate::audio::wavio::encode_wav(&[0.1; 16_000], 16_000, 1);
+        let intent = serde_json::from_value(json!({"purpose":"style","sampleLang":"en","storage":"session","consent":true})).unwrap();
+        let preview = capture.import(scope.clone(), intent, &wav).unwrap();
+        assert!(capture.listen(&scope, &preview.asset_id).is_ok());
+
+        let (active, outcome) = batch_route::seed_test_run(&e, "only-batch", 4);
+        sessions.store_batch(&h, pid, e.nonce, active).unwrap();
+        let later = now + TTL + Duration::from_secs(5);
+        let receipt = sessions.batch_receipt_at(&h, pid, "only-batch", later).unwrap();
+        assert_eq!(receipt.status(4, false).unwrap(), json!({"running":true,"outcome":null,"cancel_requested":false}));
+        assert!(matches!(sessions.peek(&h, pid), Err(Error::LeaseExpired)));
+        assert!(capture.listen(&scope, &preview.asset_id).is_err());
+        assert!(e.check().is_err());
+        assert!(matches!(receipt.status(5, true), Err(Error::Conflict)));
+        assert_eq!(receipt.status(4, false).unwrap()["cancel_requested"], false);
+        let mut foreign = h.clone();
+        foreign.insert("x-acting-editor", Uuid::new_v4().to_string().parse().unwrap());
+        assert!(matches!(sessions.batch_receipt_at(&foreign, pid, "only-batch", later), Err(Error::Missing)));
+        assert!(matches!(sessions.batch_receipt_at(&h, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "only-batch", later), Err(Error::Missing)));
+        foreign.insert("x-speech-agent", "1".parse().unwrap());
+        assert!(matches!(sessions.batch_receipt_at(&foreign, pid, "only-batch", later), Err(Error::Forbidden)));
+
+        // New editor nonce cannot list or cancel an old batch; exact original scope can.
+        let mut fresh = h.clone();
+        fresh.remove("x-acting-nonce");
+        let new = sessions.get_at(&fresh, pid, true, true, later).unwrap();
+        fresh.insert("x-acting-nonce", new.nonce.to_string().parse().unwrap());
+        assert!(matches!(sessions.batch_receipt_at(&fresh, pid, "only-batch", later), Err(Error::Missing)));
+        sessions.close_scope(&h, pid).unwrap();
+        assert_eq!(receipt.status(4, false).unwrap()["cancel_requested"], true);
+        *outcome.lock().unwrap() = Some(batch::Outcome {
+            stop: batch::Stop::Cancelled, revision: 5, published: vec![batch::Receipt {
+                block_id: "b1".into(), plan_id: "reviewed".into(), take: 1, revision: 5,
+            }], already_current: vec![], next_block: Some("b2".into()),
+        });
+        let result = sessions.batch_receipt_at(&h, pid, "only-batch", later).unwrap().status(4, false).unwrap();
+        assert_eq!(result["outcome"]["published"][0]["blockId"], "b1");
+        assert_eq!(result["outcome"]["nextBlock"], "b2");
+        assert!(matches!(sessions.batch_receipt_at(&h, pid, "only-batch", now + batch::MAX_RUNTIME + Duration::from_secs(31 * 60)), Err(Error::Missing)));
+    }
+
     #[test]
     fn reopening_cannot_spend_another_lease_receipt() {
         let h = headers();

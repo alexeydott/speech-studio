@@ -123,6 +123,7 @@
     "acting_store_failed": "Impossible d’enregistrer l’essai. La prise active n’a pas été remplacée."
   },
   "actingBatch": {
+    "timeLimit": "Un lot vérifié peut durer jusqu’à deux heures. Quitter le projet arrête les prochains essais sans effacer les prises enregistrées.",
     "title": "Lot d’essais du chapitre",
     "listenOnly": "Les prises du lot sont à écouter seulement. Les prises actives restent intactes.",
     "configure": "Choisir les blocs à prévisualiser",
