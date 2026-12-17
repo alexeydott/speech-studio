@@ -85,7 +85,7 @@ pub(super) fn plan(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<Va
                     .is_some_and(|r| v["edit"]["styleRev"] == format!("{}@{}", r.id, r.rev))
         });
         let style = source.and_then(|d| d.style.as_ref());
-        let preview = style::preview(ws, pid, bid, rev, edit, style).map_err(failure)?;
+        let mut preview = style::preview(ws, pid, bid, rev, edit, style).map_err(failure)?;
         let sample = source
             .filter(|d| d.sample.storage == Storage::Project)
             .map(|d| d.sample.id.clone());
@@ -99,7 +99,7 @@ pub(super) fn plan(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<Va
         let axes = preview
             .style
             .as_ref()
-            .map(|r| r.features.keys().collect::<Vec<_>>())
+            .map(|r| r.features.keys().cloned().collect::<Vec<_>>())
             .unwrap_or_default();
         let mut reason = "manual_assignment".to_string();
         let protected = blocked.len() == 1 && blocked[0] == bid;
@@ -116,6 +116,14 @@ pub(super) fn plan(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<Va
                     }
                     id = ticket.plan.id.clone();
                     losses = ticket.plan.losses.clone();
+                    if variant == "style"
+                        && ticket.plan.route == Route::TtsStyle
+                        // Local Trial readiness is not a quality claim. Apply
+                        // acknowledges this loss; a later batch does so again.
+                        && losses.iter().all(|loss| loss == "synthesis:unverified_trial")
+                    {
+                        preview.offer_batch_reading(ticket.binding());
+                    }
                     prepared = Some(ticket);
                 }
                 Err(Error::Conflict) => return Err(Error::Conflict),

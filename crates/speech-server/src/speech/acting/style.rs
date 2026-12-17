@@ -41,6 +41,7 @@ pub(crate) struct Preview {
     pub character: Option<CharacterProfile>,
     pub style: Option<StyleRevision>,
     pub original: TextRevision,
+    batch_reading: Option<(Reading, LanguagePlan)>,
     pid: String,
     base: u64,
     edit: StyleEdit,
@@ -353,6 +354,7 @@ pub(crate) fn preview(
         character: Some(character),
         style: selected,
         original,
+        batch_reading: None,
         pid: pid.into(),
         base,
         previous_binding,
@@ -361,6 +363,42 @@ pub(crate) fn preview(
         edit,
         text: b.text.clone(),
     })
+}
+
+impl Preview {
+    /// An ordinary, editor-accepted Inherit assignment can retain the exact
+    /// reading already prepared by its checked local plan. Never infer a
+    /// source, transfer instruction-language consent, or repair a stale pin.
+    pub(crate) fn offer_batch_reading(&mut self, candidate: &BlockBinding) {
+        if self.edit.target != Target::Block
+            || !self.can_apply
+            || self.binding.mode != Mode::Inherit
+            || self.binding.reading.is_some()
+            || self.binding.language_plan.is_some()
+            || self.binding.sample.is_some()
+            || self.binding.intent.is_some()
+            || self.previous_link
+        {
+            return;
+        }
+        let mut plain = candidate.clone();
+        let (Some(reading), Some(lang)) = (plain.reading.take(), plain.language_plan.take()) else {
+            return;
+        };
+        if plain == self.binding
+            && reading.original == self.original
+            && reading.selected == self.original
+            && reading.approved
+            && !reading.requires_translation
+            && lang.direction_lang.is_none()
+            && lang.sample_lang.is_none()
+            && lang.segments.is_empty()
+            && lang.speech_lang.engine_code.is_some()
+            && lang.speech_lang.source != LanguageSource::Unknown
+        {
+            self.batch_reading = Some((reading, lang));
+        }
+    }
 }
 
 pub(crate) fn apply(
@@ -425,6 +463,26 @@ pub(crate) fn apply(
         let profile_id = match preview.edit.target {
             Target::Block => {
                 let mut binding = preview.binding.clone();
+                if let Some((reading, lang)) = preview.batch_reading.as_ref().filter(|(_, lang)| {
+                    // The batch preview deliberately does not run RUAccent.
+                    !(project.settings.auto_stress
+                        && lang.speech_lang.engine_code.as_deref() == Some("ru"))
+                }) {
+                    let id = format!("{}@{}", reading.original.id, reading.original.rev);
+                    match project.reading_revisions.entry(id) {
+                        std::collections::btree_map::Entry::Vacant(e) => {
+                            e.insert(preview.text.clone());
+                        }
+                        std::collections::btree_map::Entry::Occupied(e)
+                            if e.get() != &preview.text =>
+                        {
+                            return Err("performance: conflict: reading already exists".into());
+                        }
+                        _ => (),
+                    }
+                    binding.reading = Some(reading.clone());
+                    binding.language_plan = Some(lang.clone());
+                }
                 let p = perf(&mut project);
                 if let Some((s, _)) = sample {
                     p.samples.get_or_insert_with(Vec::new).push(s.clone());

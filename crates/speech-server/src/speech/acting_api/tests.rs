@@ -305,7 +305,7 @@ async fn offline_local_suggestion_and_unproven_comparison_cannot_modify_project(
     let mut st = AppState::new(tmp.path());
     st.models_root = tmp.path().join("no-models");
     let pid = Uuid::new_v4().simple().to_string();
-    let mut p = project::from_text("Book", "Где?", "A");
+    let mut p = project::from_text("Book", "╨У╨┤╨╡?", "A");
     let ch = p.chapters[0].id.clone();
     let b = p.chapters[0].blocks[0].id.clone();
     let text = &p.chapters[0].blocks[0].text;
@@ -879,9 +879,9 @@ async fn editor_confirms_russian_author_intent_without_a_sample_and_rejects_stal
         .map(|i| (i as f32 * 0.03).sin() * 0.2)
         .collect::<Vec<_>>();
     crate::audio::wavio::write_mono_f32(&st.voices_dir.join("Test.wav"), &pcm, 24_000).unwrap();
-    crate::voices::write_transcript(&st.voices_dir, "Test", "Проверка голоса.").unwrap();
+    crate::voices::write_transcript(&st.voices_dir, "Test", "╨Я╤А╨╛╨▓╨╡╤А╨║╨░ ╨│╨╛╨╗╨╛╤Б╨░.").unwrap();
     let pid = Uuid::new_v4().simple().to_string();
-    let mut p = project::from_text("Test", "Вот первый пример.", "N");
+    let mut p = project::from_text("Test", "╨Т╨╛╤В ╨┐╨╡╤А╨▓╤Л╨╣ ╨┐╤А╨╕╨╝╨╡╤А.", "N");
     p.settings.engine = "drama3".into();
     p.settings.one_voice = true;
     p.settings.voice = Some("Test".into());
@@ -917,7 +917,7 @@ async fn editor_confirms_russian_author_intent_without_a_sample_and_rejects_stal
         json!({"block":bid,"edit":{"target":"block","mode":"inherit","intent":intent,"unlink":false},
        "request_id": Uuid::new_v4().to_string(),"expected_revision":rev})
     };
-    let cue = "Спокойно и твёрдо";
+    let cue = "╨б╨┐╨╛╨║╨╛╨╣╨╜╨╛ ╨╕ ╤В╨▓╤С╤А╨┤╨╛";
     let bare = call(
         &app,
         post(),
@@ -931,7 +931,7 @@ async fn editor_confirms_russian_author_intent_without_a_sample_and_rejects_stal
     for (lang, word, reason) in [
         ("en", cue, "instruction_language_mismatch"),
         ("ru", "fast", "instruction_text_invalid"),
-        ("ru", "Тише [шум]", "instruction_text_invalid"),
+        ("ru", "╨в╨╕╤И╨╡ [╤И╤Г╨╝]", "instruction_text_invalid"),
     ] {
         let mut request = data(word);
         request["instruction_language"] = json!(lang);
@@ -1168,5 +1168,202 @@ async fn opting_out_restores_text_put_without_rewriting_acting_history() {
         StatusCode::CONFLICT,
     )
     .await;
+    assert!(st.jobs.list(Some(&pid)).await.is_empty());
+}
+
+#[tokio::test]
+async fn applied_inherit_retains_checked_original_for_batch_preview_but_not_after_an_edit() {
+    use crate::engines::{acpp, models};
+    use dub_asr::tcpp as tcpp_asr;
+    let temp = tempfile::tempdir().unwrap();
+    let mut st = AppState::new(temp.path());
+    st.models_root = temp.path().join("models");
+    st.voices_dir = temp.path().join("voices");
+    // Only read-only installed checks are exercised. The markers are never
+    // loaded as binaries or models; no GPU, ASR or synthesis is dispatched.
+    let marker = |path: std::path::PathBuf| {
+        assert!(path.starts_with(temp.path()));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"test marker").unwrap();
+    };
+    marker(st.models_root.join("active.json"));
+    std::fs::write(
+        st.models_root.join("active.json"),
+        r#"{"asr_engine":"parakeet","asr":"int8","asr_backend":"cpu"}"#,
+    )
+    .unwrap();
+    marker(st.models_root.join("drama3/layer39.safetensors"));
+    marker(models::drama_dll(&st.models_root));
+    marker(tcpp_asr::helper_path(&st.models_root, &tcpp_asr::VAD));
+    marker(tcpp_asr::engine_dir(&st.models_root, tcpp_asr::Build::Cpu).join(tcpp_asr::LIBRARY));
+    let asr = tcpp_asr::model("parakeet-v3").unwrap();
+    marker(tcpp_asr::model_path(&st.models_root, asr));
+    marker(acpp::exe(temp.path(), acpp::build_for("cpu").unwrap()));
+    std::fs::create_dir_all(&st.voices_dir).unwrap();
+    let pcm = (0..48_000)
+        .map(|i| (i as f32 * 0.03).sin() * 0.2)
+        .collect::<Vec<_>>();
+    crate::audio::wavio::write_mono_f32(&st.voices_dir.join("Test.wav"), &pcm, 24_000).unwrap();
+    crate::voices::write_transcript(&st.voices_dir, "Test", "╨Я╤А╨╛╨▒╨░ ╨│╨╛╨╗╨╛╤Б╨░.").unwrap();
+    let pid = Uuid::new_v4().simple().to_string();
+    let mut p = project::from_text("Work", "╨Я╨╡╤А╨▓╨░╤П ╤А╨╡╨┐╨╗╨╕╨║╨░.", "A");
+    p.settings.engine = "drama3".into();
+    p.settings.lang = "ru".into();
+    p.settings.voice = Some("Test".into());
+    p.settings.one_voice = true;
+    p.settings.auto_stress = false;
+    let cid = p.chapters[0].id.clone();
+    let bid = p.chapters[0].blocks[0].id.clone();
+    p.performance=Some(serde_json::from_value(json!({"schema":1,"characters":[{
+        "id":"a","speaker":"A","traits":[],"moods":{},"locks":[],"overrides":{},"calibrations":[]
+    }],"scenes":[{"id":"scene","chapter":cid,"firstBlock":bid,"lastBlock":bid,"participants":["a"],
+        "addressees":[],"intent":"speak","changes":[],"tempoMarks":[],"transitions":[],"reset":true,"origin":"user"
+    }]})).unwrap());
+    storage::save(&st.workspace, &pid, &p).unwrap();
+    let app = enabled().with_state(st.clone());
+    let path = format!("/projects/{pid}/performance");
+    let win = Uuid::new_v4().to_string();
+    let editor = Uuid::new_v4().to_string();
+    let request = |method: &str, uri: &str| {
+        Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("host", "localhost:8797")
+            .header("origin", "http://localhost:8797")
+            .header("x-speech-window", &win)
+            .header("x-acting-editor", &editor)
+    };
+    let opened = call(&app, request("GET", &path), Body::empty(), StatusCode::OK).await;
+    let nonce = opened["nonce"].as_str().unwrap();
+    let rev = opened["revision"].as_u64().unwrap();
+    let post = |op: &str| {
+        request("POST", &format!("{path}/{op}"))
+            .header("content-type", "application/json")
+            .header("x-acting-nonce", nonce)
+    };
+    let batch = |revision| json!({"request_id":Uuid::new_v4().to_string(),"expected_revision":revision,"chapter":cid,"selected_ids":[bid]});
+    let plan = |revision| {
+        json!({"request_id":Uuid::new_v4().to_string(),"expected_revision":revision,
+        "block":bid,"edit":{"target":"block","mode":"inherit","unlink":false}})
+    };
+    let before = call(
+        &app,
+        post("batch/preview"),
+        Body::from(batch(rev).to_string()),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        before["rows"][0]["outcome"]["reason"],
+        "no_accepted_binding"
+    );
+    let mut live = rev;
+    let mut final_undo = Value::Null;
+    for undo in [true, false] {
+        let draft = call(
+            &app,
+            post("plan"),
+            Body::from(plan(live).to_string()),
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(draft["canApply"], true, "{draft}");
+        assert_eq!(draft["canAudition"], true, "{draft}");
+        let apply = json!({"request_id":Uuid::new_v4().to_string(),"expected_revision":live,"selected_ids":[bid],
+            "plan_id":draft["plan"]["id"],"accepted_losses":draft["plan"]["losses"]});
+        let changed = call(
+            &app,
+            post("apply"),
+            Body::from(apply.to_string()),
+            StatusCode::OK,
+        )
+        .await;
+        live = changed["revision"].as_u64().unwrap();
+        let applied = storage::load(&st.workspace, &pid).unwrap();
+        let b = applied.blocks().next().unwrap();
+        let accepted = project::acting::binding(&applied, b).unwrap();
+        let sealed = accepted.reading.as_ref().unwrap();
+        assert_eq!(sealed.original, sealed.selected);
+        assert_eq!(applied.reading_text(&sealed.original).unwrap(), b.text);
+        assert_eq!(
+            accepted
+                .language_plan
+                .as_ref()
+                .unwrap()
+                .speech_lang
+                .engine_code
+                .as_deref(),
+            Some("ru")
+        );
+        assert!(applied.performance.as_ref().unwrap().plans.is_none());
+        assert!(b.takes.is_empty());
+        let shown = call(
+            &app,
+            post("batch/preview"),
+            Body::from(batch(live).to_string()),
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(shown["rows"][0]["outcome"]["status"], "ready", "{shown}");
+        if undo {
+            let body = json!({"request_id":Uuid::new_v4().to_string(),"expected_revision":live,"undo_id":changed["undo_id"]});
+            let undone = call(
+                &app,
+                post("apply"),
+                Body::from(body.to_string()),
+                StatusCode::OK,
+            )
+            .await;
+            live = undone["revision"].as_u64().unwrap();
+            // Detach the reverted assignment, but keep immutable source history.
+            let mut expected = p.clone();
+            expected.reading_revisions = applied.reading_revisions.clone();
+            assert_eq!(storage::load(&st.workspace, &pid).unwrap(), expected);
+        } else {
+            final_undo = changed["undo_id"].clone();
+        }
+    }
+    let frozen = storage::load(&st.workspace, &pid).unwrap();
+    let mut changed = frozen.clone();
+    changed.block_mut(&bid).unwrap().text = "╨Ш╨╖╨╝╨╡╨╜╤С╨╜╨╜╨░╤П ╤А╨╡╨┐╨╗╨╕╨║╨░.".into();
+    assert!(
+        storage::save_checked_revision(&st.workspace, &pid, &changed, live)
+            .is_err_and(|e| e.contains("update reading and anchors"))
+    );
+    assert_eq!(
+        storage::load_with_revision(&st.workspace, &pid).unwrap(),
+        (frozen, live)
+    );
+    let old_revision = live;
+    let body = json!({"request_id":Uuid::new_v4().to_string(),"expected_revision":live,"undo_id":final_undo});
+    let unbound = call(
+        &app,
+        post("apply"),
+        Body::from(body.to_string()),
+        StatusCode::OK,
+    )
+    .await;
+    live = unbound["revision"].as_u64().unwrap();
+    let mut changed = storage::load(&st.workspace, &pid).unwrap();
+    changed.block_mut(&bid).unwrap().text = "╨Ш╨╖╨╝╨╡╨╜╤С╨╜╨╜╨░╤П ╤А╨╡╨┐╨╗╨╕╨║╨░.".into();
+    storage::save_checked_revision(&st.workspace, &pid, &changed, live).unwrap();
+    call(
+        &app,
+        post("batch/preview"),
+        Body::from(batch(old_revision).to_string()),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let fresh = call(
+        &app,
+        post("batch/preview"),
+        Body::from(batch(live + 1).to_string()),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        fresh["rows"][0]["outcome"]["reason"], "no_accepted_binding",
+        "{fresh}"
+    );
     assert!(st.jobs.list(Some(&pid)).await.is_empty());
 }
