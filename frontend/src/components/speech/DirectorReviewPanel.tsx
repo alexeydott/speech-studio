@@ -1,3 +1,6 @@
+import { useContext } from "react";
+import { ActingContext } from "../../lib/performance/editor";
+import SceneReview from "../performance/SceneReview";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { BASE } from "../../lib/api";
@@ -17,6 +20,7 @@ export default function DirectorReviewPanel({ pid, report, onReport, tempo, onTe
   flush: () => Promise<void>; onRefresh: () => void; project: SpeechProject; refresh?: unknown;
 }) {
   const { t, i18n } = useTranslation();
+  const acting = useContext(ActingContext);
   const chapters = project.chapters;
   const [threshold, setThreshold] = useState(20);
   const [selectedJoin, setSelectedJoin] = useState<number | null>(null);
@@ -70,6 +74,7 @@ export default function DirectorReviewPanel({ pid, report, onReport, tempo, onTe
   };
   const decision = join?.jev && Object.values(join.jev.answer.answers)[0];
   return <div className="space-y-2 text-xs">
+    <SceneReview project={project} actions={acting?.scenes} onJump={onJump} />
     <div className="flex flex-wrap items-center gap-2">
       <button title={t("hint.directorAnalyze")} className={reviewButton} onClick={() => analyze()} disabled={job.busy}>{t("directorReview.analyze")}</button>
       <label>{t("directorReview.threshold")} <input title={t("hint.directorThreshold")} className="w-16 rounded border border-[var(--color-border)] px-1" type="number" min={0} max={100} value={threshold} disabled={job.busy}

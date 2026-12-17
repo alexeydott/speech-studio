@@ -137,6 +137,7 @@ export type SpeechProject = {
   status?: Record<string, { state: BlockState; key: string; review_lang?: string; fit?: "fits" | "tight" | "impossible" }>;
   /** The book's or the play's own tracks beside the voices, mixed into the export. */
   tracks?: Track[];
+  performance?: import("./performance/types").Performance;
 };
 /** A sound on a track: a file of the project's media, its start on the export's scale, the part kept, its montage. */
 export type TrackClip = { id: string; file: string; label: string; start: number; duration: number; cut: [number, number] | null; mix?: Mix; source?: { studio: string; song: string; values: Record<string, unknown> } };

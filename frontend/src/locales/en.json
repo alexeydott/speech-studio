@@ -1,5 +1,22 @@
 {
+  "actingScenes": {
+    "title": "Chapter scenes",
+    "chapter": "Chapter",
+    "newScene": "New scene",
+    "noRoles": "Assign a style to a role first.",
+    "first": "First block",
+    "last": "Last block",
+    "reset": "Reset to default style",
+    "cue": "Set mood at block",
+    "role": "Role",
+    "noRender": "Saving scenes does not render or approve audio.",
+    "select": "Save this scene",
+    "protected": "Approved take protected",
+    "manual": "Manual edit retained",
+    "undo": "Undo scene changes"
+  },
   "styleEditor": {
+    "manualPlan": "Settings only. No audio preview available for this plan.",
     "unavailable": "Acting is unavailable.",
     "prefer": "Choose side {{side}}",
     "bothBad": "Both sound poor",

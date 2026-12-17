@@ -1,5 +1,22 @@
 {
+  "actingScenes": {
+    "title": "Escenas del capítulo",
+    "chapter": "Capítulo",
+    "newScene": "Nueva escena",
+    "noRoles": "Asigna primero un estilo al personaje.",
+    "first": "Primer bloque",
+    "last": "Último bloque",
+    "reset": "Restaurar estilo predeterminado",
+    "cue": "Fijar estado en el bloque",
+    "role": "Personaje",
+    "noRender": "Guardar escenas no genera ni aprueba audio.",
+    "select": "Guardar esta escena",
+    "protected": "Toma aprobada protegida",
+    "manual": "Edición manual conservada",
+    "undo": "Deshacer cambios en escenas"
+  },
   "styleEditor": {
+    "manualPlan": "Solo ajustes. Este plan no ofrece prueba de audio.",
     "unavailable": "La interpretación no está disponible.",
     "prefer": "Elegir lado {{side}}",
     "bothBad": "Ambas tomas suenan mal",

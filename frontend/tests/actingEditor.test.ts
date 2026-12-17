@@ -234,3 +234,16 @@ it.each(["styleEditor.bothBad","directorReview.equivalent"])("blind %s reveals s
   expect(m.button("directorReview.acceptCandidate").disabled).toBe(true);
   expect(approve).not.toHaveBeenCalled();
 });
+
+it("permits manual plans without pretending to offer a synthesis preview", async () => {
+  const s = scope();
+  s.preview = async () => ({ ...plan(), canAudition:false, plan:{
+    id:"manual", manual:true, projectId:"book", blockId:"b", revision:10, losses:[],
+  } });
+  const m = await mount(s);
+  await m.click("styleEditor.preview");
+  expect(m.div.textContent).toContain("styleEditor.manualPlan");
+  expect(m.button("directorReview.newCandidate").disabled).toBe(true);
+  await m.click("styleEditor.apply");
+  expect(s.apply).toHaveBeenCalledWith("manual",[],expect.anything());
+});

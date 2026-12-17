@@ -1,5 +1,22 @@
 {
+  "actingScenes": {
+    "title": "Scènes du chapitre",
+    "chapter": "Chapitre",
+    "newScene": "Nouvelle scène",
+    "noRoles": "Attribuez d’abord un style à un rôle.",
+    "first": "Premier bloc",
+    "last": "Dernier bloc",
+    "reset": "Rétablir le style par défaut",
+    "cue": "Définir l’état au bloc",
+    "role": "Rôle",
+    "noRender": "Enregistrer les scènes ne génère ni ne valide le son.",
+    "select": "Enregistrer cette scène",
+    "protected": "Prise validée protégée",
+    "manual": "Modification manuelle conservée",
+    "undo": "Annuler les changements de scène"
+  },
   "styleEditor": {
+    "manualPlan": "Réglages seuls. Ce plan ne propose pas de préécoute.",
     "unavailable": "Le mode de jeu est indisponible.",
     "prefer": "Choisir le côté {{side}}",
     "bothBad": "Les deux prises sont mauvaises",

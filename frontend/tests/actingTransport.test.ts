@@ -67,3 +67,32 @@ it("submits first-use only with confirmation and without approval tokens", async
   for (const key of ["approved_take","fingerprint","comparison"]) expect(data).not.toHaveProperty(key);
   expect(refresh).toHaveBeenCalledOnce();
 });
+
+it("closes only the exact editor lease with a keepalive request", async () => {
+  const request = vi.spyOn(globalThis,"fetch").mockResolvedValue(json({}));
+  await actingTransport.close(initial);
+  const [url, init] = request.mock.calls[0];
+  expect(url).toMatch(/\/performance\/close$/);
+  expect(init?.keepalive).toBe(true);
+  expect(new Headers(init?.headers).get("x-acting-nonce")).toBe("nonce");
+  expect(new Headers(init?.headers).get("x-acting-editor")).toBe("editor");
+  expect(JSON.parse(String(init?.body))).toMatchObject({expected_revision:4,request_id:expect.any(String)});
+});
+
+it("uses a scoped read-only scene preview, sends only selected scene IDs, and undoes via receipt", async () => {
+  const request = vi.spyOn(globalThis,"fetch").mockResolvedValueOnce(json({revision:4,plan_id:"p",rows:[]}))
+    .mockResolvedValueOnce(json({revision:5,undo_id:"u"})).mockResolvedValueOnce(json({revision:6}));
+  const refresh = vi.fn();
+  const scenes = actingTransport.scenes(initial,vi.fn(),refresh);
+  await scenes.preview("chapter", [], new AbortController().signal);
+  const body = (i: number) => JSON.parse(String(request.mock.calls[i][1]!.body));
+  expect(body(0)).toMatchObject({chapter:"chapter",scenes:[],expected_revision:4});
+  expect(refresh).not.toHaveBeenCalled();
+  const result = await scenes.apply("p",["s2"]);
+  expect(body(1)).toMatchObject({plan_id:"p",selected_ids:["s2"],accepted_losses:[],expected_revision:4});
+  const next = actingTransport.scenes({ ...initial,revision:result.revision },vi.fn(),refresh);
+  await next.undo(result.undo_id);
+  expect(body(2)).toMatchObject({undo_id:"u",expected_revision:5});
+  expect(body(2)).not.toHaveProperty("plan_id");
+  expect(refresh).toHaveBeenCalledTimes(2);
+});

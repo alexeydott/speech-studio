@@ -1,7 +1,7 @@
 import type { Comparison } from "../directorReview";
 import { createContext, useContext } from "react";
 import type { CaptureDriver } from "../../components/performance/SampleCapture";
-import type { BlockBinding, Focus, Mode, Pause, PerformancePlan, Source, StyleRevision } from "./types";
+import type { BlockBinding, Focus, Mode, Pause, PerformancePlan, ScenePlan, Source, StyleRevision } from "./types";
 
 export interface StyleEdit {
   target: "block" | "character";
@@ -18,7 +18,7 @@ export interface StyleEdit {
 }
 
 export interface StylePreview {
-  plan: PerformancePlan;
+  plan: PerformancePlan | { manual: true; id: string; losses: string[]; projectId: string; blockId: string; revision: number; reason?: string };
   affected: string[];
   /** Localized by A12 from the engine resolution; never inferred from the interface language. */
   axes: string[];
@@ -48,7 +48,23 @@ export interface ActingScope {
   audition(planId: string, acceptedLosses: string[], signal: AbortSignal): Promise<number>;
 }
 
-export const ActingContext = createContext<{ pid: string; blocks: ReadonlyMap<string, ActingScope> } | null>(null);
+export interface ScenePreview {
+  plan_id: string;
+  revision: number;
+  rows: {
+    blockId: string; sceneId: string; characterId: string; intent: string; manual: boolean; protected: boolean;
+    link: string; previousVisible: string | null;
+    state: { style: string | null; fromStyle: string | null; mood: string | null; source: string | null; reset: boolean };
+  }[];
+}
+export interface SceneActions {
+  revision: number;
+  preview(chapter: string, scenes: ScenePlan[], signal: AbortSignal): Promise<ScenePreview>;
+  apply(planId: string, ids: string[]): Promise<{revision: number; undo_id: string}>;
+  undo(receipt: string): Promise<void>;
+}
+
+export const ActingContext = createContext<{ pid: string; blocks: ReadonlyMap<string, ActingScope>; scenes?: SceneActions } | null>(null);
 
 export function useActing(pid: string, blockId: string) {
   const editor = useContext(ActingContext);

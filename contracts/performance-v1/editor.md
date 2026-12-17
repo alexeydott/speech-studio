@@ -61,3 +61,11 @@ A paired style audition requires a blind preference before reveal. Tie, both bad
 preference for the current take cannot enable approval. The separate approval action
 still needs valid server evidence and is allowed only on a trusted person gesture.
 Approved project audio is unchanged until the server accepts a valid explicit choice.
+When the server offers a manual plan, it supplies its exact plan id, project/block
+ids and revision. Show that it saves settings only and never promise an audio trial.
+Scene edits in Director Review send the whole desired chapter layout for read-only
+preview, then selected stable scene ids only for Apply. The receipt is retained
+in this editor and valid only at its returned revision; do not use editor-wide
+undo for these writes. Preserve server-protected/manual rows and unchanged
+scene details. Closing or leaving the project revokes only its exact editor
+nonce; refreshing the project revision does not revoke that lease.

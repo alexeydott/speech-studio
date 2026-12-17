@@ -56,8 +56,10 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare }: Props) {
   const selected = styles.find(s => revision(s) === edit.styleRev);
   const character = edit.target === "character";
   const plan = preview?.plan;
-  const languages = plan?.snapshot.languagePlan;
-  const canProceed = (!plan?.losses.length || accepted) && !plan?.snapshot.transition.unavailable;
+  const manual = plan && "manual" in plan ? plan : undefined;
+  const rendered = plan && !("manual" in plan) ? plan : undefined;
+  const languages = rendered?.snapshot.languagePlan;
+  const canProceed = (!plan?.losses.length || accepted) && !rendered?.snapshot.transition.unavailable;
   const change = (patch: Partial<StyleEdit>) => {
     setPreview(undefined);
     setAccepted(false);
@@ -94,6 +96,14 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare }: Props) {
         setAccepted(false);
         const result = await scope.preview(edit, op.signal);
         if (op.signal.aborted) return;
+        if ("manual" in result.plan) {
+          const p = result.plan;
+          if (p.manual !== true || !p.id || p.projectId !== pid || p.blockId !== block.id || p.revision !== scope.revision || result.canAudition) {
+            throw new Error(t("speech.deliveryChanged"));
+          }
+          setPreview(result);
+          return;
+        }
         const { snapshot, route } = result.plan;
         if (route !== "tts_style" || snapshot.projectId !== pid || snapshot.blockId !== block.id ||
           snapshot.revision !== scope.revision || result.plan.sample?.purpose === "line" || result.plan.conversion ||
@@ -165,19 +175,22 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare }: Props) {
         {block.match_previous && <label><input type="checkbox" checked={edit.unlink} onChange={e => change({ unlink: e.target.checked })} /> {t("styleEditor.unlink")}</label>}
       </>}
       <button type="button" className={control} disabled={edit.mode === "explicit" && (!selected || (!!edit.axesOff?.length && edit.axesOff.length === Object.keys(selected.features).length))} onClick={() => void run("preview")}>{t("styleEditor.preview")}</button>
-      {preview && plan && languages && <>
-        <p>{plan.engine} · {plan.voiceId} · {plan.id}</p>
+      {preview && plan && <>
+        {manual && <p role="status">{t("styleEditor.manualPlan")} {manual.reason}</p>}
+        {rendered && languages && <>
+        <p>{rendered.engine} · {rendered.voiceId} · {rendered.id}</p>
         <p>{t("styleEditor.languages")}: {languages.sourceLang.effective} → {languages.textLang.effective} → {languages.speechLang.effective}</p>
         {languages.sampleLang && <p>{t("actingCapture.language")}: {languages.sampleLang.effective}</p>}
         {languages.segments.map(s => <p key={s.from}>{s.expected}: {s.textLang.effective} → {s.speechLang.effective}</p>)}
-        <ActingSource source={plan.snapshot.transition.source} previous={plan.snapshot.transition.previous}
-          masked={plan.snapshot.transition.source === "match_previous" && !!block.own_ref?.file} />
-        {plan.snapshot.transition.unavailable && <p role="alert">{plan.snapshot.transition.unavailable}</p>}
+        <ActingSource source={rendered.snapshot.transition.source} previous={rendered.snapshot.transition.previous}
+          masked={rendered.snapshot.transition.source === "match_previous" && !!block.own_ref?.file} />
+        {rendered.snapshot.transition.unavailable && <p role="alert">{rendered.snapshot.transition.unavailable}</p>}
+        </>}
         <p>{t("styleEditor.affected")}: {preview.affected.join(", ")}</p>
-        {[...preview.axes, ...plan.commands, ...plan.constraints, ...plan.losses, ...preview.blocked].map((item,i) => <p key={i}>{item}</p>)}
+        {[...preview.axes, ...rendered?.commands ?? [], ...rendered?.constraints ?? [], ...plan.losses, ...preview.blocked].map((item,i) => <p key={i}>{item}</p>)}
         {plan.losses.length > 0 && <label><input type="checkbox" checked={accepted} onChange={e => setAccepted(e.target.checked)} /> {t("styleEditor.losses")}</label>}
         <button type="button" className={control} {...(scope.personOnly ? PERSON_ONLY : {})} disabled={scope.protectedBlock || !canProceed || !preview.canApply || !!preview.blocked.length} onClick={e => { if (!scope.personOnly || byPerson(e)) void run("apply"); }}>{t("styleEditor.apply")}</button>
-        <button type="button" className={control} disabled={!canProceed || !preview.canAudition || !!preview.blocked.length} onClick={() => void run("audition")}>{t("directorReview.newCandidate")}</button>
+        <button type="button" className={control} disabled={!canProceed || !preview.canAudition || !!manual || !!preview.blocked.length} onClick={() => void run("audition")}>{t("directorReview.newCandidate")}</button>
       </>}
     </fieldset>
     {busy && <button type="button" className={control} onClick={() => { active.current?.abort(); active.current = null; setBusy(false); setPreview(undefined); }}>{t("audioTools.cancel")}</button>}

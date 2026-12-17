@@ -1,5 +1,22 @@
 {
+  "actingScenes": {
+    "title": "Cenas do capítulo",
+    "chapter": "Capítulo do livro",
+    "newScene": "Nova cena",
+    "noRoles": "Atribua primeiro um estilo ao papel.",
+    "first": "Primeiro bloco",
+    "last": "Último bloco",
+    "reset": "Restaurar estilo padrão",
+    "cue": "Definir estado no bloco",
+    "role": "Papel",
+    "noRender": "Salvar cenas não gera nem aprova áudio.",
+    "select": "Salvar esta cena",
+    "protected": "Tomada aprovada protegida",
+    "manual": "Edição manual preservada",
+    "undo": "Desfazer alterações nas cenas"
+  },
   "styleEditor": {
+    "manualPlan": "Só configurações. Este plano não oferece teste de áudio.",
     "unavailable": "A interpretação está indisponível.",
     "prefer": "Escolher lado {{side}}",
     "bothBad": "As duas tomadas soam mal",

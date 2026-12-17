@@ -3,7 +3,7 @@ import { errorText } from "../voices";
 import i18n from "../i18n";
 import type { SpeechProject } from "../speech";
 import type { ActingContext } from "./editor";
-import { actingTransport, type ActingTransport } from "./transport";
+import { actingTransport, type ActingTransport, type Session } from "./transport";
 
 type Inputs = {
   pid: string; project: SpeechProject | null; revision?: number; disabled: boolean;
@@ -18,6 +18,20 @@ export function useActingSession({ pid, project, revision, disabled, isPending, 
   const [read, setRead] = useState<{ project: SpeechProject; revision: number; value: EditorContext }>();
   const [error, setError] = useState("");
   const absent = useRef<string | undefined>(undefined);
+  const lease = useRef<Session | undefined>(undefined);
+  const request = useRef<AbortController | undefined>(undefined);
+  useEffect(() => {
+    const close = () => {
+      request.current?.abort();
+      const session = lease.current;
+      if (!session || session.pid !== pid) return;
+      lease.current = undefined;
+      void transport.close(session).catch((e: unknown) => console.warn("Acting editor close failed", e));
+    };
+    window.addEventListener("pagehide", close);
+    return () => { window.removeEventListener("pagehide", close); close(); };
+  }, [pid, transport]);
+
   const revisionMismatch = useRef("");
   const callbacks = useRef({ isPending, refresh });
   useLayoutEffect(() => { callbacks.current = { isPending, refresh }; }, [isPending, refresh]);
@@ -25,10 +39,12 @@ export function useActingSession({ pid, project, revision, disabled, isPending, 
   useEffect(() => {
     if (!project || revision === undefined || disabled || absent.current === pid) return;
     const op = new AbortController();
+    request.current = op;
     void transport.read(pid, editor, op.signal).then(data => {
       if (op.signal.aborted) return;
       setError("");
       if (!data) { absent.current = pid; setRead(undefined); return; }
+      lease.current = { pid, editor, nonce: data.nonce, revision: data.revision };
       if (data.revision !== revision) {
         setRead(undefined);
         const mismatch = JSON.stringify([pid, revision, data.revision]);
@@ -51,7 +67,7 @@ export function useActingSession({ pid, project, revision, disabled, isPending, 
         return [[block.id, transport.bind(session, block.id, { ...dto, key }, styles, requireCurrent, () => callbacks.current.refresh(),
           block.review === "approved" || block.approved_take != null)] as const];
       })));
-      setRead({ project, revision, value: { pid, blocks: scopes } });
+      setRead({ project, revision, value: { pid, blocks: scopes, scenes: transport.scenes(session, requireCurrent, () => callbacks.current.refresh()) } });
     }).catch(e => {
       if (!op.signal.aborted) { setRead(undefined); setError(errorText(e)); }
     });

@@ -1,5 +1,22 @@
 {
+  "actingScenes": {
+    "title": "章节场景",
+    "chapter": "章节",
+    "newScene": "新建场景",
+    "noRoles": "请先为角色指定风格。",
+    "first": "首个段落",
+    "last": "末尾段落",
+    "reset": "恢复默认风格",
+    "cue": "在段落处设置情绪",
+    "role": "角色",
+    "noRender": "保存场景不会生成或批准音频。",
+    "select": "保存此场景",
+    "protected": "已批准的录音受保护",
+    "manual": "保留手动修改",
+    "undo": "撤销场景更改"
+  },
   "styleEditor": {
+    "manualPlan": "仅保存设置。此方案不支持音频试听。",
     "unavailable": "表演功能不可用。",
     "prefer": "选择 {{side}}",
     "bothBad": "两条录音都不理想",

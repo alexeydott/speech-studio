@@ -1,10 +1,10 @@
 import { api, apiFetch, BASE } from "../api";
 import { followJob } from "../followJob";
 import i18n from "../i18n";
-import type { ActingScope, StyleEdit, StylePreview } from "./editor";
+import type { ActingScope, SceneActions, ScenePreview, StyleEdit, StylePreview } from "./editor";
 import type { StyleRevision } from "./types";
 
-type Session = { pid: string; editor: string; nonce: string; revision: number };
+export type Session = { pid: string; editor: string; nonce: string; revision: number };
 type Candidate = { take: number; planId: string; reason?: string };
 export type ScopeRead = Pick<ActingScope, "key" | "binding" | "effectiveStyle" | "characterStyle" | "source" | "previous" | "unavailable"> & {
   pairs?: Candidate[];
@@ -31,12 +31,12 @@ async function read(pid: string, editor: string, signal: AbortSignal): Promise<C
   return value;
 }
 
-function post(s: Session, path: string, data: object, signal?: AbortSignal, file?: File) {
+function post(s: Session, path: string, data: object, signal?: AbortSignal, file?: File, keepalive = false) {
   const meta = { request_id: crypto.randomUUID(), expected_revision: s.revision, ...data };
   const headers = new Headers({ "x-speech-peek": "1", "x-acting-editor": s.editor, "x-acting-nonce": s.nonce });
   if (!file) {
     headers.set("Content-Type", "application/json");
-    return apiFetch(route(s.pid) + path, { method: "POST", headers, body: JSON.stringify(meta), signal }).then(check);
+    return apiFetch(route(s.pid) + path, { method: "POST", headers, body: JSON.stringify(meta), signal, keepalive }).then(check);
   }
   const body = new FormData();
   body.append("meta", JSON.stringify(meta));
@@ -59,11 +59,38 @@ async function job<T>(start: Promise<Response>, signal: AbortSignal, kind: "anal
 
 export interface ActingTransport {
   read: typeof read;
+  close(session: Session): Promise<void>;
+  scenes(session: Session, guard: () => void, refresh: () => void): SceneActions;
   bind(session: Session, bid: string, dto: ScopeRead, styles: StyleRevision[], guard: () => void, refresh: () => void, protectedBlock: boolean): ActingScope;
 }
 
 export const actingTransport: ActingTransport = {
   read,
+  async close(session) { await post(session, "/close", {}, undefined, undefined, true); },
+  scenes(session, guard, refresh) {
+    return {
+      revision: session.revision,
+      async preview(chapter, scenes, signal) {
+        guard();
+        const result = await (await post(session, "/plan", { chapter, scenes }, signal)).json() as ScenePreview;
+        signal.throwIfAborted();
+        guard();
+        if (result.revision !== session.revision || !result.plan_id || !Array.isArray(result.rows)) throw fail();
+        return result;
+      },
+      async apply(plan_id, selected_ids) {
+        guard();
+        try {
+          return await (await post(session, "/apply", { plan_id, selected_ids, accepted_losses: [] })).json();
+        } finally { refresh(); }
+      },
+      async undo(undo_id) {
+        guard();
+        try { await post(session, "/apply", { undo_id }); }
+        finally { refresh(); }
+      },
+    };
+  },
   bind(s, block, dto, styles, guard, refresh, protectedBlock) {
     const previewed = new Map<string, StylePreview>();
     let sample: string | undefined;
@@ -111,6 +138,7 @@ export const actingTransport: ActingTransport = {
       async preview(edit: StyleEdit, signal) {
         const result = await send<StylePreview>("/plan", { block, edit }, signal);
         if (protectedBlock) result.canApply = false;
+        if ("manual" in result.plan) result.canAudition = false;
         previewed.clear();
         previewed.set(result.plan.id, result);
         return result;
