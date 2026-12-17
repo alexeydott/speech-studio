@@ -4,6 +4,8 @@
 
 ## English
 
+After you choose between takes, **Show post-choice evidence** lists the original pause, the requested duration, and what was measured before and after the adjustment. This changes that take only, not the block's pause settings. Export keeps the verified pause in the chosen take.
+
 **Try a different pause with the same character.** In builds that offer this experiment, open the block’s delivery settings, choose the measured delivery profile and ask for relative pause suggestions. For a Russian Supertonic preset, a clean pause between two words can also offer **Try a longer pause in a new take**. This uses that character’s recording of the target sentence, not the speaker or timestamps of the example. Preview the plan and generate the new take, then compare it before choosing. Breaths and shorter pauses stay suggestions. There is no equivalent control for Mandarin or cloned voices on this route.
 
 With experimental Acting enabled, open a current A/B comparison of two saved takes
@@ -46,6 +48,8 @@ polling the proposal.
 
 ## Русский
 
+После выбора между дублями нажмите **Показать измерения после выбора**. Вы увидите, какой была пауза, что запросили и что получилось до и после правки. Меняется только этот дубль, не настройки пауз блока. При экспорте проверенная пауза выбранного дубля сохраняется.
+
 **Попробовать другую паузу, сохранив голос персонажа.** В сборках с этой функцией откройте подачу блока, выберите манеру, измеренную по записи, и нажмите «Предложить паузы». Для русского текста и встроенного голоса Supertonic у чистой паузы между словами может появиться кнопка «Попробовать более длинную паузу в новом дубле». За основу берётся сама реплика персонажа, а не голос или таймкоды из примера. Посмотрите план, создайте новый дубль и сравните его перед выбором. Паузы с дыханием и сокращения остаются подсказками. Для китайского текста и клонированных голосов такой пробы здесь нет.
 
 Включите экспериментальный актёрский режим. Откройте актуальное сравнение двух
@@ -87,6 +91,8 @@ polling the proposal.
 Статус запроса не передаёт наблюдения, аудио или право утверждать дубль.
 
 ## Español
+
+Después de elegir entre las tomas, abre las mediciones para ver la pausa original, la duración solicitada y la pausa real antes y después del ajuste. Solo cambia esa toma, no los ajustes de pausas del bloque. La exportación conserva la pausa comprobada de la toma elegida.
 
 **Probar otra pausa sin cambiar la voz del personaje.** En las versiones que ofrecen esta prueba, abre los ajustes de interpretación del bloque, elige el perfil medido y solicita sugerencias de pausas. Con texto ruso y una voz predefinida de Supertonic, un silencio limpio entre palabras puede ofrecer **Probar una pausa más larga en una toma nueva**. Se usa la frase del personaje, no la voz ni los tiempos del ejemplo. Revisa el plan, genera la toma y compárala antes de elegir. Las respiraciones y las pausas más cortas siguen siendo sugerencias. Esta prueba no se ofrece para mandarín ni para voces clonadas.
 
@@ -134,6 +140,8 @@ permisos de aprobación.
 
 ## Français
 
+Après avoir choisi entre les prises, affichez les mesures pour voir la pause initiale, la durée demandée et les durées réellement mesurées avant et après ajustement. Seule cette prise change, pas les réglages de pauses du bloc. L’export conserve la pause vérifiée dans la prise choisie.
+
 **Essayer une autre pause avec la même voix.** Si cette option est disponible, ouvrez les réglages d’interprétation du bloc, sélectionnez le profil mesuré et demandez des suggestions de pauses. Pour un texte russe et une voix prédéfinie de Supertonic, un silence net entre deux mots peut proposer **Essayer une pause plus longue dans une nouvelle prise**. Le point de départ est la phrase du personnage, ni la voix ni les repères temporels de l’exemple. Vérifiez le plan, générez la prise puis comparez-la avant de choisir. Les respirations et les pauses plus courtes restent des suggestions. Cet essai n’est pas proposé pour le mandarin ni pour les voix clonées.
 
 Après avoir activé le jeu d’acteur expérimental, ouvrez la comparaison de deux
@@ -179,6 +187,8 @@ aucune autorisation d’approbation.
 
 ## Português
 
+Depois de escolher entre as tomadas, abra as medições para ver a pausa original, a duração solicitada e as durações medidas antes e depois do ajuste. Só essa tomada muda, não os ajustes de pausas do bloco. A exportação preserva a pausa verificada na tomada escolhida.
+
 **Experimentar outra pausa com a mesma voz.** Nas versões que oferecem esse teste, abra os ajustes de interpretação do bloco, escolha o perfil medido e peça sugestões de pausas. Para texto em russo com uma voz predefinida do Supertonic, um silêncio limpo entre duas palavras pode oferecer **Experimentar uma pausa maior em uma nova tomada**. A referência é a frase do próprio personagem, não a voz nem os tempos da gravação de exemplo. Confira o plano, gere a tomada e compare antes de escolher. Respirações e pausas mais curtas continuam apenas como sugestões. Este teste não está disponível para mandarim nem para vozes clonadas.
 
 Com a interpretação experimental ativada, abra uma comparação de duas tomadas
@@ -223,6 +233,8 @@ lados. O estado da proposta não devolve observações, áudio nem autorização
 aprovação.
 
 ## 简体中文
+
+选好试录后，查看选择后的测量结果，可以看到原有停顿、所需时长，以及调整前后的实测停顿。修改只影响这一条试录，不会更改文本块的停顿设置。导出时会保留所选试录中已经核实的停顿。
 
 **用同一角色的声音尝试不同的停顿。** 在提供此试用功能的版本中，打开文本块的演绎设置，选择从录音测得的演绎配置，再请求停顿建议。使用 Supertonic 预置声音朗读俄语时，如果两个词之间有干净的静音，界面可能会显示“在新试录中试用更长的停顿”。它以角色朗读目标句子的录音为依据，不会沿用示例说话人的音色或时间点。先预览方案、生成试录并对比试听，再决定是否选用。含有呼吸声的片段和缩短停顿仍仅供参考。此试用方式不支持普通话或克隆声音。
 

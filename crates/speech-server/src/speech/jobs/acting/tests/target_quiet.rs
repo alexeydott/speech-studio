@@ -63,7 +63,7 @@ pub(in crate::speech) fn roundtrip(p:&SpeechPaths,pid:&str,bid:&str,d:&Prepared)
     let retained=source::hash(&sound).unwrap();
     assert!(target_rhythm::verified_output(&saved,b,t,&sound,true).unwrap().is_some());
     assert!(target_rhythm::verified_output(&saved,b,t,&sound,false).unwrap().is_none());
-    let restored=attestation::reattest(p,pid,bid,rev,&d.plan.id,d.number,std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true))).unwrap();
+    let restored=attestation::reattest(p,pid,bid,rev,&d.plan.id,d.number,std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false))).unwrap();
     let compared=crate::speech::director_review::compare_neighbors_fixture(p,pid,bid,d.number).unwrap();
     let mut approval=first(&restored);approval.approved_take=Some(old.n);approval.selection=Selection::Approve;
     approval.mode=Some(crate::performance::types::ComparisonMode::Neighbors);

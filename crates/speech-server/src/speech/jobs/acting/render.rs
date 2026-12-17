@@ -175,7 +175,7 @@ pub(super) fn check(
     p: &SpeechPaths,
     d: &Prepared,
     project: &SpeechProject,
-    b: &Block,
+    _b: &Block,
     take: &Take,
     path: &Path,
     asr: bool,
