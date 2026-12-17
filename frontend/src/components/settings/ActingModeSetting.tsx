@@ -50,6 +50,7 @@ export default function ActingModeSetting() {
       on={value?.enabled ?? false} busy={pending} disabled={pending || !value?.canWrite}
       personOnly onToggle={() => void toggle()} />
     {value && !value.canWrite && <p className="px-3 pb-2 text-xs text-[var(--color-muted)]">{t("actingModeSetting.desktopOnly")}</p>}
+    {value?.partial && <p className="px-3 pb-2 text-xs text-[var(--color-muted)]">{t("actingModeSetting.partial")}</p>}
     {value?.restartRequired && <p role="status" className="px-3 pb-2 text-xs text-[var(--color-warn)]">{t("actingModeSetting.restart")}</p>}
     {error && <p role="alert" className="px-3 pb-2 text-xs text-[var(--color-warn)]">{t(`actingModeSetting.${error}`)}</p>}
   </div>;

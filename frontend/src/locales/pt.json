@@ -69,6 +69,7 @@
     "spoken": "Língua da voz"
   },
   "actingModeSetting": {
+    "partial": "Os parâmetros de arranque só ativam as ferramentas básicas. Ative esta opção e reinicie para usar todas as ferramentas experimentais.",
     "desktopOnly": "Abra a aplicação de desktop para alterar esta configuração.",
     "title": "Modo de interpretação experimental",
     "hint": "Depois de reiniciar, abra um projeto de Fala, clique com o botão direito numa área livre da linha ou no nome do falante e escolha «Como ler…». Esta versão não permite mudar a voz de uma gravação.",

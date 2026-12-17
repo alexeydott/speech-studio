@@ -103,7 +103,12 @@ pub struct DesktopActingSettings {
 impl DesktopActingSettings {
     pub fn new(port: u16) -> Self {
         Self {
-            origin: format!("http://127.0.0.1:{port}"),
+            // A browser serializes the default HTTP port without ":80".
+            origin: if port == 80 {
+                "http://127.0.0.1".into()
+            } else {
+                format!("http://127.0.0.1:{port}")
+            },
             token: format!(
                 "{}{}",
                 uuid::Uuid::new_v4().simple(),
@@ -141,6 +146,7 @@ impl DesktopActingSettings {
 #[serde(rename_all = "camelCase")]
 struct View {
     enabled: bool,
+    partial: bool,
     active: bool,
     line_active: bool,
     restart_required: bool,
@@ -149,7 +155,8 @@ struct View {
 
 fn view(st: &AppState, next: Activation) -> View {
     View {
-        enabled: next.acting,
+        enabled: next.acting && next.line,
+        partial: next.acting && !next.line,
         active: st.acting_at_startup.acting,
         line_active: st.acting_at_startup.line,
         restart_required: next != st.acting_at_startup,
@@ -228,6 +235,7 @@ mod tests {
         assert_eq!(Activation::resolve(Ok(None), both), both);
         assert_eq!(Activation::resolve(Ok(Some(false)), both), off);
         assert_eq!(Activation::resolve(Ok(Some(true)), off), both);
+        assert_eq!(Activation::resolve(Ok(Some(true)), legacy), both);
         assert_eq!(Activation::resolve(Err("invalid".into()), both), off);
     }
 
@@ -249,6 +257,68 @@ mod tests {
         headers.remove("x-speech-agent");
         headers.append(TOKEN_HEADER, access.token.parse().unwrap());
         assert!(!access.permits(&headers));
+    }
+
+    #[tokio::test]
+    async fn legacy_partial_status_can_enable_both_on_the_default_http_port() {
+        let root = tempfile::tempdir().unwrap();
+        let access = DesktopActingSettings::new(80);
+        let legacy = Activation {
+            acting: true,
+            line: false,
+        };
+        let mut state = AppState::new(root.path());
+        state.acting_at_startup = legacy;
+        state.desktop_acting_settings = Some(access.clone());
+        assert!(
+            access
+                .initialization_script()
+                .contains("location.origin === \"http://127.0.0.1\"")
+        );
+        assert_eq!(
+            serde_json::to_value(view(&state, legacy)).unwrap(),
+            json!({
+                "enabled":false,"partial":true,"active":true,
+                "lineActive":false,"restartRequired":false,"canWrite":true,
+            }),
+        );
+        let desktop = crate::build_router(state);
+        let put = |origin| {
+            Request::put("http://127.0.0.1/settings/acting")
+                .header(header::ORIGIN, origin)
+                .header(TOKEN_HEADER, access.token.as_str())
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"enabled":true}"#))
+                .unwrap()
+        };
+        let noncanonical = desktop
+            .clone()
+            .oneshot(put("http://127.0.0.1:80"))
+            .await
+            .unwrap();
+        assert_eq!(noncanonical.status(), StatusCode::FORBIDDEN);
+        let res = desktop
+            .clone()
+            .oneshot(put("http://127.0.0.1"))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(
+            payload(res).await,
+            json!({
+                "enabled":true,"partial":false,"active":true,
+                "lineActive":false,"restartRequired":true,"canWrite":true,
+            }),
+        );
+        assert_eq!(preference(root.path()).unwrap(), Some(true));
+        let restarted = AppState::new(root.path());
+        assert_eq!(
+            restarted.acting_at_startup,
+            Activation {
+                acting: true,
+                line: true
+            },
+        );
     }
 
     async fn request(
@@ -348,7 +418,7 @@ mod tests {
         assert_eq!(
             view,
             json!({
-                "enabled":true,"active":false,"lineActive":false,"restartRequired":true,"canWrite":true,
+                "enabled":true,"partial":false,"active":false,"lineActive":false,"restartRequired":true,"canWrite":true,
             })
         );
         assert_eq!(
@@ -377,7 +447,7 @@ mod tests {
         assert_eq!(
             view,
             json!({
-                "enabled":true,"active":true,"lineActive":true,"restartRequired":false,"canWrite":true,
+                "enabled":true,"partial":false,"active":true,"lineActive":true,"restartRequired":false,"canWrite":true,
             })
         );
 
@@ -396,7 +466,7 @@ mod tests {
         assert_eq!(
             view,
             json!({
-                "enabled":false,"active":true,"lineActive":true,"restartRequired":true,"canWrite":true,
+                "enabled":false,"partial":false,"active":true,"lineActive":true,"restartRequired":true,"canWrite":true,
             })
         );
         let state = AppState::new(root.path());

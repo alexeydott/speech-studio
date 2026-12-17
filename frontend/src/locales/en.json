@@ -69,6 +69,7 @@
     "spoken": "The recording should be in"
   },
   "actingModeSetting": {
+    "partial": "Launch settings enable only the basic acting tools. Turn on this switch for the full experimental tools after restart.",
     "desktopOnly": "Open in the desktop app to change this setting.",
     "title": "Experimental acting mode",
     "hint": "After restarting, open a Speech project, right-click an empty part of a block row or the speaker name, and choose “How to speak…”. Changing the voice in a recording is not available in this build.",

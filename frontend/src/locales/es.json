@@ -69,6 +69,7 @@
     "spoken": "Idioma de la voz"
   },
   "actingModeSetting": {
+    "partial": "Los parámetros de inicio solo habilitan las herramientas básicas. Activa este interruptor y reinicia para usar todas las herramientas experimentales.",
     "desktopOnly": "Abre la aplicación de escritorio para cambiar este ajuste.",
     "title": "Modo de interpretación experimental",
     "hint": "Tras reiniciar, abre un proyecto de Voz, pulsa con el botón derecho en una parte libre de la fila o en el nombre del hablante y elige «Cómo leer…». Esta versión no permite cambiar la voz de una grabación.",

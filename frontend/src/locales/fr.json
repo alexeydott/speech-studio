@@ -69,6 +69,7 @@
     "spoken": "Langue de la voix"
   },
   "actingModeSetting": {
+    "partial": "Les paramètres de lancement n’activent que les outils de base. Activez ce réglage et redémarrez pour accéder à tous les outils expérimentaux.",
     "desktopOnly": "Ouvrez l’application de bureau pour modifier ce réglage.",
     "title": "Mode de jeu expérimental",
     "hint": "Après le redémarrage, ouvrez un projet Parole, cliquez avec le bouton droit sur un espace vide de la ligne ou sur le nom du locuteur, puis choisissez « Comment lire… ». Cette version ne permet pas de changer la voix d’un enregistrement.",

@@ -572,12 +572,19 @@ Bundled release news and GitHub updates do not use this API.
 
 ## Acting editor (opt-in, local, v1)
 
-The tools are off by default. With the desktop setting, `GET /settings/acting`
-reports saved and running state and whether a restart is required. Only the main
-window of the desktop-owned service can save a change. The saved choice takes
-effect after restart and overrides the older launch variables. Without a saved
-choice, set `SPEECH_STUDIO_ACTING=1` at startup. When disabled, the reserved
-editor paths return 404, not the desktop HTML fallback.
+The tools are off by default. `GET /settings/acting` returns
+`{enabled, partial, active, lineActive, restartRequired, canWrite}` (booleans).
+`enabled` means both experimental gates are configured for the next start;
+`partial` means legacy launch settings configure only the basic editor.
+`active` and `lineActive` report the running editor and line tools, separately.
+`canWrite` describes whether the service supports desktop writes, not whether
+the requesting client is authorized. The desktop main window reads and writes
+only its own origin. `PUT /settings/acting` accepts exactly `{enabled: boolean}`
+and returns the same status; it is restricted to the owning desktop window,
+not agents or MCP. A saved choice takes effect only after restart and overrides
+the legacy launch flags. Without a saved choice, `SPEECH_STUDIO_ACTING=1` enables
+the basic editor. When disabled, reserved editor paths return 404, not the
+desktop HTML fallback.
 This is a trial UI, not a quality certification. Saved performance metadata and checked-take guards remain
 in force when disabled. An incompatible client must refresh or open a separate compatible copy, never strip metadata.
 
