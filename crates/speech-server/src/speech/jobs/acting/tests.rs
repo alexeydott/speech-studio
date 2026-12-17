@@ -1994,6 +1994,12 @@ fn editor_source_index_matches_single_block_hints() {
     }
     assert_eq!(hints.hint(block(&p, "right").unwrap()).0, Source::Continuation);
     assert_eq!(hints.hint(block(&p, "stress").unwrap()).0, Source::Library);
+
+    // One coherent setting per response, no cache surviving into the next request.
+    fs::write(s.p.models_root.join("active.json"), br#"{"higgs_ref_secs":"3"}"#).unwrap();
+    let right = block(&p, "right").unwrap();
+    assert_eq!(hints.hint(right).0, Source::Continuation);
+    assert_eq!(SourceHints::new(&s.p, &p).hint(right).0, Source::Library);
 }
 
 #[test]
