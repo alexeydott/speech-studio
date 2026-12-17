@@ -29,6 +29,7 @@ pub struct Projection {
     pub engine: String,
     pub map: RangeMap,
     boundaries: Vec<bool>,
+    protected_pause_seams: Vec<u32>,
 }
 
 static ATOM: LazyLock<Regex> = LazyLock::new(|| {
@@ -36,6 +37,33 @@ static ATOM: LazyLock<Regex> = LazyLock::new(|| {
     r"<[^<>]*>|\[\[[^\]]*\]\]|\[[^\]]*\]|\p{N}+(?:[.,:/–-]\p{N}+)*|[\p{Latin}\p{Cyrillic}][\p{Latin}\p{Cyrillic}\p{M}]*(?:[+'’‐-][\p{Latin}\p{Cyrillic}\p{M}]+)*"
 ).expect("reading groups")
 });
+
+// Hyphenated Russian lexical words remain continuous even if ASR assigns
+// their components separate timestamps. Keep this pause policy separate from
+// the general text/focus map and from lexical comparison.
+static RU_HYPHENATED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(?:\+?\p{Cyrillic}\p{M}*)+(?:[-\x{2010}\x{2011}\x{00AD}](?:\+?\p{Cyrillic}\p{M}*)+)+\b")
+        .expect("hyphenated Russian reading")
+});
+
+fn protected_pause_seams(text: &str, ru: bool) -> Vec<u32> {
+    let mut seams = Vec::new();
+    if !ru {
+        return seams;
+    }
+    let (mut byte, mut scalar) = (0, 0);
+    for m in RU_HYPHENATED.find_iter(text) {
+        scalar += len(&text[byte..m.start()]);
+        for ch in m.as_str().chars() {
+            if matches!(ch, '-' | '\u{2010}' | '\u{2011}' | '\u{00ad}') {
+                seams.extend([scalar, scalar + 1]);
+            }
+            scalar += 1;
+        }
+        byte = m.end();
+    }
+    seams
+}
 
 fn boundaries(text: &str, ru: bool) -> Vec<bool> {
     let mut allowed = vec![false; text.len() + 1];
@@ -427,6 +455,7 @@ impl Projection {
                 ue,
             },
             boundaries,
+            protected_pause_seams: protected_pause_seams(source, ru),
         })
     }
 
@@ -467,7 +496,7 @@ impl Projection {
         Ok(ranges)
     }
     pub fn pause(&self, mut after: u32) -> Result<u32, Status> {
-        if !self.permitted(after) || after == 0 {
+        if !self.permitted(after) || after == 0 || self.protected_pause_seams.binary_search(&after).is_ok() {
             return Err(Inapplicable);
         }
         for (src, dst, map) in self.stages() {

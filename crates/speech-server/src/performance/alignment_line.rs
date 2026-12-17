@@ -27,6 +27,7 @@ pub struct Comparison {
     times: Vec<[f64; 2]>,
     cut: Option<[f64; 2]>,
     boundaries: Vec<bool>,
+    protected_pause_seams: Vec<u32>,
     source_hash: String,
     pronounced_hash: String,
 }
@@ -176,6 +177,7 @@ pub fn compare(
         times,
         cut: checked_cut,
         boundaries: p.boundaries.clone(),
+        protected_pause_seams: p.protected_pause_seams.clone(),
         source_hash: digest(&p.source),
         pronounced_hash: digest(&p.pronounced),
     })
@@ -298,10 +300,15 @@ impl Comparison {
         Ok(result)
     }
 
+    fn pause_permitted(&self, after: u32) -> bool {
+        self.boundaries.get(after as usize) == Some(&true)
+            && self.protected_pause_seams.binary_search(&after).is_err()
+    }
+
     /// Gap at two distinct adjacent recognized words. An ASR word may cover
     /// multiple lexical units; that does not establish an internal gap.
     fn gap_words(&self, after: u32) -> Result<(usize, usize), Status> {
-        if !self.exact() || self.boundaries.get(after as usize) != Some(&true) {
+        if !self.exact() || !self.pause_permitted(after) {
             return Err(Inapplicable);
         }
         let i = self.changes.iter().rposition(|c| c.source.is_some_and(|s| s[1] == after)).ok_or(Inapplicable)?;
@@ -338,7 +345,7 @@ impl Comparison {
         if current_cut != self.cut {
             return Err(Stale);
         }
-        if !self.exact() || self.boundaries.get(after as usize) != Some(&true) {
+        if !self.exact() || !self.pause_permitted(after) {
             return Err(Inapplicable);
         }
         let k = self

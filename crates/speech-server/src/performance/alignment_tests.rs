@@ -325,6 +325,61 @@ fn u03_negation_repetition_and_numbers() {
 }
 
 #[test]
+fn russian_hyphenated_clitic_is_exact_but_never_an_internal_pause_anchor() {
+    use line::compare;
+    for hyphen in ['-', '\u{2010}', '\u{2011}', '\u{00ad}'] {
+        let text = format!("Да какая разница, в общем{hyphen}то, что я надену?");
+        let p = Projection::from_prepared(&text, &opts("ru", &[]), &text, &text).unwrap();
+        let words = |tokens: &[(&str, f64, f64)]| {
+            tokens.iter().map(|&(w, a, b)| (w.to_owned(), a, b)).collect::<Vec<_>>()
+        };
+        let mut prefix = words(&[("Да", 0., 0.1), ("какая", 0.11, 0.45),
+            ("разница", 0.46, 0.8), ("в", 0.9, 1.)]);
+        let suffix = words(&[("что", 1.8, 1.9), ("я", 1.91, 2.), ("надену", 2.01, 2.4)]);
+        let mut split = prefix.clone();
+        split.extend(words(&[("общем", 1., 1.15), ("то", 1.4, 1.5)]));
+        split.extend(suffix.clone());
+        // One ASR word can cover both lexical components, and may spell the
+        // hyphen differently than the source, without inventing timestamps.
+        prefix.push(("общем-то".into(), 1., 1.5));
+        prefix.extend(suffix);
+        for timed in [split, prefix] {
+            let c = compare(&p, &timed, None, None).unwrap();
+            assert!(c.exact());
+            for offset in [25, 26] {
+                assert_eq!(p.pause(offset), Err(Inapplicable));
+                assert_eq!(c.gap(offset), Err(Inapplicable));
+                assert_eq!(c.adjacent_gap_index(offset), Err(Inapplicable));
+                assert_eq!(c.boundary(offset, None, None), Err(Inapplicable));
+                assert_eq!(c.boundary(offset, Some(1.3), None), Err(Inapplicable));
+            }
+            assert_eq!(p.pause(28), Ok(28));
+            assert_eq!(c.gap(28), Ok([1.5, 1.8]));
+            assert!(c.adjacent_gap_index(28).is_ok());
+            assert_eq!(c.boundary(28, Some(1.65), None), Ok(1.65));
+        }
+    }
+}
+
+#[test]
+fn russian_pause_seam_policy_does_not_reclassify_spaced_dashes_or_other_scripts() {
+    use line::compare;
+    for (lang, text, left, right, seam) in [
+        ("ru", "общем - то", "общем", "то", 5),
+        ("ru", "общем — то", "общем", "то", 5),
+        ("en", "общем\u{2011}то", "общем", "то", 5),
+        ("ru", "well\u{2010}known", "well", "known", 4),
+    ] {
+        let p = Projection::from_prepared(text, &opts(lang, &[]), text, text).unwrap();
+        let timed = [(left.into(), 0., 0.3), (right.into(), 0.55, 0.8)];
+        assert!(p.pause(seam).is_ok(), "{lang}: {text}");
+        let c = compare(&p, &timed, None, None).unwrap();
+        assert!(c.exact(), "{lang}: {text}");
+        assert_eq!(c.gap(seam), Ok([0.3, 0.55]), "{lang}: {text}");
+    }
+}
+
+#[test]
 fn line_cut_checked_times_manual_boundaries_never_interpolated() {
     use line::compare;
     let s = "银行行走";
