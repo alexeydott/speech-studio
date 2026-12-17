@@ -2146,43 +2146,77 @@ async fn routed_prosody_trajectory(director: bool, listen_only: bool, compound_p
         let key = descriptor["key"].as_str().expect("exact gap offers preview");
         assert_eq!(key.len(), 64);
         let preview_post = || request("POST", &path).header("x-acting-nonce",nonce);
-        let preview_body = |id: Uuid, proof: &str| Body::from(json!({
-            "request_id":id.to_string(),"expected_revision":rev,"block":bid,"take":selected,
-            "comparison":comparison,"seam_after":seam["after"],"preview_key":proof
-        }).to_string());
-        call(&app, request("POST",&path), preview_body(Uuid::new_v4(),key),StatusCode::FORBIDDEN).await;
-        let wrong = "0".repeat(64);
-        call(&app, preview_post(), preview_body(Uuid::new_v4(), &wrong), StatusCode::CONFLICT).await;
-        let cancelled = Uuid::new_v4();
-        call(&app, request("POST",&cancel_path).header("x-acting-nonce",nonce),
-            Body::from(json!({"request_id":Uuid::new_v4().to_string(),"expected_revision":rev,
-                "target_request_id":cancelled.to_string()}).to_string()),StatusCode::OK).await;
-        call(&app, preview_post(), preview_body(cancelled,key), StatusCode::CONFLICT).await;
+        let preview_body = |id: Uuid, proof: &str, side: Option<&str>| {
+            let mut payload = json!({
+                "request_id":id.to_string(),"expected_revision":rev,"block":bid,"take":selected,
+                "comparison":comparison,"seam_after":seam["after"],"preview_key":proof
+            });
+            if let Some(side) = side {
+                payload["side"] = json!(side);
+            }
+            Body::from(payload.to_string())
+        };
+        for side in [None, Some("other")] {
+            call(&app, preview_post(), preview_body(Uuid::new_v4(), key, side), StatusCode::BAD_REQUEST).await;
+        }
+        for side in ["original", "shortened"] {
+            call(&app, request("POST",&path), preview_body(Uuid::new_v4(), key, Some(side)), StatusCode::FORBIDDEN).await;
+            let wrong = "0".repeat(64);
+            call(&app, preview_post(), preview_body(Uuid::new_v4(), &wrong, Some(side)), StatusCode::CONFLICT).await;
+            let cancelled = Uuid::new_v4();
+            call(&app, request("POST",&cancel_path).header("x-acting-nonce",nonce),
+                Body::from(json!({"request_id":Uuid::new_v4().to_string(),"expected_revision":rev,
+                    "target_request_id":cancelled.to_string()}).to_string()),StatusCode::OK).await;
+            call(&app, preview_post(), preview_body(cancelled, key, Some(side)), StatusCode::CONFLICT).await;
+        }
 
         let selected_path = takes.join(names[1]);
         let before = std::fs::read(&selected_path).unwrap();
-        let response = app.clone().oneshot(preview_post().body(preview_body(Uuid::new_v4(),key)).unwrap()).await.unwrap();
-        assert_eq!(response.status(),StatusCode::OK);
-        assert_eq!(response.headers()["cache-control"],"no-store");
-        assert_eq!(response.headers()["content-type"],"audio/wav");
-        let wav = to_bytes(response.into_body(),8*1024*1024).await.unwrap();
-        let mut preview = hound::WavReader::new(std::io::Cursor::new(wav)).unwrap();
-        assert_eq!(preview.spec().sample_rate, 24_000);
-        assert_eq!(preview.spec().channels, 1);
-        let before_pcm = fixture_pcm(240.);
-        let shortened: Vec<f32> = preview.samples::<f32>().map(Result::unwrap).collect();
+        let mtime = std::fs::metadata(&selected_path).unwrap().modified().unwrap();
+        let listen = |id, side| {
+            let rq = app.clone();
+            let req = preview_post().body(preview_body(id, key, Some(side))).unwrap();
+            async move {
+                let response = rq.oneshot(req).await.unwrap();
+                assert_eq!(response.status(),StatusCode::OK);
+                assert_eq!(response.headers()["cache-control"],"no-store");
+                assert_eq!(response.headers()["content-type"],"audio/wav");
+                let wav = to_bytes(response.into_body(),8*1024*1024).await.unwrap();
+                let mut preview = hound::WavReader::new(std::io::Cursor::new(wav)).unwrap();
+                assert_eq!(preview.spec().sample_rate, 24_000);
+                assert_eq!(preview.spec().channels, 1);
+                preview.samples::<f32>().map(Result::unwrap).collect::<Vec<_>>()
+            }
+        };
+        let original_id = Uuid::new_v4();
+        let original = listen(original_id, "original").await;
+        assert_eq!(original, fixture_pcm(240.)); // Entire authenticated, untouched native PCM.
+        assert_eq!(std::fs::read(&selected_path).unwrap(), before);
+
+        // Change only the file under the same name after the user got the
+        // original, keeping the revision, exact size (WAV) and modification
+        // time. The old pair must yield neither side, even with a reused ID.
+        sample(names[1],265.);
+        std::fs::OpenOptions::new().write(true).open(&selected_path).unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(mtime)).unwrap();
+        let after = std::fs::metadata(&selected_path).unwrap();
+        assert_eq!(after.modified().unwrap(), mtime);
+        if !flac {
+            assert_eq!(after.len(), before.len() as u64);
+        }
+        assert_ne!(std::fs::read(&selected_path).unwrap(), before);
+        assert_eq!(snapshot(), (saved.clone(), rev));
+        call(&app, preview_post(), preview_body(original_id, key, Some("original")), StatusCode::CONFLICT).await;
+        call(&app, preview_post(), preview_body(Uuid::new_v4(), key, Some("shortened")), StatusCode::CONFLICT).await;
+        std::fs::write(&selected_path, &before).unwrap();
+
+        let shortened = listen(Uuid::new_v4(), "shortened").await;
         let frame = |name: &str| (descriptor[name].as_f64().unwrap() * 24.).round() as usize;
         let cut = frame("fromMs")..frame("toMs");
         assert!(cut.start >= 520*24 && cut.end <= 830*24 && !cut.is_empty());
-        assert_eq!(&shortened[..cut.start],&before_pcm[..cut.start]);
-        assert_eq!(&shortened[cut.start..],&before_pcm[cut.end..]); // Includes entire comma pause.
+        assert_eq!(&shortened[..cut.start], &original[..cut.start]);
+        assert_eq!(&shortened[cut.start..], &original[cut.end..]); // Includes the entire comma pause.
         assert_eq!(std::fs::read(&selected_path).unwrap(), before);
-        sample(names[1],265.);
-        if !flac {
-            assert_eq!(std::fs::metadata(&selected_path).unwrap().len(), before.len() as u64);
-        }
-        call(&app, preview_post(), preview_body(Uuid::new_v4(),key), StatusCode::CONFLICT).await;
-        std::fs::write(&selected_path, before).unwrap();
     } else {
         assert!(observation["compound"]["seams"].as_array().is_none_or(|s| s.iter().all(|row| row.get("preview").is_none())));
     }

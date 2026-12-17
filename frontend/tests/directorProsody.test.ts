@@ -67,23 +67,26 @@ function checkedGap(preview = gap, quiet?: {quietFromMs: number; quietToMs: numb
 }
 
 function auditionHarness() {
-  const blob = new Blob(["wav fixture"],{type:"audio/wav"});
-  const makeCopy = vi.fn<GapAudition["makeCopy"]>(async () => blob);
+  const blobs = {
+    original: new Blob(["original fixture"],{type:"audio/wav"}),
+    shortened: new Blob(["shortened fixture"],{type:"audio/wav"}),
+  };
+  const listen = vi.fn<GapAudition["listen"]>(async (_after,_key,side) => blobs[side]);
   const lease = {release: vi.fn(), discard: undefined as (() => void) | undefined};
   const claim = vi.fn<GapAudition["claim"]>((discard) => { lease.discard = discard; return lease.release; });
-  const nativeUrl = "http://localhost/projects/book/takes/source.flac";
-  const audition = {originalUrl:nativeUrl,makeCopy,claim};
-  const created = vi.spyOn(URL,"createObjectURL").mockReturnValue("blob:one");
+  const audition:GapAudition = {listen,claim};
+  const created = vi.spyOn(URL,"createObjectURL").mockImplementation(blob =>
+    blob === blobs.original ? "blob:original-proof" : "blob:shortened-proof");
   const revoked = vi.spyOn(URL,"revokeObjectURL").mockImplementation(() => {});
   const pause = vi.spyOn(HTMLMediaElement.prototype,"pause").mockImplementation(() => {});
   const play = vi.spyOn(HTMLMediaElement.prototype,"play").mockResolvedValue(undefined);
-  return {audition,blob,makeCopy,lease,nativeUrl,created,revoked,pause,play};
+  return {audition,blobs,listen,lease,created,revoked,pause,play};
 }
 
 const clickPerson = (button: HTMLButtonElement, person = true) => act_(() => button.dispatchEvent(
   new MouseEvent("click",{bubbles:true,detail:person?1:0})));
 
-it("cues the native original and short copy separately without autoplay or modifying either audition", async () => {
+it("cues both authenticated snapshots, not the mutable take URL, without autoplay", async () => {
   const a = auditionHarness();
   const m = await mount(checkedGap(),a.audition);
   expect(m.button("directorProsody.gapCopy")).toBeUndefined();
@@ -92,10 +95,12 @@ it("cues the native original and short copy separately without autoplay or modif
   expect(m.div.textContent).toContain("directorProsody.gapRemoval:0.56,0.66,100");
   expect(m.div.querySelector("audio")).toBeNull();
   await clickPerson(m.button("directorProsody.gapCopy"),false);
-  expect(a.makeCopy).not.toHaveBeenCalled();
+  expect(a.listen).not.toHaveBeenCalled();
   await clickPerson(m.button("directorProsody.gapOriginal"));
   const original = m.div.querySelector("audio")!;
-  expect(original.getAttribute("src")).toBe(a.nativeUrl);
+  expect(a.listen).toHaveBeenNthCalledWith(1,13,gap.key,"original",expect.any(AbortSignal));
+  expect(a.created).toHaveBeenNthCalledWith(1,a.blobs.original);
+  expect(original.getAttribute("src")).toBe("blob:original-proof");
   expect(original.autoplay).toBe(false);
   expect(original.hasAttribute("disableremoteplayback")).toBe(true);
   Object.defineProperty(original,"duration",{value:2});
@@ -103,10 +108,11 @@ it("cues the native original and short copy separately without autoplay or modif
   expect(original.currentTime).toBeCloseTo(0.2);
   const originalCue = original.currentTime;
   await clickPerson(m.button("directorProsody.gapCopy"));
-  expect(a.makeCopy).toHaveBeenCalledExactlyOnceWith(13,gap.key,expect.any(AbortSignal));
-  expect(a.created).toHaveBeenCalledExactlyOnceWith(a.blob);
+  expect(a.listen).toHaveBeenNthCalledWith(2,13,gap.key,"shortened",expect.any(AbortSignal));
+  expect(a.created).toHaveBeenNthCalledWith(2,a.blobs.shortened);
+  expect(a.revoked).toHaveBeenNthCalledWith(1,"blob:original-proof");
   const copy = m.div.querySelector("audio")!;
-  expect(copy.getAttribute("src")).toBe("blob:one");
+  expect(copy.getAttribute("src")).toBe("blob:shortened-proof");
   expect(copy.hasAttribute("disableremoteplayback")).toBe(true);
   Object.defineProperty(copy,"duration",{value:1.9,configurable:true});
   await act_(() => copy.dispatchEvent(new Event("loadedmetadata")));
@@ -118,7 +124,7 @@ it("cues the native original and short copy separately without autoplay or modif
   expect(a.pause).toHaveBeenCalled();
   await act_(() => a.lease.discard?.()); // Parent switched back to original A/B.
   expect(m.div.querySelector("audio")).toBeNull();
-  expect(a.revoked).toHaveBeenCalledExactlyOnceWith("blob:one");
+  expect(a.revoked).toHaveBeenNthCalledWith(2,"blob:shortened-proof");
   expect(m.button("directorProsody.gapCopy")).toBeDefined();
 });
 
@@ -147,7 +153,7 @@ it.each(["visibilitychange","pagehide"] as const)("pauses and revokes an install
   await act_(() => target.dispatchEvent(new Event(event)));
   expect(m.div.querySelector("audio")).toBeNull();
   expect(a.pause).toHaveBeenCalled();
-  expect(a.revoked).toHaveBeenCalledExactlyOnceWith("blob:one");
+  expect(a.revoked).toHaveBeenCalledExactlyOnceWith("blob:shortened-proof");
   expect(a.play).not.toHaveBeenCalled();
 });
 
@@ -161,16 +167,35 @@ it("cancels generation on request or revision change and never installs a late c
     () => m.render(bookSource,5),
   ]) {
     let finish!: (blob: Blob) => void;
-    a.makeCopy.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    a.listen.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     await clickPerson(m.button("directorProsody.gapCopy"));
-    const signal = a.makeCopy.mock.lastCall?.[2];
+    const signal = a.listen.mock.lastCall?.[3];
     await action();
     expect(signal?.aborted).toBe(true);
-    await act_(() => finish(a.blob));
+    await act_(() => finish(a.blobs.shortened));
     expect(a.created).not.toHaveBeenCalled();
     expect(m.div.querySelector("audio")).toBeNull();
   }
   expect(m.button("directorProsody.gapCopy")).toBeUndefined();
+});
+
+it.each([
+  ["directorProsody.gapOriginal","directorProsody.gapCopy","blob:original-proof"],
+  ["directorProsody.gapCopy","directorProsody.gapOriginal","blob:shortened-proof"],
+])("drops the first checked side when the other goes stale (%s)", async (first, second, buffered) => {
+  const a = auditionHarness();
+  const m = await mount(checkedGap(),a.audition);
+  await m.click();
+  await clickPerson(m.button(first));
+  expect(m.div.querySelector("audio")?.getAttribute("src")).toBe(buffered);
+  a.listen.mockRejectedValueOnce(new Error("recording changed"));
+  await clickPerson(m.button(second));
+  expect(a.revoked).toHaveBeenCalledExactlyOnceWith(buffered);
+  expect(a.lease.release).toHaveBeenCalledTimes(2);
+  expect(a.created).toHaveBeenCalledTimes(1);
+  expect(m.div.querySelector("audio")).toBeNull();
+  expect(m.div.querySelector('[role="alert"]')?.textContent).toBe("recording changed");
+  expect(a.play).not.toHaveBeenCalled();
 });
 
 it("runs only after a click and keeps compound, punctuation, rhythm and pitch observations distinct",async () => {

@@ -27,6 +27,7 @@ export type CompoundEvidence = {
   asrFromMs: number; asrToMs: number; quietFromMs?: number; quietToMs?: number;
 };
 export type QuietGapPreview = {key: string; fromMs: number; toMs: number};
+export type QuietGapSide = "original" | "shortened";
 export type CompoundCheck = {
   schema: 1;
   seams: { after: number; compound: [number, number]; status: "quietBreak" | "noExtendedQuiet" | "unverified"; evidence?: CompoundEvidence; preview?: QuietGapPreview }[];

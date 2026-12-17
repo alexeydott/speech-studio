@@ -3492,7 +3492,7 @@
     "gapOriginal": "Cue the original at the pause",
     "gapCopy": "Listen to a copy with a shorter pause",
     "gapDiscard": "Close temporary player",
-    "gapPreparing": "Preparing the temporary copy…",
+    "gapPreparing": "Preparing audio for listening…",
     "gapOriginalPlayer": "Original take at the pause",
     "gapCopyPlayer": "Temporary copy with a shorter pause",
     "check": "Check prosody",

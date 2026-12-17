@@ -12,6 +12,12 @@ const MAX_NATIVE_LOCAL_RMS: f64 = 0.003;
 const MAX_SPLICE_JUMP: f32 = 0.0015;
 
 #[derive(Clone, Copy)]
+pub(in crate::speech) enum Side {
+    Original,
+    Shortened,
+}
+
+#[derive(Clone, Copy)]
 pub(super) enum Access<'a> {
     None,
     Observe(Uuid),
@@ -19,6 +25,7 @@ pub(super) enum Access<'a> {
         owner: Uuid,
         after: u32,
         key: &'a str,
+        side: Side,
     },
 }
 
@@ -167,13 +174,20 @@ pub(super) fn descriptor(key: String, cut: &Range<usize>, rate: u32) -> Value {
 pub(super) fn wav(
     pcm: &[f32],
     rate: u32,
-    cut: Range<usize>,
+    cut: Option<Range<usize>>,
     cancelled: &impl Fn() -> bool,
 ) -> Option<Vec<u8>> {
-    if !supported(pcm, rate) || cut.start >= cut.end || cut.end >= pcm.len() || cancelled() {
+    if !supported(pcm, rate)
+        || cut.as_ref().is_some_and(|cut| cut.start >= cut.end || cut.end >= pcm.len())
+        || cancelled()
+    {
         return None;
     }
-    let mut out = Cursor::new(Vec::with_capacity(128 + (pcm.len() - cut.len()) * 4));
+    let (kept, omitted) = match cut {
+        Some(cut) => ([&pcm[..cut.start], &pcm[cut.end..]], cut.len()),
+        None => ([pcm, &[][..]], 0),
+    };
+    let mut out = Cursor::new(Vec::with_capacity(128 + (pcm.len() - omitted) * 4));
     let spec = hound::WavSpec {
         channels: 1,
         sample_rate: rate,
@@ -181,7 +195,7 @@ pub(super) fn wav(
         sample_format: hound::SampleFormat::Float,
     };
     let mut writer = hound::WavWriter::new(&mut out, spec).ok()?;
-    for slice in [&pcm[..cut.start], &pcm[cut.end..]] {
+    for slice in kept {
         for sub in slice.chunks(4096) {
             if cancelled() {
                 return None;
@@ -265,7 +279,7 @@ mod tests {
         pcm[16000..18000].fill(0.);
         let cut = cut(&pcm, 24000, [200, 500], &|| false).unwrap();
         assert!(cut.start > 4800 && cut.end < 12000);
-        let bytes = wav(&pcm, 24000, cut.clone(), &|| false).unwrap();
+        let bytes = wav(&pcm, 24000, Some(cut.clone()), &|| false).unwrap();
         let mut reader = hound::WavReader::new(Cursor::new(bytes)).unwrap();
         assert_eq!(reader.spec().sample_rate, 24000);
         assert_eq!(reader.spec().channels, 1);
@@ -280,6 +294,10 @@ mod tests {
             &actual[16000 - cut.len()..18000 - cut.len()],
             &pcm[16000..18000]
         );
-        assert!(wav(&pcm, 24000, cut, &|| true).is_none());
+        assert!(wav(&pcm, 24000, Some(cut), &|| true).is_none());
+        assert!(wav(&pcm, 24000, None, &|| true).is_none());
+        let original = wav(&pcm, 24000, None, &|| false).unwrap();
+        let mut reader = hound::WavReader::new(Cursor::new(original)).unwrap();
+        assert_eq!(reader.samples::<f32>().map(Result::unwrap).collect::<Vec<_>>(), pcm);
     }
 }

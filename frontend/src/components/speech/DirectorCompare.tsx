@@ -370,14 +370,14 @@ function Compare({ actingLeaseNotice, controlPair, audition, pid, block, previou
               <DirectorPronunciation pid={pid} bid={block.id} take={side.take} flush={flush} />
               {acting?.checkProsody && prosodyPair && (() => {
                 const takeFile = block.takes.find(take => take.n === side.take)?.file;
-                const makeCopy = acting.previewProsody;
+                const listenToGap = acting.previewProsody;
                 return <DirectorProsody key={JSON.stringify([acting.key,acting.revision,comparison.comparison,takeFile])}
                   pid={pid} bid={block.id} take={side.take} revision={acting.revision} sourceText={block.text} flush={flush}
                   inspect={signal => acting.checkProsody!(side.take,comparison,signal)}
-                  gapAudition={takeFile && makeCopy && !acting.protectedBlock && comparison.approved_take !== side.take &&
+                  gapAudition={takeFile && listenToGap && !acting.protectedBlock && comparison.approved_take !== side.take &&
                       comparison.mode === "line" && !comparison.text_changed && !comparison.baseline_chapter ? {
-                    originalUrl:speechApi.takeUrl(pid,takeFile),claim:claimGap,
-                    makeCopy:(after,key,signal) => makeCopy(side.take,comparison,after,key,signal),
+                    claim:claimGap,
+                    listen:(after,key,kind,signal) => listenToGap(side.take,comparison,after,key,kind,signal),
                   } : undefined} />;
               })()}
             </>}
