@@ -434,24 +434,10 @@ fn dispatch(
                 .ok_or(Error::Missing)?;
             let permit = c.admit(s.clone()).map_err(sample)?;
             let paths = api::paths(st);
-            let path = super::review_montage::take_path(&paths, &s.pid, take)
-                .map_err(|_| Error::Invalid)?;
-            let dir = super::jobs::takes_dir(&paths, &s.pid);
-            let meta = path.symlink_metadata().map_err(|_| Error::Missing)?;
-            if !meta.is_file()
-                || meta.len() > crate::performance::capture::MAX_BYTES as u64
-                || !path
-                    .canonicalize()
-                    .map_err(|_| Error::Missing)?
-                    .starts_with(dir.canonicalize().map_err(|_| Error::Missing)?)
-            {
-                return Err(Error::Invalid);
-            }
-            let temp = tempfile::tempdir().map_err(|_| Error::Busy)?;
-            let out = temp.path().join("audio.wav");
-            let clip = super::jobs::voice_clip(&p, b, take, &path, &out)
-                .map_err(|_| Error::Sample("sample_decode".into()))?;
-            let wav = crate::audio::wavio::encode_wav(&clip.samples, super::jobs::SR as i32, 1);
+            let (samples, rate) =
+                super::acting::raw_take::decode_kept_take(&paths, &s.pid, take).map_err(sample)?;
+            let wav = crate::audio::wavio::encode_wav(&samples, rate as i32, 1);
+            e.check()?;
             json!(permit.stage(i, &wav).map_err(sample)?)
         }
         "samples" => {
