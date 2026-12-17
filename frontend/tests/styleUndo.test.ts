@@ -26,7 +26,7 @@ const receipt = "0123456789abcdef0123456789abcdef";
 const line = block("b", "Original wording.");
 const project = speechProject({chapters:[chapter("c",[line])]});
 const response = (value: unknown, status = 200) => Response.json(value,{status});
-async function mounted(characterStyle?: string) {
+async function mounted(characterStyle?: string, affectedSceneIds?: string[]) {
   let nonce = "owned";
   let revision = 4;
   let undoStatus = 200;
@@ -42,7 +42,8 @@ async function mounted(characterStyle?: string) {
       previews.push(data);
       return response({
         plan:{manual:true,id:"p1",losses:[],projectId:"book",blockId:"b",revision},
-        affected:["b"],axes:[],blocked:[],canApply:true,canAudition:false,
+        affected:["b"],axes:[],blocked:affectedSceneIds ? ["role_mood_used_by_scene"] : [],
+        affectedSceneIds,canApply:!affectedSceneIds,canAudition:false,
       });
     }
     if (String(path).endsWith("/apply")) {
@@ -100,6 +101,22 @@ it("retains the checked style receipt after Delivery closes, unlocks at exactly 
     expect(page.button("styleEditor.undo")).toBeUndefined();
     expect(project.chapters[0].blocks[0].text).toBe("Original wording.");
   } finally {await page.close();}
+});
+
+it("names the saved scenes that prevent clearing a role mood and does not send apply", async () => {
+  const page = await mounted("calm@1", ["scene-a", "scene-b"]);
+  try {
+    const role = [...page.box.querySelectorAll("label")].find(label => label.textContent?.includes("styleEditor.character"))!.querySelector("input")!;
+    await act_(() => role.click());
+    const action = [...page.box.querySelectorAll("label")].find(label => label.textContent?.includes("styleEditor.roleAction"))!.querySelector("select")!;
+    await act_(() => { action.value = "inherit"; action.dispatchEvent(new Event("change", { bubbles: true })); });
+    await page.click("styleEditor.preview");
+    expect(page.box.textContent).toContain("styleEditor.roleMoodUsedByScene");
+    expect(page.box.textContent).toContain("styleEditor.affectedScenes: scene-a, scene-b");
+    expect(page.button("styleEditor.apply")?.disabled).toBe(true);
+    await page.click("styleEditor.apply");
+    expect(page.calls).toHaveLength(0);
+  } finally { await page.close(); }
 });
 
 it("does not undo a foreign lease or later revision; pending ordinary save and server conflict cannot overwrite edits", async () => {

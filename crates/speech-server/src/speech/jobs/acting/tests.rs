@@ -2156,7 +2156,7 @@ fn frozen_language_change_is_rejected_by_native_preview_without_touching_approve
 }
 
 fn observed_reference_review(s: &Setup, mode: Requested) -> ReferenceReview {
-    let v = source::reviewed_reference(&s.p, VOICE, mode).unwrap();
+    let v = source::reviewed_reference(&s.p, VOICE, mode, "qwen3-tts").unwrap();
     serde_json::from_value(json!({
         "audioRevision": v.audio_revision,
         "proof": v.proof,
@@ -2277,8 +2277,8 @@ fn editor_reference_review_cannot_authorize_changed_card_or_same_revision_wav() 
         .set_times(std::fs::FileTimes::new().set_modified(stamp)).unwrap();
     assert_eq!(crate::voices::get(&s.p.voices_dir, VOICE).unwrap().audio_revision, current.audio_revision);
     assert!(prepare().err().unwrap().contains("stale_source"));
-    let evidence = source::reviewed_reference(&s.p, VOICE, mode).unwrap();
+    let evidence = source::reviewed_reference(&s.p, VOICE, mode, "qwen3-tts").unwrap();
     assert_eq!(evidence.audio, bytes);
     std::fs::write(&path, b"not a WAV despite its extension").unwrap();
-    assert!(source::reviewed_reference(&s.p, VOICE, mode).err().unwrap().contains("unsupported_mode"));
+    assert!(source::reviewed_reference(&s.p, VOICE, mode, "qwen3-tts").err().unwrap().contains("unsupported_mode"));
 }

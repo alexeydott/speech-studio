@@ -208,6 +208,7 @@ pub(in crate::speech) fn reviewed_reference(
     p: &SpeechPaths,
     voice: &str,
     mode: Requested,
+    engine: &str,
 ) -> Result<ReferenceEvidence, String> {
     let mut audio = library(p, voice)?;
     let v = &audio.voice;
@@ -239,7 +240,8 @@ pub(in crate::speech) fn reviewed_reference(
     let tag = tag.to_owned();
     let bytes = audio.audio_bytes(crate::performance::capture::MAX_BYTES)
         .map_err(|_| unsupported())?;
-    check_reference_wav(&bytes)?;
+    let duration = check_reference_wav(&bytes)?;
+    check_review_duration(duration, synth_ref_limit(p, engine))?;
     let audio_digest = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect::<String>();
     let v = &audio.voice;
     let proof = reference_proof(voice, mode, v, &audio_digest)?;
@@ -272,7 +274,15 @@ fn reference_proof(voice: &str, mode: Requested, v: &voices::Voice, audio_digest
     ))
 }
 
-fn check_reference_wav(bytes: &[u8]) -> Result<(), String> {
+fn check_review_duration(duration: f64, limit: f64) -> Result<(), String> {
+    if duration.is_finite() && duration > 0.5 && duration <= limit + 0.5 {
+        Ok(())
+    } else {
+        Err("reference_duration_out_of_range".into())
+    }
+}
+
+fn check_reference_wav(bytes: &[u8]) -> Result<f64, String> {
     let mut wav = hound::WavReader::new(std::io::Cursor::new(bytes)).map_err(|_| unsupported())?;
     let spec = wav.spec();
     if !(1..=2).contains(&spec.channels) || !(8_000..=192_000).contains(&spec.sample_rate)
@@ -297,16 +307,17 @@ fn check_reference_wav(bytes: &[u8]) -> Result<(), String> {
             }
         }
     }
-    Ok(())
+    Ok(f64::from(wav.duration()) / f64::from(spec.sample_rate))
 }
 
 pub(super) fn reference_evidence(
     p: &SpeechPaths,
     voice: &str,
     mode: Requested,
+    engine: &str,
     review: Option<&ReferenceReview>,
 ) -> Result<(Language, String), String> {
-    let evidence = reviewed_reference(p, voice, mode)?;
+    let evidence = reviewed_reference(p, voice, mode, engine)?;
     if review.is_some_and(|r| {
         !r.valid(mode) || r.audio_revision != evidence.audio_revision || r.proof != evidence.proof
             || r.transcript_digest != evidence.transcript.as_deref().map(digest)
@@ -385,13 +396,11 @@ pub(super) fn pin(
             let duration = media::duration(file)?;
             let mut end = duration;
             let mut transcript = card.transcript;
-            if reviewed
-                && (card.card.rotate
-                    || !duration.is_finite()
-                    || duration <= 0.5
-                    || !(duration <= limit + 0.5))
-            {
-                return Err(unsupported());
+            if reviewed {
+                if card.card.rotate {
+                    return Err(unsupported());
+                }
+                check_review_duration(duration, limit)?;
             }
             if duration > limit + 0.5 {
                 end = limit;

@@ -698,7 +698,7 @@ fn preview_impl(
         {
             return Err(unsupported());
         }
-        let (language, proof) = source::reference_evidence(p, &voice, mode, Some(review))?;
+        let (language, proof) = source::reference_evidence(p, &voice, mode, &engine, Some(review))?;
         lang.voice_ref_lang = Some(language);
         Some(proof)
     } else {
@@ -737,7 +737,7 @@ fn preview_impl(
         p, pid, &project, b, &voice, kind, number, mode, &lang, reference_proof.as_deref(),
     )?;
     if let Some(proof) = &reference_proof {
-        if source::reference_evidence(p, &voice, mode, reference_review.map(|(_, review)| review))?.1 != *proof {
+        if source::reference_evidence(p, &voice, mode, &engine, reference_review.map(|(_, review)| review))?.1 != *proof {
             return Err(stale());
         }
     }
@@ -1070,7 +1070,7 @@ impl Prepared {
             return Err(stale());
         }
         if let Some(proof) = plan.provenance.get("reference_review") {
-            if source::reference_evidence(p, &plan.voice_id, snap.reference_mode, None)
+            if source::reference_evidence(p, &plan.voice_id, snap.reference_mode, &plan.engine, None)
                 .ok().is_none_or(|(lang, current)| current != *proof || Some(lang) != snap.language_plan.voice_ref_lang)
             {
                 return Err(stale());

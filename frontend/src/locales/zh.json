@@ -300,6 +300,9 @@
     "confirmVector": "我已听完录音并确认这是参考声音。"
   },
   "styleEditor": {
+    "roleMoodUsedByScene": "已保存的场景正在使用此情绪。请先在场景中更改或移除此情绪。",
+    "affectedScenes": "受影响的场景",
+    "referenceDurationOutOfRange": "整段录音的时长不在所选引擎允许的参考范围内。请选择时长合适的片段。",
     "roleOpen": "角色演绎风格",
     "roleVoiceHint": "打开 {{speaker}} 的演绎风格，不更改所选声音。",
     "roleRecastHint": "编辑当前已保存的角色，不会应用待确认的换声。",

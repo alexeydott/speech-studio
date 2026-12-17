@@ -722,7 +722,7 @@ fn reference_for_editor(
     {
         return Err(Error::Sample("unsupported_mode".into()));
     }
-    let result = reviewed_reference(&paths, &voice, mode)
+    let result = reviewed_reference(&paths, &voice, mode, engine)
         .map_err(|error| if audio { Error::Conflict } else { plans::failure(error) })?;
     let _guard = e.live()?;
     current(st, s)?;

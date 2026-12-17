@@ -342,6 +342,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
         {rendered.snapshot.transition.unavailable && <p role="alert">{styleDetail(t, rendered.snapshot.transition.unavailable)}</p>}
         </>}
         <p>{t("styleEditor.affected")}: {preview.affected.join(", ")}</p>
+        {!!preview.affectedSceneIds?.length && <p>{t("styleEditor.affectedScenes")}: {preview.affectedSceneIds.join(", ")}</p>}
         {preview.axes.map((axis, i) => <p key={i}>{styleAxis(t, axis)}</p>)}
         {[...rendered?.commands ?? [], ...rendered?.constraints ?? [], ...plan.losses, ...preview.blocked]
           .map((item,i) => <p key={i}>{styleDetail(t, item, [...preview.affected, block.id])}</p>)}

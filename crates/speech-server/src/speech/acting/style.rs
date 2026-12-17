@@ -36,6 +36,7 @@ pub(crate) struct Preview {
     pub binding: BlockBinding,
     pub affected: Vec<String>,
     pub blocked: Vec<String>,
+    pub affected_scene_ids: Vec<String>,
     pub can_apply: bool,
     pub losses: Vec<String>,
     pub character: Option<CharacterProfile>,
@@ -208,6 +209,7 @@ pub(crate) fn preview(
     let mut blocked: Vec<String> = Vec::new();
     let mut losses = Vec::new();
     let mut affected = vec![bid.to_string()];
+    let mut affected_scene_ids = Vec::new();
     if !controls_ok(&project, b, live_binding, &edit)? {
         blocked.push("invalid_style_controls".into())
     }
@@ -321,7 +323,18 @@ pub(crate) fn preview(
                 if let Some(style) = style_ref.clone() {
                     character.moods.insert(mood.clone(), style);
                 } else {
-                    character.moods.remove(mood);
+                    affected_scene_ids = project.performance.iter()
+                        .flat_map(|p| p.scenes.iter().flatten())
+                        .filter(|s| s.changes.iter().any(|change| {
+                            change.character_id == character.id && change.mood_id.as_ref() == Some(mood)
+                        }))
+                        .map(|s| s.id.clone())
+                        .collect();
+                    if affected_scene_ids.is_empty() {
+                        character.moods.remove(mood);
+                    } else {
+                        blocked.push("role_mood_used_by_scene".into());
+                    }
                 }
             } else {
                 character.default_style_rev = style_ref.clone();
@@ -350,6 +363,7 @@ pub(crate) fn preview(
         affected,
         can_apply: blocked.is_empty(),
         blocked,
+        affected_scene_ids,
         losses,
         character: Some(character),
         style: selected,
@@ -594,6 +608,48 @@ mod tests {
         storage::save(ws, pid, &p).unwrap();
         let (_, rev) = storage::load_with_revision(ws, pid).unwrap();
         (p, bid, rev)
+    }
+    #[test]
+    fn role_mood_reset_reports_referencing_scene_without_mutation() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid = "moodscene";
+        let mut p = crate::speech::project::from_lines("Test", "First.\nSecond.", "A");
+        let cid = p.chapters[0].id.clone();
+        let a = p.chapters[0].blocks[0].id.clone();
+        let b = p.chapters[0].blocks[1].id.clone();
+        p.chapters[0].blocks[1].speaker = "B".into();
+        p.performance = Some(serde_json::from_value(serde_json::json!({
+            "schema":1,"styles":[style()],"characters":[
+                {"id":"a","speaker":"A","traits":[],"defaultStyleRev":"calm@1",
+                 "moods":{"calm":"calm@1"},"locks":[],"overrides":{},"calibrations":[]},
+                {"id":"b","speaker":"B","traits":[],"moods":{"calm":"calm@1"},
+                 "locks":[],"overrides":{},"calibrations":[]}
+            ],"scenes":[{
+                "id":"scene-a","chapter":cid,"firstBlock":a,"lastBlock":b,"participants":["a","b"],
+                "addressees":[],"intent":"speak","tempoMarks":[],"transitions":[],"reset":true,"origin":"user",
+                "changes":[{"blockId":a,"characterId":"a","moodId":"calm","reset":false,"origin":"user"}]
+            }]
+        })).unwrap());
+        storage::save(dir.path(), pid, &p).unwrap();
+        let before = storage::load_with_revision(dir.path(), pid).unwrap();
+        let reset = |mood: Option<&str>| serde_json::from_value(serde_json::json!({
+            "target":"character","mode":"inherit","unlink":false,"mood":mood
+        })).unwrap();
+        let blocked = preview(dir.path(), pid, &a, before.1, reset(Some("calm")), None).unwrap();
+        assert_eq!(blocked.blocked, ["role_mood_used_by_scene"]);
+        assert_eq!(blocked.affected_scene_ids, ["scene-a"]);
+        assert!(!blocked.can_apply);
+        assert!(apply(dir.path(), pid, before.1, &blocked, &blocked.affected, None).is_err());
+        assert_eq!(storage::load_with_revision(dir.path(), pid).unwrap(), before);
+        let ordinary = preview(dir.path(), pid, &a, before.1, reset(None), None).unwrap();
+        assert!(ordinary.can_apply && ordinary.affected_scene_ids.is_empty());
+        let other_role = preview(dir.path(), pid, &b, before.1, reset(Some("calm")), None).unwrap();
+        assert!(other_role.can_apply && other_role.affected_scene_ids.is_empty());
+        apply(dir.path(), pid, before.1, &other_role, &other_role.affected, None).unwrap();
+        let after = storage::load(dir.path(), pid).unwrap();
+        assert_eq!(get_character(&after, "A"),get_character(&before.0, "A"));
+        assert!(get_character(&after, "B").unwrap().moods.is_empty());
+        assert_eq!(after.performance.unwrap().scenes,before.0.performance.unwrap().scenes);
     }
     #[test]
     fn acting_style_checked_apply_and_undo_preserve_takes_and_legacy() {

@@ -300,6 +300,9 @@
     "confirmVector": "Escutei a gravação completa e confirmo a voz de referência."
   },
   "styleEditor": {
+    "roleMoodUsedByScene": "Uma cena salva usa este humor. Altere ou remova o humor na cena primeiro.",
+    "affectedScenes": "Cenas afetadas",
+    "referenceDurationOutOfRange": "A gravação inteira está fora da faixa de duração de referência do mecanismo selecionado. Escolha um trecho dentro do limite.",
     "roleOpen": "Estilos do personagem",
     "roleVoiceHint": "Abra os estilos de {{speaker}} sem alterar a voz selecionada.",
     "roleRecastHint": "Edite o papel como está salvo. A troca de voz pendente não será aplicada.",

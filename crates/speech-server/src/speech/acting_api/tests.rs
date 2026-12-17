@@ -112,7 +112,8 @@ async fn long_batch_polls_do_not_spend_mutation_receipts_and_cancel_is_scoped() 
 #[tokio::test]
 async fn editor_reference_review_audio_routes_are_private_and_revoke_stale_tokens() {
     let tmp = tempfile::tempdir().unwrap();
-    let st = AppState::new(tmp.path());
+    let mut st = AppState::new(tmp.path());
+    st.models_root = tmp.path().join("no-models");
     let pid = Uuid::new_v4().simple().to_string();
     let mut p = project::from_text("Test", "Hello.", "N");
     p.settings.engine = "qwen3-tts".into();
@@ -152,6 +153,16 @@ async fn editor_reference_review_audio_routes_are_private_and_revoke_stale_token
     assert_eq!(response.headers()["content-type"], "audio/wav");
     assert_eq!(response.headers()["cache-control"], "no-store");
     assert_eq!(to_bytes(response.into_body(), wav.len()).await.unwrap().as_ref(), wav.as_slice());
+    let too_long = crate::audio::wavio::encode_wav(&[0.1; 16_000 * 13], 16_000, 1);
+    std::fs::write(&path, &too_long).unwrap();
+    assert_eq!(
+        call(&app, post("reference/review"), Body::from(body().to_string()), StatusCode::UNPROCESSABLE_ENTITY).await,
+        json!({"error":"reference_duration_out_of_range"}),
+    );
+    call(&app, post("reference/audio"), Body::from(audio.to_string()), StatusCode::CONFLICT).await;
+    assert!(st.jobs.list(None).await.is_empty());
+    assert!(!st.models_root.exists());
+    std::fs::write(&path, &wav).unwrap();
     let mut changed_revision = audio.clone();
     changed_revision["expected_revision"] = json!(view["revision"].as_u64().unwrap() + 1);
     call(&app, post("reference/audio"), Body::from(changed_revision.to_string()), StatusCode::CONFLICT).await;

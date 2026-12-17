@@ -300,6 +300,9 @@
     "confirmVector": "I listened to the full recording and confirm this is the reference voice."
   },
   "styleEditor": {
+    "roleMoodUsedByScene": "This mood is used by a saved scene. Change or remove the scene’s mood first.",
+    "affectedScenes": "Affected scenes",
+    "referenceDurationOutOfRange": "The whole recording is outside the selected engine’s reference duration range. Choose a clip within the limit.",
     "roleOpen": "Character styles",
     "roleVoiceHint": "Open the styles for {{speaker}} without changing the selected voice.",
     "roleRecastHint": "Edit this role as currently saved. The pending voice replacement is not applied.",

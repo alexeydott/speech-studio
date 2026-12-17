@@ -28,6 +28,8 @@ const reasons = {
   unsupported_tag: "styleEditor.unsupported", no_weak_tag: "styleEditor.unsupported", incompatible_recipe: "styleEditor.unsupported",
   unsupported_block_mood: "styleEditor.unsupported", unsupported_character_controls: "styleEditor.unsupported",
   unsupported_addressee: "styleEditor.sceneAddresseeHint",
+  role_mood_used_by_scene: "styleEditor.roleMoodUsedByScene",
+  reference_duration_out_of_range: "styleEditor.referenceDurationOutOfRange",
   invalid_style_controls: "styleEditor.invalidStyle", invalid_style_axes: "styleEditor.invalidStyle",
   unexpected_style: "styleEditor.invalidStyle", missing_character: "styleEditor.invalidStyle",
   project_sample_requires_block: "styleEditor.blockSampleOnly",

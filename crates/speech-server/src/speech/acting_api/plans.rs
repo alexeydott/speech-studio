@@ -158,7 +158,10 @@ pub(super) fn plan(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<Va
         } else {
             json!({"manual":true,"id":id,"losses":losses,"blockId":bid,"projectId":pid,"revision":rev,"reason":reason})
         };
-        let reply = json!({"plan":plan,"affected":preview.affected,"axes":axes,"blocked":blocked,"canApply":preview.can_apply&&blocked.is_empty(),"canAudition":prepared.is_some()});
+        let mut reply = json!({"plan":plan,"affected":preview.affected,"axes":axes,"blocked":blocked,"canApply":preview.can_apply&&blocked.is_empty(),"canAudition":prepared.is_some()});
+        if !preview.affected_scene_ids.is_empty() {
+            reply["affectedSceneIds"] = json!(preview.affected_scene_ids);
+        }
         (Pending::Style(Box::new(preview), sample, losses), reply)
     };
     let mut plans = e.plans.lock().map_err(|_| Error::Busy)?;

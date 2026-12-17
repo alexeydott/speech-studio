@@ -28,6 +28,7 @@ export type StyleUndoReceipt = { revision: number; undo_id: string };
 export interface StylePreview {
   plan: PerformancePlan | { manual: true; id: string; losses: string[]; projectId: string; blockId: string; revision: number; reason?: string };
   affected: string[];
+  affectedSceneIds?: string[];
   /** Localized by A12 from the engine resolution; never inferred from the interface language. */
   axes: string[];
   blocked: string[];
