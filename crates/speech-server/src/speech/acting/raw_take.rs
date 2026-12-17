@@ -214,7 +214,8 @@ pub(in crate::speech) fn stage_timing_input(paths: &SpeechPaths, pid: &str, take
     let path = dir.join(format!("source.{format}"));
     fs::write(&path, &input).map_err(|_| DECODE)?;
     use sha2::{Digest, Sha256};
-    Ok((path, format!("{:x}", Sha256::digest(&input))))
+    let hash = Sha256::digest(&input).iter().map(|byte| format!("{byte:02x}")).collect();
+    Ok((path, hash))
 }
 
 fn decode(file: File, bytes: u64, format: &str, take: &Take) -> Result<(Vec<f32>, u32), String> {
