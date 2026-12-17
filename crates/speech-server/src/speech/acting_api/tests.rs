@@ -409,6 +409,7 @@ async fn line_http_requires_explicit_scope_and_installed_asr_without_writing_the
         let app = configured(on).with_state(st.clone());
         let view = call(&app, req("GET", ""), Body::empty(), StatusCode::OK).await;
         assert_eq!(view.get("lineEnabled").is_some(), on);
+        assert_eq!(view.get("linePrivateAuditionEnabled").is_some(), on);
         let nonce = view["nonce"].as_str().unwrap();
         let post = |path: &str| req("POST", path).header("x-acting-nonce", nonce);
         let json_post = |path: &str| post(path).header("content-type", "application/json");

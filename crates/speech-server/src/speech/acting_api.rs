@@ -378,7 +378,8 @@ fn editor_view(st: &AppState, pid: &str, e: &Editor) -> Result<Json<Value>, Erro
         "blocks":rows
     });
     if e.line_enabled {
-        view["lineEnabled"] = json!(true)
+        view["lineEnabled"] = json!(true);
+        view["linePrivateAuditionEnabled"] = json!(true);
     }
     Ok(Json(view))
 }

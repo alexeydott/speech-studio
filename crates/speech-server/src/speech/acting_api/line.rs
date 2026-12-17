@@ -782,7 +782,8 @@ pub(super) fn dispatch(
         });
         let scope = s.clone();
         let cap = e.capture.clone();
-        let source = sample.clone();
+        let mut source = sample.clone();
+        source.transcript = None; // The capture lease needs only audio identity.
         let asset = source.asset_id.clone().ok_or(Error::Conflict)?;
         let review = r.current.clone();
         let live = review.clone();
