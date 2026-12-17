@@ -40,6 +40,9 @@ export default function LazyBlock({ id, chars, keep, label, children }: { id: st
     if (!el) return;
     if (shown && !keep) learnRow(chars, el.offsetHeight);
     return watch(el, (isNear, element) => {
+      // The first observer entry also fires for offscreen placeholders. They have only a guess,
+      // and measuring/fixing that guess would force layout and a state update for every cold row.
+      if (!shown && !isNear) return;
       if (!isNear) {
         if (element.contains(document.activeElement)) return;
         setHeight((element as HTMLElement).offsetHeight);
