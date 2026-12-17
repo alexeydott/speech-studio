@@ -168,25 +168,26 @@ fn assess(
 }
 
 pub(super) fn select(
-    p: &VoicePaths, name: &str, requested: Source, use_jev: bool, progress: &dyn Fn(Value),
+    p: &VoicePaths, name: &str, requested: Source, use_jev: bool, asr: Option<&str>, progress: &dyn Fn(Value),
 ) -> Result<Value, String> {
     let (source, actual) = resolve_source(p, name, requested)?;
     let hash = source_hash(&source)?;
     let revision = source_revision(&p.voices_dir, name, &source, &hash)?;
     let work = work_dir(&p.voices_dir, name, "ref-select")?;
-    let words = match actual {
+    let words = if asr.is_some() { None } else { match actual {
         Source::Original => library::read_original_words(&p.voices_dir, name),
         _ => library::read_words(&p.voices_dir, name),
-    }.filter(|words| !words.is_empty());
+    }.filter(|words| !words.is_empty()) };
     let lang = library::read_card(&p.voices_dir, name)?.lang;
     let input = copy_checked(&source, work.path(), &hash)?;
     let can_apply_current = actual == Source::Current && words.is_some();
-    let words = match words {
-        Some(words) => words,
+    let (words, asr_used) = match words {
+        Some(words) => (words, None),
         None => {
             progress(json!({"stage":"voice_transcript","msg":t!("voice-transcribing", name = name.to_owned())}));
             crate::engines::tts_host::make_room(&p.models_root);
-            recognise_reference(p, &input, &lang, "", name, progress)?.words
+            let (heard, used) = recognise_reference(p, &input, &lang, "", name, asr)?;
+            (heard.words, Some(used))
         }
     };
     jobs::check_cancelled()?;
@@ -225,9 +226,11 @@ pub(super) fn select(
     if let Some(index) = index {
         ranked[..=index].rotate_right(1);
     }
-    Ok(json!({"schema":SCHEMA, "name":name, "source":actual, "source_hash":hash, "source_revision":revision, "max_len":max_len,
+    let mut result = json!({"schema":SCHEMA, "name":name, "source":actual, "source_hash":hash, "source_revision":revision, "max_len":max_len,
         "duration":samples.len() as f64 / f64::from(sr), "candidates":ranked, "selected":index.map(|_| 0),
-        "can_apply_current":can_apply_current, "method":method, "jev":{"status":status,"error":error}}))
+        "can_apply_current":can_apply_current, "method":method, "jev":{"status":status,"error":error}});
+    if let Some(used) = asr_used { result["asr"] = used; }
+    Ok(result)
 }
 
 #[derive(Deserialize)]
@@ -343,7 +346,7 @@ mod tests {
         let words: Vec<_> = (0..12).map(|i| Word { word:format!("word{i}"), start:1.0 + i as f64 * 0.5, end:1.4 + i as f64 * 0.5 }).collect();
         library::write_words(&original, "Source", &words).unwrap();
         let before = source_hash(&p.voices_dir.join("Source.wav")).unwrap();
-        let result = select(&p, "Source", Source::Auto, true, &|_| {}).unwrap();
+        let result = select(&p, "Source", Source::Auto, true, None, &|_| {}).unwrap();
         assert_eq!(result["source"], "original");
         assert_eq!(result["jev"]["status"], "not_installed");
         assert_eq!(result["selected"], 0);

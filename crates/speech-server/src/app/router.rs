@@ -113,6 +113,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/voices/card", post(voice_api::set_card))
         .route("/voices/transcript", post(voice_api::set_transcript))
         .route("/voices/transcribe", post(voice_api::transcribe))
+        .route("/voices/asr-options", get(voice_api::asr_options))
         .route("/voices/clean", post(voice_api::clean))
         .route("/voices/denoise", post(voice_api::denoise))
         .route("/voices/level", post(voice_api::level))

@@ -88,6 +88,114 @@ pub fn transcribe(repo_root: &Path, models_root: &Path, audio: &Path, lang: &str
     run(&choice, models_root, audio, if lang == "auto" { "" } else { lang })
 }
 
+/// The exact offline variants that the reference selector supports.
+const REFERENCE_MODELS: &[(&str, &str, &str)] = &[
+    ("nemotron", "nemotron", ""),
+    ("crisperwhisper-turbo", "whisper", ""),
+    ("parakeet-v3", "parakeet", "v3"),
+    ("parakeet-ultra", "parakeet", "ultra"),
+    ("gigaam-v4", "gigaam", "v4"),
+    ("gigaam-multilingual", "gigaam", "multilingual"),
+];
+
+pub(crate) fn parse_reference_asr(v: Option<&serde_json::Value>) -> Result<Option<&'static str>, String> {
+    match v {
+        None => Ok(None),
+        Some(v) if v.as_str() == Some("auto") => Ok(None),
+        Some(v) => REFERENCE_MODELS.iter()
+            .find_map(|(id, _, _)| (v.as_str() == Some(*id)).then_some(Some(*id)))
+            .ok_or_else(|| t!("voice-reference-asr-invalid")),
+    }
+}
+
+fn reference_id(choice: &crate::engines::models::AsrChoice) -> &'static str {
+    use crate::engines::models::AsrChoice;
+    match choice {
+        AsrChoice::CrisperWhisper { .. } => "crisperwhisper-turbo",
+        AsrChoice::Ggml { model, .. } | AsrChoice::Server { model, .. } => model.id,
+    }
+}
+
+fn reference_model(
+    repo: &Path, models: &Path, selection: &serde_json::Value, id: &str,
+) -> Option<crate::engines::models::AsrChoice> {
+    let (_, engine, variant) = REFERENCE_MODELS.iter().find(|entry| entry.0 == id)?;
+    let mut local = selection.clone();
+    local["asr_engine"] = json!(engine);
+    local["asr"] = json!(variant);
+    let choice = crate::engines::models::resolve_asr_choice(repo, models, &local);
+    (reference_id(&choice) == id).then_some(choice)
+}
+
+/// A voice-library reference can be in a different language from the project
+/// and the selected job recognizer. Resolve a local model and run that exact
+/// choice once, without installing components or retrying poor results.
+pub(crate) fn transcribe_reference(
+    repo: &Path, models: &Path, audio: &Path, lang: &str, what: &str, requested: Option<&str>,
+) -> Result<(Heard, serde_json::Value), String> {
+    let selection = crate::engines::models::load_selection(models);
+    let choice = reference_choice(repo, models, &selection, lang, what, requested, |choice| {
+        reference_choice_installed(repo, models, choice)
+    })?;
+    let heard = run(&choice, models, audio, lang)?;
+    let receipt = json!({"id":reference_id(&choice),"label":choice.label(),"language":lang});
+    Ok((heard, receipt))
+}
+
+pub(crate) fn reference_asr_options(repo: &Path, models: &Path, lang: Option<&str>) -> serde_json::Value {
+    let Some(lang) = lang else {
+        return json!({"language":null,"models":[],"preferred":null});
+    };
+    let selection = crate::engines::models::load_selection(models);
+    let installed = |choice: &crate::engines::models::AsrChoice| reference_choice_installed(repo, models, choice);
+    let available = REFERENCE_MODELS.iter().filter_map(|(id, _, _)| {
+        let choice = reference_model(repo, models, &selection, id)?;
+        (choice.knows(lang) && installed(&choice)).then(|| json!({"id":id,"label":choice.label()}))
+    }).collect::<Vec<_>>();
+    let preferred = reference_choice(repo, models, &selection, lang, "", None, installed)
+        .ok().map(|choice| reference_id(&choice));
+    json!({"language":lang,"models":available,"preferred":preferred})
+}
+
+fn reference_choice(
+    repo: &Path, models: &Path, selection: &serde_json::Value, lang: &str, what: &str,
+    requested: Option<&str>, installed: impl Fn(&crate::engines::models::AsrChoice) -> bool,
+) -> Result<crate::engines::models::AsrChoice, String> {
+    use crate::engines::models::resolve_asr_choice;
+    if lang.is_empty() || lang.eq_ignore_ascii_case("auto") {
+        return Err(t!("voice-reference-language-needed"));
+    }
+    let usable = |choice: &crate::engines::models::AsrChoice| choice.knows(lang) && installed(choice);
+    if let Some(id) = requested {
+        return reference_model(repo, models, selection, id).filter(usable)
+            .ok_or_else(|| t!("voice-reference-asr-override", engine = id.to_owned(), lang = lang.to_owned()));
+    }
+    let selected = resolve_asr_choice(repo, models, selection);
+    let asked_for_whisper = selection.get("asr_engine").and_then(serde_json::Value::as_str) == Some("whisper");
+    if (!asked_for_whisper || reference_id(&selected) == "crisperwhisper-turbo") && usable(&selected) {
+        return Ok(selected);
+    }
+    REFERENCE_MODELS.iter().filter_map(|(id, _, _)| reference_model(repo, models, selection, id))
+        .find(usable)
+        .ok_or_else(|| t!("voice-reference-asr-missing", name = what.to_owned(), lang = lang.to_owned()))
+}
+
+fn reference_choice_installed(repo: &Path, models: &Path, choice: &crate::engines::models::AsrChoice) -> bool {
+    use crate::engines::{acpp, models::AsrChoice, tcpp_asr};
+    let server = |choice| {
+        acpp::build_for(choice).is_ok_and(|build| {
+            acpp::exe(repo, build).is_file()
+                && (std::env::var_os("SPEECH_STUDIO_AUDIOCPP_SERVER").is_some()
+                    || acpp::missing_libraries(repo, build).is_empty())
+        })
+    };
+    match choice {
+        AsrChoice::Ggml { build, model, .. } => tcpp_asr::installed(models, *build, model),
+        AsrChoice::CrisperWhisper { choice, .. } => acpp::crisperwhisper_installed(models) && server(choice),
+        AsrChoice::Server { model, choice, .. } => dub_asr::tcpp::model_path(models, model).is_file() && server(choice),
+    }
+}
+
 /// Optional acoustic checks can ask for a transcript. An unsupported language needs a listening
 /// note instead of aborting the entire book. Required ASR and runtime failures remain strict.
 pub(crate) fn supports_optional_check(repo_root: &Path, models_root: &Path, lang: &str) -> bool {

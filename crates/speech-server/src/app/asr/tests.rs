@@ -20,6 +20,54 @@ fn mixed_book_does_not_require_german_support_for_an_optional_gigaam_check() {
 }
 
 #[test]
+fn voice_reference_uses_installed_chinese_asr_without_overwriting_gigaam_for_russian() {
+    use crate::engines::models::AsrChoice;
+    let root = tempfile::tempdir().unwrap();
+    let settings = json!({"asr_engine":"gigaam","asr":"v4","asr_backend":"cpu"});
+    let models = selection(root.path(), settings.clone());
+    let before = std::fs::read(models.join("active.json")).unwrap();
+    let is_nemotron_or_giga = |choice: &AsrChoice| {
+        matches!(choice, AsrChoice::Server { model, .. } if matches!(model.id, "gigaam-v4" | "nemotron"))
+    };
+    let select = |lang| reference_choice(root.path(), &models, &settings, lang, "fixture", None, is_nemotron_or_giga);
+    assert!(matches!(select("zh").unwrap(), AsrChoice::Server { model, .. } if model.id == "nemotron"));
+    assert!(matches!(select("ru").unwrap(), AsrChoice::Server { model, .. } if model.id == "gigaam-v4"));
+    assert!(select("auto").is_err());
+    // Manual wins even though the global selected GigaAM understands Russian.
+    assert!(matches!(
+        reference_choice(root.path(), &models, &settings, "ru", "fixture", Some("nemotron"), is_nemotron_or_giga).unwrap(),
+        AsrChoice::Server { model, .. } if model.id == "nemotron",
+    ));
+    assert!(reference_choice(root.path(), &models, &settings, "zh", "fixture", Some("gigaam-v4"), is_nemotron_or_giga).is_err());
+    let only_nemotron = |choice: &AsrChoice| matches!(choice, AsrChoice::Server { model, .. } if model.id == "nemotron");
+    assert!(matches!(
+        reference_choice(root.path(), &models, &settings, "ru", "fixture", None, only_nemotron).unwrap(),
+        AsrChoice::Server { model, .. } if model.id == "nemotron",
+    ));
+    assert!(reference_choice(root.path(), &models, &settings, "ru", "fixture", Some("gigaam-v4"), only_nemotron).is_err());
+    assert_eq!(parse_reference_asr(Some(&json!("auto"))).unwrap(), None);
+    assert_eq!(parse_reference_asr(Some(&json!("nemotron"))).unwrap(), Some("nemotron"));
+    assert!(parse_reference_asr(Some(&json!("cloud"))).is_err());
+    assert!(parse_reference_asr(Some(&json!(null))).is_err());
+    assert_eq!(std::fs::read(models.join("active.json")).unwrap(), before);
+    assert!(choice(root.path(), &models, "zh", "ordinary transcription remains strict").is_err());
+}
+
+#[test]
+fn voice_reference_without_compatible_local_model_does_not_install_or_guess() {
+    use crate::engines::models::AsrChoice;
+    let root = tempfile::tempdir().unwrap();
+    let settings = json!({"asr_engine":"gigaam","asr":"v4","asr_backend":"cpu"});
+    let models = selection(root.path(), settings.clone());
+    assert!(reference_choice(root.path(), &models, &settings, "zh", "fixture", None, |candidate| {
+        matches!(candidate, AsrChoice::Server { model, .. } if model.id == "gigaam-v4")
+    }).is_err());
+    assert!(transcribe_reference(root.path(), &models, &root.path().join("not-opened.wav"), "zh", "fixture", None).is_err());
+    assert!(!root.path().join("tools").exists());
+    assert_eq!(std::fs::read_dir(&models).unwrap().count(), 1);
+}
+
+#[test]
 fn asr_preparation_uses_its_stage_backend_instead_of_other_stages() {
     let root = tempfile::tempdir().unwrap();
     let models = selection(

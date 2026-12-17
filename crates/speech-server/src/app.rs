@@ -97,7 +97,7 @@ pub(crate) use voice_rename::rename_voice;
 pub(crate) mod recognition {
     #[cfg(test)]
     pub(crate) use super::asr::choice;
-    pub(crate) use super::asr::{choice_of, ensure, missing_parts, second_opinion, second_opinion_installed, spoken_language, supports_optional_check, transcribe, transcribe_many, Heard};
+    pub(crate) use super::asr::{choice_of, ensure, missing_parts, parse_reference_asr, reference_asr_options, second_opinion, second_opinion_installed, spoken_language, supports_optional_check, transcribe, transcribe_reference, transcribe_many, Heard};
 }
 
 pub(crate) mod profiles {

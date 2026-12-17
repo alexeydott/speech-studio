@@ -502,13 +502,27 @@ engine; the POST answers when that job is done, and a failed keep answers `bad_r
 | GET, POST | /voices/photo | router.rs |
 | POST | /voices/ref-apply | Accepts `{name,start,end,source_hash?,source_revision?,audio_revision?}` in seconds. Pass both source fields from the selection to detect changed audio, word timings, text or card. For manual trimming pass the displayed voice’s `audio_revision`. Out-of-range or stale edits fail without replacing the recording. |
 | POST | /voices/ref-candidates | router.rs |
-| POST | /voices/ref-select | Starts an analyze job from `{name,source?:"auto"|"original"|"current",jev?:boolean}`. The result includes actual `source`, `source_hash` (audio SHA-256), `source_revision` (opaque selection token), candidate ranges, transcripts, `selected` (a zero-based index or null), `method`, and `jev.status` plus per-candidate evidence. `auto` (default) uses the current audio for cleaned voices and otherwise prefers the preserved original. Uses Jev when installed. |
+| POST | /voices/ref-select | Starts an analyze job from `{name,source?:"auto"|"original"|"current",jev?:boolean,asr?}`. The result includes actual `source`, `source_hash` (audio SHA-256), `source_revision` (opaque selection token), candidate ranges, transcripts, `selected` (a zero-based index or null), `method`, and `jev.status` plus per-candidate evidence. `auto` (default) uses the current audio for cleaned voices and otherwise prefers the preserved original. Uses Jev when installed. |
 | POST | /voices/ref-keep | Saves a new voice variant from `{job_id,name,index?}`. It uses the recommended index when omitted, verifies that the recording still matches the selection, and returns `{voice}`. |
 | POST | /voices/rename | router.rs |
 | POST | /voices/restore | router.rs |
 | GET | /voices/sample | Exact library name, optional `original=1`. Use `profile=1` for at most 12 seconds of 16 kHz mono PCM WAV. Normal playback supports Range, `Cache-Control: no-store`. `GET /voices` exposes `audio_revision` for refreshing players after equal-size edits. |
-| POST | /voices/transcribe | router.rs |
+| GET | /voices/asr-options?name=… | Returns `{language,models:[{id,label}],preferred}` with installed compatible models for the card language. `language` and `preferred` can be null. |
+| POST | /voices/transcribe | Starts local recognition for `{name,asr?}` using the spoken language from the voice card or installed language detection. |
 | POST | /voices/transcript | Requires `{name,text}` with a string. An empty string clears the transcript, including voice-pack aliases. |
+
+Voice reference transcription and candidate analysis (when they need fresh
+recognition) prefer the selected local recognizer if it supports the voice
+card's language and is installed, otherwise an installed compatible local
+recognizer. For Chinese, the installed alternatives are Nemotron or CrisperWhisper.
+Omit `asr` or use `"auto"` for that policy; use a model ID from `asr-options` for an
+exact local choice. An explicit choice is not replaced by an alternate and
+requests fresh candidate analysis, not reuse of saved words. Results report
+`asr:{id,label,language}` only when recognition actually ran successfully.
+These operations do not download ASR components, use a cloud recognizer, or
+change global settings.
+If the recording's language cannot be detected locally, set it on the voice
+card. The project language is a detection hint, not a reference language override.
 
 # Signed component catalogue
 

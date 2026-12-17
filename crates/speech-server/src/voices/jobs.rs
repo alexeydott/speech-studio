@@ -20,58 +20,72 @@ pub(super) fn work_dir(voices: &Path, name: &str, what: &str) -> Result<tempfile
     tempfile::Builder::new().prefix(&format!("{what}-")).tempdir_in(&base).map_err(|e| format!("{name}: {e}"))
 }
 
-pub(super) fn recognise_reference(p: &VoicePaths, audio: &Path, card_lang: &str, hint: &str, name: &str, progress: &dyn Fn(Value)) -> Result<crate::app::recognition::Heard, String> {
-    let lang = reference_language(p, audio, card_lang, hint, progress);
-    let engine = match crate::app::recognition::choice_of(&p.repo_root, &p.models_root, &lang, name, "")? {
-        crate::engines::models::AsrChoice::CrisperWhisper { .. } => "whisper",
-        _ => "",
-    };
-    crate::app::recognition::ensure(&p.repo_root, &p.models_root, engine, progress)?;
-    crate::app::recognition::transcribe(&p.repo_root, &p.models_root, audio, &lang, name)
+pub(super) fn recognise_reference(p: &VoicePaths, audio: &Path, card_lang: &str, hint: &str, name: &str, requested: Option<&str>) -> Result<(crate::app::recognition::Heard, Value), String> {
+    let lang = reference_language(card_lang, || heard_reference_language(p, audio, hint))?;
+    crate::app::recognition::transcribe_reference(&p.repo_root, &p.models_root, audio, &lang, name, requested)
 }
 
-/// The language a reference is recognised in: the one set on its card, or — under «Auto» — the language VoxLingua107
-/// hears in it, `hint` (the language of the project the voice speaks in) when the detector holds it likely too: a
-/// voice of another language cloned into the project is still recognised in its own. «auto» when it cannot be heard,
-/// or when the selected recogniser (CrisperWhisper) reads every language itself and needs no language id.
-fn reference_language(p: &VoicePaths, audio: &Path, card_lang: &str, hint: &str, progress: &dyn Fn(Value)) -> String {
-    let lang = card_lang.trim();
-    if !lang.is_empty() && lang != "auto" {
-        return lang.to_string();
+/// The card describes the reference audio and wins over a project's speech
+/// language. With no card language, an installed detector may corroborate
+/// the project hint. Never guess from the name or from the global ASR model.
+fn reference_language(
+    card_lang: &str, detect: impl FnOnce() -> Result<Option<String>, String>,
+) -> Result<String, String> {
+    if let Some(lang) = reference_card_language(card_lang) {
+        return Ok(lang);
     }
-    match heard_reference_language(p, audio, hint, progress) {
-        Ok(Some(code)) => code,
-        Ok(None) => "auto".to_string(),
+    match detect() {
+        Ok(Some(code)) => reference_card_language(&code).ok_or_else(|| t!("voice-reference-language-needed")),
+        Ok(None) => Err(t!("voice-reference-language-needed")),
         Err(e) => {
             tracing::warn!("voice reference language id: {e}");
-            "auto".to_string()
+            Err(t!("voice-reference-language-needed"))
         }
     }
 }
 
-fn heard_reference_language(p: &VoicePaths, audio: &Path, hint: &str, progress: &dyn Fn(Value)) -> Result<Option<String>, String> {
+pub(super) fn reference_card_language(lang: &str) -> Option<String> {
+    let code = lang.trim().split(['-', '_']).next().unwrap_or_default().to_ascii_lowercase();
+    (!code.is_empty() && code != "auto").then_some(code)
+}
+
+fn heard_reference_language(p: &VoicePaths, audio: &Path, hint: &str) -> Result<Option<String>, String> {
+    let build = crate::engines::models::tcpp_build(&p.models_root);
+    let helper = dub_asr::tcpp::helper_path(&p.models_root, &dub_asr::tcpp::LANGID);
+    let engine = dub_asr::tcpp::engine_dir(&p.models_root, build);
+    if !helper.is_file() || !engine.join(dub_asr::tcpp::LIBRARY).is_file() {
+        return Ok(None);
+    }
     let sel = crate::engines::models::load_selection(&p.models_root);
-    // CrisperWhisper reads «auto» itself across its languages, so it needs no language id
     let known: &[&str] = match crate::engines::models::resolve_asr_choice(&p.repo_root, &p.models_root, &sel) {
         crate::engines::models::AsrChoice::Ggml { model, .. } | crate::engines::models::AsrChoice::Server { model, .. } => model.languages,
-        crate::engines::models::AsrChoice::CrisperWhisper { .. } => return Ok(None),
+        crate::engines::models::AsrChoice::CrisperWhisper { .. } => &[],
     };
-    crate::app::ensure_components(&p.repo_root, &[crate::engines::models::tcpp_build(&p.models_root).dir(), "langid"], progress)?;
     let work = work_dir(&p.voices_dir, "langid", "langid")?;
     let wav = work.path().join("ref16k.wav");
     crate::audio::media::to_16k_mono(audio, &wav)?;
     crate::app::recognition::spoken_language(&p.models_root, &wav, known, hint)
 }
 
-/// Транскрипт рефа тем ASR, что выбран в настройках; пишет `<имя>.txt` и помечает транскрипт как распознанный.
-/// `transcribe` for a voice that speaks `lang` (a project's language; empty or «auto» — not known): a voice whose card
-/// names no language is recognised in it rather than in the language heard in it.
-pub fn transcribe_in(p: &VoicePaths, name: &str, lang: &str, progress: &dyn Fn(Value)) -> Result<Value, String> {
-    let source = lib::TranscriptSource::snapshot(&p.voices_dir, name)?;
-    transcribe_snapshot(p, name, lang, &source, progress)
+#[cfg(test)]
+#[test]
+fn reference_card_language_wins_and_unknown_never_assumes_the_project_language() {
+    assert_eq!(
+        reference_language(" zh-CN ", || panic!("the card must bypass detection")).unwrap(),
+        "zh",
+    );
+    assert_eq!(reference_language("AUTO", || Ok(Some("zh".into()))).unwrap(), "zh");
+    assert!(reference_language("", || Ok(None)).is_err());
+    assert!(reference_language("auto", || Err("no local language detector".into())).is_err());
 }
 
-pub(super) fn transcribe_snapshot(p: &VoicePaths, name: &str, lang: &str, source: &lib::TranscriptSource, progress: &dyn Fn(Value)) -> Result<Value, String> {
+/// Transcribe a voice in its own language; a project's language is a detector hint only.
+pub fn transcribe_in(p: &VoicePaths, name: &str, lang: &str, progress: &dyn Fn(Value)) -> Result<Value, String> {
+    let source = lib::TranscriptSource::snapshot(&p.voices_dir, name)?;
+    transcribe_snapshot(p, name, lang, &source, None, progress)
+}
+
+pub(super) fn transcribe_snapshot(p: &VoicePaths, name: &str, lang: &str, source: &lib::TranscriptSource, requested: Option<&str>, progress: &dyn Fn(Value)) -> Result<Value, String> {
     source.validate(&p.voices_dir, name)?;
     let work = work_dir(&p.voices_dir, name, "transcribe")?;
     let input = super::ref_selection::copy_checked(&source.audio, work.path(), &source.hash)?;
@@ -79,14 +93,13 @@ pub(super) fn transcribe_snapshot(p: &VoicePaths, name: &str, lang: &str, source
     let shown = if card.display.is_empty() { name.to_string() } else { card.display.clone() };
     progress(json!({ "type": "progress", "stage": "voice_transcript", "msg": t!("voice-transcribing", name = shown) }));
     crate::engines::tts_host::make_room(&p.models_root);
-    crate::app::ensure_job_components(&p.repo_root, &p.models_root, false, false, &|ev| progress(ev))?;
-    let heard = recognise_reference(p, &input, &source.lang, lang, name, &|ev| progress(ev))?;
+    let (heard, asr) = recognise_reference(p, &input, &source.lang, lang, name, requested)?;
     let text = heard.text;
     if text.is_empty() {
         return Err(t!("voice-no-speech", name = name.to_string()));
     }
     source.commit(&p.voices_dir, name, Some(&text), &heard.words)?;
-    Ok(json!({ "name": name, "transcript": text }))
+    Ok(json!({ "name": name, "transcript": text, "asr": asr }))
 }
 
 /// Тайминги слов рефа длиннее `limit`, если их нет: по ним из длинного рефа берётся кусок с его текстом, без них —
@@ -101,10 +114,9 @@ pub fn ensure_words(p: &VoicePaths, name: &str, limit: f64) -> Result<(), String
     }
     // Drama 3 can occupy nearly all of a 24 GB card before recognition loads.
     crate::engines::tts_host::unload();
-    crate::app::ensure_job_components(&p.repo_root, &p.models_root, false, false, &|_| {})?;
     let work = work_dir(&p.voices_dir, name, "timings")?;
     let input = super::ref_selection::copy_checked(&source.audio, work.path(), &source.hash)?;
-    let heard = recognise_reference(p, &input, &source.lang, "", name, &|_| {})?;
+    let (heard, _) = recognise_reference(p, &input, &source.lang, "", name, None)?;
     if heard.words.is_empty() {
         return Err(t!("voice-no-speech", name = name.to_string()));
     }
