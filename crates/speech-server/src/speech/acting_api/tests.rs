@@ -75,6 +75,7 @@ async fn project_capture_real_router_replay_consent_and_analysis() {
     }
     let rev = view["revision"].as_u64().unwrap();
     let nonce = view["nonce"].as_str().unwrap();
+    assert!(!view["blocks"].to_string().contains(nonce));
     let request =
         |suffix: &str| req("POST", &format!("{base}/{suffix}")).header("x-acting-nonce", nonce);
     let post = |suffix: &str| request(suffix).header("content-type", "application/json");

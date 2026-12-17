@@ -1,4 +1,4 @@
-//! Acting is deliberately opt-in. No extra recorder, routes or sessions in legacy mode.
+//! Acting is deliberately opt-in. No extra recorder or sessions in legacy mode.
 use super::{api, project, storage};
 use crate::{
     jobs,
@@ -41,6 +41,7 @@ struct Editor {
     lifecycle: Mutex<()>,
     capture: Capture,
     nonce: Uuid,
+    scope_key: Uuid,
     replay: Replay,
     plans: Mutex<plans::Plans>,
     ticket: Mutex<Option<render::Ticket>>,
@@ -79,6 +80,7 @@ impl Editor {
         Self {
             capture,
             nonce: Uuid::new_v4(),
+            scope_key: Uuid::new_v4(),
             closed: Arc::default(),
             lifecycle: Mutex::new(()),
             replay: Replay::default(),
@@ -188,15 +190,32 @@ async fn status(State(st): State<AppState>, Path(pid): Path<String>) -> Result<J
     if !project::is_pid(&pid) {
         return Err(Error::Invalid);
     }
-    blocking(move||{
-        let (p,revision)=storage::load_with_revision(&st.workspace,&pid).map_err(|_|Error::Missing)?;
-        let per=p.performance.as_ref();
-        let blocks=per.into_iter().flat_map(|x|x.bindings.iter().flatten())
-            .map(|b|json!({"block":b.block_id,"mode":b.mode})).collect::<Vec<_>>();
-        let takes=per.into_iter().flat_map(|x|x.takes.iter().flatten())
-            .map(|t|json!({"block":t.block_id,"take":t.take,"qc":t.qc})).collect::<Vec<_>>();
-        Ok(Json(json!({"revision":revision,"blocks":blocks,"takes":takes,"styles":per.into_iter().flat_map(|x|x.styles.iter().flatten()).count()})))
-    }).await
+    blocking(move || {
+        let (p, revision) =
+            storage::load_with_revision(&st.workspace, &pid).map_err(|_| Error::Missing)?;
+        let per = p.performance.as_ref();
+        let blocks = per
+            .into_iter()
+            .flat_map(|x| x.bindings.iter().flatten())
+            .map(|b| json!({"block":b.block_id,"mode":b.mode}))
+            .collect::<Vec<_>>();
+        let takes = per
+            .into_iter()
+            .flat_map(|x| x.takes.iter().flatten())
+            .map(|t| json!({"block":t.block_id,"take":t.take,"qc":t.qc}))
+            .collect::<Vec<_>>();
+        let styles = per
+            .into_iter()
+            .flat_map(|x| x.styles.iter().flatten())
+            .count();
+        Ok(Json(json!({
+            "revision":revision,
+            "blocks":blocks,
+            "takes":takes,
+            "styles":styles
+        })))
+    })
+    .await
 }
 
 async fn remove(
@@ -239,45 +258,95 @@ async fn open(
     h: HeaderMap,
 ) -> Result<Json<Value>, Error> {
     let e = rt.sessions.get(&h, &pid, true)?;
-    blocking(move||{
-        let (p,rev)=storage::load_with_revision(&st.workspace,&pid).map_err(|_|Error::Missing)?;
-        let per=p.performance.as_ref();
-        let mut rows=serde_json::Map::new();
-        use std::collections::HashMap;
-        let roles:HashMap<_,_>=per.into_iter().flat_map(|x|x.characters.iter().flatten()).map(|c|(c.speaker.as_str(),c)).collect();
-        let bindings:HashMap<_,_>=per.into_iter().flat_map(|x|x.bindings.iter().flatten()).map(|r|(r.block_id.as_str(),r)).collect();
-        let neutral:std::collections::HashSet<_>=per.into_iter().flat_map(|x|x.plans.iter().flatten())
-            .filter(|plan|plan.provenance.get("style_pair_arm").is_some_and(|arm|arm=="neutral"))
-            .map(|plan|plan.id.as_str()).collect();
-        let mut takes=HashMap::new();
-        for t in per.into_iter().flat_map(|x|x.takes.iter().flatten()){
-            takes.entry(t.block_id.as_str()).or_insert_with(Vec::new).push(t);
-        }
+    blocking(move || editor_view(&st, &pid, &e)).await
+}
+fn editor_view(st: &AppState, pid: &str, e: &Editor) -> Result<Json<Value>, Error> {
+    let (p, rev) = storage::load_with_revision(&st.workspace, pid).map_err(|_| Error::Missing)?;
+    let per = p.performance.as_ref();
+    let mut rows = serde_json::Map::new();
+    use std::collections::HashMap;
+    let roles: HashMap<_, _> = per
+        .into_iter()
+        .flat_map(|x| x.characters.iter().flatten())
+        .map(|c| (c.speaker.as_str(), c))
+        .collect();
+    let bindings: HashMap<_, _> = per
+        .into_iter()
+        .flat_map(|x| x.bindings.iter().flatten())
+        .map(|r| (r.block_id.as_str(), r))
+        .collect();
+    let neutral: std::collections::HashSet<_> = per
+        .into_iter()
+        .flat_map(|x| x.plans.iter().flatten())
+        .filter(|plan| {
+            plan.provenance
+                .get("style_pair_arm")
+                .is_some_and(|arm| arm == "neutral")
+        })
+        .map(|plan| plan.id.as_str())
+        .collect();
+    let mut takes = HashMap::new();
+    for t in per.into_iter().flat_map(|x| x.takes.iter().flatten()) {
+        takes
+            .entry(t.block_id.as_str())
+            .or_insert_with(Vec::new)
+            .push(t);
+    }
 
-        let paths=api::paths(&st);
-        let ticket=e.ticket.lock().map_err(|_|Error::Busy)?.clone();
-        for b in p.blocks(){
-            if b.hidden{continue}
-            let role=roles.get(b.speaker.as_str()).copied();
-            let binding=bindings.get(b.id.as_str()).copied();
-            let (source,previous)=super::jobs::acting::source_hint(&paths,&p,b);
-            let mut row=json!({"key":format!("{}:{rev}:{}",e.nonce,b.id),"source":source});
-            if let Some(r)=binding {row["binding"]=json!(r)}
-            if let Some(style)=role.and_then(|c|c.default_style_rev.as_ref()){row["characterStyle"]=json!(style)}
-            let effective=match binding.map(|r|r.mode){
-                Some(Mode::Off)=>None,
-                Some(Mode::Explicit)=>binding.and_then(|r|r.style_rev.as_ref()),
-                _=>role.and_then(|c|c.default_style_rev.as_ref())
-            };
-            if let Some(style)=effective{row["effectiveStyle"]=json!(style)}
-            if let Some(v)=previous{row["previous"]=json!(v)}
-            else if b.match_previous{row["unavailable"]=json!("missing_source")}
-            let pairs=takes.remove(b.id.as_str()).unwrap_or_default().into_iter().map(|r|render::present(&mut row,b,rev,r,ticket.as_ref(),neutral.contains(r.plan_id.as_str()))).collect::<Vec<_>>();
-            row["pairs"]=json!(pairs);
-            rows.insert(b.id.clone(),row);
+    let paths = api::paths(st);
+    let ticket = e.ticket.lock().map_err(|_| Error::Busy)?.clone();
+    for b in p.blocks() {
+        if b.hidden {
+            continue;
         }
-        Ok(Json(json!({"nonce":e.nonce.to_string(),"revision":rev,"styles":per.and_then(|x|x.styles.as_deref()).unwrap_or_default(),"blocks":rows})))
-    }).await
+        let role = roles.get(b.speaker.as_str()).copied();
+        let binding = bindings.get(b.id.as_str()).copied();
+        let (source, previous) = super::jobs::acting::source_hint(&paths, &p, b);
+        let mut row = json!({"key":format!("{}:{rev}:{}",e.scope_key,b.id),"source":source});
+        if let Some(r) = binding {
+            row["binding"] = json!(r)
+        }
+        if let Some(style) = role.and_then(|c| c.default_style_rev.as_ref()) {
+            row["characterStyle"] = json!(style)
+        }
+        let effective = match binding.map(|r| r.mode) {
+            Some(Mode::Off) => None,
+            Some(Mode::Explicit) => binding.and_then(|r| r.style_rev.as_ref()),
+            _ => role.and_then(|c| c.default_style_rev.as_ref()),
+        };
+        if let Some(style) = effective {
+            row["effectiveStyle"] = json!(style)
+        }
+        if let Some(v) = previous {
+            row["previous"] = json!(v)
+        } else if b.match_previous {
+            row["unavailable"] = json!("missing_source")
+        }
+        let pairs = takes
+            .remove(b.id.as_str())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|r| {
+                render::present(
+                    &mut row,
+                    b,
+                    rev,
+                    r,
+                    ticket.as_ref(),
+                    neutral.contains(r.plan_id.as_str()),
+                )
+            })
+            .collect::<Vec<_>>();
+        row["pairs"] = json!(pairs);
+        rows.insert(b.id.clone(), row);
+    }
+    e.check()?;
+    Ok(Json(json!({
+        "nonce":e.nonce.to_string(),
+        "revision":rev,
+        "styles":per.and_then(|x|x.styles.as_deref()).unwrap_or_default(),
+        "blocks":rows
+    })))
 }
 
 fn field<'a>(v: &'a Value, key: &str) -> Result<&'a str, Error> {
