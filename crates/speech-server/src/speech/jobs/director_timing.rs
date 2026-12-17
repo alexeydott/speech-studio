@@ -65,6 +65,36 @@ pub(super) fn observe(
     key: &str,
     digest: &str,
 ) {
+    observe_with(p, pid, bid, n, file, key, digest, |path, lang| {
+        let (heard, _) = crate::app::recognition::transcribe_reference(
+            &p.repo_root,
+            &p.models_root,
+            path,
+            lang,
+            "Director observation",
+            None,
+        )
+        .ok()?;
+        Some(
+            heard
+                .words
+                .into_iter()
+                .map(|w| (w.word, w.start, w.end))
+                .collect(),
+        )
+    })
+}
+
+fn observe_with(
+    p: &SpeechPaths,
+    pid: &str,
+    bid: &str,
+    n: u32,
+    file: &str,
+    key: &str,
+    digest: &str,
+    recognize: impl FnOnce(&Path, &str) -> Option<Words>,
+) {
     // Failure does not change normal candidate QC, acceptance or the project.
     let _ = (|| -> Option<()> {
         crate::jobs::check_cancelled().ok()?;
@@ -94,21 +124,8 @@ pub(super) fn observe(
         if hash != digest {
             return None;
         }
-        let (heard, _) = crate::app::recognition::transcribe_reference(
-            &p.repo_root,
-            &p.models_root,
-            &path,
-            &lang,
-            "Director observation",
-            None,
-        )
-        .ok()?;
+        let words = recognize(&path, &lang)?;
         crate::jobs::check_cancelled().ok()?;
-        let words: Words = heard
-            .words
-            .into_iter()
-            .map(|w| (w.word, w.start, w.end))
-            .collect();
         if !crate::performance::compound_qc::admitted_words(&words)
             || !crate::performance::alignment::line::compare(
                 &projection,
@@ -217,5 +234,61 @@ mod tests {
             assert!(!plain_request(&p, b, &t, v, r, m, "key", key));
         }
         assert!(!raw_take::timing_candidate(&t));
+    }
+    #[test]
+    fn production_observer_seals_exact_staged_bytes_but_not_a_stale_revision_or_hash() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = SpeechPaths {
+            workspace: dir.path().join("workspace"),
+            repo_root: dir.path().into(),
+            models_root: dir.path().join("models"),
+            voices_dir: dir.path().join("voices"),
+        };
+        let pid = "candidate";
+        let mut project = crate::speech::project::from_text("test", "Привет.", "А");
+        project.settings.lang = "ru".into();
+        project.settings.engine = "qwen3-tts".into();
+        project.settings.auto_stress = false;
+        let block = project.blocks().next().unwrap();
+        let bid = block.id.clone();
+        let key = block_key(&p, &project, block).unwrap();
+        let file = "director-test.wav";
+        std::fs::create_dir_all(takes_dir(&p, pid)).unwrap();
+        let wav = takes_dir(&p, pid).join(file);
+        crate::audio::wavio::write_mono_f32(&wav, &vec![0.1; 16_000], 16_000).unwrap();
+        let hash = crate::setup::sha256_file(&wav, &|| false).unwrap().unwrap();
+        project.block_mut(&bid).unwrap().takes.push(Take {
+            n: 1,
+            file: file.into(),
+            source: "director_candidate".into(),
+            text: "Привет.".into(),
+            spoken: "Привет.".into(),
+            key: key.clone(),
+            duration: 1.,
+            bytes: std::fs::metadata(&wav).unwrap().len(),
+            fit_stretch: 1.,
+            native_speed: 1.,
+            ..Default::default()
+        });
+        crate::speech::storage::save(&p.workspace, pid, &project).unwrap();
+        let (observed, rev) =
+            crate::speech::storage::load_with_revision(&p.workspace, pid).unwrap();
+        let check = |revision, digest: &str| {
+            let b = observed.blocks().next().unwrap();
+            director_candidate_timing(&p, pid, &observed, revision, b, &b.takes[0], "ru", digest)
+        };
+        assert!(check(rev, &hash).is_none());
+        observe_with(&p, pid, &bid, 1, file, &key, &hash, |staged, lang| {
+            assert_eq!(lang, "ru");
+            assert_eq!(std::fs::read(staged).unwrap(), std::fs::read(&wav).unwrap());
+            Some(vec![("Привет".into(), 0.1, 0.9)])
+        });
+        assert!(check(rev, &hash).is_some());
+        assert!(check(rev + 1, &hash).is_none());
+        assert!(check(rev, "another file hash").is_none());
+        assert_eq!(
+            crate::speech::storage::load_with_revision(&p.workspace, pid).unwrap(),
+            (observed, rev)
+        );
     }
 }
