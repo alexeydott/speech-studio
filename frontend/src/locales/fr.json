@@ -45,6 +45,7 @@
     "undone": "La lecture précédente a été rétablie."
   },
   "actingEvidence": {
+    "measuredPause": "Pause dans cette réplique : initiale {{base}} ms ; demandée {{target}} ms ; nouvelle lecture avant ajustement {{dry}} ms ; mesurée dans la prise enregistrée {{final}} ms.",
     "inspect": "Voir les mesures après le choix",
     "unmatchedControls": "Les conditions diffèrent. Les mesures sont uniquement descriptives.",
     "manualReview": "Mesures disponibles pour la vérification à l’écoute.",

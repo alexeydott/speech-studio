@@ -53,7 +53,7 @@ export default function StyleEditor(props: Props) {
   return <section className="space-y-2 rounded-lg bg-[var(--color-surface-2)] p-3">
     <ActingHelpNotes help={help} visible={open ? undefined : "style"} />
     <button {...help.control("style")} type="button" aria-expanded={open} className={control} onClick={() => setOpen(!open)}>{t("styleEditor.title")}</button>
-    {open && <Workspace {...props} />}
+    {open && <Workspace key={JSON.stringify([props.pid,props.block.id,props.scope.key,props.scope.revision])} {...props} />}
   </section>;
 }
 
@@ -100,6 +100,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
     setSeenIncoming(incoming);
     setPreview(undefined);
     setRhythm(undefined);
+    setTrial(undefined);
     setAccepted(false);
     confirmReference(false);
     confirmRussianIntent(false);
@@ -144,6 +145,10 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
   const [priorReference, setPriorReference] = useState(referenceKey);
   if (priorReference !== referenceKey) {
     setPriorReference(referenceKey);
+    setTrial(undefined);
+    setRhythm(undefined);
+    setPreview(undefined);
+    setAccepted(false);
     if (referenceMode !== "auto") {
       setBusy(false); setPreview(undefined); setAccepted(false);
       setReferenceMode("auto"); setReferenceHeard(false); confirmReference(false); setProofAudio(undefined);
@@ -170,7 +175,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
   const rhythmKey = JSON.stringify([scope.key, edit.styleRev, edit.intensity ?? 1, edit.axesOff ?? [], rhythmGeneration]);
   const rhythmEnabled = (edit.intensity ?? 1) === 1 && !edit.axesOff?.some(axis => axis.startsWith("rhythm_"));
   const currentRhythm = rhythmEnabled && rhythm?.key === rhythmKey ? rhythm.result : undefined;
-  const trialCurrent = !trial || (!paired && !explicitReference && !character && !alternateReading &&
+  const trialCurrent = !trial || (!paired && !explicitReference && !character && !alternateReading && !edit.pauses?.length &&
     !showInstructionConfirmation && currentRhythm?.status==="ready" && currentRhythm.suggestions.some(p => p.trial===trial.trial));
   const change = (patch: Partial<StyleEdit>) => {
     setPreview(undefined);
@@ -281,7 +286,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
           (edit.unlink && snapshot.transition.source === "match_previous")) throw new Error(t("speech.deliveryChanged"));
         setPreview(result);
       } else if (plan && canProceed && !preview?.blocked.length) {
-        if (action === "apply" && preview?.canApply && !explicitReference) {
+        if (action === "apply" && preview?.canApply && !explicitReference && !trial && !rendered?.provenance?.style_quiet_request) {
           await scope.apply(plan.id, plan.losses, op.signal);
           if (!op.signal.aborted) onSaved();
         } else if (action === "audition" && preview?.canAudition) {
@@ -373,7 +378,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
             disabled={alternateReading} onChange={e => setMs(Number(e.target.value))} /></label>
           <button {...help.control("style")} type="button" className={control} disabled={alternateReading || !Number.isInteger(ms) || ms < 1 || ms > 10000} onClick={() => mark(true)}>{t("styleEditor.after")}</button>
         </div>
-        {!alternateReading && scope.proposeRhythmPauses && selected?.analyzerVersion === "acting-relative-rhythm-v1" && <section className="space-y-1 rounded border p-2">
+        {!alternateReading && scope.proposeRhythmPauses && selected && ["acting-relative-rhythm-v1","acting-relative-rhythm-v2"].includes(selected.analyzerVersion) && <section className="space-y-1 rounded border p-2">
           <p>{t("actingRhythmProposal.hint")}</p>
           <p>{t("actingRhythmProposal.controlHint")}</p>
           <button {...help.control("style")} {...PERSON_ONLY} type="button" className={control} disabled={!rhythmEnabled} onClick={e => { if (byPerson(e)) void loadRhythm(); }}>
@@ -387,9 +392,9 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
             return <div key={p.after} className="flex flex-wrap items-center gap-2">
               <span>{detail}</span>
               {p.trial && !paired && !explicitReference && !showInstructionConfirmation && !edit.focus?.length && !edit.axesOff?.length &&
-                <button {...help.control("style")} {...PERSON_ONLY} type="button" className={control} disabled={!!edit.pauses?.length}
+                <button {...help.control("style")} {...PERSON_ONLY} type="button" className={control} disabled={!!edit.pauses?.length || trial?.trial===p.trial}
                   title={t("actingRhythmProposal.trialHint")} onClick={e => { if (byPerson(e) && !edit.pauses?.length) {
-                    change({pauses:[{after:p.after,ms:p.ms}]}); setTrial(p);
+                    setPreview(undefined); setAccepted(false); setError(""); setTrial(p);
                   } }}>{t("actingRhythmProposal.trial")}</button>}
               <button {...help.control("style")} {...PERSON_ONLY} type="button" className={control} disabled={edit.pauses?.some(x => x.after === p.after)}
                 onClick={e => { if (byPerson(e) && !edit.pauses?.some(x => x.after === p.after)) {
@@ -413,6 +418,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
           <select {...help.control("style")} className={control} value={referenceMode} onChange={e => {
             const next = e.target.value;
             if (next !== "auto" && next !== "in_context" && next !== "x_vector_only") return;
+            setTrial(undefined); setRhythm(undefined);
             setReferenceMode(next); setReferenceHeard(false); confirmReference(false); setPreview(undefined); setAccepted(false); setProofAudio(undefined);
           }}>
             <option value="auto">{t("actingReference.auto")}</option>
@@ -460,7 +466,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
         {[...rendered?.commands ?? [], ...rendered?.constraints ?? [], ...plan.losses, ...preview.blocked]
           .map((item,i) => <p key={i}>{styleDetail(t, item, [...preview.affected, block.id])}</p>)}
         {plan.losses.length > 0 && <label><input {...help.control("losses")} type="checkbox" checked={accepted} onChange={e => setAccepted(e.target.checked)} /> {t("styleEditor.losses")}</label>}
-        <button {...help.control("style")} type="button" className={control} {...(scope.personOnly ? PERSON_ONLY : {})} disabled={explicitReference || scope.protectedBlock || !canProceed || !preview.canApply || !!preview.blocked.length} onClick={e => { if (!scope.personOnly || byPerson(e)) void run("apply"); }}>{t("styleEditor.apply")}</button>
+        <button {...help.control("style")} type="button" className={control} {...(scope.personOnly ? PERSON_ONLY : {})} disabled={!!trial || !!rendered?.provenance?.style_quiet_request || explicitReference || scope.protectedBlock || !canProceed || !preview.canApply || !!preview.blocked.length} onClick={e => { if (!scope.personOnly || byPerson(e)) void run("apply"); }}>{t("styleEditor.apply")}</button>
         <button {...help.control("style")} type="button" className={control} disabled={!canProceed || !preview.canAudition || !!manual || !!preview.blocked.length} {...(personAudition ? PERSON_ONLY : {})} onClick={e => { if (!personAudition || byPerson(e)) void run("audition"); }}>{t("directorReview.newCandidate")}</button>
       </>}
     </fieldset>

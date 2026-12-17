@@ -265,7 +265,7 @@ pub(super) fn dispatch(
         sample_lang: key.lang,
         purpose: Purpose::Style,
         features: axes,
-        analyzer_version: "acting-relative-rhythm-v1".into(),
+        analyzer_version: features::RELATIVE_RHYTHM_V2.into(),
     };
     let origin = (fingerprint(&style)?, wording(&r.src.projection.pronounced));
     if state.measured_styles.len()>=8 { state.measured_styles.pop_front(); }
@@ -381,7 +381,9 @@ mod tests {
                 .reading
                 .selected;
             let end = if long { 24000 } else { 16000 };
-            let second = if long { 11840 } else { 8000 };
+            // Measured lexical quiet changes from 200 ms to 330 ms; speaking
+            // time also changes, but does not enter the pause-duration ratio.
+            let second = if long { 10080 } else { 8000 };
             let mono: Vec<_> = (0..end + pad)
                 .map(|i| {
                     if (4800..second).contains(&i) || i >= end {

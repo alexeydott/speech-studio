@@ -2753,9 +2753,21 @@ fn keeps_line_pauses(project:&SpeechProject,b:&Block,take:&Take)->bool{
         plan.route==crate::performance::types::Route::TtsLine && plan.provenance.contains_key("line_timing"))
 }
 
+/// Share the exact trim policy between A/B, chapter exports, individual clips
+/// and their subtitles. Check a measured file both sides of decoding.
+fn decoded_for_mix(project:&SpeechProject,b:&Block,take:&Take,src:&Path,wav:&Path,audition:bool)->Result<(Vec<f32>,bool),String>{
+    let verified=acting::target_rhythm::verified_output(project,b,take,src,audition)?;
+    crate::audio::media::extract_audio(src,wav,SR,1)?;
+    let (samples,rate)=crate::audio::wavio::read_mono_f32(wav)?;
+    if let Some(proof)=&verified {
+        if rate!=SR {return Err("acting_qc_failed".into());}
+        proof.confirm(src)?;
+    }
+    Ok((samples, verified.is_some() || crate::text::markup::has_explicit_pause(&b.text) || keeps_line_pauses(project,b,take)))
+}
+
 pub(super) fn voice_clip(project: &SpeechProject, b: &Block, take: &Take, src: &Path, wav: &Path) -> Result<VoiceClip, String> {
-    crate::audio::media::extract_audio(src, wav, SR, 1)?;
-    let (samples, _) = crate::audio::wavio::read_mono_f32(wav)?;
+    let (samples,keep_pauses)=decoded_for_mix(project,b,take,src,wav,true)?;
     let samples = match take.cut {
         Some([a, z]) => {
             let a = ((a * SR as f64) as usize).min(samples.len());
@@ -2764,7 +2776,7 @@ pub(super) fn voice_clip(project: &SpeechProject, b: &Block, take: &Take, src: &
         None => samples,
     };
     let tidied = project.settings.tidy_pauses.then(|| {
-        if crate::text::markup::has_explicit_pause(&b.text) || keeps_line_pauses(project,b,take) {
+        if keep_pauses {
             crate::audio::trim::tidy_keeping_pauses(&samples, SR)
         } else {
             crate::audio::trim::tidy(&samples, SR)
@@ -3398,7 +3410,7 @@ pub fn revoice_range(p: &SpeechPaths, pid: &str, id: &str, from: usize, to: usiz
     let piece = keep_edge_pauses(crate::audio::trim::trim_edges(&samples, SR).0, edge_lead, edge_tail, SR);
     // the source take was written at its engine tempo and then stretched: a phrase put beside the retained audio must get
     // both; a replacement of the whole take has no retained audio and starts from the normal tempo with a fresh fit
-    let source_pace = if replaced_all { 1.0 } else { old.native_speed.max(1.0) * already };
+    let source_pace = if replaced_all { 1.0 } else { old.repair_pace() * already };
     let piece = if (source_pace - 1.0).abs() > 1e-6 { at_rate(&piece, source_pace)? } else { piece };
     let piece_secs = piece.len() as f64 / sr as f64;
     let edits = [take_fix::Edit::Revoice { sentence: 0, from: a, to: z }];
@@ -3631,7 +3643,7 @@ fn add_take(fresh: &mut SpeechProject, p: &SpeechPaths, pid: &str, id: &str, old
     take.cut = None;
     take.tidy = None;
     take.tidy_pauses = None;
-    take.native_speed = take.native_speed.max(1.0);
+    take.native_speed = take.repair_pace();
     // the take keeps the flaws of the audio it carries: the old take's samples stay beside the new phrase, whose own guard
     // defects are added to them; a replacement of the whole take carries none of the old sound
     if !inherit_flaws {
@@ -3664,7 +3676,8 @@ fn fresh_synthesis(take: &mut Take, voiced: &Take) {
     take.retried = voiced.retried.clone();
     take.first_ms = voiced.first_ms;
     take.heard_ms = voiced.heard_ms;
-    take.native_speed = voiced.native_speed.max(1.0);
+    take.native_speed = voiced.repair_pace();
+    take.native_speed_relative = voiced.native_speed_relative;
 }
 
 fn synth_ref_limit(p: &SpeechPaths, engine: &str) -> f64 {
@@ -4419,10 +4432,9 @@ fn export_clips(p: &SpeechPaths, pid: &str, project: &SpeechProject, blocks: &[&
         progress(json!({ "type": "progress", "stage": "speech_export", "msg": t!("speech-export-block", n = (i + 1) as i64, total = blocks.len() as i64), "pct": (i * 100 / blocks.len()) as i64 }));
         let take = b.active.and_then(|n| b.takes.iter().find(|t| t.n == n)).ok_or_else(|| t!("speech-export-not-ready", count = 1))?;
         let wav = work.join(format!("{i}.wav"));
-        crate::audio::media::extract_audio(&takes_dir(p, pid).join(&take.file), &wav, SR, 1)?;
-        let (samples, _) = crate::audio::wavio::read_mono_f32(&wav)?;
+        let (samples,keep_pauses)=decoded_for_mix(project,b,take,&takes_dir(p,pid).join(&take.file),&wav,false)?;
         let samples = if project.settings.tidy_pauses {
-            if crate::text::markup::has_explicit_pause(&b.text) || keeps_line_pauses(project,b,take) {
+            if keep_pauses {
                 crate::audio::trim::tidy_keeping_pauses(&samples, SR).samples
             } else {
                 crate::audio::trim::tidy(&samples, SR).samples

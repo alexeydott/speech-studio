@@ -86,6 +86,10 @@ pub(super) fn synth(
     {
         return Err(stale());
     }
+    if d.rhythm.is_some() {
+        crate::performance::features::admit_native_pcm(&s.samples,&||d.live().is_err())
+            .map_err(|_| d.live().err().unwrap_or_else(|| fail(Status::Inapplicable, Reason::AmbiguousRange)))?;
+    }
     let mut samples = resample_to(s.samples, s.sr);
     fade_edges(&mut samples, SR);
     let ms = |len: usize| ((len as f64 * 1000. / SR as f64).round() as u32).max(1);
@@ -135,7 +139,8 @@ pub(super) fn synth(
         fit_stretch: rate * fitted.stretch,
         fit_lead: fitted.lead,
         fit_over: fitted.over,
-        native_speed: speed,
+        native_speed: if plan.engine=="supertonic" {speed/project.params_of(b).speed.max(1e-6)} else {1.},
+        native_speed_relative: plan.engine=="supertonic",
         flawed: s.flawed.into_iter().map(str::to_owned).collect(),
         key: format!("audition:{}", plan.id),
         ..Default::default()
@@ -168,7 +173,7 @@ pub(super) fn check(
         take,
         spoken,
         lang,
-        asked_pace(project, b),
+        if d.plan.engine=="supertonic" {tts_host::pace_of(d.params.speed)} else {1.},
         path,
         &prefs.heuristics,
         voice_norm(project, Some(&take.voice)),

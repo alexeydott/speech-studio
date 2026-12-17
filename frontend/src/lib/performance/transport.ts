@@ -306,6 +306,12 @@ export const actingTransport: ActingTransport = {
         signal.throwIfAborted();
         guard();
         if (result.evidence?.authorizesAdoption !== false || !Array.isArray(result.evidence.sides)) throw fail();
+        for (const {measuredQuiet:r} of result.evidence.sides) {
+          if (r && (r.format!=="target-quiet-v1" || r.status!=="applied" || r.sampleRate!==24000 ||
+            ![r.baselineQuietMs,r.requestedQuietMs,r.dryQuietMs,r.finalQuietMs].every(x=>Number.isSafeInteger(x)&&x>=0&&x<=2020) ||
+            !Number.isSafeInteger(r.insertedFrames) || r.insertedFrames<=0 || r.insertedFrames>14400 ||
+            r.dryQuietMs>=r.finalQuietMs || Math.abs(r.finalQuietMs-r.requestedQuietMs)>20)) throw fail();
+        }
         return result.evidence;
       },
       approve: p.reason && !scoped ? undefined : (c: Comparison, signal: AbortSignal) => mutation("/accept", {
@@ -499,8 +505,7 @@ export const actingTransport: ActingTransport = {
       },
       async preview(edit: StyleEdit, signal, pair, instructionLanguage, reference, rhythmTrial) {
         previewed.clear();
-        if (rhythmTrial && (!rhythmTrial.trial || pair || instructionLanguage || reference || edit.pauses?.length!==1 ||
-          edit.pauses[0].after!==rhythmTrial.after || edit.pauses[0].ms!==rhythmTrial.ms)) throw fail();
+        if (rhythmTrial && (!rhythmTrial.trial || pair || instructionLanguage || reference || edit.pauses?.length)) throw fail();
         if (reference && (dto.referenceReviewEnabled !== true || pair || instructionLanguage || edit.target !== "block" || edit.mode === "off")) throw fail();
         const result = await send<StylePreview>("/plan", {
           block, edit, ...reference, ...(pair ? { variant: "pair", budget: 2 } : {}),

@@ -45,6 +45,7 @@
     "undone": "A leitura anterior foi restaurada."
   },
   "actingEvidence": {
+    "measuredPause": "Pausa nesta fala: original {{base}} ms; solicitada {{target}} ms; nova leitura antes do ajuste {{dry}} ms; medida na tomada salva {{final}} ms.",
     "inspect": "Mostrar medições após a escolha",
     "unmatchedControls": "As condições diferem. As medições são apenas descritivas.",
     "manualReview": "Medições disponíveis para revisão auditiva.",

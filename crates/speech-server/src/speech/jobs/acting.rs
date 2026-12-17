@@ -1415,6 +1415,11 @@ fn write_acting_flac(d: &Prepared, samples: &[f32], dst: &Path) -> Result<(), St
     )
 }
 
+struct TimingReceipt {
+    json: String,
+    verified_output: Option<String>,
+}
+
 fn render_arm(
     p: &SpeechPaths,
     pid: &str,
@@ -1432,7 +1437,7 @@ fn render_arm(
         &Path,
         Option<&line::CheckedPause<'_>>,
     ) -> Result<crate::audio::qc::Check, String>,
-) -> Result<(Take, Fit, PathBuf, Option<String>), String> {
+) -> Result<(Take, Fit, PathBuf, Option<TimingReceipt>), String> {
     d.live()?;
     let (mut take, mut samples, mut fit) = render::synth(arm, project, b, run)?;
     if d.is_private_session() && samples.len() > SESSION_MAX_SECONDS * SR as usize {
@@ -1443,6 +1448,7 @@ fn render_arm(
     take.bytes = std::fs::metadata(&tmp).map_err(|e| e.to_string())?.len();
     let (now, rev) = storage::load_with_revision(&p.workspace, pid)?;
     d.verify(p, pid, bid, &now, rev)?;
+    let dry_digest=arm.rhythm.as_ref().map(|_|source::hash(&tmp)).transpose()?;
     let mut checked = check(project, b, &take, &tmp, None).inspect_err(|_| {
         if arm.line.is_some() {
             tracing::warn!(stage = "line_dry_check", "acting candidate rejected");
@@ -1454,7 +1460,7 @@ fn render_arm(
             || take.fit_over || take.alignment.is_some() || take.fit_lead != 0.
             || !take.flawed.is_empty() { return Err(unsupported()); }
         let (dry_pcm,dry_sr)=crate::speech::acting::raw_take::staged_mono_flac(&tmp,&take,&|| d.live().is_err())?;
-        if dry_sr!=SR || dry_pcm.len()!=samples.len() { return Err(stale()); }
+        if dry_sr!=SR || dry_pcm.len()!=samples.len() || dry_digest!=Some(source::hash(&tmp)?) { return Err(stale()); }
         let edit=goal.extend(&mut samples,&checked)?;
         let (now,rev)=storage::load_with_revision(&p.workspace,pid)?;
         d.verify(p,pid,bid,&now,rev)?;
@@ -1473,7 +1479,7 @@ fn render_arm(
         let (decoded,sr)=crate::speech::acting::raw_take::staged_mono_flac(&path,&take,&|| d.live().is_err())?;
         if sr!=SR || decoded.len()!=samples.len() || source::hash(&path)?!=hash { return Err(stale()); }
         edit.verify_untouched_speech(&dry_pcm,&decoded)?;
-        timing=Some(goal.verify_final(&decoded,&checked,&edit)?);
+        timing=Some(TimingReceipt{json:goal.verify_final(&decoded,&checked,&edit)?,verified_output:Some(hash)});
         let (now,rev)=storage::load_with_revision(&p.workspace,pid)?;
         d.verify(p,pid,bid,&now,rev)?;
         let kept=crate::audio::trim::tidy_keeping_pauses(&decoded,SR).samples.len() as f64/f64::from(SR);
@@ -1538,7 +1544,7 @@ fn render_arm(
             .inspect_err(|_| {
                 tracing::warn!(stage = "line_pause_verification", "acting candidate rejected");
             })?;
-        timing = Some(serde_json::to_string(&measurements).map_err(|_| unsupported())?);
+        timing = Some(TimingReceipt{json:serde_json::to_string(&measurements).map_err(|_| unsupported())?,verified_output:None});
     }
 
     take.qc = marked(Some(checked), &take.flawed);
@@ -1598,7 +1604,8 @@ fn execute(
         let mut plan = arm.plan.clone();
         let timing_key = if arm.rhythm.is_some() { "style_quiet_result" } else { "line_timing" };
         if let Some(timing) = timing {
-            plan.provenance.insert(timing_key.into(), timing);
+            if timing.verified_output.as_ref().is_some_and(|checked|checked!=&output) {return Err(stale());}
+            plan.provenance.insert(timing_key.into(), timing.json);
             if arm.rhythm.is_some() {
                 plan.provenance.insert("axis:pause".into(),"timing".into());
                 plan.losses.retain(|s|s!="pause:unmeasured_boundary");
@@ -1685,6 +1692,7 @@ fn execute(
             }
             std::fs::hard_link(&tmp, &destination).map_err(|e| e.to_string())?;
             moved.push(destination);
+            if d.rhythm.is_some() && source::hash(moved.last().ok_or_else(stale)?)? != output { return Err(stale()); }
         }
         // Same rollback list as the kept audio; commit failure leaves no witness.
         if d.plan.route == Route::TtsStyle {

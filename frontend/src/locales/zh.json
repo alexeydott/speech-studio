@@ -45,6 +45,7 @@
     "undone": "已恢复先前的读法。"
   },
   "actingEvidence": {
+    "measuredPause": "本句停顿：原始值 {{base}} 毫秒；目标 {{target}} 毫秒；新试读调整前 {{dry}} 毫秒；已保存录音实测 {{final}} 毫秒。",
     "inspect": "显示选择后的测量结果",
     "unmatchedControls": "对照条件不一致。测量结果仅供描述。",
     "manualReview": "测量结果可供听审。",

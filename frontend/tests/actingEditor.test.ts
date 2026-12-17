@@ -102,9 +102,20 @@ it("sends a target quiet trial only after explicitly selecting it, without apply
   await m.click("actingRhythmProposal.trial");
   expect(s.apply).not.toHaveBeenCalled();
   await m.click("styleEditor.preview");
-  expect(s.preview).toHaveBeenLastCalledWith(expect.objectContaining({pauses:[{after:1,ms:220}]}),
+  expect(s.preview).toHaveBeenLastCalledWith(expect.objectContaining({pauses:undefined}),
     expect.anything(),undefined,undefined,undefined,row);
   expect(s.audition).not.toHaveBeenCalled();
+  await m.click("styleEditor.apply");
+  await m.click("styleEditor.apply");
+  expect(s.apply).not.toHaveBeenCalled();
+  await m.click("actingRhythmProposal.suggest");
+  await m.click("styleEditor.preview");
+  expect(s.preview).toHaveBeenLastCalledWith(expect.objectContaining({pauses:undefined}),expect.anything());
+  await m.click("actingRhythmProposal.trial");
+  await m.check("actingPair.request");
+  await m.click("styleEditor.preview");
+  expect(s.preview).toHaveBeenLastCalledWith(expect.objectContaining({pauses:undefined}),expect.anything(),true);
+  expect(s.apply).not.toHaveBeenCalled();
 });
 
 it("keeps an unsaved author cue when a measured profile replaces the selected style", async () => {

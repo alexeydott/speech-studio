@@ -38,7 +38,9 @@ export interface StylePreview {
 
 export interface TakeEvidence {
   status: "unmatchedControls" | "manualReview";
-  sides: { take: number; contrastDb: number | null; spanSt: number | null; audioStatus: "measured" | "unavailable" | "overBudget" }[];
+  sides: { take: number; contrastDb: number | null; spanSt: number | null; audioStatus: "measured" | "unavailable" | "overBudget";
+    measuredQuiet?: { format:"target-quiet-v1"; status:"applied"; baselineQuietMs:number; requestedQuietMs:number; dryQuietMs:number; finalQuietMs:number; insertedFrames:number; sampleRate:number };
+  }[];
   authorizesAdoption: false;
 }
 

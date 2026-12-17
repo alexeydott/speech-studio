@@ -59,7 +59,11 @@ fn deny_link(path: &Path) -> Result<(), String> {
 }
 
 fn path(p: &SpeechPaths, pid: &str, plan: &str) -> Result<PathBuf, String> {
+    witness_path(&p.workspace.join(pid),pid,plan)
+}
+fn witness_path(dir:&Path,pid:&str,plan:&str)->Result<PathBuf,String> {
     if !crate::platform::workspace::is_pid(pid)
+        || dir.file_name().and_then(|x|x.to_str())!=Some(pid)
         || plan.len() != 10
         || !plan
             .bytes()
@@ -67,11 +71,42 @@ fn path(p: &SpeechPaths, pid: &str, plan: &str) -> Result<PathBuf, String> {
     {
         return Err(stale());
     }
-    let dir = p.workspace.join(pid);
-    deny_link(&dir)?;
+    deny_link(dir)?;
     let local = dir.join(".acting-local");
     deny_link(&local)?;
     Ok(local.join(format!("witness-{plan}.json")))
+}
+
+fn read_witness(file:&Path)->Result<Witness,String>{
+    deny_link(file)?;
+    let mut bytes=Vec::new();
+    fs::File::open(file).map_err(|_|stale())?.take(MAX_BYTES as u64+1)
+        .read_to_end(&mut bytes).map_err(|_|stale())?;
+    if bytes.len()>MAX_BYTES {return Err(stale());}
+    serde_json::from_slice(&bytes).map_err(|_|stale())
+}
+
+/// Only actual, locally generated output qualifies. An archive has no witness;
+/// a metadata-shaped plan or a different take cannot change export policy.
+pub(super) fn output_witness(src:&Path,plan:&PerformancePlan,meta:&TakePerformance,take:&Take)->Result<bool,String>{
+    let dir=src.parent().and_then(Path::parent).ok_or_else(stale)?;
+    let pid=&plan.snapshot.project_id;
+    if src.file_name().and_then(|x|x.to_str())!=Some(take.file.as_str())
+        || src.parent().and_then(Path::file_name).and_then(|x|x.to_str())!=Some("takes")
+        || dir.file_name().and_then(|x|x.to_str())!=Some(pid.as_str()) {return Ok(false);}
+    deny_link(src)?; deny_link(src.parent().ok_or_else(stale)?)?;
+    let file=witness_path(dir,pid,&plan.id)?;
+    if !file.try_exists().map_err(|_|stale())? {return Ok(false);}
+    let w=read_witness(&file)?;
+    let mut generated=take.clone();
+    if generated.source=="acting" {
+        // Acceptance changes just these two fields of the generated take.
+        generated.source="acting_candidate".into(); generated.key=format!("audition:{}",plan.id);
+    }
+    Ok(w.format==1 && w.project_id==*pid && w.block_id==plan.snapshot.block_id
+        && plan.snapshot.revision.checked_add(1)==Some(w.revision)
+        && w.arms.len()==1 && w.arms[0].take==take.n && w.arms[0].plan_id==plan.id
+        && w.arms[0].receipt==key(&(plan,meta,&generated))?)
 }
 
 /// Called inside the project writer. A half-published witness cannot match
@@ -187,17 +222,7 @@ pub(super) fn reopen(
     }
     storage::with_writer(&p.workspace, pid, || {
         let file = path(p, pid, plan_id)?;
-        deny_link(&file)?;
-        let mut bytes = Vec::new();
-        fs::File::open(&file)
-            .map_err(|_| stale())?
-            .take(MAX_BYTES as u64 + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| stale())?;
-        if bytes.len() > MAX_BYTES {
-            return Err(stale());
-        }
-        let w: Witness = serde_json::from_slice(&bytes).map_err(|_| stale())?;
+        let w=read_witness(&file)?;
         if w.format != 1
             || w.project_id != pid
             || w.block_id != bid

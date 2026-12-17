@@ -45,6 +45,7 @@
     "undone": "Previous reading restored."
   },
   "actingEvidence": {
+    "measuredPause": "Pause in this line: original {{base}} ms; requested {{target}} ms; new reading before adjustment {{dry}} ms; measured in the saved take {{final}} ms.",
     "inspect": "Show post-choice evidence",
     "unmatchedControls": "Controls do not match. Measurements are descriptive only.",
     "manualReview": "Measurements available for listening review.",

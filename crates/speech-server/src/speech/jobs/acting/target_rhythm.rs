@@ -10,6 +10,45 @@ const MAX_INSERT_MS: u32 = 600;
 const MIN_DELTA_MS: u32 = 30;
 const MAX_AUDIO_SECONDS: usize = 30;
 
+#[derive(Debug,serde::Serialize,serde::Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+pub(in crate::speech) struct MeasuredQuiet{
+    format:String, status:String, after:u32, baseline_quiet_ms:u32, requested_quiet_ms:u32,
+    dry_quiet_ms:u32, inserted_frames:u32, final_quiet_ms:u32, sample_rate:u32,
+}
+
+pub(in crate::speech) struct VerifiedQuiet {
+    pub result:MeasuredQuiet,
+    digest:String,
+}
+impl VerifiedQuiet {
+    pub(in crate::speech) fn confirm(&self,path:&Path)->Result<(),String>{
+        if source::hash(path)?!=self.digest {return Err(stale());} Ok(())
+    }
+}
+
+/// No saved request or foreign metadata can change the default trimming policy.
+/// A completed, witnessed take is also heard intact during a blind audition.
+pub(in crate::speech) fn verified_output(project:&SpeechProject,b:&Block,t:&Take,src:&Path,audition:bool)->Result<Option<VerifiedQuiet>,String>{
+    let Some(plan)=ctx::frozen(project,&b.id,t.n) else{return Ok(None)};
+    if plan.route!=Route::TtsStyle || !matches!(t.source.as_str(),"acting_candidate"|"acting")
+        || (t.source=="acting_candidate" && !audition) {return Ok(None);}
+    let Some(json)=plan.provenance.get("style_quiet_result") else{return Ok(None)};
+    let Some(meta)=project.performance.iter().flat_map(|p|p.takes.iter().flatten())
+        .find(|m|m.block_id==b.id && m.take==t.n && m.plan_id==plan.id) else{return Ok(None)};
+    if !attestation::output_witness(src,plan,meta,t)? {return Ok(None);}
+    let r:MeasuredQuiet=serde_json::from_str(json).map_err(|_|stale())?;
+    if r.format!=FORMAT || r.status!="applied" || r.sample_rate!=SR || r.inserted_frames==0
+        || r.inserted_frames>SR*MAX_INSERT_MS/1000 || !eligible_extension(r.baseline_quiet_ms,r.requested_quiet_ms)
+        || r.dry_quiet_ms>=r.final_quiet_ms || r.final_quiet_ms.abs_diff(r.requested_quiet_ms)>20
+        || t.voice!=plan.voice_id || plan.engine!="supertonic" || t.qc.as_ref().is_none_or(|q|!q.ok()||!q.text_checked)
+        || !t.inserted_silence_inner.is_some_and(|s|(s-f64::from(r.inserted_frames)/f64::from(SR)).abs()<1.0e-6)
+        || plan.provenance.get("style_quiet_request").map(String::as_str)!=Some(FORMAT)
+    {return Err(stale());}
+    let verified=VerifiedQuiet{result:r,digest:plan.provenance.get("output_sha256").ok_or_else(stale)?.clone()};
+    verified.confirm(src)?; Ok(Some(verified))
+}
+
 fn uncertain() -> String {
     fail(Status::Inapplicable, Reason::AmbiguousRange)
 }
@@ -20,6 +59,23 @@ pub(in crate::speech) fn eligible_extension(base: u32, target: u32) -> bool {
     (100..=2000).contains(&base)
         && (100..=2000).contains(&target)
         && (MIN_DELTA_MS..=MAX_INSERT_MS).contains(&target.saturating_sub(base))
+}
+
+pub(in crate::speech) fn eligible_frames(frames:usize,rate:u32,target_ms:u32) -> bool {
+    if !(8000..=96000).contains(&rate) || frames>rate as usize*2 || !(100..=2000).contains(&target_ms) { return false; }
+    let rate=u64::from(rate);
+    let base=frames as u64*1000;
+    let delta=(u64::from(target_ms)*rate).saturating_sub(base);
+    base>=100*rate && (u64::from(MIN_DELTA_MS)*rate..=u64::from(MAX_INSERT_MS)*rate).contains(&delta)
+}
+
+pub(in crate::speech) fn isolated_words(alignment:&align::Comparison,after:u32)->Option<[[f64;2];2]> {
+    let mut pairs=alignment.changes.windows(2).filter(|pair|pair[0].source.is_some_and(|s|s[1]==after));
+    let p=pairs.next()?;
+    if pairs.next().is_some() {return None;}
+    let l=p[0].word?; let r=p[1].word?;
+    if [l,r].iter().any(|i|alignment.changes.iter().filter(|u|u.word==Some(*i)).take(2).count()!=1) {return None;}
+    alignment.observe_punctuation_words(after)
 }
 
 pub(in crate::speech) fn pure_gap(
@@ -43,7 +99,10 @@ pub(in crate::speech) fn pure_gap(
     if len < (rate as usize * 60).div_ceil(1000) || len > rate as usize * 2 {
         return None;
     }
-    let audible = |word: &[f32]| word.iter().any(|x| x.is_finite() && x.abs() > 0.005);
+    let slice=(rate as usize/100).max(1);
+    let audible = |word: &[f32]| word.chunks_exact(slice).filter(|s| {
+        s.iter().map(|&f| f64::from(f).powi(2)).sum::<f64>()/slice as f64>0.005f64.powi(2)
+    }).take(2).count()>=2;
     if !audible(samples.get(at(a)..gap.start)?)
         || !audible(samples.get(gap.end..at(z))?)
         || !samples
@@ -66,6 +125,7 @@ pub(in crate::speech) struct Goal {
     pub lang: String,
     pub take: u32,
     pub audio: String,
+    pub timing_proof: String,
     pub projection: Arc<Projection>,
     pub after: u32,
     pub base_ms: u32,
@@ -100,9 +160,9 @@ pub(in crate::speech) fn attach(d: &mut Prepared, goal: Goal) -> Result<(), Stri
             .is_some_and(|s| !s.trim().is_empty())
         || d.binding.focus.as_ref().is_some_and(|s| !s.is_empty())
         || d.binding.axes.as_ref().is_some_and(|a| !a.is_empty())
-        || !d.binding.pauses.as_deref().is_some_and(|ps| {
-            ps.len() == 1 && ps[0].after == goal.after && ps[0].ms == goal.target_ms
-        })
+        // The proof never goes into a regular block binding, not even when
+        // the person later accepts this take. A manual pause is a separate edit.
+        || d.binding.pauses.as_ref().is_some_and(|ps|!ps.is_empty())
         || d.text != goal.projection.engine
         || !eligible_extension(goal.base_ms, goal.target_ms)
     {
@@ -124,7 +184,7 @@ pub(in crate::speech) fn attach(d: &mut Prepared, goal: Goal) -> Result<(), Stri
         .insert("target_key".into(), d.target_key.clone());
     d.plan.provenance.insert(
         "style_quiet_baseline".into(),
-        key(&(FORMAT, goal.take, &goal.audio))?,
+        key(&(FORMAT, goal.take, &goal.audio, &goal.lang, &goal.timing_proof))?,
     );
     // This is permission to try, not a statement that any sound was changed.
     d.plan
@@ -163,7 +223,12 @@ pub(super) fn recheck(
         8 * 1024 * 1024,
         &|| d.live().is_err(),
     )?;
-    if want != &key(&(FORMAT, take.n, hash))? {
+    let lang = &d.plan.snapshot.language_plan.speech_lang.effective;
+    let qc = take.qc.as_ref().filter(|q| q.ok() && q.text_checked).ok_or_else(stale)?;
+    let proof = qc.timing_proof.as_ref().ok_or_else(stale)?;
+    if take.voice != d.plan.voice_id
+        || crate::audio::qc::timing_proof(&hash,lang,&qc.timed).as_ref()!=Some(proof)
+        || want != &key(&(FORMAT, take.n, &hash, lang, proof))? {
         return Err(stale());
     }
     Ok(())
@@ -224,9 +289,7 @@ impl Goal {
         pure_gap(
             samples,
             SR,
-            matches
-                .observe_punctuation_words(self.after)
-                .ok_or_else(uncertain)?,
+            isolated_words(&matches,self.after).ok_or_else(uncertain)?,
         )
         .ok_or_else(uncertain)
     }
@@ -241,9 +304,7 @@ impl Goal {
         let target = (self.target_ms as usize * SR as usize + 500) / 1000;
         let count = target.checked_sub(gap.len()).ok_or_else(uncertain)?;
         if !eligible_extension(dry_ms, self.target_ms)
-            || gap.len() * 1000 < 100 * SR as usize
-            || count * 1000 < MIN_DELTA_MS as usize * SR as usize
-            || count * 1000 > MAX_INSERT_MS as usize * SR as usize
+            || !eligible_frames(gap.len(), SR,self.target_ms)
             || samples.len() + count > SR as usize * MAX_AUDIO_SECONDS
         {
             return Err(uncertain());
@@ -273,7 +334,7 @@ impl Goal {
             || final_gap.end.abs_diff(edit.gap.end + count) > tolerance
             || final_gap.start > edit.inserted.start
             || final_gap.end < edit.inserted.end
-            || final_ms.abs_diff(self.target_ms) > 20
+            || (final_gap.len()*1000).abs_diff(self.target_ms as usize * SR as usize)>20*SR as usize
             || final_ms <= edit.dry_ms
             || !pcm
                 .get(edit.inserted.clone())
@@ -310,6 +371,7 @@ mod tests {
             lang: "ru".into(),
             take: 1,
             audio: "a".into(),
+            timing_proof: "timing".into(),
             projection: Arc::new(Projection::from_prepared(text, &opts, text, text).unwrap()),
             after: 2,
             base_ms: 150,
@@ -331,6 +393,33 @@ mod tests {
             ],
             ..Default::default()
         }
+    }
+    #[test]
+    fn target_quiet_acceptance_is_in_native_frames_not_rounded_milliseconds() {
+        for rate in [24000,48000] {
+            let hundred=rate as usize/10;
+            assert!(eligible_frames(hundred,rate,130));
+            assert!(!eligible_frames(hundred-1,rate,130));
+            assert!(!eligible_frames(hundred+1,rate,130));
+            assert!(!eligible_frames(hundred-1,rate,700));
+        }
+    }
+    #[test]
+    fn target_quiet_declines_joined_words_and_isolated_nonzero_samples() {
+        let text="Мы ждём, потом уйдём.";
+        let opts=speech_text::prep::Opts{lang:"ru",voice:None,engine:"supertonic",entries:&[],normalize:true,normalize_off:&[]};
+        let p=Projection::from_prepared(text,&opts,text,text).unwrap();
+        let check=|times:&[(&str,f64,f64)]| {
+            let timed=times.iter().map(|(s,a,z)|(s.to_string(),*a,*z)).collect::<Vec<_>>();
+            let c=align::compare(&p,&timed,Some([0.,1.]),Some([0.,1.])).unwrap();
+            isolated_words(&c,7).is_some()
+        };
+        assert!(check(&[("Мы",0.,0.1),("ждём",0.11,0.3),("потом",0.55,0.7),("уйдём",0.71,0.9)]));
+        assert!(!check(&[("Мы ждём",0.,0.3),("потом",0.55,0.7),("уйдём",0.71,0.9)]));
+        assert!(!check(&[("Мы",0.,0.1),("ждём",0.11,0.3),("потом уйдём",0.55,0.9)]));
+        assert!(!check(&[("Мы",0.,0.1),("ждём",0.11,0.3),(",",0.31,0.41),("потом",0.55,0.7),("уйдём",0.71,0.9)]));
+        let mut signal=dry(); signal[..SR as usize/4].fill(0.);signal[SR as usize/10]=0.3;
+        assert!(pure_gap(&signal,SR,[[0.05,0.25],[0.4,0.75]]).is_none());
     }
     #[test]
     fn target_quiet_inserts_only_zeros_and_proves_the_same_two_words_on_readback() {
