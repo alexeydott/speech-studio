@@ -3,6 +3,7 @@ import { followJob } from "../followJob";
 import i18n from "../i18n";
 import { actingError } from "./errors";
 import type { ActingScope, AuditionPair, SceneActions, SceneCue, ScenePreview, StyleEdit, StylePreview, TakeEvidence } from "./editor";
+import { exactBatchSelection, MAX_BATCH_BLOCKS, type BatchActions, type BatchPreview, type BatchStatus } from "./batch";
 import type { StyleRevision } from "./types";
 
 export type Session = { pid: string; editor: string; nonce: string; revision: number };
@@ -11,7 +12,7 @@ export type ScopeRead = Pick<ActingScope, "key" | "binding" | "effectiveStyle" |
   pairs?: Candidate[];
   first?: Candidate;
 };
-export type ContextRead = Pick<Session, "nonce" | "revision"> & { styles: StyleRevision[]; blocks: Record<string, ScopeRead> };
+export type ContextRead = Pick<Session, "nonce" | "revision"> & { styles: StyleRevision[]; blocks: Record<string, ScopeRead>; batchEnabled?: boolean };
 
 const route = (pid: string) => BASE + "/projects/" + encodeURIComponent(pid) + "/performance";
 const fail = (key: "speech.deliveryChanged" | "styleEditor.unavailable" | "styleEditor.noAnalysis" = "speech.deliveryChanged") => new Error(i18n.t(key));
@@ -32,8 +33,8 @@ async function read(pid: string, editor: string, signal: AbortSignal): Promise<C
   return value;
 }
 
-function post(s: Session, path: string, data: object, signal?: AbortSignal, file?: File, keepalive = false) {
-  const meta = { request_id: crypto.randomUUID(), expected_revision: s.revision, ...data };
+function post(s: Session, path: string, data: object, signal?: AbortSignal, file?: File, keepalive = false, requestId: string = crypto.randomUUID()) {
+  const meta = { request_id: requestId, expected_revision: s.revision, ...data };
   const headers = new Headers({ "x-speech-peek": "1", "x-acting-editor": s.editor, "x-acting-nonce": s.nonce });
   if (!file) {
     headers.set("Content-Type", "application/json");
@@ -61,6 +62,7 @@ async function job<T>(start: Promise<Response>, signal: AbortSignal, kind: "anal
 export interface ActingTransport {
   read: typeof read;
   close(session: Session): Promise<void>;
+  batch(session: Session, guard: () => void, refresh: () => void): BatchActions;
   scenes(session: Session, guard: () => void, refresh: () => void): SceneActions;
   bind(session: Session, bid: string, dto: ScopeRead, styles: StyleRevision[], guard: () => void, refresh: () => void, protectedBlock: boolean): ActingScope;
 }
@@ -68,6 +70,52 @@ export interface ActingTransport {
 export const actingTransport: ActingTransport = {
   read,
   async close(session) { await post(session, "/close", {}, undefined, undefined, true); },
+  batch(session, guard, refresh) {
+    let verified: BatchPreview | undefined;
+    let startRequest: { requestId: string; payload: string } | undefined;
+    let started = false;
+    return {
+      revision: session.revision,
+      async preview(chapter, selected_ids, resume, signal) {
+        guard(); signal.throwIfAborted();
+        if (started || !chapter || !selected_ids.length || selected_ids.length > MAX_BATCH_BLOCKS ||
+          new Set(selected_ids).size !== selected_ids.length || selected_ids.some(id => !id)) throw fail();
+        verified = undefined;
+        startRequest = undefined;
+        const draft = await (await post(session,"/batch/preview",{ chapter,selected_ids,...(resume ? {resume} : {}) },signal)).json() as BatchPreview;
+        signal.throwIfAborted(); guard();
+        if (!draft.batch_plan_id || draft.revision !== session.revision || !Array.isArray(draft.rows) ||
+          draft.rows.length > selected_ids.length || new Set(draft.rows.map(r => r.blockId)).size !== draft.rows.length ||
+          draft.rows.some(r => !selected_ids.includes(r.blockId) || !["ready","current","blocked"].includes(r.outcome?.status) ||
+            (r.outcome.status === "ready" && (r.outcome.cost !== 1 || !r.outcome.plan_id || !Array.isArray(r.outcome.losses))))) throw fail();
+        verified = draft;
+        return draft;
+      },
+      async start(preview, accepted) {
+        guard();
+        if (started || verified !== preview || !accepted.length || accepted.length > MAX_BATCH_BLOCKS ||
+          JSON.stringify(accepted) !== JSON.stringify(exactBatchSelection(verified, accepted.map(row => row.block)))) throw fail();
+        const data = {batch_plan_id: verified.batch_plan_id,accepted};
+        const payload = JSON.stringify(data);
+        if (startRequest && startRequest.payload !== payload) throw fail();
+        startRequest ??= {requestId: crypto.randomUUID(),payload};
+        const { batch_id } = await (await post(session,"/batch/start",data,undefined,undefined,false,startRequest.requestId)).json() as {batch_id: string};
+        if (!batch_id) throw fail();
+        started = true;
+        let refreshed = false;
+        const read = async (operation: "status" | "cancel", signal: AbortSignal) => {
+          signal.throwIfAborted();
+          const result = await (await post(session,"/batch/" + operation,{batch_id},signal)).json() as BatchStatus;
+          if (typeof result.running !== "boolean" || typeof result.cancel_requested !== "boolean" ||
+              (!result.running && !result.outcome) ||
+              (result.outcome && (!Array.isArray(result.outcome.published) || !Array.isArray(result.outcome.alreadyCurrent)))) throw fail();
+          if (!result.running && !refreshed) { refreshed = true; started = false; verified = undefined; startRequest = undefined; refresh(); }
+          return result;
+        };
+        return {id:batch_id,status:signal => read("status",signal),cancel:signal => read("cancel",signal)};
+      },
+    };
+  },
   scenes(session, guard, refresh) {
     return {
       revision: session.revision,

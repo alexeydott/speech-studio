@@ -67,7 +67,8 @@ export function useActingSession({ pid, project, revision, disabled, isPending, 
         return [[block.id, transport.bind(session, block.id, { ...dto, key }, styles, requireCurrent, () => callbacks.current.refresh(),
           block.review === "approved" || block.approved_take != null)] as const];
       })));
-      setRead({ project, revision, value: { pid, blocks: scopes, scenes: transport.scenes(session, requireCurrent, () => callbacks.current.refresh()) } });
+      const batch = data.batchEnabled === true ? transport.batch(session, requireCurrent, () => callbacks.current.refresh()) : undefined;
+      setRead({ project, revision, value: { pid, blocks: scopes, batch, scenes: transport.scenes(session, requireCurrent, () => callbacks.current.refresh()) } });
     }).catch(e => {
       if (!op.signal.aborted) { setRead(undefined); setError(errorText(e)); }
     });

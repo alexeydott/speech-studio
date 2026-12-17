@@ -80,3 +80,18 @@ control. The neutral/directed screen is listen-only. To adopt a directed take, c
 against the current book take via the normal K7 path. Do not treat neutral preference,
 tie or both bad as acceptance. Any post-choice acoustic evidence from K7 is diagnostic
 only, and cannot authorize adoption.
+
+## Chapter audition batch
+
+The chapter panel consumes only GET capability batchEnabled:true. Preview accepts
+at most 32 distinct stable block IDs and an optional visible resume point. Preview
+does not grant synthesis. Every Ready row starts unchecked; a trusted click grants
+only the checked rows, with each row's exact ordered losses. The start request
+reuses its UUID only for the identical grant if transport failed. The active
+handle polls/cancels with its original editor lease across its own revision bumps.
+Cancellation stops future candidates and never deletes published takes.
+
+A completed grant is not carried into a fresh batch. The next block is a starting
+point, not authorization: explicit selection, read-only preview and fresh grant
+are all required again. Published results can be heard without changing active
+audio, pinning, approval or project text.
