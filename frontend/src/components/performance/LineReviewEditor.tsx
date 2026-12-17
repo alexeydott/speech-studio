@@ -27,8 +27,8 @@ export default function LineReviewEditor({ pid, block, scope, onCompare, onMeasu
     <ActingHelpNotes help={help} visible={open ? undefined : "line"} />
     <button {...help.control("line")} type="button" className={reviewButton} aria-expanded={open} onClick={() => setOpen(!open)}>{t("actingLine.title")}</button>
     {open && <>
-      <VoiceConversionUnavailable />
       <LineSetup key={scope.key} initialProfile={initialProfile} pid={pid} block={block} scope={scope} onCompare={onCompare} onMeasuredStyle={onMeasuredStyle} />
+      <VoiceConversionUnavailable />
     </>}
   </section>;
 }

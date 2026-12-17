@@ -92,7 +92,7 @@
     "sentence": "句子之间"
   },
   "actingLine": {
-    "voiceConversionTitle": "语音转换",
+    "voiceConversionTitle": "R1 · 语音转换",
     "voiceConversionUnavailable": "无法改变录音的音色：此版本未提供获准使用的本地语音转换处理器。不会改用语音合成。",
     "lexicalCorrection": "仅可检查等效写法：重复空格、俄文字母大小写或末尾句号。其他改动需要重新录制。",
     "correctAndClear": "重新检查转写并清除锚点",
