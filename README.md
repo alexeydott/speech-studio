@@ -33,6 +33,8 @@ In a Speech project, right-click an empty part of a block row or the speaker nam
 
 In builds with the new setting, enable **Settings → Language & sounds → Experimental acting mode** and restart; it is off by default. The published preview.8 still uses the [startup flags](docs/USER-GUIDE.md#experimental-acting-tools).
 
+**Engine test:** In builds with the [phrase-set selector](docs/USER-GUIDE.md#test-an-engine-on-hard-phrases), the default Russian list stays available alongside additional Russian and Mandarin sets. For a Mandarin word check, select an installed compatible recognizer such as CrisperWhisper in Settings; the test will not switch away from GigaAM v4 automatically. Listen to check pronunciation and delivery.
+
 ## For AI agents
 
 While Speech Studio is open it serves MCP at `http://127.0.0.1:8797/mcp`: an agent such as Claude Code, Claude Desktop, Cursor or Codex does everything the window does, through the same code — voices a text into a file in one call, makes and edits projects block by block, casts voices to characters, designs a voice from a description, transcribes and checks recordings, exports audiobooks with chapters and subtitles. Settings, **Agent (MCP)** shows whether an agent is connected and what to paste into the client. The one thing an agent cannot do is turn the microphone on: Live, a recording and the microphone test start only on your own click or key.

@@ -608,8 +608,16 @@ and `ru_prosody` (five Russian listening prompts, one per block).
 The prosody prompts are fixed literal text, with server-owned case IDs remaining outside project output.
 Registered corpora ignore caller `text` and `files`. The corpus supplies the default project language
 and the GUI uses it; an explicit API `lang` keeps its existing override behavior and does not change the embedded text.
-The existing recognition report checks words only; no pause or sentence-stress scoring is implied.
-No private voice is auto-selected for those fixtures. Unknown nonempty IDs return 400; `ru_hard` is unchanged.
+The sets enable the ordinary word check; they do not change the app's recognizer. An explicitly
+selected GigaAM v4 is not replaced for `zh`: choose an installed compatible recognizer in Settings.
+In `/projects/{pid}/quality`, manual approval can count as passed and a sound or voice-similarity
+defect can count as failed without checked words. Inspect each take's recognition fields (`text_checked`,
+`heard`, `wer`) separately from `issues`, `notes` and manual review. A green summary is not a finding
+about tones, stress, accent, intended pauses, or delivery.
+The optional fixtures do not auto-select a library voice. The unchanged `ru_hard` can use the
+legacy `default_voice` for engines that require a voice and have no presets. A language match
+and a reference transcript if needed are ranking preferences, not prerequisites for selection;
+set `voice` explicitly when a particular voice is needed. Unknown nonempty IDs return 400.
 
 Let P be `/projects/{pid}/performance`. Enabled editor responses are no-store. The existing origin guard applies.
 Only the local editor opens a lease with GET P, the window UUID header `x-speech-window` and a fresh

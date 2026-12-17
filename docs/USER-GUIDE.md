@@ -21,17 +21,19 @@ Russian stress (RUAccent) and voice similarity (WeSpeaker) can be enabled togeth
 On the Speech project home, open **More**, choose a **Phrase set**, then select
 **Test the engine on hard phrases**. The default is **Hard phrases (Russian)**.
 The two optional **Delivery practice** sets contain Russian or Mandarin Chinese
-lines. Choose an engine and voice that support the set’s language in **Text**
-first. The test keeps your selections. If you leave the voice unset, the
-default hard-phrases test may choose a compatible library voice for an engine
-that needs one and has no presets. The optional sets do not auto-select a
-library voice. The phrase set supplies the test text and its language in
-the app; changing the ordinary project-language setting in **Text** does
-not change what this test creates.
+lines. Choose an engine and voice that support the set's language in **Text**
+first. If you leave the voice unset, the default hard-phrases test may choose a
+library voice for an engine that needs one and has no presets. It prefers the
+project's language and, within that, a reference transcript if the engine
+needs one. Neither is guaranteed. The optional sets do not auto-select a
+library voice. Choose the voice explicitly for a repeatable test. The phrase
+set supplies the test text and its language; changing the ordinary project
+language in **Text** does not change what this test creates.
 
-Generate audio in the test project and open its quality report. Speech recognition
-checks which words were spoken; it does not judge tones, accent, or acting.
-Listen to the clips yourself for those qualities.
+Generate audio in the test project and open its quality report. Read which
+words the recognizer heard separately from audio warnings and manual approvals.
+Even a green summary does not verify stress, tones, accent, or whether the
+pauses and delivery suit the line. Listen to the clips for those qualities.
 
 Choose **Pauses and sentence stress (Russian)** (**Паузы и фразовые ударения**)
 for a short listening check. In «Да какая разница, в общем-то, что я надену?»,
@@ -41,8 +43,17 @@ Compare «Это я оставила письмо, а не ты» with «Я ос
 does the emphasis move from the speaker to what was left? These are listening
 prompts, not automatic scores or instructions to insert pauses.
 
-In the Mandarin set listen for 行 as *háng* in 银行 and *xíng* in 行走. A matching
-transcription can still hide a wrong tone or unnatural phrasing.
+In the Mandarin set, listen for the different tones in 买 (*mǎi*, buy) and 卖
+(*mài*, sell). For context-dependent pronunciation, also compare 行 as *háng*
+in 银行 and *xíng* in 行走; both are second-tone readings. A matching transcript
+can still hide a wrong tone or unnatural phrasing.
+
+To check words in Mandarin, choose an installed recognizer that supports it,
+such as CrisperWhisper, in **Settings → Models → Speech · ASR**. GigaAM v4
+cannot recognize Mandarin; the test does not fall back to another recognizer
+when GigaAM v4 is selected. Changing that setting changes the app's selected
+recognizer. Choosing the phrase set does not change it. The **Auto** option in
+the voice library applies to reference recordings, not this project's checks.
 
 ## Custom Higgs voice from a LoRA
 

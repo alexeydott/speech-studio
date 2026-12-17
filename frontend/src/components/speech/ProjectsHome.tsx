@@ -308,7 +308,9 @@ export default function ProjectsHome({ onOpen }: { onOpen: (pid: string) => void
                   <p id={corpusHintId} className="text-[11px] text-[var(--color-muted)]">
                     {t("speech.corpusHint")} {t("speech.corpusCheckHint")}
                     {corpus === "ru_prosody" && <> {t("speech.corpusProsodyHint")}</>}
-                    {corpus === "zh_acting" && <> {t("speech.corpusMandarinHint")}</>}
+                    {corpus === "zh_acting" && <> {t("speech.corpusMandarinHint")} {t("speech.corpusMandarinAsrHint", {
+                      settings: t("prefs.title"), models: t("prefs.sections.models"), asr: t("settings.roleAsr"),
+                    })}</>}
                   </p>
                   <button type="button" onClick={() => void createCorpus()} disabled={busy} aria-describedby={corpusHintId} className={`${start} w-full`}>
                     <FlaskConical aria-hidden="true" size={15} className="mt-0.5 shrink-0 text-[var(--color-accent)]" />

@@ -33,6 +33,8 @@ Dans un projet Parole, cliquez avec le bouton droit sur un espace vide du bloc o
 
 Dans les versions dotées du nouveau réglage, activez **Paramètres → Langue et sons → Mode de jeu expérimental**, puis redémarrez. L’option est désactivée par défaut. La preview.8 publiée utilise encore les [options de démarrage](docs/USER-GUIDE.md#experimental-acting-tools).
 
+**Test du moteur :** Dans les versions avec [choix du jeu de phrases](docs/USER-GUIDE.md#test-an-engine-on-hard-phrases), la liste russe par défaut reste disponible à côté de nouveaux jeux en russe et en mandarin. Pour vérifier les mots en mandarin, choisissez dans les paramètres un modèle installé compatible, comme CrisperWhisper ; le test ne changera pas automatiquement de modèle si GigaAM v4 est sélectionné. Écoutez pour vérifier la prononciation et le jeu.
+
 ## Pour les agents IA
 
 Tant que Speech Studio est ouvert, il sert MCP sur `http://127.0.0.1:8797/mcp` : un agent comme Claude Code, Claude Desktop, Cursor ou Codex fait tout ce que fait la fenêtre, avec le même code — fait parler un texte dans un fichier en un seul appel, crée et modifie des projets bloc par bloc, attribue des voix aux personnages, conçoit une voix d’après une description, transcrit et vérifie des enregistrements, exporte des livres audio avec chapitres et sous-titres. Dans Paramètres, **Agent IA (MCP)** indique si un agent est connecté et quoi coller dans le client. La seule chose qu’un agent ne peut pas faire, c’est allumer le micro : Live, un enregistrement et le test du micro ne démarrent que sur votre propre clic ou touche.

@@ -33,6 +33,8 @@ En un proyecto de Voz, pulsa con el botón derecho en una parte libre de la fila
 
 En las compilaciones con el nuevo ajuste, activa **Ajustes → Idioma y sonidos → Modo de interpretación experimental** y reinicia. Está desactivado por defecto. La preview.8 publicada aún usa [opciones de arranque](docs/USER-GUIDE.md#experimental-acting-tools).
 
+**Prueba del motor:** En las compilaciones con [selector de conjuntos de frases](docs/USER-GUIDE.md#test-an-engine-on-hard-phrases), la lista rusa de siempre sigue disponible junto con conjuntos adicionales en ruso y mandarín. Para comprobar las palabras en mandarín, elige en Ajustes un modelo instalado que lo admita, como CrisperWhisper; la prueba no cambiará de modelo automáticamente si está seleccionado GigaAM v4. Escucha para comprobar la pronunciación y la interpretación.
+
 ## Para agentes de IA
 
 Mientras Speech Studio está abierto, sirve MCP en `http://127.0.0.1:8797/mcp`: un agente como Claude Code, Claude Desktop, Cursor o Codex hace todo lo que hace la ventana con el mismo código: pone voz a un texto en un archivo con una sola llamada, crea y edita proyectos bloque a bloque, asigna voces a personajes, diseña una voz a partir de una descripción, transcribe y comprueba grabaciones y exporta audiolibros con capítulos y subtítulos. En Ajustes, **Agente (MCP)** muestra si hay un agente conectado y qué pegar en el cliente. Lo único que un agente no puede hacer es encender el micrófono: Live, una grabación y la prueba del micrófono solo empiezan con tu propio clic o tecla.

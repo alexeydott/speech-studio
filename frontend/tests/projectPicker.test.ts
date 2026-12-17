@@ -11,8 +11,11 @@ import { speechProject } from "./support/factories";
 
 vi.mock("react-i18next", async original => ({
   ...await original<typeof import("react-i18next")>(),
-  useTranslation: () => ({t: (key:string, args?:{ready?:number;total?:number}) =>
-    key === "speech.readyOf" ? `${args?.ready} of ${args?.total}` : key, i18n:{language:"en"}}),
+  useTranslation: () => ({t: (key:string, args?:Record<string, number | string>) => {
+    if (key === "speech.readyOf") return `${args?.ready} of ${args?.total}`;
+    if (key === "speech.corpusMandarinAsrHint") return `${key} ${args?.settings} → ${args?.models} → ${args?.asr}`;
+    return key;
+  }, i18n:{language:"en"}}),
 }));
 vi.mock("../src/lib/engines", async original => ({
   ...await original<typeof import("../src/lib/engines")>(), useEngines: () => [
@@ -72,6 +75,7 @@ it("keeps the existing hard-phrases action as the default without creating on se
     expect(set.value).toBe("ru_hard");
     expect([...set.options].map(({value}) => value)).toEqual(["ru_hard", "ru_acting", "zh_acting", "ru_prosody"]);
     expect(m.box.textContent).not.toContain("speech.corpusProsodyHint");
+    expect(m.box.textContent).not.toContain("speech.corpusMandarinAsrHint");
     expect(document.getElementById(set.getAttribute("aria-describedby")!)?.textContent).toContain("speech.corpusCheckHint");
     expect(m.card("speech.openPack")).toBeDefined();
     expect(create).not.toHaveBeenCalled();
@@ -126,8 +130,11 @@ it.each(["ru_acting", "zh_acting", "ru_prosody"] as const)("opens %s after a suc
       set.dispatchEvent(new Event("change", {bubbles:true}));
     });
     const hint = document.getElementById(set.getAttribute("aria-describedby")!)?.textContent;
+    expect(hint).toContain("speech.corpusCheckHint");
     expect(hint?.includes("speech.corpusProsodyHint")).toBe(corpus === "ru_prosody");
     expect(hint?.includes("speech.corpusMandarinHint")).toBe(corpus === "zh_acting");
+    expect(hint?.includes("speech.corpusMandarinAsrHint")).toBe(corpus === "zh_acting");
+    if (corpus === "zh_acting") expect(hint).toContain("prefs.title → prefs.sections.models → settings.roleAsr");
     const action = m.card("speech.corpus")!;
     await act_(() => action.click());
     expect(m.box.querySelector('[role="alert"]')?.textContent).toBe("request failed");
