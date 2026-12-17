@@ -14,6 +14,13 @@ struct RecState {
     private: bool,
     worker: std::thread::JoinHandle<Result<(), String>>,
     since: std::time::Instant,
+    library: Option<LibraryRecording>,
+}
+
+pub(crate) struct LibraryRecording {
+    owner: std::path::PathBuf,
+    pub(crate) name: String,
+    pub(crate) stage: tempfile::TempDir,
 }
 
 fn recorder() -> &'static Mutex<Option<RecState>> {
@@ -81,20 +88,31 @@ pub fn input_devices() -> Vec<String> {
 
 /// Начать запись в WAV по пути `path`. `device` — имя микрофона (None = системный).
 pub fn start(path: &std::path::Path, device: Option<String>) -> Result<(), String> {
-    begin(path, device, false, None)
+    begin(path, device, false, None, None)
 }
 
 /// A microphone test (`start` for a recording that gives way): it holds the microphone until a real recording starts.
 pub fn start_test(path: &std::path::Path, device: Option<String>) -> Result<(), String> {
-    begin(path, device, true, None)
+    begin(path, device, true, None, None)
 }
 
 /// A private capture uses an anonymous handle, never an addressable voice file or a live tap.
 pub(crate) fn start_private(owner: &std::path::Path, device: Option<String>, file: std::fs::File) -> Result<(), String> {
-    begin(owner, device, false, Some(file))
+    begin(owner, device, false, Some(file), None)
 }
 
-fn begin(path: &std::path::Path, device: Option<String>, test: bool, output: Option<std::fs::File>) -> Result<(), String> {
+pub(crate) fn start_library(dir: &std::path::Path, base: &str, device: Option<String>) -> Result<String, String> {
+    let (name, stage) = super::library::recording_stage(dir, base)?;
+    let path = stage.path().join("voice.wav");
+    begin(&path, device, false, None, Some(LibraryRecording {
+        owner: dir.to_owned(),
+        name: name.clone(),
+        stage,
+    }))?;
+    Ok(name)
+}
+
+fn begin(path: &std::path::Path, device: Option<String>, test: bool, output: Option<std::fs::File>, library: Option<LibraryRecording>) -> Result<(), String> {
     let mut guard = recorder().lock().map_err(|_| "recorder poisoned".to_string())?;
     if let Some(running) = guard.as_ref() {
         // A real recording (a voice recording, or Live listening) is never interrupted. A test recording only holds the
@@ -108,6 +126,7 @@ fn begin(path: &std::path::Path, device: Option<String>, test: bool, output: Opt
         }
     }
     let private = output.is_some();
+    let exclusive_create = library.is_some();
     if !private {
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
@@ -118,6 +137,7 @@ fn begin(path: &std::path::Path, device: Option<String>, test: bool, output: Opt
     let create = move |spec| {
         let file = match output {
             Some(file) => file,
+            None if exclusive_create => std::fs::File::create_new(thread_path).map_err(|e| t!("record-create-wav", error = e.to_string()))?,
             None => std::fs::File::create(thread_path).map_err(|e| t!("record-create-wav", error = e.to_string()))?,
         };
         hound::WavWriter::new(std::io::BufWriter::new(file), spec).map_err(|e| t!("record-create-wav", error = e.to_string()))
@@ -148,7 +168,7 @@ fn begin(path: &std::path::Path, device: Option<String>, test: bool, output: Opt
             }
             writer.finalize().map_err(|e| e.to_string())
         });
-        *guard = Some(RecState { stop_tx, path: path_buf, test, private, worker, since: std::time::Instant::now() });
+        *guard = Some(RecState { stop_tx, path: path_buf, test, private, worker, since: std::time::Instant::now(), library });
         return Ok(());
     }
 
@@ -262,7 +282,7 @@ fn begin(path: &std::path::Path, device: Option<String>, test: bool, output: Opt
         ready_rx.recv().map_err(|e| e.to_string())?
     };
     match ready {
-        Ok(()) => { *guard = Some(RecState { stop_tx, path: path_buf, test, private, worker, since: std::time::Instant::now() }); Ok(()) }
+        Ok(()) => { *guard = Some(RecState { stop_tx, path: path_buf, test, private, worker, since: std::time::Instant::now(), library }); Ok(()) }
         Err(e) => Err(e),
     }
 }
@@ -275,6 +295,19 @@ pub fn in_use() -> Option<(bool, std::time::Duration)> {
 /// Остановить запись → путь к готовому WAV.
 pub fn stop() -> Result<std::path::PathBuf, String> {
     stop_checked(None, false)
+}
+
+pub(crate) fn stop_library(dir: &std::path::Path) -> Result<LibraryRecording, String> {
+    let mut guard = recorder().lock().map_err(|_| "recorder poisoned".to_string())?;
+    if !guard.as_ref().and_then(|st| st.library.as_ref()).is_some_and(|rec| rec.owner == dir) {
+        return Err(t!("record-test-other"));
+    }
+    let mut state = guard.take().ok_or_else(|| t!("record-not-recording"))?;
+    let capture = state.library.take().ok_or_else(|| t!("record-not-recording"))?;
+    if let Err(e) = finish(state) {
+        return Err(format!("{e}; recording retained privately in {}", capture.stage.keep().display()));
+    }
+    Ok(capture)
 }
 
 /// Остановить запись, только если пишется именно `path`: чужая запись (проект Listening, разговор Live) идёт дальше.
@@ -292,7 +325,7 @@ pub(crate) fn private_running(owner: &std::path::Path) -> bool {
 
 fn stop_checked(path: Option<&std::path::Path>, private: bool) -> Result<std::path::PathBuf, String> {
     let mut guard = recorder().lock().map_err(|_| "recorder poisoned".to_string())?;
-    if guard.as_ref().is_some_and(|st| st.private != private || path.is_some_and(|p| p != st.path)) {
+    if guard.as_ref().is_some_and(|st| st.library.is_some() || st.private != private || path.is_some_and(|p| p != st.path)) {
         return Err(t!("record-test-other"));
     }
     finish(guard.take().ok_or_else(|| t!("record-not-recording"))?)
@@ -834,9 +867,23 @@ fn fetch_voice_locked(
     let card_ok = card.source_revision == revision
         && crate::voices::library::read_card(dir, base).is_ok_and(|current| current == card);
     if audio_ok && text_ok && card_ok { return Ok(entry); }
+    super::namespace::validate_name(base)?;
+    super::namespace::check_directory(dir)?;
+    if !crate::voices::library::AUDIO_EXTS.contains(&ext) {
+        return Err(t!("voices-bad-name"));
+    }
+    let leaves = crate::voices::library::AUDIO_EXTS.into_iter().chain(["txt", "words.json", "json"])
+        .map(|suffix| format!("{base}.{suffix}")).collect::<Vec<_>>();
+    let observed = {
+        let scope = super::namespace::Writer::lock(dir)?;
+        scope.require(base)?;
+        catalog_revisions(&scope, &leaves)?
+    };
     let stage = dir.join(format!(".{base}.cloud-stage"));
+    super::namespace::check_directory(&stage)?;
     std::fs::create_dir_all(&stage).map_err(|e| format!("{}: {e}", stage.display()))?;
     let staged_audio = stage.join(format!("{base}.{ext}"));
+    super::namespace::regular_file(&staged_audio)?;
     if staged_audio.exists() { std::fs::remove_file(&staged_audio).map_err(|e| format!("{}: {e}", staged_audio.display()))?; }
     fetch_checked(&client, &audio, &staged_audio, size, sha256, &|_| {}).map_err(|e| {
         if e.contains("404") { invalidate_catalog_revision(&revision); }
@@ -848,6 +895,7 @@ fn fetch_voice_locked(
             return Err(t!("voices-bad-size", name = format!("{name}.txt")));
         }
         let staged_text = stage.join(format!("{base}.txt"));
+        super::namespace::regular_file(&staged_text)?;
         if staged_text.exists() { std::fs::remove_file(&staged_text).map_err(|e| format!("{}: {e}", staged_text.display()))?; }
         fetch_checked(&client, &file_url(&format!("{name}.txt"), &revision), &staged_text, txt, None, &|_| {}).map_err(|e| {
             if e.contains("404") { invalidate_catalog_revision(&revision); }
@@ -857,9 +905,34 @@ fn fetch_voice_locked(
     } else {
         discard_obsolete_partials(&stage.join(format!("{base}.txt")), std::path::Path::new(""))?;
     }
-    let card_path = stage.join(format!("{base}.json"));
+    // Freeze this attempt's bytes in a fresh sibling before entering the
+    // namespace. A second process sharing the resume cache cannot swap them.
+    let ready = tempfile::tempdir_in(dir).map_err(|e| e.to_string())?;
+    for (source, _) in &mut staged {
+        let leaf = source.file_name().ok_or("invalid catalog artifact name")?;
+        let frozen = ready.path().join(leaf);
+        std::fs::copy(&*source, &frozen).map_err(|e| e.to_string())?;
+        *source = frozen;
+    }
+    let frozen_audio = ready.path().join(format!("{base}.{ext}"));
+    if std::fs::metadata(&frozen_audio).map_err(|e| e.to_string())?.len() != size
+        || sha256.is_some_and(|expected| !matches!(crate::setup::sha256_file(&frozen_audio, &|| false), Ok(Some(hash)) if hash == expected))
+    {
+        return Err("catalog audio changed in the resume cache; retry".into());
+    }
+    if let Some(text_len) = entry["txt_size"].as_u64() {
+        if std::fs::metadata(ready.path().join(format!("{base}.txt"))).map_err(|e| e.to_string())?.len() != text_len {
+            return Err("catalog transcript changed in the resume cache; retry".into());
+        }
+    }
+    let card_path = ready.path().join(format!("{base}.json"));
     std::fs::write(&card_path, serde_json::to_vec_pretty(&card).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     staged.push((card_path, dir.join(format!("{base}.json"))));
+    let scope = super::namespace::Writer::lock(dir)?;
+    scope.require(base)?;
+    if catalog_revisions(&scope, &leaves)? != observed {
+        return Err("the existing voice changed during the catalog download; retry".into());
+    }
     for ext in crate::voices::library::AUDIO_EXTS {
         let path = dir.join(format!("{base}.{ext}"));
         if !staged.iter().any(|(_, target)| *target == path) && path.exists() { staged.push((std::path::PathBuf::new(), path)); }
@@ -868,8 +941,14 @@ fn fetch_voice_locked(
         let path = dir.join(format!("{base}.{ext}"));
         if !staged.iter().any(|(_, target)| *target == path) && path.exists() { staged.push((std::path::PathBuf::new(), path)); }
     }
-    publish_voice_files(&stage, &staged)?;
+    publish_voice_files(ready.path(), &staged)?;
     Ok(entry)
+}
+
+fn catalog_revisions(
+    writer: &super::namespace::Writer<'_>, leaves: &[String],
+) -> Result<Vec<Option<super::namespace::FileStamp>>, String> {
+    leaves.iter().map(|leaf| super::namespace::file_stamp(&writer.require_file(leaf)?)).collect()
 }
 
 fn publish_voice_files(stage: &std::path::Path, staged: &[(std::path::PathBuf, std::path::PathBuf)]) -> Result<(), String> {
@@ -890,7 +969,7 @@ fn publish_voice_files(stage: &std::path::Path, staged: &[(std::path::PathBuf, s
             backed_up.push((backup, target.clone()));
         }
         if source.as_os_str().is_empty() { continue; }
-        if let Err(e) = std::fs::rename(source, target) {
+        if let Err(e) = std::fs::hard_link(source, target) {
             let cause = format!("{}: {e}", target.display());
             return Err(match rollback_voice_files(&backed_up, &installed) {
                 Ok(()) => { remove_empty_stage_dir(&backup_dir); cause }
@@ -930,7 +1009,7 @@ fn rollback_voice_files(backups: &[(std::path::PathBuf, std::path::PathBuf)], in
 pub fn download_pack(dir: &std::path::Path, cb: &dyn Fn(serde_json::Value)) -> Result<serde_json::Value, String> {
     std::fs::create_dir_all(dir).map_err(|e| t!("common-create-dir", path = dir.display().to_string(), error = e.to_string()))?;
     sweep_legacy_parts(dir)?;
-    if let Some(app) = take_pack_from_neighbor(dir) {
+    if let Some(app) = take_pack_from_neighbor(dir)? {
         let count = pack_files().count();
         let msg = if app.is_empty() { t!("voices-pack-done", count = count) } else { t!("voices-pack-taken", count = count, app = crate::setup::program_name(&app).to_string()) };
         cb(serde_json::json!({ "stage": "voicepack", "msg": msg, "pct": 100 }));
@@ -953,20 +1032,29 @@ pub fn download_pack(dir: &std::path::Path, cb: &dyn Fn(serde_json::Value)) -> R
     cb(serde_json::json!({ "stage": "voicepack", "msg": t!("voices-pack-unpacking"), "pct": 92 }));
     let zf = std::fs::File::open(&zip_path).map_err(|e| t!("voices-open-zip", error = e.to_string()))?;
     let mut zip = zip::ZipArchive::new(zf).map_err(|e| format!("zip: {e}"))?;
-    let mut count = 0;
+    let stage = tempfile::tempdir_in(dir).map_err(|e| e.to_string())?;
+    let expected = pack_files().map(|(leaf, len, sha)| (leaf, (len, sha))).collect::<std::collections::BTreeMap<_, _>>();
+    let mut ready = Vec::new();
     for i in 0..zip.len() {
         let mut file = zip.by_index(i).map_err(|e| format!("zip[{i}]: {e}"))?;
         if file.is_dir() { continue; }
-        let name = std::path::Path::new(file.name().map_err(|e| format!("zip[{i}]: {e}"))?.as_ref())
-            .file_name()
-            .and_then(|s| s.to_str())
-            .map(|s| s.to_string());
-        let Some(name) = name else { continue };
-        let out = dir.join(&name);
-        let mut o = std::fs::File::create(&out).map_err(|e| t!("voices-create-file", name = name.clone(), error = e.to_string()))?;
-        std::io::copy(&mut file, &mut o).map_err(|e| t!("voices-unpack-file", name = name.clone(), error = e.to_string()))?;
-        count += 1;
+        let name = file.name().map_err(|e| format!("zip[{i}]: {e}"))?;
+        let Some(name) = std::path::Path::new(name.as_ref()).file_name().and_then(|s| s.to_str()).map(str::to_owned) else { continue };
+        let Some(&(size, sha)) = expected.get(name.as_str()) else { continue };
+        let out = stage.path().join(&name);
+        let mut output = std::fs::File::create_new(&out).map_err(|e| e.to_string())?;
+        std::io::copy(&mut file, &mut output).map_err(|e| e.to_string())?;
+        drop(output);
+        if !whole_pack_file(&out, size, sha) {
+            return Err("voice pack entry failed verification".into());
+        }
+        ready.push((name, out, size, sha));
     }
+    if ready.len() != expected.len() {
+        return Err("voice pack is missing a manifest entry".into());
+    }
+    let count = ready.len();
+    publish_pack(dir, &ready)?;
     drop(zip);
     if let Err(e) = std::fs::remove_file(&zip_path) {
         tracing::warn!("{}: the pack archive was not removed after unpacking: {e}", zip_path.display());
@@ -984,38 +1072,116 @@ fn pack_files() -> impl Iterator<Item = (&'static str, u64, &'static str)> {
     })
 }
 
-/// The whole pack linked from the `voices` folder of another program that has every file of it (only the pack's own
-/// files, each by its SHA-256: the rest of that folder is the person's voices and is not touched); the program's id,
-/// empty when the pack is here already, or None when no program has all of it (a file already here and whole is kept).
-fn take_pack_from_neighbor(dir: &std::path::Path) -> Option<String> {
-    let whole = |p: &std::path::Path, size: u64, sha256: &str| p.metadata().is_ok_and(|m| m.len() == size) && matches!(crate::setup::sha256_file(p, &|| false), Ok(Some(h)) if h == sha256);
-    let missing: Vec<_> = pack_files().filter(|(name, size, sha256)| !whole(&dir.join(name), *size, sha256)).collect();
+fn whole_pack_file(path: &std::path::Path, size: u64, sha256: &str) -> bool {
+    super::namespace::regular_file(path).unwrap_or(false)
+        && path.metadata().is_ok_and(|m| m.len() == size)
+        && matches!(crate::setup::sha256_file(path, &|| false), Ok(Some(hash)) if hash == sha256)
+}
+
+fn publish_pack(
+    dir: &std::path::Path, ready: &[(String, std::path::PathBuf, u64, &str)],
+) -> Result<(), String> {
+    // Hash only outside the namespace. Preserve byte-identical pack entries.
+    // A different existing raw file might be the person's voice: never replace it.
+    let complete = ready.iter().map(|(leaf, _, len, sha)| {
+        let path = dir.join(leaf);
+        let revisions = || std::fs::metadata(&path).ok().and_then(|m| Some((m.len(), m.modified().ok()?)));
+        let before = revisions();
+        whole_pack_file(&path, *len, sha).then(|| before.filter(|observed| Some(*observed) == revisions())).flatten()
+    }).collect::<Vec<_>>();
+    let writer = super::namespace::Writer::lock(dir)?;
+    let mut links = Vec::new();
+    for ((leaf, source, _, _), existing) in ready.iter().zip(complete) {
+        let path = writer.require_file(leaf)?;
+        if let Ok(meta) = std::fs::metadata(&path) {
+            if existing != Some((meta.len(), meta.modified().map_err(|e| e.to_string())?)) {
+                return Err(format!("voice pack file {} conflicts with an existing library file", leaf));
+            }
+        } else {
+            links.push((source.clone(), path));
+        }
+    }
+    super::namespace::link_new(&links)
+}
+
+/// Borrow known pack bytes into private staging only. StudioHub never writes a
+/// final path directly, and we do not modify the neighboring application's copy.
+fn take_pack_from_neighbor(dir: &std::path::Path) -> Result<Option<String>, String> {
+    let missing: Vec<_> = pack_files().filter(|(name, size, sha)| !whole_pack_file(&dir.join(name), *size, sha)).collect();
     if missing.is_empty() {
-        return Some(String::new());
+        return Ok(Some(String::new()));
     }
     for neighbor in studio_hub_client::neighbors::current() {
         let theirs = neighbor.data_dir.join("voices");
         if !missing.iter().all(|(name, size, _)| theirs.join(name).metadata().is_ok_and(|m| m.len() == *size)) {
             continue;
         }
-        let taken = missing.iter().all(|(name, _, sha256)| {
-            let placed = studio_hub_client::neighbors::take_file(&theirs.join(name), &dir.join(name), true, |p| whole(p, p.metadata().map_or(0, |m| m.len()), sha256));
-            if let Err(e) = &placed {
-                tracing::warn!("{name} from {} ({}): {e}", neighbor.app, theirs.display());
+        let stage = tempfile::tempdir_in(dir).map_err(|e| e.to_string())?;
+        let mut ready = Vec::new();
+        for &(name, size, sha) in &missing {
+            let source = theirs.join(name);
+            let placed = stage.path().join(name);
+            if !whole_pack_file(&source, size, sha) || std::fs::copy(&source, &placed).is_err()
+                || !whole_pack_file(&placed, size, sha)
+            {
+                break;
             }
-            placed.is_ok()
-        });
-        if taken {
+            ready.push((name.to_owned(), placed, size, sha));
+        }
+        if ready.len() == missing.len() {
+            publish_pack(dir, &ready)?;
             tracing::info!("[OK] the voice pack taken from {} instead of downloading", neighbor.app);
-            return Some(neighbor.app);
+            return Ok(Some(neighbor.app));
         }
     }
-    None
+    Ok(None)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pack_keeps_verified_existing_bytes_and_refuses_changed_or_reserved_entries() {
+        use crate::speech::archive_import::{ArchiveStores, reserve_fixture_pending};
+        let root = tempfile::tempdir().unwrap();
+        let voices = root.path().join("voices");
+        let stage = root.path().join("stage");
+        std::fs::create_dir(&voices).unwrap();
+        std::fs::create_dir(&stage).unwrap();
+        let one = stage.join("Legacy.wav");
+        let two = stage.join("Missing.txt");
+        std::fs::write(&one, b"known").unwrap();
+        std::fs::write(&two, b"new text").unwrap();
+        let sha_one = crate::setup::sha256_file(&one, &|| false).unwrap().unwrap();
+        let sha_two = crate::setup::sha256_file(&two, &|| false).unwrap().unwrap();
+        let ready = [
+            ("Legacy.wav".to_string(), one, 5, sha_one.as_str()),
+            ("Missing.txt".to_string(), two, 8, sha_two.as_str()),
+        ];
+        let live = voices.join("Legacy.wav");
+        std::fs::write(&live, b"other").unwrap();
+        assert!(publish_pack(&voices, &ready).unwrap_err().contains("conflicts"));
+        assert_eq!(std::fs::read(&live).unwrap(), b"other");
+        assert!(!voices.join("Missing.txt").exists());
+
+        std::fs::write(&live, b"known").unwrap();
+        let original = super::super::namespace::file_stamp(&live).unwrap();
+        let stores = ArchiveStores::open(&root.path().join("workspace"), &voices).unwrap();
+        reserve_fixture_pending(&stores, "1234567890", &["Missing"]).unwrap();
+        assert!(publish_pack(&voices, &ready).is_err());
+        assert!(!voices.join("Missing.txt").exists());
+        assert_eq!(super::super::namespace::file_stamp(&live).unwrap(), original);
+
+        let clean = root.path().join("ordinary");
+        std::fs::create_dir(&clean).unwrap();
+        let clean_live = clean.join("Legacy.wav");
+        std::fs::write(&clean_live, b"known").unwrap();
+        let kept = super::super::namespace::file_stamp(&clean_live).unwrap();
+        publish_pack(&clean, &ready).unwrap();
+        assert_eq!(super::super::namespace::file_stamp(&clean_live).unwrap(), kept);
+        assert_eq!(std::fs::read(clean.join("Missing.txt")).unwrap(), b"new text");
+    }
 
     #[test]
     fn one_voice_has_only_one_writer_at_a_time() {

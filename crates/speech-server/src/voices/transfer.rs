@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -167,50 +167,26 @@ pub(super) fn generate(
     Ok(json!({ "id": id }))
 }
 
-fn publish_new(
-    path: &Path,
-    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
-) -> Result<(), String> {
-    let parent = path.parent().expect("voice files are inside the library");
-    let mut staged =
-        tempfile::NamedTempFile::new_in(parent).map_err(|e| format!("{}: {e}", path.display()))?;
-    write(staged.as_file_mut()).map_err(|e| format!("{}: {e}", path.display()))?;
-    staged
-        .into_temp_path()
-        .persist_noclobber(path)
-        .map_err(|e| format!("{}: {}", path.display(), e.error))
-}
-
 pub(super) fn keep(voices: &Path, id: &str, name: &str) -> Result<lib::Voice, String> {
     let sample = preview_audio(voices, id).ok_or_else(|| t!("voice-transfer-gone"))?;
-    if lib::audio_path(voices, name).is_some() {
-        return Err(t!("voice-transfer-name-taken", name = name.to_string()));
-    }
     let path = sample.with_file_name(METADATA_FILE);
     let bytes = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let preview: Preview =
         serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
     let card = serde_json::to_vec_pretty(&preview.card).map_err(|e| e.to_string())?;
-    let mut audio = fs::File::open(&sample).map_err(|e| format!("{}: {e}", sample.display()))?;
-    let mut published = Vec::new();
-    // The voice becomes visible only after its card and transcript are ready.
-    let result = (|| {
-        for (ext, bytes) in [("json", card.as_slice()), ("txt", preview.text.as_bytes())] {
-            let path = voices.join(format!("{name}.{ext}"));
-            publish_new(&path, |file| file.write_all(bytes))?;
-            published.push(path);
-        }
-        publish_new(&voices.join(format!("{name}.wav")), |file| {
-            io::copy(&mut audio, file).map(|_| ())
-        })
-    })();
-    if let Err(mut error) = result {
-        for path in published {
-            if let Err(e) = fs::remove_file(&path) {
-                error.push_str(&format!("\n{}: {e}", path.display()));
-            }
-        }
-        return Err(error);
+    let stage = tempfile::tempdir_in(voices).map_err(|e| e.to_string())?;
+    for (leaf, bytes) in [("voice.json", card.as_slice()), ("voice.txt", preview.text.as_bytes())] {
+        fs::write(stage.path().join(leaf), bytes).map_err(|e| e.to_string())?;
+    }
+    let staged_audio = stage.path().join("voice.wav");
+    fs::copy(&sample, &staged_audio).map_err(|e| format!("{}: {e}", sample.display()))?;
+    {
+        let writer = super::namespace::Writer::lock(voices)?;
+        writer.require_unused(name)?;
+        let paths = ["json", "txt", "wav"].into_iter().map(|ext| {
+            Ok((stage.path().join(format!("voice.{ext}")), writer.checked_path(&format!("{name}.{ext}"))?))
+        }).collect::<Result<Vec<_>, String>>()?;
+        super::namespace::link_new(&paths)?;
     }
     lib::get(voices, name)
 }

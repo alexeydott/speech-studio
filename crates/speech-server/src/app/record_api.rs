@@ -111,10 +111,9 @@ pub(super) async fn record_start(State(st): State<AppState>, headers: HeaderMap,
     if let Err(e) = std::fs::create_dir_all(&st.voices_dir) {
         return Json(json!({ "ok": false, "error": format!("{}: {e}", st.voices_dir.display()) }));
     }
-    let name = voice_library::free_name(&st.voices_dir, &base);
-    let path = st.voices_dir.join(format!("{name}.wav"));
-    match tokio::task::spawn_blocking(move || record::start(&path, device)).await {
-        Ok(Ok(())) => {
+    let dir = st.voices_dir.clone();
+    match tokio::task::spawn_blocking(move || record::start_library(&dir, &base, device)).await {
+        Ok(Ok(name)) => {
             say_api::guard_mic(st.workspace.clone());
             Json(json!({ "ok": true, "name": name }))
         }
@@ -127,30 +126,23 @@ pub(super) async fn record_start(State(st): State<AppState>, headers: HeaderMap,
 /// микрофона) и задачу очистки и транскрипта рефа. Ответ — имя, задача и библиотека.
 pub(super) async fn record_stop(State(st): State<AppState>, body: Option<Json<Value>>) -> Response {
     let body = body.map(|Json(v)| v).unwrap_or(Value::Null);
-    let path = match tokio::task::spawn_blocking(record::stop).await {
-        Ok(Ok(p)) => p,
-        Ok(Err(e)) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "record_failed", "detail": e }))).into_response(),
+    let dir = st.voices_dir.clone();
+    let name = match tokio::task::spawn_blocking(move || {
+        let capture = record::stop_library(&dir).map_err(|e| (StatusCode::BAD_REQUEST, "record_failed", e))?;
+        let path = capture.stage.path().join("voice.wav");
+        match record::peak(&path) {
+            Ok(p) if p < record::SILENT_PEAK => return Err((StatusCode::BAD_REQUEST, "record_silent", t!("record-silent"))),
+            Ok(_) => {}
+            Err(e) => return Err((StatusCode::INTERNAL_SERVER_ERROR, "record_failed",
+                format!("{e}; recording retained privately in {}", capture.stage.keep().display()))),
+        }
+        voice_library::publish_recording(&dir, &capture.name, capture.stage)
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, "record_failed", e))
+    }).await {
+        Ok(Ok(name)) => name,
+        Ok(Err((status, error, detail))) => return (status, Json(json!({ "error": error, "detail": detail }))).into_response(),
         Err(e) => return join_failure(e),
     };
-    match record::peak(&path) {
-        Ok(p) if p < record::SILENT_PEAK => {
-            let _ = std::fs::remove_file(&path);
-            return (StatusCode::BAD_REQUEST, Json(json!({ "error": "record_silent", "detail": t!("record-silent") }))).into_response();
-        }
-        Ok(_) => {}
-        Err(e) => return internal_error(e),
-    }
-    let Some(name) = path.file_stem().and_then(|s| s.to_str()).map(str::to_string) else {
-        return internal_error(format!("{}: no name", path.display()));
-    };
-    let card = voice_library::VoiceCard {
-        source: "mic".into(),
-        consent: "own".into(),
-        ..Default::default()
-    };
-    if let Err(e) = voice_library::write_card(&st.voices_dir, &name, &card) {
-        return internal_error(e);
-    }
     // a recording is levelled as a voice added from a file is, so its clones are not quiet; the recording itself is kept.
     // One with too little speech to measure is kept as it was recorded, and the answer says why it was not levelled.
     let (dir, recorded) = (st.voices_dir.clone(), name.clone());

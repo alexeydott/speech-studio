@@ -303,13 +303,7 @@ pub async fn set_card(State(st): State<AppState>, Json(body): Json<Value>) -> Re
     let patch = body.get("card").cloned().unwrap_or(Value::Null);
     let dir = st.voices_dir.clone();
     let res = joined(tokio::task::spawn_blocking(move || -> Result<lib::Voice, String> {
-        let _guard = lib::AUDIO_COMMIT.lock().map_err(|e| e.to_string())?;
-        lib::audio_path(&dir, &name).ok_or_else(|| t!("voice-missing", name = name.clone()))?;
-        let mut card = lib::read_card(&dir, &name)?;
-        lib::apply_patch(&mut card, &patch)?;
-        lib::check_variant(&dir, &name, &card)?;
-        lib::write_card(&dir, &name, &card)?;
-        lib::get(&dir, &name)
+        lib::edit_card(&dir, &name, &patch)
     })
     .await);
     match res {
@@ -633,23 +627,41 @@ pub fn import_zip_mapped(dir: &Path, bytes: &[u8]) -> Result<(Vec<(String, Strin
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let (mut added, mut same) = (Vec::new(), Vec::new());
     for group in validated {
+        let observed = lib::audio_path(dir, &group.name)
+            .and_then(|p| lib::audio_revision(&p).map(|rev| (p, rev.cache_key())).ok());
+        let transcript = lib::read_transcript(dir, &group.name);
         let same_bytes = group.same_as(dir);
         let super::zip_plan::VoiceZipGroup { name, files, cards } = group;
-        if same_bytes {
-            same.push(name);
-            continue;
-        }
         let Some((audio_ext, audio)) = files.iter().find(|(e, _)| lib::AUDIO_EXTS.contains(&e.as_str())) else { continue };
-        let target = lib::free_name(dir, &name);
-        std::fs::write(dir.join(format!("{target}.{audio_ext}")), audio).map_err(|e| format!("{target}: {e}"))?;
+        let stage = tempfile::tempdir_in(dir).map_err(|e| e.to_string())?;
+        let mut moves = std::collections::BTreeMap::new();
         for (index, (ext, data)) in files.iter().enumerate().filter(|(_, (e, _))| !lib::AUDIO_EXTS.contains(&e.as_str())) {
+            let path = stage.path().join(format!("voice.{ext}"));
             if ext == "json" {
                 let card = cards.get(&index).ok_or("missing validated voice card")?;
-                lib::write_card(dir, &target, card)?;
+                lib::raw_write_card(stage.path(), "voice", card)?;
             } else {
-                std::fs::write(dir.join(format!("{target}.{ext}")), data).map_err(|e| format!("{target}: {e}"))?;
+                std::fs::write(&path, data).map_err(|e| e.to_string())?;
+            }
+            moves.insert(ext.as_str(), path);
+        }
+        let audio_file = stage.path().join(format!("voice.{audio_ext}"));
+        std::fs::write(&audio_file, audio).map_err(|e| e.to_string())?;
+
+        let writer = super::namespace::Writer::lock(dir)?;
+        if same_bytes && writer.require(&name).is_ok() {
+            let current = lib::raw_audio_path(dir, &name)
+                .and_then(|p| lib::audio_revision(&p).map(|rev| (p, rev.cache_key())).ok());
+            if observed.is_some() && current == observed && lib::raw_read_transcript(dir, &name) == transcript {
+                same.push(name);
+                continue;
             }
         }
+        let target = writer.free_name(&name)?;
+        let paths = moves.into_iter().chain([(audio_ext.as_str(), audio_file)]).map(|(ext, source)| {
+            Ok((source, writer.checked_path(&format!("{target}.{ext}"))?))
+        }).collect::<Result<Vec<_>, String>>()?;
+        super::namespace::link_new(&paths)?;
         added.push((name, target));
     }
     Ok((added, same))

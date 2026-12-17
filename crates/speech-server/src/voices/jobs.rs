@@ -223,8 +223,7 @@ pub fn design_keep(p: &VoicePaths, id: &str, k: u32, name: &str, description: &s
         return Err(t!("voice-design-gone"));
     }
     let card = lib::VoiceCard { kind: "design".into(), source: description.trim().to_string(), lang: if lang == "auto" { String::new() } else { lang.to_string() }, ..Default::default() };
-    let made = lib::import_audio(&p.voices_dir, &lib::sanitize(name), &file, card)?;
-    lib::write_transcript(&p.voices_dir, &made, sample.trim())?;
+    let made = lib::import_audio_with_reading(&p.voices_dir, &lib::sanitize(name), &file, card, sample.trim(), None)?;
     Ok(made)
 }
 
