@@ -32,14 +32,21 @@ pub(super) fn covers(
                     return false; // unseen (e.g. separately timed punctuation) between groups
                 }
                 if earlier[1] < src[0] {
-                    let separator =
-                        &chars[(earlier[1] - focus.from) as usize..(src[0] - focus.from) as usize];
+                    let begin = (earlier[1] - focus.from) as usize;
+                    let stop = (src[0] - focus.from) as usize;
+                    let separator = &chars[begin..stop];
+                    let russian_compound = stop == begin + 1
+                        && begin > 0
+                        && stop < chars.len()
+                        && [chars[begin - 1], chars[stop]]
+                            .iter()
+                            .all(|c| matches!(c,'а'..='я'|'А'..='Я'|'ё'|'Ё'));
                     // No crossing clause marks, a line break or an unspoken
                     // directive. An orthographic hyphen is part of a single
                     // already indivisible timed word, not a free pause.
                     if !separator.iter().all(|&c| {
                         matches!(c, ' ' | '\t' | '\u{a0}' | '\u{202f}' | '\u{3000}')
-                            || (ordinal == prior
+                            || ((ordinal == prior || russian_compound)
                                 && matches!(c, '-' | '\u{2010}' | '\u{2011}' | '\u{ad}'))
                     }) {
                         return false;
@@ -121,5 +128,8 @@ mod tests {
         let compound = [([0, 4], [10, 40], 0), ([5, 7], [10, 40], 0)];
         assert!(test(&compound, 0, "куда-то", Some(30)));
         assert!(!test(&compound, 5, "то", Some(30)));
+        let split = [([0, 4], [10, 20], 0), ([5, 7], [25, 40], 1)];
+        assert!(test(&split, 0, "куда-то", Some(26)));
+        assert!(!test(&split, 0, "куда-то", Some(22)));
     }
 }

@@ -2355,3 +2355,16 @@ fn editor_reference_review_cannot_authorize_changed_card_or_same_revision_wav() 
     std::fs::write(&path, b"not a WAV despite its extension").unwrap();
     assert!(source::reviewed_reference(&s.p, VOICE, mode, "qwen3-tts").err().unwrap().contains("unsupported_mode"));
 }
+#[test]
+fn native_line_times_preserve_fractional_ms_after_nonzero_trim() {
+    use crate::performance::alignment::line::reported_frames;
+    use crate::voices::ref_pick::Word;
+    let w=|a,b| Word{word:"слово".into(),start:a,end:b};
+    let cut=[0.15,0.9];
+    let times=super::source_line_times(vec![w(0.0504,0.1504),w(0.1504,0.2505)],cut).unwrap();
+    let spans=times.iter().map(|(_,a,b)| reported_frames([*a,*b],24000).unwrap()).collect::<Vec<_>>();
+    assert_eq!(spans,[[4810,7209],[7210,9612]]);
+    assert_eq!(reported_frames([0.20049,0.20050],24000),None);
+    assert_eq!(reported_frames([0.2005,0.3005],24000),Some([4812,7212]));
+    assert!(super::source_line_times(vec![w(f64::NAN,0.1)],cut).is_err());
+}

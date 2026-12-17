@@ -28,7 +28,7 @@ fn phrase_focus_requires_whole_exact_groups_and_a_lexical_audio_frame() {
         let heard = words.iter().map(|&(s,a,b)| (s.into(),a,b)).collect::<Vec<_>>();
         let cut = Some([0., 4.]);
         let cmp = line::compare(&p, &heard, cut, cut).unwrap();
-        cmp.contains_focus(&f, 1000, clicked)
+        p.checked_line_focus(&f).is_ok() && cmp.contains_focus(&f, 1000, clicked)
     };
     let ru = [("да",0.,0.2),("какая",0.2,0.6),("разница",0.8,1.2)];
     assert!(check("ru", "Да какая разница?", &ru, [3,16], 800));
@@ -51,6 +51,16 @@ fn phrase_focus_requires_whole_exact_groups_and_a_lexical_audio_frame() {
     assert!(!check("zh","把信放在桌上。",&zh,[0,3],450));
     assert!(!check("zh","把信放在桌上。",&zh,[0,4],300));
     assert!(!check("zh","把心放在桌上。",&zh,[0,4],450));
+    let compound=[("в",0.,0.1),("общем",0.1,0.4),("то",0.5,0.7)];
+    assert!(check("ru","В общем-то.",&compound,[0,10],550));
+    assert!(check("ru","В общем-то.",&compound,[2,10],200));
+    assert!(!check("ru","В общем-то.",&compound,[8,10],550));
+    assert!(!check("ru","В общем-то.",&compound,[0,10],460));
+    let p=prepare("Ник",&opts("ru",&[entry("Ник","стой, Андрей")]),PLAIN,|s| Ok(s.into())).unwrap();
+    assert!(p.pronounced.contains(','),"dictionary fixture must really contain clause mark");
+    let f=Focus{from:0,to:3,expected:"Ник".into()};
+    assert!(p.focus(&f).is_ok());
+    assert!(p.checked_line_focus(&f).is_err(),"expanded clauses do not form one focus");
 }
 
 fn entry(from: &str, to: &str) -> Entry {

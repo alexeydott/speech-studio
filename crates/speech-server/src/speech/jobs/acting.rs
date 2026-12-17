@@ -140,7 +140,7 @@ pub(in crate::speech) fn line_words(
     }
     crate::app::recognition::choice_of(&p.repo_root, &p.models_root, lang, "performance", "")
         .map_err(|_| fail(Status::Inapplicable, Reason::MissingModel))?;
-    let mut heard = recognize(p, cut_wav, lang).map_err(|e| {
+    let heard = recognize(p, cut_wav, lang).map_err(|e| {
         if e == crate::jobs::CANCELLED || e.starts_with("performance: {") {
             e
         } else {
@@ -150,12 +150,20 @@ pub(in crate::speech) fn line_words(
     if heard.words.is_empty() {
         return Err(fail(Status::Inapplicable, Reason::MissingText));
     }
-    let take = Take {
-        cut: Some(cut),
-        ..Default::default()
-    };
-    place_checked_words(&take, &mut heard.words);
-    Ok((heard.text, checked_timings(&take, &heard.words)))
+    Ok((heard.text, source_line_times(heard.words, cut)?))
+}
+
+/// Only the line proof uses raw recognition seconds. Millisecond formatting
+/// in ordinary project QC remains unchanged; never round to ms then to frames.
+fn source_line_times(mut words: Vec<crate::voices::ref_pick::Word>, cut: [f64;2]) -> Result<Vec<(String,f64,f64)>,String> {
+    if !cut[0].is_finite() || !cut[1].is_finite() || cut[0]<0. || cut[0]>=cut[1]
+        || words.iter().any(|w| !w.start.is_finite() || !w.end.is_finite() || w.start>=w.end)
+    { return Err(fail(Status::Inapplicable,Reason::AmbiguousRange)); }
+    place_checked_words(&Take {cut:Some(cut),..Default::default()}, &mut words);
+    if words.iter().any(|w| w.start>=w.end) {
+        return Err(fail(Status::Inapplicable,Reason::AmbiguousRange));
+    }
+    Ok(words.into_iter().map(|w|(w.word,w.start,w.end)).collect())
 }
 
 /// Trusted adapter inputs. Evidence and version must come from the server.

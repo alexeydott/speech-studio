@@ -535,6 +535,36 @@ impl Projection {
         }
         Ok(ranges)
     }
+    /// The source and the actually pronounced reading must both contain one
+    /// phrase. A dictionary can turn one source word into two clauses.
+    pub(crate) fn checked_line_focus(&self, f: &Focus) -> Result<(), Status> {
+        let [_, pronounced, _] = self.focus(f)?;
+        if self.protected_compounds.iter().any(|c| {
+            c.source[0] < f.to && f.from < c.source[1]
+                && !(f.from <= c.source[0] && c.source[1] <= f.to)
+        }) {
+            return Err(Inapplicable);
+        }
+        let phrase = super::types::scalar_slice(&self.pronounced, pronounced)?;
+        let chars: Vec<_> = phrase.chars().collect();
+        for (i, &ch) in chars.iter().enumerate() {
+            if ch.is_alphanumeric() || unicode_normalization::char::is_combining_mark(ch)
+                || matches!(ch, ' ' | '\t' | '\u{a0}' | '\u{202f}' | '\u{3000}' | '+'
+                    | '-' | '\u{2010}' | '\u{2011}' | '\u{ad}')
+            {
+                continue;
+            }
+            // A number from the existing atomic map is not a clause mark.
+            if matches!(ch, '.' | ',' | ':' | '/')
+                && i.checked_sub(1).and_then(|j| chars.get(j)).is_some_and(|c| c.is_numeric())
+                && chars.get(i + 1).is_some_and(|c| c.is_numeric())
+            {
+                continue;
+            }
+            return Err(Inapplicable);
+        }
+        Ok(())
+    }
     pub fn pause(&self, mut after: u32) -> Result<u32, Status> {
         if !self.permitted(after) || after == 0 || self.protected_pause_seams.binary_search(&after).is_ok() {
             return Err(Inapplicable);

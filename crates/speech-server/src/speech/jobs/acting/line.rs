@@ -365,7 +365,7 @@ impl LineProof {
         // focus. We do not automate pitch or claim that listeners hear it.
         for focus in d.binding.focus.iter().flatten() {
             projection
-                .focus(focus)
+                .checked_line_focus(focus)
                 .map_err(|s| fail(s, Reason::AmbiguousRange))?;
             if !self.evidence.contains_focus(focus) {
                 return Err(ambiguous());

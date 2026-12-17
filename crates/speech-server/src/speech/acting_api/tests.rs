@@ -1622,6 +1622,8 @@ async fn inherited_apply_opens_private_and_retained_line_in_both_pilot_languages
         let reading = view["reading"]["reading"].clone();
         assert_eq!(reading, json!(old_reading.selected));
         let words = vec![(units[0].into(),0.05,0.2),(units[1].into(),0.4,0.55),(units[2].into(),0.7,0.9)];
+        let phrase = if lang == "ru" { "Мама мыла" } else { "把信放在" };
+        let focus_key = format!("focus:0:{}", phrase.chars().count());
         let wav = crate::audio::wavio::encode_wav(&pcm,24000,1);
         let scope = Scope {pid:pid.clone(),owner:editor.nonce,expected_revision:rev};
         let check = |view: &Value, re: u64| {
@@ -1630,7 +1632,8 @@ async fn inherited_apply_opens_private_and_retained_line_in_both_pilot_languages
             v["transcript"] = view["transcript"].clone();
             v["timings"] = json!(view["timings"].as_array().unwrap().iter().map(|t|
                 json!({"id":t["id"],"from":t["from"],"to":t["to"]})).collect::<Vec<_>>());
-            v["anchors"] = json!([{"kind":"pause","selection":view["timings"][0]["expected"],"audioFrame":7200}]);
+            v["anchors"] = json!([{"kind":"pause","selection":view["timings"][0]["expected"],"audioFrame":7200},
+                {"kind":"focus","selection":{"from":0,"to":phrase.chars().count(),"expected":phrase},"audioFrame":9600}]);
             v
         };
         let latest;
@@ -1649,12 +1652,7 @@ async fn inherited_apply_opens_private_and_retained_line_in_both_pilot_languages
             let sid = sample["sample_id"].as_str().unwrap();
             let raw = line::fixture_review(&st,&editor,&scope,&bid,&profile,sid,false,text,words.clone()).unwrap();
             assert_eq!(raw["issues"],json!([]),"{lang}: {raw}");
-            let mut selected = check(&raw,rev);
-            let phrase = if lang == "ru" { "Мама мыла" } else { "把信放在" };
-            let focus = json!({"kind":"focus",
-                "selection":{"from":0,"to":phrase.chars().count(),"expected":phrase},
-                "audioFrame":9600});
-            selected["anchors"].as_array_mut().unwrap().push(focus);
+            let selected = check(&raw,rev);
             // Neither the right edge of the first word nor a frame in the
             // intervening silence cites audible evidence for this phrase.
             for rejected in [4800,7000,13200] {
@@ -1673,6 +1671,14 @@ async fn inherited_apply_opens_private_and_retained_line_in_both_pilot_languages
             if kind=="session" {
                 let plan=call(&app,post("line/audition/plan"),Body::from(consent.to_string()),StatusCode::OK).await;
                 assert_eq!(plan["listenOnly"],true);
+                {
+                    let ticket = editor.ticket.lock().unwrap();
+                    let p = &ticket.as_ref().unwrap().plan;
+                    assert_eq!(p.targets.get(&focus_key),Some(&1.));
+                    assert_eq!(p.provenance["axis:focus"],"manual");
+                    assert!(p.losses.iter().any(|s|s=="focus:manual_review_required"));
+                    assert!(plan["plan"].get("targets").is_none(),"private plan remains redacted");
+                }
                 consent["request_id"]=json!(Uuid::new_v4().to_string());
                 consent["confirmed"]=json!(true);
                 call(&app,post("line/retain"),Body::from(consent.to_string()),StatusCode::FORBIDDEN).await;
@@ -1712,9 +1718,28 @@ async fn inherited_apply_opens_private_and_retained_line_in_both_pilot_languages
         let mut req=meta(scope.expected_revision);
         req["review"]=rechecked["id"].clone();
         req["language"]=json!(true); req["pronunciation"]=json!(true);
+        let mut old = req.clone();
+        old["request_id"] = json!(Uuid::new_v4().to_string());
+        old["review"] = fresh["id"].clone();
+        call(&app,post("line/plan"),Body::from(old.to_string()),StatusCode::CONFLICT).await;
         let plan=call(&app,post("line/plan"),Body::from(req.to_string()),StatusCode::OK).await;
         assert_eq!(plan["canAudition"],true);
         assert_eq!(plan["plan"]["snapshot"]["languagePlan"],json!(kept));
+        assert_eq!(plan["plan"]["targets"][focus_key.as_str()],json!(1.0));
+        assert_eq!(plan["plan"]["provenance"]["axis:focus"],"manual");
+        assert!(plan["plan"]["losses"].as_array().unwrap().contains(&json!("focus:manual_review_required")));
+        assert_eq!(std::fs::read(&project_file).unwrap(),prior);
+        // Same-duration, same-size substitution in this TEMP fixture must
+        // invalidate the whole reviewed recording, including phrase anchors.
+        let record=latest.0.performance.as_ref().unwrap().samples.as_ref().unwrap().iter()
+            .find(|s|s.id==retained_id).unwrap();
+        let asset=storage::asset_path(&st.workspace.join(&pid),record).unwrap();
+        let mut pcm=std::fs::read(&asset).unwrap();
+        let last=pcm.len()-1;
+        pcm[last]^=1;
+        std::fs::write(asset,pcm).unwrap();
+        req["request_id"]=json!(Uuid::new_v4().to_string());
+        call(&app,post("line/plan"),Body::from(req.to_string()),StatusCode::UNPROCESSABLE_ENTITY).await;
         assert_eq!(std::fs::read(&project_file).unwrap(),prior);
     }
 }

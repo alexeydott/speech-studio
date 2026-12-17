@@ -328,12 +328,12 @@ impl Review {
             }
             groups.push((span, index, index, matched));
         }
-        let rate = f64::from(self.sample.audio.sample_rate);
+        let rate = self.sample.audio.sample_rate;
         for ([from, to], left, right, ok) in groups {
             let expected =
                 scalar_slice(&self.src.projection.source, [from, to]).map_err(invalid)?;
-            let a = (self.words[left].1 * rate).round() as u32;
-            let b = (self.words[right].2 * rate).round() as u32;
+            let [a,b] = align::reported_frames([self.words[left].1,self.words[right].2],rate)
+                .ok_or_else(|| Error::Sample("ambiguous_alignment".into()))?;
             timings.push(json!({"id":format!("{left}:{right}"),"expected":{"from":from,"to":to,"expected":expected},
                 "from":a,"to":b,"required":true,"status":if ok{"matched"}else{"different"}}));
         }
@@ -588,7 +588,7 @@ fn recheck(r: &mut Review, s: &Scope, v: &Value) -> Result<Value, Error> {
             .map_err(invalid)?;
             last = Some((f.to, anchor.audio_frame));
         } else {
-            r.src.projection.focus(f).map_err(invalid)?;
+            r.src.projection.checked_line_focus(f).map_err(invalid)?;
             if !c.contains_focus(f, a.sample_rate, anchor.audio_frame) {
                 return Err(Error::Sample("ambiguous_alignment".into()));
             }
@@ -786,6 +786,11 @@ pub(super) fn dispatch(
         .filter(|a| a.kind == "focus")
         .map(|a| a.selection.clone())
         .collect();
+    if focus.is_empty() && now.opts.binding.focus.as_ref().is_some_and(|f| !f.is_empty()) {
+        // A prior textual target is not an explicit audio-frame selection
+        // on this review. Preserve the saved binding, but request re-selection.
+        return Err(Error::Sample("ambiguous_alignment".into()));
+    }
     if !focus.is_empty() {
         if now
             .opts

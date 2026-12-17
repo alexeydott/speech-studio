@@ -184,6 +184,7 @@ pub(super) fn check(
         if d.line.is_some() {
             line::lexical_pause_timings(&mut heard.words);
         }
+        let mut raw_line_times = None;
         qc = qc_shared::heard_check_with_reviewed_gaps(
             take,
             spoken,
@@ -194,6 +195,11 @@ pub(super) fn check(
             heard,
             Some(&features),
             |words| {
+                // This callback sees times already placed once, on this take.
+                // B/M1 keep the legacy rounded Check.timed unchanged.
+                if d.line.is_some() {
+                    raw_line_times = Some(words.iter().map(|w| (w.word.clone(),w.start,w.end)).collect());
+                }
                 reviewed.map_or_else(
                     || Ok(Vec::new()),
                     |r| r.gap_allowances(take, path, words, &mut flags),
@@ -201,6 +207,7 @@ pub(super) fn check(
             },
         )
         .map_err(|e| stage(e, "acting_qc_normalization_failed"))?;
+        if let Some(times) = raw_line_times { qc.timed=times; }
         if non_speech(p, path).map_err(|e| stage(e, "acting_vad_failed"))? {
             qc.issues.push("noise".into())
         }

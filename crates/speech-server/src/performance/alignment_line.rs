@@ -32,6 +32,19 @@ pub struct Comparison {
     pronounced_hash: String,
 }
 
+/// Whole WAV frames lying inside an ASR-reported [start,end) interval. Snap
+/// machine roundoff only at an integer frame; never widen for ASR uncertainty.
+pub(crate) fn reported_frames([start, end]: [f64; 2], rate: u32) -> Option<[u32; 2]> {
+    let snap = |s: f64| {
+        let x = s * f64::from(rate);
+        if (x - x.round()).abs() <= 4. * f64::EPSILON * x.abs().max(1.) { x.round() } else { x }
+    };
+    let from = snap(start).ceil();
+    let to = snap(end).floor();
+    (rate > 0 && start >= 0. && start < end && from < to && to <= f64::from(u32::MAX))
+        .then_some([from as u32, to as u32])
+}
+
 static UNIT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
     r"<[^<>]*>|\[[^\]]*\]|\p{Han}\p{M}*|(?:\+?\p{Cyrillic}\p{M}*)+|[\p{Latin}\p{M}]+|\p{N}+|[\p{L}]"
@@ -271,7 +284,7 @@ impl Comparison {
         self.exact() && rate != 0 && super::super::focus_range::covers(
             self.changes.iter().filter_map(|c| {
                 let word = c.word?;
-                let frames = self.times.get(word)?.map(|s| (s * f64::from(rate)).round() as u32);
+                let frames = reported_frames(*self.times.get(word)?, rate).unwrap_or([0, 0]);
                 Some((c.source?, frames, word))
             }),
             f,
@@ -754,7 +767,8 @@ pub(super) fn witness_checked(
             Ok(LineLexicalUnit {
                 source,
                 transcript,
-                frames: [to_frame(a)?, to_frame(b)?],
+                frames: reported_frames([a,b], sample.audio.sample_rate)
+                    .ok_or_else(|| unavailable(Inapplicable))?,
                 speech_lang: plan.speech_at(source[0]).effective.clone(),
             })
         })
