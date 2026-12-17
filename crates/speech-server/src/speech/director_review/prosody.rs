@@ -81,6 +81,7 @@ impl VerifiedComparison<'_> {
         request: &ProsodyRequest,
         project: &SpeechProject,
         selected_hashed: bool,
+        cancelled: &dyn Fn() -> bool,
     ) -> Result<(), String> {
         let r = self.receipt;
         if r.schema != 2
@@ -119,7 +120,7 @@ impl VerifiedComparison<'_> {
             if selected_hashed && saved.n == request.take {
                 continue;
             }
-            if !raw_take::hash_kept_take_source(p, pid, saved, MAX_BYTES)
+            if !raw_take::hash_kept_take_source_until(p, pid, saved, MAX_BYTES, cancelled)
                 .is_ok_and(|actual| &actual == expected)
             {
                 return Err(changed());
@@ -301,11 +302,12 @@ fn run_bound(
             jobs::check_cancelled()
         }
     };
+    let cancelled_for_analysis = || cancelled() || jobs::cancelled();
     live()?;
     let project = current(p, pid, req.expected_revision)?;
     let (block, take) = source(&project, bid, req.take)?;
     if let Some(pair) = &comparison {
-        pair.verify_assets(p, pid, bid, &req, &project, false)?;
+        pair.verify_assets(p, pid, bid, &req, &project, false, &cancelled_for_analysis)?;
     }
     let snapshot =
         json!({"projectId":pid,"blockId":bid,"revision":req.expected_revision,"take":req.take});
@@ -341,7 +343,7 @@ fn run_bound(
         rate,
         digest,
         native_channels_admissible,
-    }) = raw_take::decode_kept_take_with_native_evidence(p, pid, take, MAX_BYTES)
+    }) = raw_take::decode_kept_take_with_native_evidence(p, pid, take, MAX_BYTES, &cancelled_for_analysis)
     else {
         return unavailable("freshTimingRequired");
     };
@@ -376,7 +378,6 @@ fn run_bound(
     {
         return unavailable("freshTimingRequired");
     }
-    let cancelled_for_analysis = || cancelled() || jobs::cancelled();
     // Clock/word evidence may still be valid for a damaged recording. Do not claim
     // acoustic measurements if a downmix or low-pass resample could hide clipping.
     let acoustic_source = native_channels_admissible
@@ -397,7 +398,7 @@ fn run_bound(
         audio_post::resample::mono(&pcm, rate, ANALYSIS_RATE).ok()
     };
     let acoustic = signal.as_ref().and_then(|samples| {
-        prosody_qc::inspect(samples, ANALYSIS_RATE, || cancelled() || jobs::cancelled()).ok()
+        prosody_qc::inspect(samples, ANALYSIS_RATE, &cancelled_for_analysis).ok()
     });
 
     // Reopen the current take through the bounded path after local analysis.
@@ -407,14 +408,14 @@ fn run_bound(
     let fresh = current(p, pid, req.expected_revision)?;
     let (fresh_block, fresh_take) = source(&fresh, bid, req.take)?;
     if let Some(pair) = &comparison {
-        pair.verify_assets(p, pid, bid, &req, &fresh, true)?;
+        pair.verify_assets(p, pid, bid, &req, &fresh, true, &cancelled_for_analysis)?;
     }
     if !exact_reading(p, &fresh, fresh_block, fresh_take, &lang)
         .is_ok_and(|fresh| fresh.engine == projection.engine)
     {
         return Err(changed());
     }
-    if !raw_take::hash_kept_take_source(p, pid, fresh_take, MAX_BYTES)
+    if !raw_take::hash_kept_take_source_until(p, pid, fresh_take, MAX_BYTES, &cancelled_for_analysis)
         .is_ok_and(|hash| hash == digest)
     {
         return Err(changed());
