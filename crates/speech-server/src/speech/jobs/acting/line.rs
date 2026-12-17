@@ -33,7 +33,25 @@ fn gap_matches_target(actual_ms: f64, target_ms: u32) -> bool {
 fn gap_contains_insertion([a, b]: [f64; 2], [start, end]: [usize; 2]) -> bool {
     let tolerance_s = ASR_TOLERANCE_MS / 1000.;
     let sr = f64::from(SR);
-    a <= start as f64 / sr + tolerance_s && b >= end as f64 / sr - tolerance_s
+    // 100 ms is inclusive; ignore floating-point error far below one PCM frame.
+    let roundoff = 1e-12;
+    a <= start as f64 / sr + tolerance_s + roundoff
+        && b >= end as f64 / sr - tolerance_s - roundoff
+}
+
+fn final_gap_matches(
+    comparison: &line::Comparison,
+    goal: &PauseGoal,
+    measured: &PauseMeasurement,
+    [a, b]: [f64; 2],
+) -> bool {
+    // Touching words are not a pause, even when a small target is within tolerance.
+    b > a
+        && gap_matches_target((b - a) * 1000., goal.ms)
+        && measured.inserted_frames.is_none_or(|span| {
+            comparison.adjacent_gap_index(goal.after).is_ok()
+                && gap_contains_insertion([a, b], span)
+        })
 }
 
 fn pause_frames_for_edit(dry_frames: usize, target_ms: u32) -> usize {
@@ -566,9 +584,7 @@ impl Line {
             // too long, stop rather than certify a cadence we didn't match.
             // A correctly sized gap somewhere else is not the authored edit.
             // Enforce containment even if ordinary QC needed no allowance.
-            if !gap_matches_target(actual_ms, g.ms)
-                || m.inserted_frames.is_some_and(|span| !gap_contains_insertion([a, b], span))
-            {
+            if !final_gap_matches(&result, g, m, [a, b]) {
                 return Err(fail(Status::Inapplicable, Reason::FailedQc));
             }
         }
@@ -640,6 +656,43 @@ mod tests {
         for actual_ms in [199., 401., f64::NAN] {
             assert!(!gap_matches_target(actual_ms, 300));
         }
+    }
+
+    #[test]
+    fn containment_accepts_exact_tolerance_but_not_one_frame_more() {
+        let span = [SR as usize * 235 / 1000, SR as usize * 550 / 1000];
+        let frame = 1. / f64::from(SR);
+        assert!(gap_contains_insertion([0.335, 0.45], span));
+        assert!(!gap_contains_insertion([0.335 + frame, 0.45], span));
+        assert!(!gap_contains_insertion([0.335, 0.45 - frame], span));
+    }
+
+    #[test]
+    fn final_pause_requires_positive_gap_and_checks_adjacency_for_insertions() {
+        let (p, _, mut heard) = fixture();
+        let span = Some([0., 1.]);
+        let mut goal = PauseGoal { after: 3, ms: 75 };
+        let mut m = PauseMeasurement {
+            after: 3, target_ms: 75, dry_ms: 75, inserted_ms: 0, final_ms: None,
+            dry_frames: SR as usize * 75 / 1000, inserted_frames: None,
+        };
+        heard[1].1 = 0.25;
+        let touching = line::compare(&p, &heard, span, span).unwrap();
+        assert_eq!(touching.gap(3).unwrap(), [0.25, 0.25]);
+        assert!(!final_gap_matches(&touching, &goal, &m, touching.gap(3).unwrap()));
+
+        heard[1].1 = 0.5;
+        goal.ms = 250;
+        m.inserted_frames = Some([SR as usize * 30 / 100, SR as usize * 40 / 100]);
+        let adjacent = line::compare(&p, &heard, span, span).unwrap();
+        assert!(final_gap_matches(&adjacent, &goal, &m, adjacent.gap(3).unwrap()));
+
+        // A separately timed sentence punctuation token has not been permitted
+        // by lexical_pause_timings, so it cannot authorize an inserted span.
+        heard.insert(1, (".".into(), 0.29, 0.31));
+        let interrupted = line::compare(&p, &heard, span, span).unwrap();
+        assert_eq!(interrupted.gap(3).unwrap(), [0.25, 0.5]);
+        assert!(!final_gap_matches(&interrupted, &goal, &m, interrupted.gap(3).unwrap()));
     }
 
     #[test]
