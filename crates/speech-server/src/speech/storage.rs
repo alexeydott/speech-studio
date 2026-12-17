@@ -288,10 +288,8 @@ pub fn attach_dictionary(workspace: &Path, pid: &str, project: &mut SpeechProjec
     let mut current = load_unlocked(workspace, pid)?;
     let dictionary = read_dictionary_locked(&dir);
     if current.dictionary.is_empty() {
-    if current.dictionary.is_empty() {
         if let Ok(Some(entries)) = &dictionary {
             current.dictionary = entries.clone();
-        }
         }
     }
     drop(_publishing);
