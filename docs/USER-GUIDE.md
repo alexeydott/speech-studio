@@ -205,6 +205,34 @@ Checking recognized words is not the same as confirming meaning, stress or tone.
   explicitly **without approval**. That is not a second take for comparison
   and does not mark the block approved.
 
+### Optional Jev assisted review
+
+Where the editor offers Jev assistance, first open a saved generated candidate
+with its **current** neighbors comparison. Check recognized text first; if
+recognition is missing or the words are wrong, do not use a listening score to
+excuse it. Keep a blind comparison blind: listen and record your preference,
+tie or neither **before** seeing assistance. Then open a separate assisted
+review of that same candidate and its current reference. A private session
+audition, an old comparison, or a source recording is not eligible.
+
+Choose a manual Jev review, or explicitly opt into its technical shortlist
+where offered. The shortlist is off by default and requires existing, passed
+text checks. It suggests what to listen to, not which take wins. For example,
+if you are unsure about the pause after «Я не вернусь», inspect the reported
+transition and listen to that exact passage and to its neighbor. The
+pronunciation observation applies only to the first up-to-24 seconds of the
+kept candidate. Join observations cover eligible adjacent generated passages
+at their actual boundaries in the comparison montage; some joins are not
+applicable. Neither is a verdict on the full take or chapter.
+
+If Jev is missing, gives no decision, is uncertain or flags a concern despite
+an ASR pass, the report says so. Listen yourself; a missing verdict is not a pass.
+Accent is not a shortlist criterion, and voice-reference ranking is a separate
+tool with different scores. Jev uses only the installed local component; use the
+normal Setup/Models flow separately if needed. There is no automatic download,
+remote fallback or alternate model. Jev does not switch, pin or approve a take,
+change the book's annotations, or certify Russian or Chinese performance quality.
+
 ### Chapter trials
 
 Open **Chapter audition batch** in **Director review** when the build has this

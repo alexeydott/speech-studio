@@ -140,9 +140,11 @@ endpoint or use a generic tool to simulate an acting capability.
 1. Read `project_performance_status {"pid":"book17"}` for the saved `revision`
    and relevant saved bindings or take numbers. Prefer IDs from the current
    editor or the user's selection. If you must use `project_get` to resolve
-   an ID, remember that it is the ordinary whole-project read, not the
-   redacted acting summary. Read it only when needed and authorized. Do not
-   repeat or forward private text or retained metadata. `book17`, revision 12
+   an ID, remember that it still includes ordinary book text and saved-take
+   metadata. In privacy-aware builds the MCP view omits the private
+   `performance` and `reading_revisions` sections. Read it only when needed
+   and authorized; do not forward book text or retained metadata.
+   `book17`, revision 12
    and the block IDs below are synthetic; use the IDs returned by your studio.
 2. Call `project_performance_capabilities` with
    `{"pid":"book17","expected_revision":12,"bid":"b17"}`. Check `modes`,
@@ -221,6 +223,7 @@ pass. The person completes the relevant checked workflow in the editor:
 | Blind and paired style trials | Target an eligible trial or comparison. | Listen before revealing identities, choose a side, tie or neither; choose separately whether to approve a non-neutral eligible candidate. |
 | Chapter batch | Propose an explicit chapter and set of blocks. | Verify exact ready rows, costs and losses; grant start, stop or review a fresh resume. Batch results do not choose the active take. |
 | Restored history and evidence | Target an eligible local saved candidate for review. | Verify and compare fresh neighbors, then choose. No old token, imported archive or private preview restores authority. Evidence is never acceptance. |
+| Jev listening assistance | Propose the existing `evidence` workflow when advertised. No agent tool runs this advisory. | In the separate assisted view, after any blind vote, explicitly run local Jev on the same current saved candidate and neighbors context. |
 | R1 voice conversion | No working conversion should be inferred from line timing, Qwen cloning or informational UI. | Report unavailable unless the live build separately advertises the approved conversion handler. No substitution. |
 
 **Negative authority examples:** “approve take 3” does not justify calling legacy
@@ -239,6 +242,32 @@ With no existing take, a person's checked **Use** can set a saved candidate acti
 without approval. Do not offer that action for a private rehearsal, a neutral
 arm, or an unverified history row. Ordinary non-acting Director workflows remain
 separate.
+
+### Optional Jev assisted review of a saved acting candidate
+
+1. Verify that the saved generated candidate and its current comparison
+   reference are still the ones the person intends to listen to. Ask them to
+   confirm the text checks before relying on any assistance. Do not reveal
+   model names, scores or observations to a blind listener before their vote.
+2. If `evidence` is advertised and the person wants a hand-off, use the
+   normal preview/proposal flow with
+   `{"pid":"book17","expected_revision":12,"target":{"mode":"evidence","bid":"b17","take":3}}`.
+   Supply real IDs and revision. This selects a review, **not** Jev or any
+   approval action; do not send an `advisory` argument through MCP or call the
+   editor's HTTP routes to start the job. Ask the person to open the separate
+   assisted review after listening.
+3. Explain what the report can and cannot mean. Manual Jev reviews the kept
+   candidate's first up-to-24 seconds for pronunciation and eligible
+   generated joins at the real montage boundaries. Only an explicit opt-in
+   requests technical shortlisting, with an existing strict ASR text-check
+   pass. This is categorical listening advice on that comparison, not an
+   automatically selected winner, and it ignores accent. Do not combine it
+   with voice-reference ranking scores.
+4. A missing local runtime is a stop, not a fallback. An unavailable or
+   partial result, missing decision, insufficient evidence or ASR/Jev
+   disagreement calls for listening. No annotation, selection, pin,
+   approval, retry/render or installation follows automatically. Do not
+   claim Russian or Chinese acceptance from these observations.
 
 ### Director review
 
@@ -428,5 +457,16 @@ one the user made in Settings, API) send `Authorization: Bearer <key>`. Settings
 requests with their answers (`ui_open_settings` with section api).
 
 For optional acting workflows use the [acting capability and authority matrix](#acting-editor-boundary).
-Keep `performance` and `reading_revisions` unchanged in ordinary edits. On a
-conflict reread the project; never remove these fields to force a save.
+In privacy-aware builds ordinary MCP project replies strip the private
+`performance` and `reading_revisions` sections; an ordinary
+`project_update` on that projected view preserves the saved private section
+under the writer and still rejects stale or conflicting edits. Do not insert
+or clear hidden metadata. Use the acting summary to inspect supported fields.
+
+MCP `project_package` makes a separate legacy-compatible archive, with requested
+ordinary rendered audio if enabled, but without acting samples, private
+reading revisions or local review proof. Agent export operations do not
+expose private acting archives as a download or reveal workaround. This does
+not disable the person's authorized desktop export with its own retention
+choices and checks. Use the editor when a user intentionally needs a reviewed
+acting archive; do not try to build it by copying private data through MCP.

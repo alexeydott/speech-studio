@@ -639,6 +639,30 @@ weights/runtime. Missing components return HTTP 503 with `acting_asr_unavailable
 must install missing components separately. A later engine, QC, alignment or storage failure is a job
 error with a stage code, never a transcript or local path. A failed audition does not authorize a take.
 
+### Optional Jev assisted audition advisory
+
+Where the build offers it, an explicit local editor action can start Jev on an
+existing saved candidate and current neighbors comparison. This is an
+asynchronous read-only use of `POST P/evidence`, not a new render, a changed
+comparison, an accept operation or a new MCP tool. Send the current scoped
+request envelope and exact `block`, `plan_id`, `candidate_take`, reference
+`approved_take`, `mode:"neighbors"`, `fingerprint`, `comparison` and
+`restored_proof` if applicable. Set `view:"assisted"` and
+`advisory:"jev"` (manual) or `"jev_auto"` (explicit technical shortlist).
+Omit `selection` and `confirmed`; never call it from the blind view. A
+private session audition cannot supply this saved comparison proof.
+
+The result is a `job_id`. Terminal `advisory` reports `engine:"audio_jev"`,
+`question_version:1`, `mode`, and status `evaluated`, `partial`,
+`unavailable` or `not_applicable`. Pronunciation and join decisions are
+limited to their returned windows; the server determines the coordinates.
+A keep-window pronunciation check covers at most the first 24 seconds,
+not all of the take. The technical shortlist abstains without existing strict
+ASR text QC, does not use accent and does not grant adoption. A
+`needs_review` reason can flag a clarity concern despite ASR success. Missing
+or unclear decisions do not approve a take. Local installation is separate;
+no downloads, model fallback or saved annotation result originate here.
+
 ### Chapter audition batch
 
 GET P advertises `batchEnabled:true` for a compatible enabled editor. The batch
