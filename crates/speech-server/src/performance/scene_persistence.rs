@@ -31,7 +31,7 @@ fn save(workspace: &Path, pid: &str, project: &SpeechProject, rev: u64) -> Resul
     })
 }
 
-fn read<T>(
+pub(super) fn read<T>(
     project: &SpeechProject,
     pid: &str,
     chapter: &str,
