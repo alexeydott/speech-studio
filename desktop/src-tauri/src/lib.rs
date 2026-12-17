@@ -9,6 +9,8 @@
 //! Где лежат ресурсы, данные, профиль WebView2 и временные файлы — решает модуль `layout`.
 
 mod layout;
+#[cfg(windows)]
+mod standalone;
 
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -114,7 +116,7 @@ fn single_instance_wanted() -> bool {
 }
 
 /// Поднять встроенный сервис на порту или найти уже работающий. Err — текст для пользователя.
-fn start_or_reuse_service(repo_root: &std::path::Path) -> Result<u16, String> {
+fn start_or_reuse_service(repo_root: &std::path::Path, web_root: Option<PathBuf>) -> Result<u16, String> {
     let port = service::listen_port()?;
     match service::claim_port(port, Duration::from_secs(20)).map_err(|busy| busy.to_string())? {
         Claim::Bound(listener) => {
@@ -123,7 +125,7 @@ fn start_or_reuse_service(repo_root: &std::path::Path) -> Result<u16, String> {
             std::thread::Builder::new()
                 .name("speech-server".into())
                 .spawn(move || {
-                    let result = speech_server::serve_blocking(&root, listener).map_err(|e| format!("{e:#}"));
+                    let result = speech_server::serve_blocking_with_web_root(&root, listener, web_root).map_err(|e| format!("{e:#}"));
                     if let Err(e) = &result {
                         eprintln!("[ERROR] встроенный speech-server остановился: {e}");
                     }
@@ -424,6 +426,31 @@ fn sync_autostart(app: &tauri::AppHandle, repo_root: &std::path::Path) {
     }
 }
 
+#[cfg(windows)]
+fn prepare_windows_layout(
+    base: layout::Layout, assets: &dyn tauri::Assets<tauri::Wry>,
+) -> Result<(layout::Layout, Option<PathBuf>), String> {
+    let exe_dir = layout::executable_directory();
+    if base.redirect_temp || base.server_root != exe_dir || std::env::var_os("SPEECH_STUDIO_ROOT").is_some()
+        || exe_dir.join("crates").is_dir() || cfg!(debug_assertions) {
+        return Ok((base, None));
+    }
+    if !standalone::available() {
+        return Err("This standalone EXE has no embedded Windows resources. Use the regular installer or build with scripts/build-windows.ps1 -Standalone.\nВ этом EXE нет ресурсов автономной сборки Windows. Используйте установщик или соберите с -Standalone.".into());
+    }
+    if tauri::webview_version().is_err() {
+        return Err("Microsoft Edge WebView2 Runtime is missing. Use the regular Speech Studio installer or install WebView2 from Microsoft and restart.\nСреда Microsoft Edge WebView2 не найдена. Используйте установщик Speech Studio или установите WebView2 с сайта Microsoft.".into());
+    }
+    standalone::check_ancestors(&exe_dir).map_err(|e| e.to_string())?;
+    let fallback = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    if let Some(local) = &fallback {
+        standalone::check_ancestors(&local.join(layout::DATA_DIRECTORY_NAME)).map_err(|e|e.to_string())?;
+    }
+    let root = layout::choose_data_directory(&exe_dir, layout::is_portable(), fallback.as_deref())?;
+    let ui = standalone::prepare(&root, assets)?;
+    Ok((layout::Layout {server_root: root.clone(), state_root: root, redirect_temp: true}, Some(ui)))
+}
+
 pub fn run() {
     // Что бы ни завершило процесс — окно, диспетчер задач, taskkill, падение, — llama-server,
     // bs_roformer-cli, whisper и ffmpeg уходят вместе с ним.
@@ -433,10 +460,14 @@ pub fn run() {
     #[cfg(windows)]
     hide_console_window();
     speech_server::diagnostics::init_logging();
-    let placed = match layout::resolve().and_then(|l| layout::apply_environment(&l).map(|_| l)) {
-        Ok(l) => l,
-        Err(e) => layout::fatal(&e),
-    };
+    let context = tauri::generate_context!();
+    let placed = layout::resolve().unwrap_or_else(|e| layout::fatal(&e));
+    #[cfg(windows)]
+    let (placed, web_root) = prepare_windows_layout(placed, context.assets())
+        .unwrap_or_else(|e|layout::fatal(&e));
+    #[cfg(not(windows))]
+    let web_root = None::<PathBuf>;
+    layout::apply_environment(&placed).unwrap_or_else(|e|layout::fatal(&e));
     let repo_root = placed.server_root;
     speech_server::diagnostics::log_to_file(&repo_root);
     speech_server::ensure_library_path(&repo_root);
@@ -446,7 +477,6 @@ pub fn run() {
     // the exit handler re-syncs launch-on-login, so a setting changed during a session is in force by the next login
     let repo_for_exit = repo_root.clone();
 
-    let context = tauri::generate_context!();
     service::set_app_version(context.package_info().version.to_string());
 
     let mut builder = tauri::Builder::default();
@@ -488,7 +518,7 @@ pub fn run() {
         .setup(move |app| {
             // axum-бэкенд поднимается В ЭТОМ ЖЕ процессе на фоновом потоке — ОДИН exe, без speech-server.exe-сайдкара.
             // Окно открывается только после ответа /health, чтобы не встать на пустую страницу.
-            let port = match start_or_reuse_service(&repo_root) {
+            let port = match start_or_reuse_service(&repo_root, web_root.clone()) {
                 Ok(p) => p,
                 Err(message) => {
                     fatal(&message);
@@ -564,7 +594,7 @@ pub fn run() {
                 let _ = win.set_icon(ic);
             }
             // авто-обновление: проверка на GitHub-релизе в фоне, установка по согласию (см. spawn_update_check)
-            spawn_update_check(app.handle().clone(), layout::is_portable());
+            spawn_update_check(app.handle().clone(), layout::is_portable() || web_root.is_some());
             Ok(())
         })
         .build(context)

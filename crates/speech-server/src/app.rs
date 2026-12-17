@@ -52,7 +52,7 @@ mod runtime;
 mod setup_api;
 mod state;
 mod ui_api;
-pub use bootstrap::{serve, serve_blocking};
+pub use bootstrap::{serve, serve_blocking, serve_blocking_with_web_root};
 pub(crate) use files::{open_folder, reveal_in_explorer, serve_file_range};
 pub(crate) use jobs_api::enqueue_error;
 pub use router::build_router;

@@ -45,12 +45,18 @@ pub fn directory_is_writable(dir: &Path) -> bool {
     if fs::create_dir_all(dir).is_err() {
         return false;
     }
-    let probe = dir.join(".write-probe");
-    if fs::write(&probe, b"").is_err() {
-        return false;
+    for attempt in 0..8 {
+        let probe = dir.join(format!(".speech-write-probe-{}-{attempt}", std::process::id()));
+        match fs::OpenOptions::new().write(true).create_new(true).open(&probe) {
+            Ok(file) => {
+                drop(file);
+                return fs::remove_file(&probe).is_ok();
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return false,
+        }
     }
-    let _ = fs::remove_file(&probe);
-    true
+    false
 }
 
 /// Каталог данных при установленной/портативной раскладке. Чистая функция: все входы явные.

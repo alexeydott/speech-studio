@@ -7,14 +7,31 @@ use std::path::Path;
 /// Поднять axum-сервер БЛОКИРУЮЩЕ на собственном tokio-рантайме. Для встраивания в десктоп-оболочку ОДНИМ
 /// процессом (вместо запуска speech-server.exe отдельным subprocess) — вызывать из фонового std::thread.
 /// Слушатель уже занят вызывающим (service::claim_port); augment PATH под инструменты делается здесь же.
-pub fn serve_blocking(repo_root: impl AsRef<Path>, listener: std::net::TcpListener) -> anyhow::Result<()> {
+pub fn serve_blocking(
+    repo_root: impl AsRef<Path>,
+    listener: std::net::TcpListener,
+) -> anyhow::Result<()> {
+    serve_blocking_with_web_root(repo_root, listener, None)
+}
+
+/// Desktop can pass a pre-verified app-owned UI generation for a standalone
+/// EXE. Normal standalone server, developer and installed paths are unchanged.
+pub fn serve_blocking_with_web_root(
+    repo_root: impl AsRef<Path>,
+    listener: std::net::TcpListener,
+    web_root: Option<std::path::PathBuf>,
+) -> anyhow::Result<()> {
     let root = repo_root.as_ref().to_path_buf();
     let rt = tokio::runtime::Runtime::new()?;
     rt.block_on(async move {
         augment_path_for_tools(&root);
         apply_hf_mirror(&root);
         init_proxy_route(&root);
-        serve(AppState::new(&root), listener).await
+        let mut state = AppState::new(&root);
+        if let Some(web_root) = web_root {
+            state.web_root = Some(web_root);
+        }
+        serve(state, listener).await
     })
 }
 
@@ -55,5 +72,12 @@ fn apply_hf_mirror(repo_root: &Path) {
         None => hf_mirror_saved(&models_root(repo_root)) == "mirror",
     };
     setup::set_hf_mirror(mirror);
-    tracing::info!("hf downloads: {}", if mirror { "hf-mirror.com" } else { "huggingface.co" });
+    tracing::info!(
+        "hf downloads: {}",
+        if mirror {
+            "hf-mirror.com"
+        } else {
+            "huggingface.co"
+        }
+    );
 }

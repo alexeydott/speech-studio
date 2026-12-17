@@ -1,0 +1,447 @@
+//! Windows raw-EXE assets. No installer, shell call or network here.
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::{self, OpenOptions},
+    io::{self, Write},
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+include!(concat!(env!("OUT_DIR"), "/standalone_payload.rs"));
+const MAX_ASSETS: usize = 1024;
+const MAX_UI_BYTES: usize = 48 * 1024 * 1024;
+const CRT_NAMES: [&str; 6] = [
+    "MSVCP140.dll",
+    "MSVCP140_1.dll",
+    "MSVCP140_ATOMIC_WAIT.dll",
+    "VCOMP140.DLL",
+    "VCRUNTIME140.dll",
+    "VCRUNTIME140_1.dll",
+];
+static STAGES: AtomicU64 = AtomicU64::new(0);
+
+fn reparse(m: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        m.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        m.file_type().is_symlink()
+    }
+}
+fn fail(message: &str) -> io::Error {
+    io::Error::other(message.to_owned())
+}
+fn is_dir(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() && !reparse(&meta) => Ok(true),
+        Ok(_) => Err(fail("standalone resource path is not a real directory")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+pub fn check_ancestors(path: &Path) -> io::Result<()> {
+    for parent in path.ancestors().filter(|p| !p.as_os_str().is_empty()) {
+        let _ = is_dir(parent)?;
+    }
+    Ok(())
+}
+fn mkdir(path: &Path) -> io::Result<()> {
+    if !is_dir(path)? {
+        fs::create_dir(path).or_else(|e| {
+            if e.kind() == io::ErrorKind::AlreadyExists {
+                Ok(())
+            } else {
+                Err(e)
+            }
+        })?;
+        if !is_dir(path)? {
+            return Err(fail("standalone directory was not created"));
+        }
+    }
+    Ok(())
+}
+fn regular(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() && !reparse(&meta) && meta.len() > 0 => Ok(true),
+        Ok(_) => Err(fail(
+            "standalone resource file has an invalid type or is empty",
+        )),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+fn same(path: &Path, bytes: &[u8]) -> io::Result<bool> {
+    if !regular(path)? {
+        return Ok(false);
+    }
+    if fs::metadata(path)?.len() != bytes.len() as u64 {
+        return Ok(false);
+    }
+    Ok(fs::read(path)? == bytes)
+}
+fn relative(name: &str) -> Option<&str> {
+    let name = name.strip_prefix('/').unwrap_or(name);
+    name.split('/')
+        .all(|part| {
+            !part.is_empty()
+                && !part.starts_with('.')
+                && !part.ends_with('.')
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+                && !matches!(
+                    part.split('.')
+                        .next()
+                        .unwrap_or_default()
+                        .to_ascii_uppercase()
+                        .as_str(),
+                    "CON"
+                        | "PRN"
+                        | "AUX"
+                        | "NUL"
+                        | "COM1"
+                        | "COM2"
+                        | "COM3"
+                        | "COM4"
+                        | "COM5"
+                        | "COM6"
+                        | "COM7"
+                        | "COM8"
+                        | "COM9"
+                        | "LPT1"
+                        | "LPT2"
+                        | "LPT3"
+                        | "LPT4"
+                        | "LPT5"
+                        | "LPT6"
+                        | "LPT7"
+                        | "LPT8"
+                        | "LPT9"
+                )
+        })
+        .then_some(name)
+}
+
+/// A stage only cleans files it explicitly created, never a user directory.
+struct Stage {
+    path: PathBuf,
+    files: Vec<PathBuf>,
+    dirs: Vec<PathBuf>,
+}
+impl Stage {
+    fn new(parent: &Path) -> io::Result<Self> {
+        for _ in 0..30 {
+            let path = parent.join(format!(
+                "stage-{}-{}",
+                std::process::id(),
+                STAGES.fetch_add(1, Ordering::Relaxed)
+            ));
+            match fs::create_dir(&path) {
+                Ok(()) => {
+                    return Ok(Self {
+                        path,
+                        files: vec![],
+                        dirs: vec![],
+                    })
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        Err(fail("no unused standalone staging directory"))
+    }
+    fn write(&mut self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        let mut dest = self.path.clone();
+        let mut parts = name.split('/').peekable();
+        while let Some(part) = parts.next() {
+            dest.push(part);
+            if parts.peek().is_some() {
+                if !is_dir(&dest)? {
+                    fs::create_dir(&dest)?;
+                    self.dirs.push(dest.clone());
+                }
+            } else {
+                // Track only a path we actually created, including a partial write.
+                let mut file = OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&dest)?;
+                self.files.push(dest.clone());
+                file.write_all(bytes)?;
+                file.sync_all()?;
+                drop(file);
+                if !same(&dest, bytes)? {
+                    return Err(fail("standalone staging verification failed"));
+                }
+            }
+        }
+        Ok(())
+    }
+    fn publish_dir(&mut self, final_dir: &Path) -> io::Result<()> {
+        fs::rename(&self.path, final_dir)?;
+        self.files.clear();
+        self.dirs.clear();
+        Ok(())
+    }
+}
+impl Drop for Stage {
+    fn drop(&mut self) {
+        for file in self.files.iter().rev() {
+            let _ = fs::remove_file(file);
+        }
+        for dir in self.dirs.iter().rev() {
+            let _ = fs::remove_dir(dir);
+        }
+        let _ = fs::remove_dir(&self.path);
+    }
+}
+
+fn ui(root: &Path, files: BTreeMap<String, Vec<u8>>) -> io::Result<PathBuf> {
+    let count = files.len();
+    if count == 0 || count > MAX_ASSETS || !files.contains_key("index.html") {
+        return Err(fail("embedded interface is missing or oversized"));
+    }
+    let mut total = 0usize;
+    let mut safe_names = BTreeSet::new();
+    let mut key = Sha256::new();
+    for (name, bytes) in &files {
+        total = total
+            .checked_add(bytes.len())
+            .ok_or_else(|| fail("embedded interface is oversized"))?;
+        if total > MAX_UI_BYTES
+            || name.len() > 256
+            || bytes.is_empty()
+            || relative(name) != Some(name.as_str())
+            || !safe_names.insert(name.to_ascii_lowercase())
+        {
+            return Err(fail("embedded interface has invalid resources"));
+        }
+        key.update((name.len() as u64).to_le_bytes());
+        key.update(name.as_bytes());
+        key.update((bytes.len() as u64).to_le_bytes());
+        key.update(bytes);
+    }
+    let parent = root.join(".standalone-ui-v1");
+    mkdir(&parent)?;
+    let mut key_hex = String::with_capacity(64);
+    for b in key.finalize() {
+        use std::fmt::Write as _;
+        write!(&mut key_hex, "{b:02x}").expect("string")
+    }
+    let generation = parent.join(key_hex);
+    let verify = || -> io::Result<PathBuf> {
+        for (name, bytes) in &files {
+            let dest = generation.join(name);
+            check_ancestors(dest.parent().expect("UI file has parent"))?;
+            if !same(&dest, bytes)? {
+                return Err(fail(
+                    "standalone UI generation differs from the embedded files",
+                ));
+            }
+        }
+        Ok(generation.clone())
+    };
+    if is_dir(&generation)? {
+        return verify();
+    }
+    let mut stage = Stage::new(&parent)?;
+    for (name, bytes) in &files {
+        stage.write(name, bytes)?;
+    }
+    if let Err(error) = stage.publish_dir(&generation) {
+        if is_dir(&generation)? {
+            return verify();
+        } // simultaneous verified publisher
+        return Err(error);
+    }
+    verify()
+}
+
+fn crt(root: &Path, files: &[(&str, &[u8])]) -> io::Result<()> {
+    crt_with(root, files, |from, to| fs::hard_link(from, to))
+}
+
+fn crt_with(
+    root: &Path,
+    files: &[(&str, &[u8])],
+    mut link: impl FnMut(&Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
+    if files.len() != CRT_NAMES.len()
+        || files
+            .iter()
+            .zip(CRT_NAMES)
+            .any(|((name, bytes), expected)| *name != expected || bytes.is_empty())
+    {
+        return Err(fail(
+            "standalone Windows build has no approved VC++ runtime payload",
+        ));
+    }
+    let parent = root.join("models");
+    mkdir(&parent)?;
+    let dir = parent.join("higgs-engine");
+    mkdir(&dir)?;
+    let mut present = Vec::new();
+    for (name, _) in files {
+        if regular(&dir.join(name))? {
+            present.push(*name)
+        }
+    }
+    // Do not replace existing complete installations. If a partial old/manual
+    // install differs from this payload, do not silently mix CRT versions.
+    if present.len() == files.len() {
+        return Ok(());
+    }
+    for &(name, bytes) in files {
+        if present.contains(&name) && !same(&dir.join(name), bytes)? {
+            return Err(fail(
+                "partial existing VC++ runtime differs; use the regular Speech Studio installer",
+            ));
+        }
+    }
+    let mut stage = Stage::new(&dir)?;
+    for &(name, bytes) in files {
+        if !present.contains(&name) {
+            stage.write(name, bytes)?
+        }
+    }
+    let mut created = Vec::new();
+    let publish = (|| {
+        for &(name, bytes) in files {
+            let path = dir.join(name);
+            if present.contains(&name) {
+                continue;
+            }
+            match link(&stage.path.join(name), &path) {
+                Ok(()) => created.push((path, bytes)),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists && same(&path, bytes)? => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    })();
+    if publish.is_err() {
+        for (path, bytes) in created.into_iter().rev() {
+            if same(&path, bytes).unwrap_or(false) {
+                let _ = fs::remove_file(path);
+            }
+        }
+    }
+    publish
+}
+pub fn prepare(root: &Path, assets: &dyn tauri::Assets<tauri::Wry>) -> Result<PathBuf, String> {
+    use tauri::utils::assets::AssetKey;
+    let run = || -> io::Result<PathBuf> {
+        check_ancestors(root)?;
+        let mut files = BTreeMap::new();
+        let mut total = 0usize;
+        for (key, _) in assets.iter() {
+            let name =
+                relative(&key).ok_or_else(|| fail("embedded UI contains an invalid path"))?;
+            let bytes = assets
+                .get(&AssetKey::from(name))
+                .ok_or_else(|| fail("embedded UI is unreadable"))?;
+            total = total
+                .checked_add(bytes.len())
+                .ok_or_else(|| fail("embedded UI is oversized"))?;
+            if files.len() >= MAX_ASSETS
+                || total > MAX_UI_BYTES
+                || files.insert(name.to_owned(), bytes.into_owned()).is_some()
+            {
+                return Err(fail("embedded UI is oversized or ambiguous"));
+            }
+        }
+        // Publish the UI only when the CRT setup is valid as well.
+        crt(root, EMBEDDED_CRT)?;
+        ui(root, files)
+    };
+    run().map_err(|e| format!("Unable to prepare standalone Speech Studio resources: {e}"))
+}
+pub fn available() -> bool {
+    !EMBEDDED_CRT.is_empty()
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn scratch(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "speech-standalone-{}-{}-{name}",
+            std::process::id(),
+            STAGES.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&root).unwrap();
+        root
+    }
+    fn assets(text: &str) -> BTreeMap<String, Vec<u8>> {
+        BTreeMap::from([
+            ("index.html".into(), text.as_bytes().to_vec()),
+            ("assets/app.js".into(), b"script".to_vec()),
+        ])
+    }
+    #[test]
+    fn bounded_ui_generation_is_reused_and_changed_without_touching_installed_frontend() {
+        let root = scratch("ui");
+        let user = root.join("frontend/dist");
+        fs::create_dir_all(&user).unwrap();
+        fs::write(user.join("index.html"), b"installed").unwrap();
+        let first = ui(&root, assets("first")).unwrap();
+        assert_eq!(ui(&root, assets("first")).unwrap(), first);
+        let second = ui(&root, assets("second")).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(fs::read(first.join("index.html")).unwrap(), b"first");
+        assert_eq!(fs::read(second.join("index.html")).unwrap(), b"second");
+        assert_eq!(fs::read(user.join("index.html")).unwrap(), b"installed");
+        let mut forged = assets("bad");
+        forged.insert("../foreign.txt".into(), b"bad".to_vec());
+        assert!(ui(&root, forged).is_err());
+        assert!(!root.join("foreign.txt").exists());
+        fs::write(second.join("index.html"), b"edited").unwrap();
+        assert!(ui(&root, assets("second")).is_err());
+    }
+    #[test]
+    fn crt_rolls_back_a_partial_publication_and_retry_preserves_unrelated_files() {
+        let root = scratch("crt");
+        let dir = root.join("models/higgs-engine");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("foreign.dll"), b"user library").unwrap();
+        let files: Vec<_> = CRT_NAMES
+            .iter()
+            .map(|n| (*n, b"fixture microsoft dll".as_slice()))
+            .collect();
+        let mut n = 0;
+        assert!(crt_with(&root, &files, |from, to| {
+            n += 1;
+            if n == 2 {
+                Err(fail("simulated sharing violation"))
+            } else {
+                fs::hard_link(from, to)
+            }
+        })
+        .is_err());
+        assert!(files.iter().all(|(name, _)| !dir.join(name).exists()));
+        assert_eq!(fs::read(dir.join("foreign.dll")).unwrap(), b"user library");
+        crt(&root, &files).unwrap();
+        crt(&root, &files).unwrap();
+        assert!(files
+            .iter()
+            .all(|(name, bytes)| same(&dir.join(name), bytes).unwrap()));
+        assert_eq!(fs::read(dir.join("foreign.dll")).unwrap(), b"user library");
+    }
+    #[test]
+    fn partial_foreign_runtime_is_not_overwritten() {
+        let root = scratch("foreign");
+        let dir = root.join("models/higgs-engine");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(CRT_NAMES[0]), b"other version").unwrap();
+        let files: Vec<_> = CRT_NAMES
+            .iter()
+            .map(|n| (*n, b"fixture microsoft dll".as_slice()))
+            .collect();
+        assert!(crt(&root, &files).is_err());
+        assert_eq!(fs::read(dir.join(CRT_NAMES[0])).unwrap(), b"other version");
+        assert!(!dir.join(CRT_NAMES[1]).exists());
+    }
+}
