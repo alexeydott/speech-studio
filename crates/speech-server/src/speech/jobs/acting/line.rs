@@ -43,6 +43,8 @@ pub(super) struct PauseMeasurement {
     #[serde(skip)]
     dry_frames: usize,
     #[serde(skip)]
+    dry_envelope_frames: usize,
+    #[serde(skip)]
     inserted_frames: Option<[usize; 2]>,
 }
 
@@ -71,6 +73,15 @@ fn final_gap_matches(goal: &PauseGoal, measured: &PauseMeasurement, [a, b]: [u32
         && measured
             .inserted_frames
             .is_none_or(|[from, to]| a as usize <= from && to <= b as usize)
+}
+
+fn consistent_envelope(m: &PauseMeasurement, envelope: [u32; 2]) -> bool {
+    let Some([a, b]) = m.inserted_frames else {
+        return true;
+    };
+    let expected = m.dry_envelope_frames + (b - a);
+    let delta = (envelope[1] - envelope[0]) as f64 - expected as f64;
+    gap_matches_target(delta * 1000. / f64::from(SR), 0)
 }
 
 fn pause_frames_for_edit(dry_frames: usize, target_ms: u32) -> usize {
@@ -132,12 +143,26 @@ pub(super) fn lexical_pause_timings(words: &mut Vec<crate::voices::ref_pick::Wor
     });
 }
 
+pub(super) fn stored_line_timings(raw: &mut Vec<(String, f64, f64)>) {
+    use crate::voices::ref_pick::Word;
+    let mut words = std::mem::take(raw)
+        .into_iter()
+        .map(|(word, start, end)| Word { word, start, end })
+        .collect();
+    lexical_pause_timings(&mut words);
+    *raw = words
+        .into_iter()
+        .map(|w| (w.word, w.start, w.end))
+        .collect();
+}
+
 /// Ephemeral proof for the exact, newly staged output of an already verified line.
 /// It is never persisted on a Take and is not accepted from a request or archive.
 pub(super) struct CheckedPause<'a> {
     line: &'a Line,
     measured: &'a [PauseMeasurement],
     output_hash: String,
+    final_native: &'a SourcePause,
     reading_and_cut: String,
     dry_long_pause: bool,
 }
@@ -166,6 +191,7 @@ impl<'a> CheckedPause<'a> {
         take: &Take,
         path: &Path,
         words: &[crate::voices::ref_pick::Word],
+        raw: &[(String, f64, f64)],
         acoustic_flags: &mut Vec<String>,
     ) -> Result<Vec<f64>, String> {
         self.verify_output(take, path)?;
@@ -175,6 +201,9 @@ impl<'a> CheckedPause<'a> {
             .collect();
         let span = Some([0., take.duration]);
         let Ok(comparison) = line::compare(&self.line.projection, &heard, span, span) else {
+            return Ok(Vec::new());
+        };
+        let Ok(original) = line::compare(&self.line.projection, raw, span, span) else {
             return Ok(Vec::new());
         };
         let mut allowed = vec![0.0; words.len()];
@@ -193,10 +222,27 @@ impl<'a> CheckedPause<'a> {
             let Ok([a, b]) = comparison.gap(m.after) else {
                 continue;
             };
-            let actual_ms = (b - a) * 1000.;
-            // Allow only the residual actually inserted in this one gap. A long
-            // silence somewhere else (or even an overshoot here) is still a defect.
-            if gap_matches_target(actual_ms, m.target_ms)
+            let Some((left, right, envelope)) =
+                original.pause_word_frames(&self.line.projection, raw, m.after, SR)
+            else {
+                continue;
+            };
+            // Joined lexical QC and raw recognition must describe the same two words.
+            if line::reported_frames([a, b], SR) != Some(envelope) {
+                continue;
+            }
+            let Some(core) = self.final_native.observed(left, right, envelope) else {
+                continue;
+            };
+            let goal = PauseGoal {
+                after: m.after,
+                ms: m.target_ms,
+            };
+            // Compare the acoustic goal with acoustic duration. Compare the ASR clock
+            // only with the original ASR clock plus precisely the inserted residual.
+            // Never waive a relocated seam, a materially changed ASR envelope, or extra silence.
+            if final_gap_matches(&goal, m, core)
+                && consistent_envelope(m, envelope)
                 && gap_contains_insertion([a, b], [start, end])
             {
                 if allowed[i] != 0.0 {
@@ -210,11 +256,16 @@ impl<'a> CheckedPause<'a> {
         // interval is confirmed at its exact boundary and dry QC didn't raise
         // this suspect, only the edit caused the final longest-quiet-run flag.
         // Never clear a pre-existing suspect or any other acoustic flag.
-        if unmatched == 0 && !self.dry_long_pause {
+        let other_long = words.windows(2).enumerate().any(|(i, w)| {
+            allowed[i] == 0. && w[1].start - w[0].end >= crate::audio::flags::LONG_PAUSE_SECS
+        });
+        if unmatched == 0 && !self.dry_long_pause && !other_long {
             acoustic_flags.retain(|flag| flag != "long_pause");
         }
         Ok(allowed)
     }
+
+
 }
 
 #[cfg(test)]
@@ -250,11 +301,14 @@ fn apply_observed(
         if goal.ms == 0 || goal.ms > PAUSE_LIMIT_MS {
             return Err(unsupported());
         }
-        let [a, b] = comparison
+        let (left, right, gap) = comparison
             .pause_word_frames(projection, heard, goal.after, SR)
-            .and_then(|(left, right, gap)| pcm?.observed(left, right, gap))
+            .ok_or_else(|| fail(Status::Inapplicable, Reason::FailedQc))?;
+        let [a, b] = pcm
+            .and_then(|pcm| pcm.observed(left, right, gap))
             .ok_or_else(|| fail(Status::Inapplicable, Reason::FailedQc))?
             .map(|n| n as usize);
+        let dry_envelope_frames = (gap[1] - gap[0]) as usize;
         if a < last || b > samples.len() {
             return Err(unsupported());
         }
@@ -291,6 +345,7 @@ fn apply_observed(
             inserted_ms: ms(need),
             final_ms: None,
             dry_frames,
+            dry_envelope_frames,
             inserted_frames,
         });
     }
@@ -475,7 +530,7 @@ impl LineProof {
                 .targets
                 .insert(format!("pause:{at}"), f64::from(a.ms));
         }
-        d.input_key = key(&(&d.input_key, &goals, "checked-line-pause-v1"))?;
+        d.input_key = key(&(&d.input_key, &goals, "checked-line-pause-native-v2"))?;
         d.target_key = key(&(&d.target_key, reviewed, &goals, "line-v1"))?;
         d.plan
             .provenance
@@ -542,6 +597,8 @@ impl Line {
         path: &Path,
         measured: &'a [PauseMeasurement],
         dry: &crate::audio::qc::Check,
+        final_native: &'a SourcePause,
+        hash:&str,
     ) -> Result<CheckedPause<'a>, String> {
         let mut total = 0u32;
         let mut previous_end = 0;
@@ -577,13 +634,14 @@ impl Line {
             }
             total = total.checked_add(m.inserted_ms).ok_or_else(stale)?;
         }
-        if total == 0 || total > TOTAL_LIMIT_MS {
+        if total == 0 || total > TOTAL_LIMIT_MS || source::hash(path)?!=hash {
             return Err(stale());
         }
         Ok(CheckedPause {
             line: self,
             measured,
-            output_hash: source::hash(path)?,
+            output_hash: hash.into(),
+            final_native,
             reading_and_cut: CheckedPause::key(take)?,
             dry_long_pause: dry
                 .notes
@@ -612,13 +670,10 @@ impl Line {
             if g.after != m.after || g.ms != m.target_ms {
                 return Err(stale());
             }
-            let core = result
-                .pause_word_frames(&self.projection, &check.timed, g.after, SR)
-                .and_then(|(l, r, gap)| pcm?.observed(l, r, gap))
-                .ok_or_else(|| fail(Status::Inapplicable, Reason::FailedQc))?;
-            if !final_gap_matches(g, m, core) {
-                return Err(fail(Status::Inapplicable, Reason::FailedQc));
-            }
+            let (l,r,envelope)=result.pause_word_frames(&self.projection,&check.timed,g.after,SR)
+                .ok_or_else(||fail(Status::Inapplicable,Reason::FailedQc))?;
+            let core=pcm.and_then(|pcm|pcm.observed(l,r,envelope)).ok_or_else(||fail(Status::Inapplicable,Reason::FailedQc))?;
+            if !final_gap_matches(g,m,core) || !consistent_envelope(m,envelope) {return Err(fail(Status::Inapplicable,Reason::FailedQc));}
             m.final_ms =
                 Some((f64::from(core[1] - core[0]) * 1000. / f64::from(SR)).round() as u32);
         }
@@ -715,6 +770,7 @@ mod tests {
             inserted_ms: 0,
             final_ms: None,
             dry_frames: SR as usize * 75 / 1000,
+            dry_envelope_frames: SR as usize * 75 / 1000,
             inserted_frames: None,
         };
         heard[1].1 = 0.25;

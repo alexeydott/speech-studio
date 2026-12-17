@@ -1338,7 +1338,7 @@ fn execute_session(
         .tempdir()
         .map_err(|_| "acting_store_failed")?;
     let b = block(&project, bid)?;
-    let (take, _, path, _) = render_arm(
+    let (take, _, path, line_evidence) = render_arm(
         p,
         pid,
         bid,
@@ -1378,6 +1378,10 @@ fn execute_session(
         || take.duration > SESSION_MAX_SECONDS as f64
     {
         return Err(unsupported());
+    }
+    if let Some((_,hash)) = line_evidence {
+        use sha2::{Digest,Sha256};
+        if format!("{:x}",Sha256::digest(&bytes))!=hash{return Err(stale());}
     }
     // Both authorization and physical evidence must still be live after readback.
     d.verify_session_audition(p, pid, bid)?;
@@ -1436,7 +1440,7 @@ fn render_arm(
         &Path,
         Option<&line::CheckedPause<'_>>,
     ) -> Result<crate::audio::qc::Check, String>,
-) -> Result<(Take, Fit, PathBuf, Option<String>), String> {
+) -> Result<(Take, Fit, PathBuf, Option<(String,String)>), String> {
     d.live()?;
     let (mut take, mut samples, mut fit) = render::synth(arm, project, b, run)?;
     if d.is_private_session() && samples.len() > SESSION_MAX_SECONDS * SR as usize {
@@ -1457,7 +1461,7 @@ fn render_arm(
     if let Some(line) = &arm.line {
         let original = samples.len();
         // Read the actual staged bytes for both recognition and acoustic verification.
-        // A focus-only plan does not need a decoder or a new pause-specific length cap.
+        // Marking just a focus is currently listen-only; the line render has at least one verified pause.
         let mut evidence = line_input_hash.as_ref().map(|hash| {
             line::staged_pause_evidence(&tmp, &take, samples.len(), hash, &|| d.live().is_err())
         }).transpose()?;
@@ -1494,14 +1498,12 @@ fn render_arm(
             }
             let (now, rev) = storage::load_with_revision(&p.workspace, pid)?;
             d.verify(p, pid, bid, &now, rev)?;
-            let reviewed = line.checked_pause(&take, &final_wav, &measurements, &checked)?;
+            let hash=source::hash(&final_wav)?;
+            evidence=Some(line::staged_pause_evidence(&final_wav,&take,samples.len(),&hash,&|| d.live().is_err())?);
+            let reviewed = line.checked_pause(&take,&final_wav,&measurements,&checked,evidence.as_ref().ok_or_else(stale)?,&hash)?;
             checked = check(project, b, &take, &final_wav, Some(&reviewed)).inspect_err(|_| {
                 tracing::warn!(stage = "line_edited_check", "acting candidate rejected");
             })?;
-            reviewed.verify_output(&take, &final_wav)?;
-            let hash=source::hash(&final_wav)?;
-            evidence=Some(line::staged_pause_evidence(&final_wav,&take,samples.len(),&hash,&|| d.live().is_err())?);
-            // The held snapshot and the ASR proof refer to exactly the same bytes.
             reviewed.verify_output(&take, &final_wav)?;
             published_hash=Some(hash);
             let (now, rev) = storage::load_with_revision(&p.workspace, pid)?;
@@ -1517,14 +1519,16 @@ fn render_arm(
             / f64::from(SR);
         take.tidy = Some(kept);
         take.tidy_pauses = Some(kept);
-        if let Some(hash) = published_hash {
-            if source::hash(&tmp)? != hash { return Err(stale()); }
-        }
+        let hash=published_hash.ok_or_else(stale)?;
+        if source::hash(&tmp)?!=hash{return Err(stale());}
         line.final_check(take.duration, &checked, &mut measurements, evidence.as_ref())
             .inspect_err(|_| {
                 tracing::warn!(stage = "line_pause_verification", "acting candidate rejected");
             })?;
-        timing = Some(serde_json::to_string(&measurements).map_err(|_| unsupported())?);
+        // Private comparison used the unchanged ASR punctuation. Public/exported
+        // take timing remains lexical: never make a comma a third spoken word.
+        line::stored_line_timings(&mut checked.timed);
+        timing = Some((serde_json::to_string(&measurements).map_err(|_| unsupported())?,hash));
     }
 
     take.qc = marked(Some(checked), &take.flawed);
@@ -1575,15 +1579,19 @@ fn execute(
             &mut run,
             &mut check,
         )?;
-        let output = source::hash(&tmp)?;
+        let output = if let Some((_, hash))=&timing {
+            if source::hash(&tmp)?!=*hash{return Err(stale());}
+            hash.clone()
+        } else {source::hash(&tmp)?};
         let qc = match &take.qc {
             Some(q) if !q.ok() || take.fit_over || !take.flawed.is_empty() => Qc::Failed,
             Some(q) if q.text_checked => Qc::Passed,
             _ => Qc::Unavailable,
         };
         let mut plan = arm.plan.clone();
-        if let Some(timing) = timing {
+        if let Some((timing,_)) = timing {
             plan.provenance.insert("line_timing".into(), timing);
+            plan.provenance.insert("line_pause_measurement".into(),"native_flac_neighbor_core_v2".into());
         }
         plan.provenance
             .insert("output_sha256".into(), output.clone());
@@ -1649,6 +1657,7 @@ fn execute(
             if source::hash(&tmp)? != output {
                 return Err(stale());
             }
+            let native_line=plan.provenance.contains_key("line_pause_measurement");
             receipts.push(key(&(&plan, &meta, &take))?);
             let destination = takes_dir(p, pid).join(&take.file);
             let per = section(fresh);
@@ -1663,6 +1672,9 @@ fn execute(
             }
             std::fs::hard_link(&tmp, &destination).map_err(|e| e.to_string())?;
             moved.push(destination);
+            // The rollback list now owns this newly linked file; compare with the
+            // measured digest, not with a fresh authority from the staging path.
+            if native_line && source::hash(moved.last().ok_or_else(stale)?)?!=output {return Err(stale());}
         }
         // Same rollback list as the kept audio; commit failure leaves no witness.
         if d.plan.route == Route::TtsStyle {

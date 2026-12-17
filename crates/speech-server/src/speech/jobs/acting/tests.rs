@@ -1227,6 +1227,8 @@ fn reviewed_line_qc_allows_only_the_fresh_inserted_boundary() {
     for case in [
         "exact",
         "clause_punctuation",
+        "wide_envelope",
+        "unrelated_wide_gap",
         "wrong",
         "oversized",
         "dry_long_pause",
@@ -1239,7 +1241,7 @@ fn reviewed_line_qc_allows_only_the_fresh_inserted_boundary() {
         let (s, mut opts, _, sample_bytes, receipt, _) = line_fixture(Storage::Project);
         opts.binding.pauses = Some(vec![Pause {
             after: receipt.anchors[0].after,
-            ms: if case == "out_of_bounds" { 2001 } else { 2000 },
+            ms: if case == "out_of_bounds" {2001} else if matches!(case,"wide_envelope"|"unrelated_wide_gap"){1600}else{2000},
         }]);
         let alive = Arc::new(AtomicBool::new(true));
         let witness = alive.clone();
@@ -1276,14 +1278,21 @@ fn reviewed_line_qc_allows_only_the_fresh_inserted_boundary() {
             &d.plan.losses,
             |req| {
                 let mut s = backend(req)?;
-                s.samples = vec![0.2; 3 * SR as usize];
-                s.samples[SR as usize / 5..SR as usize / 3].fill(0.);
+                if matches!(case,"wide_envelope"|"unrelated_wide_gap") {
+                    s.samples=vec![0.2;5 * SR as usize];
+                    s.samples[(SR as usize*27/100)..(SR as usize*47/100)].fill(0.);
+                } else {
+                    s.samples=vec![0.2;3 * SR as usize];
+                    s.samples[SR as usize/5..SR as usize/3].fill(0.);
+                }
                 Ok(s)
             },
             |_, _, take, path, reviewed| {
                 checks += 1;
                 assert_eq!(checks == 2, reviewed.is_some());
-                let mut delta = (take.duration - 3.).max(0.);
+                let wide=matches!(case,"wide_envelope"|"unrelated_wide_gap");
+                let mut delta=(take.duration-if wide{5.}else{3.}).max(0.);
+                if wide && reviewed.is_some(){assert!((delta-1.4).abs()<1e-9);}
                 if case == "oversized" && reviewed.is_some() {
                     delta += 0.4;
                 }
@@ -1299,8 +1308,9 @@ fn reviewed_line_qc_allows_only_the_fresh_inserted_boundary() {
                         let start = if i == 0 {
                             0.
                         } else {
-                            (i as f64 - 1.) * 0.35 + 1. / 3.
-                        } + if i > boundary { delta } else { 0. };
+                            (i as f64 - 1.) * 0.35 + if wide{0.6}else{1./3.}
+                        } + if i > boundary { delta } else { 0. }
+                          + if case=="unrelated_wide_gap" && reviewed.is_some() && i>=3{1.6}else{0.};
                         Word {
                             word: w.clone(),
                             start,
@@ -1312,9 +1322,15 @@ fn reviewed_line_qc_allows_only_the_fresh_inserted_boundary() {
                     let start = words[0].end;
                     words.insert(1, Word { word: ",".into(), start, end: start + 0.02 });
                 }
+                if wide {
+                    // A real comma in TEXT after the third word; preserve this row
+                    // for the line witness only, never as an additional spoken word on export.
+                    let a=words[2].end;
+                    words.insert(3,Word{word:",".into(),start:a,end:a+0.02});
+                }
                 let features = Features {
                     speech_end_s: words.last().unwrap().end,
-                    max_pause_s: if reviewed.is_some() { 2. } else { 0.15 },
+                    max_pause_s: if reviewed.is_some() {if wide{1.6}else{2.}} else {0.15},
                     ..Default::default()
                 };
                 let mut flags = crate::audio::flags::flags(
@@ -1357,7 +1373,7 @@ fn reviewed_line_qc_allows_only_the_fresh_inserted_boundary() {
                         _ => {}
                     }
                 }
-                let original_rows=words.iter().map(|w|(w.word.clone(),w.start,w.end)).collect();
+                let original_rows:Vec<_>=words.iter().map(|w|(w.word.clone(),w.start,w.end)).collect();
                 let mut q = qc_shared::heard_check_with_reviewed_gaps(
                     take,
                     &take.spoken,
@@ -1374,18 +1390,18 @@ fn reviewed_line_qc_allows_only_the_fresh_inserted_boundary() {
                     |words| {
                         reviewed.map_or_else(
                             || Ok(Vec::new()),
-                            |r| r.gap_allowances(&swapped, path, words, &mut flags),
+                            |r| r.gap_allowances(&swapped, path, words, &original_rows, &mut flags),
                         )
                     },
                 )?;
                 if reviewed.is_some() {
                     assert_eq!(
                         q.issues.iter().any(|s| s == "gap"),
-                        matches!(case, "wrong" | "oversized")
+                        matches!(case,"wrong"|"oversized"|"unrelated_wide_gap")
                     );
                     assert_eq!(
                         flags.iter().any(|s| s == "long_pause"),
-                        matches!(case, "wrong" | "oversized" | "dry_long_pause")
+                        matches!(case,"wrong"|"oversized"|"dry_long_pause"|"unrelated_wide_gap")
                     );
                 }
                 q.timed=original_rows;
@@ -1404,10 +1420,42 @@ fn reviewed_line_qc_allows_only_the_fresh_inserted_boundary() {
         let p = s.load();
         let b = block(&p, "b17").unwrap();
         assert!(b.active.is_none() && b.approved_take.is_none());
-        if case=="exact" {
+        if matches!(case,"exact"|"wide_envelope") {
             assert!(answer.is_ok(), "{answer:?}");
             assert_eq!(b.takes.len(), 1);
             assert!(b.takes[0].qc.as_ref().unwrap().ok());
+            if case=="wide_envelope" {
+                let proof=ctx::frozen(&p,"b17",b.takes[0].n).unwrap();
+                assert_eq!(proof.provenance["line_pause_measurement"],"native_flac_neighbor_core_v2");
+                let timing:Vec<Value>=serde_json::from_str(&proof.provenance["line_timing"]).unwrap();
+                assert_eq!((timing[0]["dry_ms"].as_u64(),timing[0]["inserted_ms"].as_u64(),timing[0]["final_ms"].as_u64()),(Some(200),Some(1400),Some(1600)));
+                let q=b.takes[0].qc.as_ref().unwrap();
+                assert_eq!(q.timed.len(),5);
+                assert_eq!(q.timed.iter().map(|(w,_,_)|w.as_str()).collect::<Vec<_>>(),["Я","же","сказал","что","вернусь"]);
+                assert!((q.timed[1].1-2.0).abs()<1e-9);
+                // The real retained project now has a single inactive candidate. Explicitly
+                // accept only in this isolated synthetic fixture and exercise the normal book export.
+                s.use_first(&d).unwrap();
+                let opts=ExportOpts{format:"wav".into(),chapter:None,per_block:false,part_minutes:None,
+                    per_chapter:false,stems:false,allow_duration:false,allow_unvoiced:false,
+                    quality:crate::audio::media::Quality{rate:Some(SR),..Default::default()}};
+                let files=export(&s.p,&s.pid,&opts,&|_|{}).unwrap();
+                let dir=s.p.workspace.join(&s.pid).join("exports");
+                let timing:Value=serde_json::from_slice(&fs::read(dir.join(files["timings"].as_str().unwrap())).unwrap()).unwrap();
+                let row=&timing["blocks"][0];
+                assert_eq!(row["text"],TEXT);
+                let shown=row["words"].as_array().unwrap();
+                assert_eq!(shown.len(),TEXT.split_whitespace().count()); // read-along's exact, not weighted fallback
+                assert_eq!(shown[1]["word"],"же");
+                let offset=shown[0]["start"].as_f64().unwrap();
+                assert!((shown[1]["start"].as_f64().unwrap()-offset-2.).abs()<0.005);
+                let srt=fs::read_to_string(dir.join(files["subtitles"].as_str().unwrap())).unwrap();
+                assert!(srt.contains(TEXT));
+                let lrc=files["subtitle_files"].as_array().unwrap().iter().find_map(|p|p.as_str().filter(|v|v.ends_with(".lrc"))).unwrap();
+                assert_eq!(fs::read_to_string(dir.join(lrc)).unwrap().matches('<').count(),shown.len());
+                let html=fs::read_to_string(dir.join(files["player"].as_str().unwrap())).unwrap();
+                assert!(html.contains(TEXT) && !html.contains(r#""word":",""#));
+            }
         } else {
             assert!(answer.is_err(), "{case}");
             assert!(b.takes.is_empty());

@@ -75,7 +75,7 @@ words**, not a distance between recognizer timestamps. All three existing
 mark is admissible only when it matches the punctuation in both saved and
 pronounced text. A dictionary-created hyphenated word still cannot be split.
 A clip longer than 24 seconds, clipped samples, or a disputed gap permit
-listening, not a pause claim. Failed rechecking revokes its transient plan;
+listening, not a pause claim. `source_pause_unverified` revokes its transient plan;
 it does not modify the recording or approve an alternative.
 
 For a generated line, remeasure the decoded native samples of the exact
@@ -84,3 +84,11 @@ edit is needed. Insert digital silence only within the verified low-energy
 core; retain the ordinary quality gates and recheck any insertion on the
 final FLAC. An observation is not a verdict on lexical stress, Mandarin
 tone, phrase focus, or listener preference.
+
+For long intentional insertions the ordinary recognition checks receive only
+the duration actually inserted at the exact rechecked gap. The final FLAC is
+held to the acoustic target; the recognition clock is compared only with its
+own earlier envelope plus that insertion. Other long gaps and ordinary
+quality flags remain visible. New retained plans identify these measurements
+as `native_flac_neighbor_core_v2`. Older projects remain readable and are
+not retrospectively described as having acoustic evidence.

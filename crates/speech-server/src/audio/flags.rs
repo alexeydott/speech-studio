@@ -8,6 +8,8 @@
 
 use realfft::RealFftPlanner;
 
+/// Existing minimum for the ordinary long-pause suspect, in seconds.
+pub(crate) const LONG_PAUSE_SECS: f64 = 1.2;
 /// Every kind, in the order the settings list them.
 #[cfg(test)]
 pub const KINDS: [&str; 10] = ["defect", "clipping", "length", "edge", "long_pause", "little_speech", "loudness", "pause_noise", "audio_repeat", "whistle"];
@@ -268,7 +270,7 @@ pub fn flags(f: &Features, want: &[String], text: &str, norm: Norm, pauses: crat
     // one internal gap is compared with the longest inserted internal pause: an edge or trailing pause allows nothing here,
     // and several shorter pauses do not add up to one long one
     let asked_inner = if pauses.max_inner_s > 0.0 { pauses.max_inner_s } else { pauses.max_s.min(pauses.inserted_inner_s.max(0.0)) };
-    if on("long_pause") && f.max_pause_s >= 1.2 && f.max_pause_s > asked_inner + 0.3 {
+    if on("long_pause") && f.max_pause_s >= LONG_PAUSE_SECS && f.max_pause_s > asked_inner + 0.3 {
         out.push("long_pause".into());
     }
     if on("edge") && f.edge_db >= -20.0 {

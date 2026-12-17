@@ -186,7 +186,7 @@ pub(super) fn check(
         // gate must still compare that mark against saved and prepared text.
         let raw_line_times=if d.line.is_some() {
             if take.cut.is_some() {return Err(stale());}
-            let raw=heard.words.iter().map(|w|(w.word.clone(),w.start,w.end)).collect();
+            let raw:Vec<_>=heard.words.iter().map(|w|(w.word.clone(),w.start,w.end)).collect();
             line::lexical_pause_timings(&mut heard.words);
             Some(raw)
         } else {None};
@@ -202,7 +202,7 @@ pub(super) fn check(
             |words| {
                 reviewed.map_or_else(
                     || Ok(Vec::new()),
-                    |r| r.gap_allowances(take, path, words, &mut flags),
+                    |r| r.gap_allowances(take, path, words, raw_line_times.as_deref().ok_or_else(stale)?, &mut flags),
                 )
             },
         )
