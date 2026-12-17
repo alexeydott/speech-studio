@@ -326,10 +326,10 @@ mod tests {
             project.settings.auto_stress = false;
             let block = project.blocks().next().unwrap();
             let bid = block.id.clone();
-            let key = block_key(&p, &project, block).unwrap();
-            let projection = acting::author_projection_bounded(
+            let (projection, key) = acting::author_projection_bounded(
                 &p, &project, block, &block.text, "ru", 16 * 1024,
             ).unwrap();
+            assert_eq!(key, block_key(&p, &project, block).unwrap());
             assert_eq!(projection.source, source);
             if acute {
                 assert!(projection.pronounced.contains('\u{0301}'));
