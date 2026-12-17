@@ -290,6 +290,7 @@ pub(super) fn reopen(
                 neutral: None,
                 line: None,
                 rhythm: None,
+                replay_dictionary: None,
                 consumed: Arc::new(AtomicBool::new(true)),
                 receipts: Default::default(),
                 lease: Some(lease.clone()),

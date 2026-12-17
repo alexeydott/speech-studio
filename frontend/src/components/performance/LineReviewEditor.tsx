@@ -122,6 +122,7 @@ function LineWorkspace({ pid, block, scope, onCompare, onMeasuredStyle }: Props 
   }
 
   function install(value: LineReview) {
+    releaseAudio();
     const problem = checkLineReview(value, line.reading, pid, block.id, scope.revision);
     setIssue(problem);
     if (problem) { setReview(undefined); return; }
@@ -129,11 +130,12 @@ function LineWorkspace({ pid, block, scope, onCompare, onMeasuredStyle }: Props 
     setLanguage(false); setPronunciation(false);
   }
 
-  async function run(work: (signal: AbortSignal) => Promise<void>) {
+  async function run(work: (signal: AbortSignal) => Promise<void>, keepReviewNotice = false) {
     if (op.current) return;
     const request = new AbortController();
     op.current = request;
-    setBusy(true); setIssue(undefined); setError("");
+    setBusy(true);
+    if (!keepReviewNotice) { setIssue(undefined); setError(""); }
     try { await work(request.signal); }
     catch (e) { if (!request.signal.aborted) setError(errorText(e)); }
     finally { if (op.current === request) { op.current = null; if (!request.signal.aborted) setBusy(false); } }
@@ -160,11 +162,15 @@ function LineWorkspace({ pid, block, scope, onCompare, onMeasuredStyle }: Props 
 
   const canCorrectTranscript = !!(line.live && !line.live.retained && review?.canEditTranscript === true);
   const correction = !!(canCorrectTranscript && review && transcript !== review.transcript);
+  // Unverified pause/focus edits cannot authorize a plan. In live review only,
+  // the server can still return the original, unedited word intervals.
+  const canListenWords = !dirty || (!!line.live && !correction && Object.keys(edits).length === 0);
 
   async function recheck(signal: AbortSignal) {
     if (!review) return;
     const timings = line.live ? review.timings.map(({id,from,to}) => ({id,from,to})) : Object.entries(edits).map(([id, edit]) => ({ id, ...edit }));
     if (timings.some(x => !verifyAudioRange(review.audio, x.from, x.to))) { setIssue("ambiguousAnchor"); return; }
+    releaseAudio();
     const result = await line.recheck({ review: review.id, transcript, timings, anchors: correction ? [] : anchors }, signal);
     if (signal.aborted) return;
     if (result.id === review.id) { setIssue("staleReading"); return; }
@@ -193,11 +199,13 @@ function LineWorkspace({ pid, block, scope, onCompare, onMeasuredStyle }: Props 
   }
 
   async function listen(from: number, to: number, signal: AbortSignal) {
-    if (!review || !verifyAudioRange(review.audio, from, to)) { setIssue("ambiguousAnchor"); return; }
+    if (!canListenWords || !review || !verifyAudioRange(review.audio, from, to)) { setIssue("ambiguousAnchor"); return; }
+    // Do not leave a previously fetched clip available if the current scope
+    // or recording is rejected by the server.
+    releaseAudio();
     const audio = await line.listen(review.id, from, to, signal);
     if (signal.aborted) return;
     const next = URL.createObjectURL(audio);
-    releaseAudio();
     audioUrl.current = next;
     setUrl(next);
   }
@@ -248,6 +256,7 @@ function LineWorkspace({ pid, block, scope, onCompare, onMeasuredStyle }: Props 
         {canCorrectTranscript && <p>{t("actingLine.lexicalCorrection")}</p>}
         <ul className="space-y-1">{review.timings.map(unit => {
           const timing = edits[unit.id] ?? unit;
+          const playback = line.live ? unit : timing;
           function adjust(edge: "from" | "to", value: number) {
             setEdits({ ...edits, [unit.id]: { from: timing.from, to: timing.to, [edge]: value } });
             invalidate();
@@ -259,9 +268,10 @@ function LineWorkspace({ pid, block, scope, onCompare, onMeasuredStyle }: Props 
                 onChange={e => adjust("from",e.target.valueAsNumber)} /></label>
               <label>{t("actingCapture.to")} <input {...help.control("anchors")} type="number" readOnly={!!line.live} className={inputStyle} value={Number.isNaN(timing.to) ? "" : timing.to}
                 onChange={e => adjust("to",e.target.valueAsNumber)} /></label>
-              <button {...help.control("anchors")} type="button" className={reviewButton} disabled={dirty || !verifyAudioRange(review.audio,timing.from,timing.to)} onClick={() =>
-                void run(signal => listen(Math.max(review.audio.from,timing.from - Math.floor(review.audio.sampleRate / 4)),
-                  Math.min(review.audio.to,timing.to + Math.floor(review.audio.sampleRate / 4)),signal))}>{t("actingLine.word")}</button>
+              <button {...help.control("anchors")} type="button" className={reviewButton}
+                disabled={!canListenWords || !verifyAudioRange(review.audio,playback.from,playback.to)} onClick={() =>
+                  void run(signal => listen(Math.max(review.audio.from,playback.from - Math.floor(review.audio.sampleRate / 4)),
+                    Math.min(review.audio.to,playback.to + Math.floor(review.audio.sampleRate / 4)),signal),dirty)}>{t("actingLine.word")}</button>
             </div>
           </li>;
         })}</ul>

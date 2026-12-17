@@ -29,7 +29,10 @@ pub struct Projection {
     pub engine: String,
     pub map: RangeMap,
     boundaries: Vec<bool>,
+    // Only a confirmed Chinese reading permits the recognizer's comma-width variant.
+    zh_clause_comma: bool,
     protected_pause_seams: Vec<u32>,
+    prepared_pause_seams: [Vec<u32>; 3],
     pub(crate) protected_compounds: Vec<ProtectedCompound>,
 }
 
@@ -424,8 +427,8 @@ pub fn prepare(
 ) -> Result<Projection, String> {
     let (mut d, sn) = draft(source, opts);
     let normalized = d.prepared.text.clone();
-    let ru = language(opts) == "ru";
-    if ru {
+    let lang = language(opts);
+    if lang == "ru" {
         d.prepared.text = annotate(&normalized)?;
     }
 
@@ -436,7 +439,7 @@ pub fn prepare(
         &p.text,
         &p.engine_text,
         sn.map_err(|e| format!("normalization: {e:?}"))?,
-        ru,
+        lang,
     )
     .map_err(|e| format!("reading projection: {e:?}"))
 }
@@ -455,7 +458,7 @@ impl Projection {
             pronounced,
             engine,
             sn?,
-            language(opts) == "ru",
+            language(opts),
         )
     }
 
@@ -465,8 +468,9 @@ impl Projection {
         u: &str,
         e: &str,
         sn: TextMap,
-        ru: bool,
+        lang: &str,
     ) -> Result<Self, Status> {
+        let ru = lang == "ru";
         sn.check(source, n)?;
         let nu = pronunciation(n, u, ru)?;
         let ue = adaptation(u, e, ru)?;
@@ -478,10 +482,12 @@ impl Projection {
                 boundaries[step.src[0] as usize + 1..step.src[1] as usize].fill(false);
             }
         }
+        let seams = |compounds: &[ProtectedCompound]| -> Vec<u32> {
+            compounds.iter().flat_map(|c| c.seams.iter().flat_map(|&i| [i, i + 1])).collect()
+        };
+        let prepared_pause_seams = [n, u, e].map(|text| seams(&protected_compounds(text, ru)));
         let protected_compounds = protected_compounds(source, ru);
-        let protected_pause_seams = protected_compounds.iter()
-            .flat_map(|compound| compound.seams.iter().flat_map(|&after| [after, after + 1]))
-            .collect();
+        let protected_pause_seams = seams(&protected_compounds);
         Ok(Self {
             source: source.into(),
             normalized: n.into(),
@@ -494,7 +500,9 @@ impl Projection {
                 ue,
             },
             boundaries,
+            zh_clause_comma: lang == "zh",
             protected_pause_seams,
+            prepared_pause_seams,
             protected_compounds,
         })
     }
@@ -535,11 +543,41 @@ impl Projection {
         }
         Ok(ranges)
     }
+    /// The source and the actually pronounced reading must both contain one
+    /// phrase. A dictionary can turn one source word into two clauses.
+    pub(crate) fn checked_line_focus(&self, f: &Focus) -> Result<(), Status> {
+        let [_, pronounced, _] = self.focus(f)?;
+        if self.protected_compounds.iter().any(|c| {
+            c.source[0] < f.to && f.from < c.source[1]
+                && !(f.from <= c.source[0] && c.source[1] <= f.to)
+        }) {
+            return Err(Inapplicable);
+        }
+        let phrase = super::types::scalar_slice(&self.pronounced, pronounced)?;
+        let chars: Vec<_> = phrase.chars().collect();
+        for (i, &ch) in chars.iter().enumerate() {
+            if ch.is_alphanumeric() || unicode_normalization::char::is_combining_mark(ch)
+                || matches!(ch, ' ' | '\t' | '\u{a0}' | '\u{202f}' | '\u{3000}' | '+'
+                    | '-' | '\u{2010}' | '\u{2011}' | '\u{ad}')
+            {
+                continue;
+            }
+            // A number from the existing atomic map is not a clause mark.
+            if matches!(ch, '.' | ',' | ':' | '/')
+                && i.checked_sub(1).and_then(|j| chars.get(j)).is_some_and(|c| c.is_numeric())
+                && chars.get(i + 1).is_some_and(|c| c.is_numeric())
+            {
+                continue;
+            }
+            return Err(Inapplicable);
+        }
+        Ok(())
+    }
     pub fn pause(&self, mut after: u32) -> Result<u32, Status> {
         if !self.permitted(after) || after == 0 || self.protected_pause_seams.binary_search(&after).is_ok() {
             return Err(Inapplicable);
         }
-        for (src, dst, map) in self.stages() {
+        for ((src, dst, map), seams) in self.stages().into_iter().zip(&self.prepared_pause_seams) {
             map.check(src, dst)?;
             let edge = map
                 .steps
@@ -564,6 +602,9 @@ impl Projection {
                         target = s.dst[1];
                     }
                 }
+            }
+            if seams.binary_search(&target).is_ok() {
+                return Err(Inapplicable);
             }
             after = target;
         }

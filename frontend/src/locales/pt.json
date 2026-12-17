@@ -129,6 +129,7 @@
     "sessionOnly": "A gravação da sessão serve apenas para revisão, não para gerar tomada.",
     "reopened": "Gravação salva no projeto. Analise e confirme novamente antes de gerar uma tomada.",
     "recheckRequired": "Revise a gravação novamente. Editar palavras ou tempos não confirma uma divergência.",
+    "sourcePauseUnverified": "A gravação não confirma uma pausa silenciosa neste ponto. Ouça as duas palavras e escolha outro ponto ou remova a marcação. O áudio não foi alterado. Se a gravação tiver mais de 24 segundos ou estiver saturada, use uma gravação mais curta e sem distorção.",
     "pronunciationRequired": "Confirme primeiro o idioma falado e a pronúncia.",
     "wer": "Taxa de erro por palavra: {{percent}}%",
     "cer": "Taxa de erro por caractere: {{percent}}%",

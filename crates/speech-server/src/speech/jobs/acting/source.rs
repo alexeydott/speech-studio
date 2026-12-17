@@ -96,13 +96,21 @@ fn library(p: &SpeechPaths, v: &str) -> Result<voices::ReferenceSnapshot, String
     voices::reference_snapshot(&p.voices_dir, &name)
 }
 
-fn library_origin(snapshot: &mut voices::ReferenceSnapshot) -> Result<String, String> {
+fn library_origin(snapshot: &voices::ReferenceSnapshot, digest: &str) -> Result<String, String> {
     key(&(
-        snapshot.sha256()?,
+        digest,
         snapshot.voice.card.rotate,
         snapshot.voice.transcript.as_deref(),
         snapshot.words.as_ref(),
     ))
+}
+
+/// For a direct library reference, both identities depend on the same opened
+/// audio. Hash it once, using the card/words from that same snapshot.
+pub(super) fn library_identities(p: &SpeechPaths, v: &str) -> Result<(String, String), String> {
+    let mut snapshot = library(p, v)?;
+    let digest = snapshot.sha256()?;
+    Ok((key(&(v, &digest))?, library_origin(&snapshot, &digest)?))
 }
 
 pub(super) fn fingerprint(
@@ -130,16 +138,24 @@ pub(super) fn origin(
     b: &Block,
     v: &str,
     source: Source,
+    rules: Option<&Compiled>,
 ) -> Result<String, String> {
     match source {
         Source::Library => {
-            library_origin(&mut library(p, v)?)
+            let mut snapshot = library(p, v)?;
+            let digest = snapshot.sha256()?;
+            library_origin(&snapshot, &digest)
         }
         Source::OwnRef => key(&(hash(&own_path(p, pid, b)?)?, &b.own_ref)),
         _ => {
             let (left, take) = sp::continuation_source(project, b).ok_or_else(stale)?;
             let path = crate::speech::review_montage::take_path(p, pid, take)?;
-            if take.key != block_key(p, project, left)? {
+            let current = if let Some(rules) = rules {
+                block_key_with(p, project, left, rules)
+            } else {
+                block_key(p, project, left)?
+            };
+            if take.key != current {
                 return Err(stale());
             }
             key(&(left, take, hash(&path)?))
@@ -362,7 +378,7 @@ pub(super) fn pin(
     let mut previous = None;
     let mut matching = None;
     let mut start = 0.;
-    let source_hash = origin(p, pid, project, b, v, source)?;
+    let source_hash = origin(p, pid, project, b, v, source, None)?;
     let text = match source {
         Source::OwnRef => {
             let r = b.own_ref.as_ref().ok_or_else(stale)?;
@@ -491,7 +507,7 @@ pub(super) fn pin(
     };
     let text = text.filter(|s| !s.trim().is_empty() && compile::needs_transcript(mode));
     let audio = pcm(&wav, start)?;
-    if source_hash != origin(p, pid, project, b, v, source)?
+    if source_hash != origin(p, pid, project, b, v, source, None)?
         || fp != fingerprint(p, pid, b, v, source, kind)?
     {
         return Err(stale());

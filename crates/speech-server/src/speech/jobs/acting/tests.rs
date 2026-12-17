@@ -946,7 +946,10 @@ fn line_fixture_with_similarity(
     hash.update(b"pcm_s16le_mono\0");
     hash.update(SR.to_le_bytes());
     for n in 0..(3 * SR) {
-        let v = (n as f32 * 0.042).sin().mul_add(2500., 0.) as i16;
+        // Physical quiet in the two synthetic source intervals. The mock
+        // ASR clock alone does not establish these source targets.
+        let v = if (SR/5..SR/2).contains(&n) || (7*SR/10..SR).contains(&n) { 0 }
+            else { (n as f32 * 0.042).sin().mul_add(2500., 0.) as i16 };
         writer.write_sample(v).unwrap();
         hash.update(v.to_le_bytes());
     }
@@ -1039,48 +1042,74 @@ fn line_fixture_with_similarity(
     (s, o, sample, bytes.into_inner(), receipt, mapping)
 }
 
+fn source_witness_fixture(receipt: LineReviewReceipt, bytes: &[u8]) -> LineReviewEvidence {
+    let a=&receipt.context.audio;
+    let waveform=crate::performance::prosody_qc::source_pause::SourcePause::read(
+        bytes, a.sample_rate, a.from, a.to, || false).unwrap();
+    let cores = receipt.anchors.iter().map(|anchor| {
+        let i=receipt.units.iter().rposition(|u|u.source[1]==anchor.after).unwrap();
+        let (l,r)=(receipt.units[i].frames,receipt.units[i+1].frames);
+        waveform.core(l,r,[l[1],r[0]],anchor.frame).unwrap()
+    }).collect::<Vec<_>>();
+    LineReviewEvidence::from_server_review(receipt).unwrap().with_source_pauses(&cores).unwrap()
+}
+
 #[test]
 fn reviewed_line_uses_character_voice_and_publishes_measured_timing() {
-    reviewed_line_timing(1. / 3., 0.5, 0., true, false, true);
+    reviewed_line_timing(1. / 3., 0.5, 0., TimedQuiet::Here, false, true);
 }
 
 #[test]
 fn reviewed_line_rejects_already_oversized_pause_without_publishing() {
     // Character synthesis already left a 500 ms gap at a 300 ms target.
     // Generic word and acoustic QC can pass, but don't claim timing matched.
-    reviewed_line_timing(0.7, 0.7, 0., true, false, false);
+    reviewed_line_timing(0.7, 0.7, 0., TimedQuiet::Here, false, false);
 }
 
 #[test]
 fn reviewed_line_keeps_a_natural_pause_within_timing_tolerance() {
     // An acceptable natural pause should not be shortened or re-rendered.
-    reviewed_line_timing(0.575, 0.575, 0., true, false, true);
+    reviewed_line_timing(0.575, 0.575, 0., TimedQuiet::Here, false, true);
 }
 
 #[test]
 fn reviewed_line_keeps_an_already_acceptable_shorter_pause_without_splicing() {
     // Natural measured gap 225 ms, target 300 ms. Do not demand a
     // splice window for a waveform that needs no corrective edit.
-    reviewed_line_timing(0.425, 0.425, 0., false, false, true);
+    reviewed_line_timing(0.425, 0.425, 0., TimedQuiet::Here, false, true);
 }
 
 #[test]
 fn reviewed_line_preserves_one_gap_and_certifies_the_other_insertion() {
-    reviewed_line_timing(0.425, 0.425, 0., false, true, true);
+    reviewed_line_timing(0.425, 0.425, 0., TimedQuiet::Here, true, true);
+}
+
+#[test]
+fn reviewed_line_rejects_loud_output_under_an_apparent_225ms_asr_pause() {
+    reviewed_line_timing(0.425, 0.425, 0., TimedQuiet::Nowhere, false, false);
 }
 
 #[test]
 fn reviewed_line_rejects_correct_duration_when_the_gap_moves_off_inserted_pcm() {
     // Report a 300 ms gap and passing ordinary QC, but displace both
     // recognized neighbors far enough that the inserted PCM is outside it.
-    reviewed_line_timing(1. / 3., 0.5, 0.16, true, false, false);
+    reviewed_line_timing(1. / 3., 0.5, 0.16, TimedQuiet::Here, false, false);
 }
+
+#[test]
+fn reviewed_line_does_not_borrow_an_equally_long_real_pause_at_another_word_boundary() {
+    // Same 3-s waveform length, exact text, five ASR spans, goal and 225-ms total quiet
+    // as the positive no-splice twin; only the quiet moves from the first to the last join.
+    reviewed_line_timing(0.425, 0.425, 0., TimedQuiet::AnotherJoin, false, false);
+}
+
+enum TimedQuiet { Here, Nowhere, AnotherJoin }
 
 fn reviewed_line_timing(
     dry_start: f64,
     final_start: f64,
     shift_final_by: f64,
-    quiet: bool,
+    quiet: TimedQuiet,
     mixed: bool,
     expect_pass: bool,
 ) {
@@ -1088,7 +1117,7 @@ fn reviewed_line_timing(
         atomic::{AtomicBool, Ordering},
         Arc,
     };
-    let (s, o, _, _, mut receipt, mapping) = line_fixture(Storage::Project);
+    let (s, o, _, bytes, mut receipt, mapping) = line_fixture(Storage::Project);
     if mixed {
         receipt.anchors.push(LineAnchor {
             after: receipt.units[1].source[1],
@@ -1099,7 +1128,7 @@ fn reviewed_line_timing(
     let alive = Arc::new(AtomicBool::new(true));
     let flag = alive.clone();
     let proof = LineProof {
-        evidence: Arc::new(LineReviewEvidence::from_server_review(receipt).unwrap()),
+        evidence: Arc::new(source_witness_fixture(receipt, &bytes)),
         audio: Arc::new(move |paths, pid, s| {
             if !flag.load(Ordering::Acquire) {
                 return Err(stale());
@@ -1135,9 +1164,14 @@ fn reviewed_line_timing(
             let mut synth = backend(req)?;
             assert_eq!(req.ref_text, Some("Original words"));
             synth.samples = vec![0.2; 3 * SR as usize];
-            if quiet {
-                synth.samples[SR as usize / 5..(dry_start * f64::from(SR)).round() as usize]
-                    .fill(0.);
+            match quiet {
+                TimedQuiet::Here => {
+                    synth.samples[SR as usize / 5..(dry_start * f64::from(SR)).round() as usize].fill(0.);
+                }
+                TimedQuiet::AnotherJoin => {
+                    synth.samples[SR as usize * 1325 / 1000..SR as usize * 1550 / 1000].fill(0.);
+                }
+                TimedQuiet::Nowhere => {}
             }
             if mixed {
                 synth.samples[(SR as usize * 625 / 1000)..(SR as usize * 775 / 1000)].fill(0.);
@@ -1158,9 +1192,12 @@ fn reviewed_line_timing(
                             0.
                         } else {
                             (i as f64 - 1.) * 0.35 + if shift { final_start } else { dry_start }
-                                + if mixed && shift && i >= 2 { 0.15 } else { 0. }
+                                + if mixed && shift && i >= 2 { 0.16 } else { 0. }
                         };
-                        let start = start + if shift { shift_final_by } else { 0. };
+                        // The no-op twins have two equally wide potential ASR gaps,
+                        // [.200,.425) and [1.325,1.550). Only the marked first is relevant.
+                        let last_gap = if !mixed && dry_start == 0.425 && i == 4 { 0.075 } else { 0. };
+                        let start = start + last_gap + if shift { shift_final_by } else { 0. };
                         (w.clone(), start, start + 0.2)
                     })
                     .collect(),
@@ -1181,7 +1218,18 @@ fn reviewed_line_timing(
     let p = s.load();
     let plan = ctx::frozen(&p, "b17", 1).unwrap();
     assert_eq!(plan.route, Route::TtsLine);
-    assert!(plan.provenance["line_timing"].contains("300"));
+    let measurements:Vec<Value>=serde_json::from_str(&plan.provenance["line_timing"]).unwrap();
+    for m in &measurements {
+        assert_eq!(m["target_ms"],300);
+        assert!(m["final_ms"].as_u64().unwrap().abs_diff(300)<=100);
+    }
+    if dry_start==0.425 {
+        // The ASR gap is 225 ms; complete PCM windows cover only 220 ms.
+        assert_eq!(measurements[0]["dry_ms"],220);
+        assert_eq!(measurements[0]["final_ms"],220);
+        assert_eq!(measurements[0]["inserted_ms"],0);
+        assert!(measurements[0]["inserted_frames"].is_null());
+    }
     assert!(block(&p, "b17").unwrap().active.is_none());
     alive.store(false, Ordering::Release);
     assert!(s.use_first(&d).is_err());
@@ -1199,6 +1247,8 @@ fn reviewed_line_qc_allows_only_the_fresh_inserted_boundary() {
     for case in [
         "exact",
         "clause_punctuation",
+        "wide_envelope",
+        "unrelated_wide_gap",
         "wrong",
         "oversized",
         "dry_long_pause",
@@ -1211,12 +1261,12 @@ fn reviewed_line_qc_allows_only_the_fresh_inserted_boundary() {
         let (s, mut opts, _, sample_bytes, receipt, _) = line_fixture(Storage::Project);
         opts.binding.pauses = Some(vec![Pause {
             after: receipt.anchors[0].after,
-            ms: if case == "out_of_bounds" { 2001 } else { 2000 },
+            ms: if case == "out_of_bounds" {2001} else if matches!(case,"wide_envelope"|"unrelated_wide_gap"){1600}else{2000},
         }]);
         let alive = Arc::new(AtomicBool::new(true));
         let witness = alive.clone();
         let proof = LineProof {
-            evidence: Arc::new(LineReviewEvidence::from_server_review(receipt).unwrap()),
+            evidence: Arc::new(source_witness_fixture(receipt, &sample_bytes)),
             audio: Arc::new(move |_, _, sample| {
                 if !witness.load(Ordering::Acquire) {
                     return Err(stale());
@@ -1248,14 +1298,30 @@ fn reviewed_line_qc_allows_only_the_fresh_inserted_boundary() {
             &d.plan.losses,
             |req| {
                 let mut s = backend(req)?;
-                s.samples = vec![0.2; 3 * SR as usize];
-                s.samples[SR as usize / 5..SR as usize / 3].fill(0.);
+                if matches!(case,"wide_envelope"|"unrelated_wide_gap") {
+                    // Two different audible witness tones flank a physically silent core;
+                    // later inspect the exported WAV independently of ASR and of the production masks.
+                    s.samples=(0..5*SR).map(|i|{
+                        let freq=if i*100<27*SR{320.}else{710.};
+                        0.2*(std::f32::consts::TAU*freq*i as f32/SR as f32).sin()
+                    }).collect();
+                    s.samples[(SR as usize*27/100)..(SR as usize*47/100)].fill(0.);
+                } else {
+                    s.samples=vec![0.2;3 * SR as usize];
+                    if case=="dry_long_pause" {
+                        for (i,v) in s.samples.iter_mut().enumerate(){*v=0.2*(i as f32*0.113).sin();}
+                        s.samples[SR as usize..(SR as usize*235/100)].fill(0.);
+                    }
+                    s.samples[SR as usize/5..SR as usize/3].fill(0.);
+                }
                 Ok(s)
             },
             |_, _, take, path, reviewed| {
                 checks += 1;
                 assert_eq!(checks == 2, reviewed.is_some());
-                let mut delta = (take.duration - 3.).max(0.);
+                let wide=matches!(case,"wide_envelope"|"unrelated_wide_gap");
+                let mut delta=(take.duration-if wide{5.}else{3.}).max(0.);
+                if wide && reviewed.is_some(){assert!((delta-1.4).abs()<1e-9);}
                 if case == "oversized" && reviewed.is_some() {
                     delta += 0.4;
                 }
@@ -1268,27 +1334,47 @@ fn reviewed_line_qc_allows_only_the_fresh_inserted_boundary() {
                     .iter()
                     .enumerate()
                     .map(|(i, w)| {
-                        let start = if i == 0 {
-                            0.
-                        } else {
-                            (i as f64 - 1.) * 0.35 + 1. / 3.
-                        } + if i > boundary { delta } else { 0. };
-                        Word {
-                            word: w.clone(),
-                            start,
-                            end: start + 0.2,
-                        }
+                        let original_start = match (case, i) {
+                            // A real second 1.35 s quiet run ends at 2.35. These words
+                            // are actually spoken / timed after it, not in that silence.
+                            ("dry_long_pause", 3) => 2.35,
+                            ("dry_long_pause", 4) => 2.63,
+                            (_, 0) => 0.,
+                            _ => (i as f64 - 1.) * 0.35 + if wide { 0.6 } else { 1./3. },
+                        };
+                        let start = original_start + if i > boundary { delta } else { 0. }
+                            + if case == "unrelated_wide_gap" && reviewed.is_some() && i >= 3 { 1.6 } else { 0. };
+                        let length = match (case, i) {
+                            ("dry_long_pause", 3) => 0.22,
+                            ("dry_long_pause", 4) => 0.36,
+                            _ => 0.2,
+                        };
+                        Word { word: w.clone(), start, end: start + length }
                     })
                     .collect();
                 if case == "clause_punctuation" {
                     let start = words[0].end;
                     words.insert(1, Word { word: ",".into(), start, end: start + 0.02 });
                 }
-                let features = Features {
+                if wide {
+                    // A real comma in TEXT after the third word; preserve this row
+                    // for the line witness only, never as an additional spoken word on export.
+                    let a=words[2].end;
+                    words.insert(3,Word{word:",".into(),start:a,end:a+0.02});
+                }
+                let features = if case=="dry_long_pause" {
+                    let observed=tempfile::tempdir().unwrap();
+                    let wav=observed.path().join("verified-input.wav");
+                    crate::audio::media::extract_audio(path,&wav,SR,1)?;
+                    let (encoded,hz)=crate::audio::wavio::read_mono_f32(&wav)?;
+                    let got=crate::audio::flags::measure(&encoded,hz,false,false);
+                    assert!(got.max_pause_s>=1.2); // a genuinely long, independent second silence
+                    got
+                } else {Features {
                     speech_end_s: words.last().unwrap().end,
-                    max_pause_s: if reviewed.is_some() { 2. } else { 0.15 },
+                    max_pause_s: if reviewed.is_some() {if wide{1.6}else{2.}} else {0.15},
                     ..Default::default()
-                };
+                }};
                 let mut flags = crate::audio::flags::flags(
                     &features,
                     &["long_pause".into()],
@@ -1296,7 +1382,7 @@ fn reviewed_line_qc_allows_only_the_fresh_inserted_boundary() {
                     Default::default(),
                     Default::default(),
                 );
-                assert_eq!(flags.iter().any(|s| s == "long_pause"), reviewed.is_some());
+                assert_eq!(flags.iter().any(|s| s == "long_pause"), reviewed.is_some() || case=="dry_long_pause");
                 flags.push("quiet".into());
                 let heard = || Heard {
                     text: TEXT.into(),
@@ -1329,6 +1415,7 @@ fn reviewed_line_qc_allows_only_the_fresh_inserted_boundary() {
                         _ => {}
                     }
                 }
+                let original_rows:Vec<_>=words.iter().map(|w|(w.word.clone(),w.start,w.end)).collect();
                 let mut q = qc_shared::heard_check_with_reviewed_gaps(
                     take,
                     &take.spoken,
@@ -1345,39 +1432,85 @@ fn reviewed_line_qc_allows_only_the_fresh_inserted_boundary() {
                     |words| {
                         reviewed.map_or_else(
                             || Ok(Vec::new()),
-                            |r| r.gap_allowances(&swapped, path, words, &mut flags),
+                            |r| r.gap_allowances(&swapped, path, words, &original_rows, &mut flags),
                         )
                     },
                 )?;
                 if reviewed.is_some() {
                     assert_eq!(
                         q.issues.iter().any(|s| s == "gap"),
-                        matches!(case, "wrong" | "oversized")
+                        matches!(case,"wrong"|"oversized"|"unrelated_wide_gap")
                     );
                     assert_eq!(
                         flags.iter().any(|s| s == "long_pause"),
-                        matches!(case, "wrong" | "oversized" | "dry_long_pause")
+                        matches!(case,"wrong"|"oversized"|"dry_long_pause"|"unrelated_wide_gap")
                     );
                 }
+                q.timed=original_rows;
                 assert!(flags.iter().any(|s| s == "quiet"));
                 let suspects = qc_shared::sound_check(&mut q, &take.spoken, &features, flags);
-                qc_shared::acting_suspects(&mut q, &take.spoken, "ru", suspects, None)?;
-                if reviewed.is_none() && case == "dry_long_pause" {
-                    // Earlier dry QC had an existing suspect reviewed by two
-                    // recognizers. Do not clear it with the edit alone.
-                    q.notes.push("long_pause".into());
-                }
+                let second=(case=="dry_long_pause" && reviewed.is_none()).then_some(TEXT);
+                qc_shared::acting_suspects(&mut q,&take.spoken,"ru",suspects,second)?;
+                if second.is_some(){assert!(q.notes.iter().any(|n|n=="long_pause"));}
                 Ok(q)
             },
         );
-        assert_eq!(checks, 2, "{case}");
+        assert_eq!(checks, if case=="clause_punctuation"{1}else{2}, "{case}");
         let p = s.load();
         let b = block(&p, "b17").unwrap();
         assert!(b.active.is_none() && b.approved_take.is_none());
-        if matches!(case, "exact" | "clause_punctuation") {
+        if matches!(case,"exact"|"wide_envelope") {
             assert!(answer.is_ok(), "{answer:?}");
             assert_eq!(b.takes.len(), 1);
             assert!(b.takes[0].qc.as_ref().unwrap().ok());
+            if case=="wide_envelope" {
+                let proof=ctx::frozen(&p,"b17",b.takes[0].n).unwrap();
+                assert_eq!(proof.provenance["line_pause_measurement"],"native_flac_neighbor_core_v2");
+                let timing:Vec<Value>=serde_json::from_str(&proof.provenance["line_timing"]).unwrap();
+                assert_eq!((timing[0]["dry_ms"].as_u64(),timing[0]["inserted_ms"].as_u64(),timing[0]["final_ms"].as_u64()),(Some(200),Some(1400),Some(1600)));
+                let q=b.takes[0].qc.as_ref().unwrap();
+                assert_eq!(q.timed.len(),5);
+                assert_eq!(q.timed.iter().map(|(w,_,_)|w.as_str()).collect::<Vec<_>>(),["Я","же","сказал","что","вернусь"]);
+                assert!((q.timed[1].1-2.0).abs()<1e-9);
+                // The real retained project now has a single inactive candidate. Explicitly
+                // accept only in this isolated synthetic fixture and exercise the normal book export.
+                s.use_first(&d).unwrap();
+                let opts=ExportOpts{format:"wav".into(),chapter:None,per_block:false,part_minutes:None,
+                    per_chapter:false,stems:false,allow_duration:false,allow_unvoiced:false,
+                    quality:crate::audio::media::Quality{rate:Some(SR),..Default::default()}};
+                let files=export(&s.p,&s.pid,&opts,&|_|{}).unwrap();
+                let dir=s.p.workspace.join(&s.pid).join("exports");
+                let timing:Value=serde_json::from_slice(&fs::read(dir.join(files["timings"].as_str().unwrap())).unwrap()).unwrap();
+                let row=&timing["blocks"][0];
+                assert_eq!(row["text"],TEXT);
+                let shown=row["words"].as_array().unwrap();
+                assert_eq!(shown.len(),TEXT.split_whitespace().count()); // read-along's exact, not weighted fallback
+                assert_eq!(shown[1]["word"],"же");
+                let offset=shown[0]["start"].as_f64().unwrap();
+                assert!((shown[1]["start"].as_f64().unwrap()-offset-2.).abs()<0.005);
+                // Observe exported PCM too, rather than trusting the plan, encoder or word clock.
+                let (pcm,hz)=crate::audio::wavio::read_mono_f32(&dir.join(files["file"].as_str().unwrap())).unwrap();
+                assert_eq!(hz,SR);
+                let base=(offset*f64::from(hz)).round() as usize;
+                let frame=|ms:usize|base+ms*hz as usize/1000;
+                let rms=|v:&[f32]|(v.iter().map(|&v|f64::from(v).powi(2)).sum::<f64>()/v.len() as f64).sqrt();
+                let hz_at=|a:usize,z:usize|{
+                    pcm[frame(a)..frame(z)].windows(2).filter(|w|w[0]<=0. && w[1]>0.).count() as f64 *1000./(z-a) as f64
+                };
+                let flank=rms(&pcm[frame(100)..frame(200)]).min(rms(&pcm[frame(1930)..frame(2030)]));
+                assert!(flank>1e-3);
+                assert!((hz_at(80,200)-320.).abs()<12. && (hz_at(1920,2040)-710.).abs()<12.);
+                // The exact 160 consecutive quiet 10-ms windows are bounded by
+                // the original two tones. No claim of bit-identity after export gain.
+                for ms in (270..1870).step_by(10){assert!(rms(&pcm[frame(ms)..frame(ms+10)])<flank*0.02,"{ms}");}
+                for ms in [260,1870]{assert!(rms(&pcm[frame(ms)..frame(ms+10)])>flank*0.3,"flank {ms}");}
+                let srt=fs::read_to_string(dir.join(files["subtitles"].as_str().unwrap())).unwrap();
+                assert!(srt.contains(TEXT));
+                let lrc=files["subtitle_files"].as_array().unwrap().iter().find_map(|p|p.as_str().filter(|v|v.ends_with(".lrc"))).unwrap();
+                assert_eq!(fs::read_to_string(dir.join(lrc)).unwrap().matches('<').count(),shown.len());
+                let html=fs::read_to_string(dir.join(files["player"].as_str().unwrap())).unwrap();
+                assert!(html.contains(TEXT) && !html.contains(r#""word":",""#));
+            }
         } else {
             assert!(answer.is_err(), "{case}");
             assert!(b.takes.is_empty());
@@ -1626,7 +1759,7 @@ fn session_fixture_with_similarity(similarity: bool) -> (
     let alive = Arc::new(AtomicBool::new(true));
     let a = alive.clone();
     let proof = SessionLineProof {
-        evidence: Arc::new(LineReviewEvidence::from_server_review(receipt).unwrap()),
+        evidence: Arc::new(source_witness_fixture(receipt, &bytes)),
         sample,
         audio: Arc::new(move |_, _, sample| {
             if !a.load(Ordering::Acquire) {
@@ -2355,4 +2488,17 @@ fn editor_reference_review_cannot_authorize_changed_card_or_same_revision_wav() 
     assert_eq!(evidence.audio, bytes);
     std::fs::write(&path, b"not a WAV despite its extension").unwrap();
     assert!(source::reviewed_reference(&s.p, VOICE, mode, "qwen3-tts").err().unwrap().contains("unsupported_mode"));
+}
+#[test]
+fn native_line_times_preserve_fractional_ms_after_nonzero_trim() {
+    use crate::performance::alignment::line::reported_frames;
+    use crate::voices::ref_pick::Word;
+    let w=|a,b| Word{word:"слово".into(),start:a,end:b};
+    let cut=[0.15,0.9];
+    let times=super::source_line_times(vec![w(0.0504,0.1504),w(0.1504,0.2505)],cut).unwrap();
+    let spans=times.iter().map(|(_,a,b)| reported_frames([*a,*b],24000).unwrap()).collect::<Vec<_>>();
+    assert_eq!(spans,[[4810,7209],[7210,9612]]);
+    assert_eq!(reported_frames([0.20049,0.20050],24000),None);
+    assert_eq!(reported_frames([0.2005,0.3005],24000),Some([4812,7212]));
+    assert!(super::source_line_times(vec![w(f64::NAN,0.1)],cut).is_err());
 }

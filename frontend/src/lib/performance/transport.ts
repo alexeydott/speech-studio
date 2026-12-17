@@ -41,6 +41,7 @@ async function check(response: Response, onExpired?: () => void, reading = false
   if (reading && response.status !== 409) throw new Error(i18n.t(readingErrorKey(error)));
   if (response.status === 422 && error === "prosody_preview_unavailable") throw new Error(i18n.t("directorProsody.gapUnavailable"));
   const lineError = error === "transcription_requires_recheck" ? i18n.t("actingLine.recheckRequired") :
+    error === "source_pause_unverified" ? i18n.t("actingLine.sourcePauseUnverified") :
     error === "ambiguous_alignment" ? i18n.t("actingLine.ambiguousAnchor") :
     error === "pronunciation_required" ? i18n.t("actingLine.pronunciationRequired") :
     error === "line_retention_required" ? i18n.t("actingLine.retainHint") :

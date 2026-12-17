@@ -32,6 +32,19 @@ pub struct Comparison {
     pronounced_hash: String,
 }
 
+/// Whole WAV frames lying inside an ASR-reported [start,end) interval. Snap
+/// machine roundoff only at an integer frame; never widen for ASR uncertainty.
+pub(crate) fn reported_frames([start, end]: [f64; 2], rate: u32) -> Option<[u32; 2]> {
+    let snap = |s: f64| {
+        let x = s * f64::from(rate);
+        if (x - x.round()).abs() <= 4. * f64::EPSILON * x.abs().max(1.) { x.round() } else { x }
+    };
+    let from = snap(start).ceil();
+    let to = snap(end).floor();
+    (rate > 0 && start >= 0. && start < end && from < to && to <= f64::from(u32::MAX))
+        .then_some([from as u32, to as u32])
+}
+
 static UNIT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
     r"<[^<>]*>|\[[^\]]*\]|\p{Han}\p{M}*|(?:\+?\p{Cyrillic}\p{M}*)+|[\p{Latin}\p{M}]+|\p{N}+|[\p{L}]"
@@ -271,6 +284,20 @@ impl Comparison {
             && self.changes.iter().all(|c| c.edit == Edit::Match)
     }
 
+    /// Source spans and clicked samples have different coordinate systems.
+    /// Freeze the same native-frame groups here as in the sealed receipt.
+    pub(crate) fn contains_focus(&self, f: &Focus, rate: u32, clicked: u32) -> bool {
+        self.exact() && rate != 0 && super::super::focus_range::covers(
+            self.changes.iter().filter_map(|c| {
+                let word = c.word?;
+                let frames = reported_frames(*self.times.get(word)?, rate).unwrap_or([0, 0]);
+                Some((c.source?, frames, word))
+            }),
+            f,
+            Some(clicked),
+        )
+    }
+
     /// This only licenses presentation edits to an already exact timed reading.
     /// Unit normalization strips '+' for ASR, so we additionally compare actual
     /// spelling, stress, tones, signs, punctuation and script without that loss.
@@ -415,6 +442,77 @@ impl Comparison {
     pub(crate) fn observe_punctuation_words(&self, after: u32) -> Option<[[f64; 2]; 2]> {
         let (left, right) = self.gap_words(after).ok()?;
         self.observed_adjacent(left, right)
+    }
+
+    /// Exact lexical neighbors. An independently timed clause mark is not an
+    /// additional word, but it may be skipped only when the very same marks
+    /// exist in both saved and pronounced text, at this one source position.
+    pub(crate) fn pause_word_frames(
+        &self,
+        p: &Projection,
+        rows: &[(String, f64, f64)],
+        after: u32,
+        rate: u32,
+    ) -> Option<([u32; 2], [u32; 2], [u32; 2])> {
+        p.pause(after).ok()?;
+        let (l, r) = self.gap_words(after).ok()?;
+        if rows.len() != self.times.len() || r <= l {
+            return None;
+        }
+        if r != l + 1 {
+            let marks = rows
+                .get(l + 1..r)?
+                .iter()
+                .map(|(s, _, _)| match s.trim() {
+                    "," => Some(','),
+                    ";" => Some(';'),
+                    "，" => Some('，'),
+                    "、" => Some('、'),
+                    "；" => Some('；'),
+                    _ => None,
+                })
+                .collect::<Option<String>>()?;
+            let i = self.changes.iter().rposition(|c| c.word == Some(l))?;
+            let left = self.changes.get(i)?.source?;
+            let right = self.changes.get(i + 1)?.source?;
+            if left[1] != after || right[0] < after {
+                return None;
+            }
+            let pronounced = |span: Span| -> Option<Span> {
+                let f = Focus {
+                    from: span[0],
+                    to: span[1],
+                    expected: super::super::types::scalar_slice(&p.source, span)
+                        .ok()?
+                        .into(),
+                };
+                Some(p.focus(&f).ok()?[1])
+            };
+            let observed = |text: &str, span: Span| -> Option<String> {
+                Some(
+                    super::super::types::scalar_slice(text, span)
+                        .ok()?
+                        .chars()
+                        .filter(|c| !matches!(c, ' ' | '\t' | '\u{a0}' | '\u{202f}' | '\u{3000}'))
+                        .collect(),
+                )
+            };
+            let saved = observed(&p.source, [after, right[0]])?;
+            let spoken = observed(&p.pronounced, [pronounced(left)?[1], pronounced(right)?[0]])?;
+            // A Mandarin recognizer may return one ASCII comma for one full-width
+            // comma (or vice versa). Never normalize text, another mark, a compound,
+            // repeated punctuation, or a difference between saved and spoken text.
+            let same_comma = p.zh_clause_comma
+                && matches!((saved.as_str(), marks.as_str()), ("，", ",") | (",", "，"));
+            if saved != spoken || (saved != marks && !same_comma) {
+                return None;
+            }
+        }
+        Some((
+            reported_frames(self.times[l], rate)?,
+            reported_frames(self.times[r], rate)?,
+            reported_frames([self.times[l][1], self.times[r][0]], rate)?,
+        ))
     }
 
     fn observed_adjacent(&self, left: usize, right: usize) -> Option<[[f64; 2]; 2]> {
@@ -734,6 +832,8 @@ pub(super) fn witness_checked(
         }
         Ok(n as u32)
     };
+    let word_groups = comparison.changes.iter().map(|c| c.word.ok_or_else(|| unavailable(Invalid)))
+        .collect::<Result<Vec<_>, _>>()?;
     let units = comparison
         .changes
         .into_iter()
@@ -744,7 +844,8 @@ pub(super) fn witness_checked(
             Ok(LineLexicalUnit {
                 source,
                 transcript,
-                frames: [to_frame(a)?, to_frame(b)?],
+                frames: reported_frames([a,b], sample.audio.sample_rate)
+                    .ok_or_else(|| unavailable(Inapplicable))?,
                 speech_lang: plan.speech_at(source[0]).effective.clone(),
             })
         })
@@ -766,6 +867,7 @@ pub(super) fn witness_checked(
         pronunciation_confirmed: true,
         anchors,
     };
-    let evidence = LineReviewEvidence::from_server_review(receipt.clone()).map_err(unavailable)?;
+    let evidence = LineReviewEvidence::from_recognized_review(receipt.clone(), word_groups)
+        .map_err(unavailable)?;
     Ok((evidence, receipt))
 }

@@ -262,6 +262,11 @@ struct Review {
     text: String,
     words: Vec<(String, f64, f64)>,
     anchors: Vec<Anchor>,
+    // Ephemeral evidence for precisely this verified source/trim, never a
+    // durable decision or an editable client field. None = not evaluated.
+    source_pause: Option<Option<crate::performance::prosody_qc::source_pause::SourcePause>>,
+    pause_unverified: bool,
+    pause_cores: Vec<[u32; 2]>,
 }
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -331,12 +336,12 @@ impl Review {
             }
             groups.push((span, index, index, matched));
         }
-        let rate = f64::from(self.sample.audio.sample_rate);
+        let rate = self.sample.audio.sample_rate;
         for ([from, to], left, right, ok) in groups {
             let expected =
                 scalar_slice(&self.src.projection.source, [from, to]).map_err(invalid)?;
-            let a = (self.words[left].1 * rate).round() as u32;
-            let b = (self.words[right].2 * rate).round() as u32;
+            let [a,b] = align::reported_frames([self.words[left].1,self.words[right].2],rate)
+                .ok_or_else(|| Error::Sample("ambiguous_alignment".into()))?;
             timings.push(json!({"id":format!("{left}:{right}"),"expected":{"from":from,"to":to,"expected":expected},
                 "from":a,"to":b,"required":true,"status":if ok{"matched"}else{"different"}}));
         }
@@ -493,7 +498,7 @@ pub(super) async fn analyze(
             retained,
             text,
             words,
-            anchors: vec![],
+            anchors: vec![], source_pause: None, pause_unverified: false, pause_cores: vec![],
         };
         let comparison = review.comparison().map_err(|_| "ambiguous_alignment")?;
         if retained {
@@ -548,7 +553,8 @@ pub(super) fn listen(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<
     e.check()?;
     Ok(result)
 }
-fn recheck(r: &mut Review, s: &Scope, v: &Value) -> Result<Value, Error> {
+const PAUSE_UNVERIFIED: &str = "source_pause_unverified";
+fn recheck(r: &mut Review, s: &Scope, v: &Value, wav: &[u8], editor: &Editor) -> Result<Value, Error> {
     let view = r.view(s)?;
     let required = view["timings"].as_array().ok_or(Error::Invalid)?;
     let proposed = v["timings"].as_array().ok_or(Error::Invalid)?;
@@ -564,6 +570,7 @@ fn recheck(r: &mut Review, s: &Scope, v: &Value) -> Result<Value, Error> {
     let anchors: Vec<Anchor> =
         serde_json::from_value(v["anchors"].clone()).map_err(|_| Error::Invalid)?;
     let mut last = None;
+    let mut cores = Vec::new();
     let c = r.comparison()?;
     if text != r.text && (r.retained || !anchors.is_empty() || !c.presentation_edit(&r.text, text))
     {
@@ -589,19 +596,39 @@ fn recheck(r: &mut Review, s: &Scope, v: &Value) -> Result<Value, Error> {
                 Some(cut(a)),
             )
             .map_err(invalid)?;
+            // Only a point on an exact neighbouring ASR pair may be checked
+            // acoustically. The lexical clock alone is not proof of silence.
+            let intervals = c.pause_word_frames(&r.src.projection, &r.words, f.to, a.sample_rate);
+            let measured = intervals.and_then(|(left, right, gap)| {
+                // Word and gap are shrunk independently. Do not enlarge the
+                // fractional gap by reusing the inward ends of the words.
+                if !(gap[0]..gap[1]).contains(&anchor.audio_frame) { return None; }
+                let evidence = r.source_pause.get_or_insert_with(|| {
+                    crate::performance::prosody_qc::source_pause::SourcePause::read(
+                        wav, a.sample_rate, a.from, a.to, || editor.check().is_err(),
+                    )
+                });
+                evidence.as_ref()?.core(left, right, gap, anchor.audio_frame)
+            });
+            editor.check()?;
+            let Some(core) = measured else {
+                // Keep the recording and its timings available for listening.
+                // Cancel the previous transient render authority until the
+                // user rechecks a different point or removes this marker.
+                r.current.store(false, Ordering::Release);
+                r.current = Arc::new(AtomicBool::new(true));
+                r.anchors.clear();
+                r.pause_cores.clear();
+                r.pause_unverified = true;
+                editor.clear_audition();
+                *editor.ticket.lock().map_err(|_| Error::Busy)? = None;
+                return Err(Error::Sample(PAUSE_UNVERIFIED.into()));
+            };
+            cores.push(core);
             last = Some((f.to, anchor.audio_frame));
         } else {
-            r.src.projection.focus(f).map_err(invalid)?;
-            let clicked = required.iter().any(|t| {
-                t["expected"] == json!(f)
-                    && t["from"]
-                        .as_u64()
-                        .is_some_and(|x| x <= u64::from(anchor.audio_frame))
-                    && t["to"]
-                        .as_u64()
-                        .is_some_and(|x| x >= u64::from(anchor.audio_frame))
-            });
-            if !clicked {
+            r.src.projection.checked_line_focus(f).map_err(invalid)?;
+            if !c.contains_focus(f, a.sample_rate, anchor.audio_frame) {
                 return Err(Error::Sample("ambiguous_alignment".into()));
             }
         }
@@ -610,6 +637,8 @@ fn recheck(r: &mut Review, s: &Scope, v: &Value) -> Result<Value, Error> {
     r.current = Arc::new(AtomicBool::new(true));
     r.text = text.to_owned();
     r.anchors = anchors;
+    r.pause_unverified = false;
+    r.pause_cores = cores;
     r.id = sid();
     r.view(s)
 }
@@ -718,7 +747,73 @@ fn prove(
         ),
         other => invalid(other),
     })?;
+    let evidence = evidence.with_source_pauses(&r.pause_cores).map_err(invalid)?;
     Ok((confirmed, evidence))
+}
+
+pub(super) fn replay(
+    st: &AppState,
+    e: &Editor,
+    s: &Scope,
+    op: &str,
+    v: &Value,
+    receipt: Value,
+) -> Result<Value, Error> {
+    let _guard = e.live()?;
+    let project = current(st, s)?;
+    let state = e.line.lock().map_err(|_| Error::Busy)?;
+    let review = state.review.as_ref().ok_or(Error::Conflict)?;
+    // A failed pause check keeps the review ID for listening and correction,
+    // but revokes the checked view and plan receipts for that ID.
+    if review.pause_unverified || !review.current.load(Ordering::Acquire) {
+        return Err(Error::Conflict);
+    }
+    let result = match op {
+        "line/plan" => {
+            review.check(s, v)?;
+            if !review.retained {
+                return Err(Error::Conflict);
+            }
+            let plan_id = receipt["plan"]["id"].as_str().ok_or(Error::Conflict)?;
+            let ticket = e
+                .ticket
+                .lock()
+                .map_err(|_| Error::Busy)?
+                .as_ref()
+                .filter(|t| t.plan.id == plan_id)
+                .cloned()
+                .ok_or(Error::Conflict)?;
+            let paths = api::paths(st);
+            render::check_similarity(&paths.models_root, &project, &ticket)?;
+            ticket
+                .verify_retained_line_replay(
+                    &paths,
+                    &s.pid,
+                    &review.src.block,
+                    &project,
+                    s.expected_revision,
+                )
+                .map_err(|_| Error::Conflict)?;
+            receipt
+        }
+        "line/recheck" => {
+            // The receipt names the resulting review, not the old input ID.
+            review.check(
+                s,
+                &json!({"block": v["block"], "review": receipt["review"]}),
+            )?;
+            review.verified_audio(st, e, s)?;
+            review.view(s)?
+        }
+        _ => return Err(Error::Invalid),
+    };
+    // An ordinary project save can occur outside this editor's lease while
+    // the checks run. Do not reload the book and dictionary just to see it.
+    if crate::app::revision(&s.pid) != s.expected_revision {
+        return Err(Error::Conflict);
+    }
+    e.check()?;
+    Ok(result)
 }
 
 pub(super) fn check_style_replay(st: &AppState, e: &Editor, s: &Scope, v: &Value, response: &Value) -> Result<(), Error> {
@@ -753,7 +848,7 @@ pub(super) fn dispatch(
     match op {
         "line/result" => return r.view(s),
         "line/recheck" => {
-            let result = recheck(r, s, v)?;
+            let result = recheck(r, s, v, &wav, e)?;
             e.clear_audition();
             *e.ticket.lock().map_err(|_| Error::Busy)? = None;
             return Ok(result);
@@ -761,6 +856,7 @@ pub(super) fn dispatch(
         "line/retain"
             if !r.retained && r.sample.storage == Storage::Project && v["confirmed"] == true => {}
         "line/retain" => return Err(Error::Forbidden),
+        "line/plan" | "line/audition/plan" if r.pause_unverified => { return Err(Error::Sample(PAUSE_UNVERIFIED.into())); }
         "line/plan" if r.retained => {}
         "line/audition/plan" if !r.retained && r.sample.storage == Storage::Session => {}
         "line/audition/plan" => return Err(Error::Forbidden),
@@ -798,6 +894,11 @@ pub(super) fn dispatch(
         .filter(|a| a.kind == "focus")
         .map(|a| a.selection.clone())
         .collect();
+    if focus.is_empty() && now.opts.binding.focus.as_ref().is_some_and(|f| !f.is_empty()) {
+        // A prior textual target is not an explicit audio-frame selection
+        // on this review. Preserve the saved binding, but request re-selection.
+        return Err(Error::Sample("ambiguous_alignment".into()));
+    }
     if !focus.is_empty() {
         if now
             .opts
@@ -982,7 +1083,7 @@ pub(super) fn fixture_review(
         current: Arc::new(AtomicBool::new(true)),
         id: sid(),
         rev: s.expected_revision,
-        src, sample, retained, text: text.into(), words, anchors: vec![],
+        src, sample, retained, text: text.into(), words, anchors: vec![], source_pause: None, pause_unverified: false, pause_cores: vec![],
     };
     let view = review.view(s)?;
     e.line.lock().map_err(|_| Error::Busy)?.review = Some(review);
@@ -1073,7 +1174,10 @@ mod tests {
             storage: Storage::Project,
             consent: true,
         };
-        let signal: Vec<_> = (0..16000).map(|i| (i as f32 * 0.1).sin() * 0.2).collect();
+        // Native source with an actual quiet region between the verified words.
+        let signal: Vec<_> = (0..16000).map(|i| if (5120..6400).contains(&i) {
+            0.
+        } else { (i as f32 * 0.1).sin() * 0.2 }).collect();
         let wav = crate::audio::wavio::encode_wav(&signal, 16000, 1);
         let asset = editor.capture.import(s.clone(), intent, &wav).unwrap();
         let sample = editor
@@ -1121,7 +1225,7 @@ mod tests {
                 (SECOND.into(), 0.43, 0.57),
                 (THIRD.into(), 0.64, 0.86),
             ],
-            anchors: vec![],
+            anchors: vec![], source_pause: None, pause_unverified: false, pause_cores: vec![],
         };
         let fresh_words = review.words.clone();
         let view = review.view(&s).unwrap();
@@ -1233,7 +1337,7 @@ mod tests {
             sample: persisted.sample,
             retained: true,
             words: fresh_words,
-            anchors: vec![],
+            anchors: vec![], source_pause: None, pause_unverified: false, pause_cores: vec![],
         };
         correction["review"] = json!(fresh.id);
         editor.line.lock().unwrap().review = Some(fresh);

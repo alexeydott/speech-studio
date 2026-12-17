@@ -11,6 +11,7 @@ mod attestation;
 mod pair;
 pub(in crate::speech) use attestation::{reattest, available as reattest_available};
 mod render;
+mod replay_dictionary;
 mod source;
 pub(in crate::speech) use source::{proof_format, reviewed_reference, ReferenceReview};
 #[cfg(test)]
@@ -141,7 +142,7 @@ pub(in crate::speech) fn line_words(
     }
     crate::app::recognition::choice_of(&p.repo_root, &p.models_root, lang, "performance", "")
         .map_err(|_| fail(Status::Inapplicable, Reason::MissingModel))?;
-    let mut heard = recognize(p, cut_wav, lang).map_err(|e| {
+    let heard = recognize(p, cut_wav, lang).map_err(|e| {
         if e == crate::jobs::CANCELLED || e.starts_with("performance: {") {
             e
         } else {
@@ -151,12 +152,20 @@ pub(in crate::speech) fn line_words(
     if heard.words.is_empty() {
         return Err(fail(Status::Inapplicable, Reason::MissingText));
     }
-    let take = Take {
-        cut: Some(cut),
-        ..Default::default()
-    };
-    place_checked_words(&take, &mut heard.words);
-    Ok((heard.text, checked_timings(&take, &heard.words)))
+    Ok((heard.text, source_line_times(heard.words, cut)?))
+}
+
+/// Only the line proof uses raw recognition seconds. Millisecond formatting
+/// in ordinary project QC remains unchanged; never round to ms then to frames.
+fn source_line_times(mut words: Vec<crate::voices::ref_pick::Word>, cut: [f64;2]) -> Result<Vec<(String,f64,f64)>,String> {
+    if !cut[0].is_finite() || !cut[1].is_finite() || cut[0]<0. || cut[0]>=cut[1]
+        || words.iter().any(|w| !w.start.is_finite() || !w.end.is_finite() || w.start>=w.end)
+    { return Err(fail(Status::Inapplicable,Reason::AmbiguousRange)); }
+    place_checked_words(&Take {cut:Some(cut),..Default::default()}, &mut words);
+    if words.iter().any(|w| w.start>=w.end) {
+        return Err(fail(Status::Inapplicable,Reason::AmbiguousRange));
+    }
+    Ok(words.into_iter().map(|w|(w.word,w.start,w.end)).collect())
 }
 
 /// Trusted adapter inputs. Evidence and version must come from the server.
@@ -279,6 +288,7 @@ pub(in crate::speech) struct Prepared {
     neutral: Option<Box<Prepared>>,
     line: Option<line::Line>,
     rhythm: Option<target_rhythm::Goal>,
+    replay_dictionary: Option<replay_dictionary::Pinned>,
     restored: bool,
     restored_source: Option<attestation::SourceProof>,
     consumed: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -329,6 +339,7 @@ fn assets(
     pid: &str,
     project: &SpeechProject,
     b: &Block,
+    sample_checked_by_line_proof: Option<&str>,
 ) -> Result<String, String> {
     let mut files = vec![];
     for n in [b.active, b.approved_take, b.pinned].into_iter().flatten() {
@@ -347,7 +358,7 @@ fn assets(
         if !sample.consent || sample.availability != Availability::Available {
             return Err(fail(Status::Inapplicable, Reason::MissingConsent));
         }
-        if sample.asset_id.is_some() {
+        if sample.asset_id.is_some() && sample_checked_by_line_proof != Some(sample.id.as_str()) {
             let path = storage::asset_path(&p.workspace.join(pid), sample)?;
             if std::fs::metadata(&path).map_err(|_| stale())?.len() > 128 * 1024 * 1024 {
                 return Err(unsupported());
@@ -811,7 +822,16 @@ fn preview_impl(
     if project.reading_text(&reading.original)? != original.text {
         return Err(stale());
     }
-    let entries = dictionary(p, &project);
+    let (entries, replay_dictionary) = if review.is_some() && session.is_none() {
+        match replay_dictionary::Pinned::capture(p, pid, &project.dictionary) {
+            Ok((entries, pinned)) => (entries, Some(pinned)),
+            // A valid fresh preview still follows the normal narration path
+            // if its dictionaries can't be pinned within the replay budget.
+            Err(_) => (dictionary(p, &project), None),
+        }
+    } else {
+        (dictionary(p, &project), None)
+    };
     let projection = project_reading(p, &project, reading, code, &engine, &voice, &entries)?;
     let reading = reading.clone();
     let mut effective = o.binding.clone();
@@ -825,7 +845,7 @@ fn preview_impl(
     let perf = project.performance.as_ref().ok_or_else(stale)?;
     let context = ctx::context(&project, b)
         .ok_or_else(|| fail(Status::Inapplicable, Reason::MissingProfile))?;
-    let a = assets(p, pid, &project, b)?;
+    let a = assets(p, pid, &project, b, None)?;
     let models = RenderModels::capture(p, &[&engine]);
     let tag = engine_tag(p, &project, &engine);
     let artifact = artifacts(p, &engine, kind)?;
@@ -1049,6 +1069,7 @@ fn preview_impl(
         neutral: None,
         line: None,
         rhythm: None,
+        replay_dictionary,
         restored: false,
         restored_source: None,
         consumed: Default::default(),
@@ -1114,6 +1135,27 @@ impl Prepared {
         self.verify(p, pid, bid, &current, rev)?;
         self.live()
     }
+    /// The receipt is not a new preview. Verify its existing ticket and local
+    /// inputs using the same proof as a render, without staging or running it.
+    pub(in crate::speech) fn verify_retained_line_replay(
+        &self,
+        p: &SpeechPaths,
+        pid: &str,
+        bid: &str,
+        project: &SpeechProject,
+        revision: u64,
+    ) -> Result<(), String> {
+        if self.plan.route != Route::TtsLine
+            || self.line.is_none()
+            || self.is_private_session()
+            || self.is_reattested()
+            || self.lease.is_none()
+        {
+            return Err(stale());
+        }
+        self.verify_inputs(p, pid, bid, project, revision, true)?;
+        self.live()
+    }
     fn live(&self) -> Result<(), String> {
         if self
             .lease
@@ -1132,6 +1174,18 @@ impl Prepared {
         project: &SpeechProject,
         revision: u64,
     ) -> Result<SpeechProject, String> {
+        self.verify_inputs(p, pid, bid, project, revision, false)
+    }
+
+    fn verify_inputs(
+        &self,
+        p: &SpeechPaths,
+        pid: &str,
+        bid: &str,
+        project: &SpeechProject,
+        revision: u64,
+        retained_replay: bool,
+    ) -> Result<SpeechProject, String> {
         self.live()?;
         let plan = &self.plan;
         let snap = &plan.snapshot;
@@ -1139,8 +1193,28 @@ impl Prepared {
             || pid != snap.project_id
             || bid != snap.block_id
             || guard_key(project)? != self.guard
-            || snap.original_key != block_key(p, project, block(project, bid)?)?
-            || snap.dictionary_hash != key(&dictionary(p, project))?
+        {
+            return Err(stale());
+        }
+        // On retry, only exact bounded reads of the same two dictionary
+        // files permit using the rules pinned at preparation. The project
+        // guard above also binds its effective local/legacy inline entries.
+        let rules = if retained_replay {
+            Some(
+                self.replay_dictionary
+                    .as_ref()
+                    .ok_or_else(stale)?
+                    .verify(p, pid, &|| self.live().is_err())?,
+            )
+        } else {
+            None
+        };
+        let current_key = |book: &SpeechProject, b: &Block| match rules.as_deref() {
+            Some(rules) => Ok(block_key_with(p, book, b, rules)),
+            None => block_key(p, book, b),
+        };
+        if snap.original_key != current_key(project, block(project, bid)?)?
+            || (rules.is_none() && snap.dictionary_hash != key(&dictionary(p, project))?)
         {
             return Err(stale());
         }
@@ -1157,17 +1231,46 @@ impl Prepared {
             snap.transition.mode == LinkMode::Explicit,
         )?;
         let b = block(&proposed, bid)?;
-        if snap.proposed_key != block_key(p, &proposed, b)?
-            || assets(p, pid, &proposed, b)? != snap.settings_hash
+        let line_proof = self.line.as_ref();
+        let sample_checked_by_line_proof = match (retained_replay, line_proof, plan.sample.as_ref())
+        {
+            // Line's proof below reads and verifies this exact retained WAV.
+            // Asset checks still validate its metadata and all selected takes.
+            (true, Some(_), Some(sample)) => Some(sample.id.as_str()),
+            (true, _, _) => return Err(stale()),
+            (false, _, _) => None,
+        };
+        if snap.proposed_key != current_key(&proposed, b)?
+            || assets(p, pid, &proposed, b, sample_checked_by_line_proof)? != snap.settings_hash
             || selection(&proposed, b)? != snap.selected
-            || source::fingerprint(
+        {
+            return Err(stale());
+        }
+        let library_ids = if retained_replay
+            && plan.voice_kind == VoiceKind::Clone
+            && snap.transition.source == Source::Library
+            && self
+                .clip
+                .as_ref()
+                .is_some_and(|clip| clip.source == Source::Library)
+        {
+            Some(source::library_identities(p, &plan.voice_id)?)
+        } else {
+            None
+        };
+        let fingerprint = if let Some((fingerprint, _)) = &library_ids {
+            fingerprint.clone()
+        } else {
+            source::fingerprint(
                 p,
                 pid,
                 b,
                 &plan.voice_id,
                 snap.transition.source,
                 plan.voice_kind,
-            )? != snap.voice_fingerprint
+            )?
+        };
+        if fingerprint != snap.voice_fingerprint
             || plan.provenance.get("artifacts")
                 != Some(&artifacts(p, &plan.engine, plan.voice_kind)?)
             || plan.provenance.get("model") != Some(&engine_tag(p, &proposed, &plan.engine))
@@ -1183,7 +1286,12 @@ impl Prepared {
         }
         if let Some(c) = &self.clip {
             c.verify()?;
-            if source::origin(p, pid, &proposed, b, &plan.voice_id, c.source)? != c.source_hash {
+            let origin = if let Some((_, origin)) = &library_ids {
+                origin.clone()
+            } else {
+                source::origin(p, pid, &proposed, b, &plan.voice_id, c.source, rules.as_deref())?
+            };
+            if origin != c.source_hash {
                 return Err(stale());
             }
             if let Some(link) = &c.matching {
@@ -1192,13 +1300,14 @@ impl Prepared {
                 }
             }
         }
-        if let Some(line) = &self.line {
+        if let Some(line) = line_proof {
             line.recheck(p, plan, &proposed)?;
         }
         target_rhythm::recheck(p, self, project)?;
         if let Some(s) = &self.restored_source {
             if s.source != snap.transition.source
-                || source::origin(p, pid, &proposed, b, &plan.voice_id, s.source)? != s.hash
+                || source::origin(p, pid, &proposed, b, &plan.voice_id, s.source, rules.as_deref())?
+                    != s.hash
             {
                 return Err(stale());
             }
@@ -1334,7 +1443,7 @@ fn execute_session(
         .tempdir()
         .map_err(|_| "acting_store_failed")?;
     let b = block(&project, bid)?;
-    let (take, _, path, _) = render_arm(
+    let (take, _, path, line_evidence) = render_arm(
         p,
         pid,
         bid,
@@ -1374,6 +1483,13 @@ fn execute_session(
         || take.duration > SESSION_MAX_SECONDS as f64
     {
         return Err(unsupported());
+    }
+    if let Some((_,hash)) = line_evidence {
+        use sha2::{Digest, Sha256};
+        let actual: String = Sha256::digest(&bytes).iter().map(|byte| format!("{byte:02x}")).collect();
+        if actual != hash {
+            return Err(stale());
+        }
     }
     // Both authorization and physical evidence must still be live after readback.
     d.verify_session_audition(p, pid, bid)?;
@@ -1449,6 +1565,7 @@ fn render_arm(
     let (now, rev) = storage::load_with_revision(&p.workspace, pid)?;
     d.verify(p, pid, bid, &now, rev)?;
     let dry_digest=arm.rhythm.as_ref().map(|_|source::hash(&tmp)).transpose()?;
+    let line_input_hash = arm.line.as_ref().filter(|l| l.has_pauses()).map(|_| source::hash(&tmp)).transpose()?;
     let mut checked = check(project, b, &take, &tmp, None).inspect_err(|_| {
         if arm.line.is_some() {
             tracing::warn!(stage = "line_dry_check", "acting candidate rejected");
@@ -1490,7 +1607,13 @@ fn render_arm(
     }
     if let Some(line) = &arm.line {
         let original = samples.len();
-        let mut measurements = line.render(&mut samples, &checked).inspect_err(|_| {
+        // Read the actual staged bytes for both recognition and acoustic verification.
+        // Marking just a focus is currently listen-only; the line render has at least one verified pause.
+        let mut evidence = line_input_hash.as_ref().map(|hash| {
+            line::staged_pause_evidence(&tmp, &take, samples.len(), hash, &|| d.live().is_err())
+        }).transpose()?;
+        let mut published_hash = line_input_hash;
+        let mut measurements = line.render(&mut samples, &checked, evidence.as_ref()).inspect_err(|_| {
             tracing::warn!(
                 stage = "line_pause_edit",
                 text_checked = checked.text_checked,
@@ -1522,11 +1645,14 @@ fn render_arm(
             }
             let (now, rev) = storage::load_with_revision(&p.workspace, pid)?;
             d.verify(p, pid, bid, &now, rev)?;
-            let reviewed = line.checked_pause(&take, &final_wav, &measurements, &checked)?;
+            let hash=source::hash(&final_wav)?;
+            evidence=Some(line::staged_pause_evidence(&final_wav,&take,samples.len(),&hash,&|| d.live().is_err())?);
+            let reviewed = line.checked_pause(&take,&final_wav,&measurements,&checked,evidence.as_ref().ok_or_else(stale)?,&hash)?;
             checked = check(project, b, &take, &final_wav, Some(&reviewed)).inspect_err(|_| {
                 tracing::warn!(stage = "line_edited_check", "acting candidate rejected");
             })?;
             reviewed.verify_output(&take, &final_wav)?;
+            published_hash=Some(hash);
             let (now, rev) = storage::load_with_revision(&p.workspace, pid)?;
             d.verify(p, pid, bid, &now, rev)?;
             std::fs::remove_file(&tmp)
@@ -1540,11 +1666,16 @@ fn render_arm(
             / f64::from(SR);
         take.tidy = Some(kept);
         take.tidy_pauses = Some(kept);
-        line.final_check(take.duration, &checked, &mut measurements)
+        let hash=published_hash.ok_or_else(stale)?;
+        if source::hash(&tmp)?!=hash{return Err(stale());}
+        line.final_check(take.duration, &checked, &mut measurements, evidence.as_ref())
             .inspect_err(|_| {
                 tracing::warn!(stage = "line_pause_verification", "acting candidate rejected");
             })?;
-        timing = Some(TimingReceipt{json:serde_json::to_string(&measurements).map_err(|_| unsupported())?,verified_output:None});
+        // Private comparison used the unchanged ASR punctuation. Public/exported
+        // take timing remains lexical: never make a comma a third spoken word.
+        line::stored_line_timings(&mut checked.timed);
+        timing = Some(TimingReceipt { json: serde_json::to_string(&measurements).map_err(|_| unsupported())?, verified_output: Some(hash) });
     }
 
     take.qc = marked(Some(checked), &take.flawed);
@@ -1595,7 +1726,10 @@ fn execute(
             &mut run,
             &mut check,
         )?;
-        let output = source::hash(&tmp)?;
+        let output = if let Some(hash) = timing.as_ref().and_then(|receipt| receipt.verified_output.as_ref()) {
+            if source::hash(&tmp)?!=*hash{return Err(stale());}
+            hash.clone()
+        } else {source::hash(&tmp)?};
         let qc = match &take.qc {
             Some(q) if !q.ok() || take.fit_over || !take.flawed.is_empty() => Qc::Failed,
             Some(q) if q.text_checked => Qc::Passed,
@@ -1614,6 +1748,9 @@ fn execute(
             if arm.rhythm.is_some() {
                 plan.provenance.insert("axis:pause".into(),"timing".into());
                 plan.losses.retain(|s|s!="pause:unmeasured_boundary");
+            }
+            if arm.line.is_some() {
+                plan.provenance.insert("line_pause_measurement".into(), "native_flac_neighbor_core_v2".into());
             }
         }
         plan.provenance
@@ -1684,6 +1821,7 @@ fn execute(
             if source::hash(&tmp)? != output {
                 return Err(stale());
             }
+            let native_line=plan.provenance.contains_key("line_pause_measurement");
             receipts.push(key(&(&plan, &meta, &take))?);
             outputs.push(attestation::measured_output(&plan,&meta,&take)?);
             let destination = takes_dir(p, pid).join(&take.file);
@@ -1699,7 +1837,9 @@ fn execute(
             }
             std::fs::hard_link(&tmp, &destination).map_err(|e| e.to_string())?;
             moved.push(destination);
-            if d.rhythm.is_some() && source::hash(moved.last().ok_or_else(stale)?)? != output { return Err(stale()); }
+            // The rollback list now owns this newly linked file; compare with the
+            // measured digest, not with a fresh authority from the staging path.
+            if (native_line || d.rhythm.is_some()) && source::hash(moved.last().ok_or_else(stale)?)?!=output {return Err(stale());}
         }
         // Same rollback list as the kept audio; commit failure leaves no witness.
         if d.plan.route == Route::TtsStyle {

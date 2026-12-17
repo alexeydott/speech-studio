@@ -1,0 +1,135 @@
+//! Geometry for an explicitly chosen phrase on a frozen, exact line. A token
+//! ordinal is an ASR observation, not an index into the displayed source.
+use super::types::Focus;
+
+/// Each item is (source Unicode scalars, native WAV frames, raw ASR ordinal).
+/// The alignment/receipt must already cover the complete reading exactly.
+/// Returned evidence is about the location only, never audible prominence.
+pub(super) fn covers(
+    units: impl Iterator<Item = ([u32; 2], [u32; 2], usize)>,
+    focus: &Focus,
+    clicked: Option<u32>,
+) -> bool {
+    if focus.from >= focus.to {
+        return false;
+    }
+    let chars: Vec<_> = focus.expected.chars().collect();
+    if chars.len() != (focus.to - focus.from) as usize {
+        return false;
+    }
+    let (mut start, mut end, mut hit) = (false, false, clicked.is_none());
+    let mut prev: Option<([u32; 2], usize, bool)> = None;
+    for (src, frames, ordinal) in units {
+        let inside = src[0] < focus.to && focus.from < src[1];
+        if let Some((earlier, prior, included)) = prev {
+            // A single ASR word may cover several Han units. Never assign
+            // separate timing to one of them or to part of an expansion.
+            if inside != included && ordinal == prior {
+                return false;
+            }
+            if inside && included {
+                if ordinal != prior && prior.checked_add(1) != Some(ordinal) {
+                    return false; // unseen (e.g. separately timed punctuation) between groups
+                }
+                if earlier[1] < src[0] {
+                    let begin = (earlier[1] - focus.from) as usize;
+                    let stop = (src[0] - focus.from) as usize;
+                    let separator = &chars[begin..stop];
+                    let russian_compound = stop == begin + 1
+                        && begin > 0
+                        && stop < chars.len()
+                        && [chars[begin - 1], chars[stop]]
+                            .iter()
+                            .all(|c| matches!(c,'а'..='я'|'А'..='Я'|'ё'|'Ё'));
+                    // No crossing clause marks, a line break or an unspoken
+                    // directive. An orthographic hyphen is part of a single
+                    // already indivisible timed word, not a free pause.
+                    if !separator.iter().all(|&c| {
+                        matches!(c, ' ' | '\t' | '\u{a0}' | '\u{202f}' | '\u{3000}')
+                            || ((ordinal == prior || russian_compound)
+                                && matches!(c, '-' | '\u{2010}' | '\u{2011}' | '\u{ad}'))
+                    }) {
+                        return false;
+                    }
+                }
+            }
+        }
+        if inside {
+            if src[0] < focus.from || src[1] > focus.to || frames[0] >= frames[1] {
+                return false;
+            }
+            start |= src[0] == focus.from;
+            end |= src[1] == focus.to;
+            hit |= clicked.is_some_and(|v| (frames[0]..frames[1]).contains(&v));
+        }
+        prev = Some((src, ordinal, inside));
+    }
+    start && end && hit
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    type Unit = ([u32; 2], [u32; 2], usize);
+    fn test(units: &[Unit], from: u32, expected: &str, frame: Option<u32>) -> bool {
+        let f = Focus {
+            from,
+            to: from + expected.chars().count() as u32,
+            expected: expected.into(),
+        };
+        covers(units.iter().copied(), &f, frame)
+    }
+
+    #[test]
+    fn several_words_use_only_their_own_half_open_frames() {
+        let units = [
+            ([0, 3], [10, 30], 0),
+            ([4, 6], [35, 45], 1),
+            ([7, 10], [45, 60], 2),
+        ];
+        for p in [35, 44, 45, 59] {
+            assert!(test(&units, 4, "не все", Some(p)));
+        }
+        for p in [29, 34, 60] {
+            assert!(!test(&units, 4, "не все", Some(p)));
+        }
+        assert!(!test(&units, 0, "они не", Some(32)));
+        assert!(!test(&units, 4, "не", Some(45)));
+        assert!(test(&units, 7, "все", Some(45)));
+        assert!(test(&units, 4, "не все", None));
+    }
+
+    #[test]
+    fn never_split_a_timed_han_word_or_one_source_expansion() {
+        let zh = [
+            ([0, 1], [10, 20], 0),
+            ([1, 2], [10, 20], 0),
+            ([2, 3], [24, 30], 1),
+        ];
+        assert!(test(&zh, 0, "我们所", Some(29)));
+        assert!(!test(&zh, 1, "们所", Some(29)));
+        assert!(!test(&zh, 0, "我", Some(10)));
+        assert!(!test(&zh, 1, "们所", None));
+        let expansion = [([0, 2], [0, 10], 0), ([0, 2], [12, 20], 1)];
+        assert!(test(&expansion, 0, "12", Some(13)));
+        assert!(!test(&expansion, 0, "12", Some(10)));
+        assert!(!test(&expansion, 1, "2", Some(13)));
+    }
+
+    #[test]
+    fn untimed_punctuation_missing_words_and_conjoined_han_are_not_bridged() {
+        let close = [([0, 1], [0, 10], 0), ([1, 2], [10, 25], 2)];
+        assert!(!test(&close, 0, "把信", Some(4)));
+        let pause = [([0, 1], [0, 10], 0), ([2, 3], [12, 25], 1)];
+        for sep in ["，", "。", "\n", "等"] {
+            assert!(!test(&pause, 0, &format!("放{sep}桌"), Some(14)));
+        }
+        assert!(test(&pause, 0, "放 桌", Some(14)));
+        let compound = [([0, 4], [10, 40], 0), ([5, 7], [10, 40], 0)];
+        assert!(test(&compound, 0, "куда-то", Some(30)));
+        assert!(!test(&compound, 5, "то", Some(30)));
+        let split = [([0, 4], [10, 20], 0), ([5, 7], [25, 40], 1)];
+        assert!(test(&split, 0, "куда-то", Some(26)));
+        assert!(!test(&split, 0, "куда-то", Some(22)));
+    }
+}

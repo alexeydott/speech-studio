@@ -11,8 +11,8 @@ use std::ops::Range;
 // Report only extended acoustic quiet, not ordinary stop closures; absence
 // of this advisory is not a certificate of natural pronunciation.
 const EXTENDED_QUIET_MS: usize = 200;
-const FLANK_WINDOW_MS: usize = 120;
-const MIN_FLANK_SPEECH_MS: usize = 40;
+pub(super) const FLANK_WINDOW_MS: usize = 120;
+pub(super) const MIN_FLANK_SPEECH_MS: usize = 40;
 const HZ_PER_MS: usize = features::RATE / 1000;
 pub(crate) const MAX_TEXT_BYTES: usize = 16 * 1024;
 const MAX_WORDS: usize = 512;

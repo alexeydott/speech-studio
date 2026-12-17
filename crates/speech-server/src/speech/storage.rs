@@ -15,7 +15,7 @@ pub(crate) use acting::{asset_path, check_wav, save_samples, save_samples_checke
 /// поэтому 40 МБ словаря внутри него превращали открытие проекта в десятки секунд.
 const DICTIONARY_FILE: &str = "dictionary.json";
 
-fn dictionary_file(dir: &Path) -> PathBuf {
+pub(super) fn dictionary_file(dir: &Path) -> PathBuf {
     dir.join(DICTIONARY_FILE)
 }
 

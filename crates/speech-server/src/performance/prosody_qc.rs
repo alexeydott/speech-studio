@@ -2,6 +2,8 @@
 use super::features::{self, Analysis, GapKind, Missing, RATE};
 use std::ops::Range;
 
+pub(crate) mod source_pause;
+
 pub const VERSION: &str = "prosody-qc-relative-v2";
 pub const MAX_SECONDS: usize = 24;
 const HOP: usize = RATE / 100;

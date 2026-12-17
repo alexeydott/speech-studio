@@ -1522,11 +1522,18 @@ async fn applied_inherit_retains_checked_original_for_batch_preview_but_not_afte
 async fn inherited_apply_opens_private_and_retained_line_in_both_pilot_languages() {
     // All operations use the real router and storage. Only the recognizer
     // output is supplied synthetically; no binary marker is ever loaded.
-    for (lang, text, units, authored) in [
-        ("ru", "Мама мыла раму.", ["Мама", "мыла", "раму"], None),
-        ("zh", "把信放在桌上。", ["把信", "放在", "桌上"], None),
-        ("ru", "Мама мыла раму.", ["Мама", "мыла", "раму"], Some(false)),
-        ("zh", "把信放在桌上。", ["把信", "放在", "桌上"], Some(true)),
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Mark { AsWritten, AsciiComma, AsciiCommaGradual }
+    use Mark::*;
+    'cases: for (lang, text, units, authored, mark) in [
+        ("ru", "Мама мыла раму.", ["Мама", "мыла", "раму"], None, AsWritten),
+        ("ru", "Мама, мыла раму.", ["Мама", "мыла", "раму"], None, AsWritten),
+        ("zh", "把信，放在桌上。", ["把信", "放在", "桌上"], None, AsWritten),
+        ("zh", "把信，放在桌上。", ["把信", "放在", "桌上"], None, AsciiComma),
+        ("zh", "把信，放在桌上。", ["把信", "放在", "桌上"], None, AsciiCommaGradual),
+        ("zh", "把信放在桌上。", ["把信", "放在", "桌上"], None, AsWritten),
+        ("ru", "Мама мыла раму.", ["Мама", "мыла", "раму"], Some(false), AsWritten),
+        ("zh", "把信放在桌上。", ["把信", "放在", "桌上"], Some(true), AsWritten),
     ] {
         let temp = tempfile::tempdir().unwrap();
         let mut st = AppState::new(temp.path());
@@ -1621,8 +1628,30 @@ async fn inherited_apply_opens_private_and_retained_line_in_both_pilot_languages
         assert!(view["reading"]["languages"]["sampleLang"].is_null());
         let reading = view["reading"]["reading"].clone();
         assert_eq!(reading, json!(old_reading.selected));
-        let words = vec![(units[0].into(),0.05,0.2),(units[1].into(),0.4,0.55),(units[2].into(),0.7,0.9)];
-        let wav = crate::audio::wavio::encode_wav(&pcm,24000,1);
+        let mut words = vec![(units[0].into(),0.05,0.2),(units[1].into(),0.4,0.55),(units[2].into(),0.63,0.9)];
+        let recognized = match mark {
+            AsWritten => text.to_owned(),
+            AsciiComma | AsciiCommaGradual => text.replace('，', ","),
+        };
+        let clause = if recognized.contains(',') { Some(",") } else if recognized.contains('，') { Some("，") } else { None };
+        if let Some(mark)=clause { words.insert(1,(mark.into(),0.22,0.28)); }
+        // A pause may contain a verified standalone comma; a marked phrase never crosses it.
+        let (phrase, focus_frame) = if clause.is_some() {(units[0],3000)}
+            else if lang == "ru" {("Мама мыла",9600)} else {("把信放在",9600)};
+        let focus_key = format!("focus:0:{}", phrase.chars().count());
+        // Real quiet only inside the first word boundary; the second
+        // reported interval is deliberately loud. The independent character
+        // fixture above is not used as the source recording.
+        let mut recorded = pcm.clone();
+        recorded[5280..9120].fill(0.); // 220..380 ms, original frames
+        if mark == AsciiCommaGradual {
+            // Same words, click, rights, duration and flanks as AsciiComma. The start
+            // ramps through the three masks for 50 ms, as in the real declined clip.
+            for (i, sample) in recorded[5280..6480].iter_mut().enumerate() {
+                *sample = pcm[5280+i] * if i < 480 { 0.0224 } else { 0.015 };
+            }
+        }
+        let wav = crate::audio::wavio::encode_wav(&recorded,24000,1);
         let scope = Scope {pid:pid.clone(),owner:editor.nonce,expected_revision:rev};
         let check = |view: &Value, re: u64| {
             let mut v = meta(re);
@@ -1630,7 +1659,8 @@ async fn inherited_apply_opens_private_and_retained_line_in_both_pilot_languages
             v["transcript"] = view["transcript"].clone();
             v["timings"] = json!(view["timings"].as_array().unwrap().iter().map(|t|
                 json!({"id":t["id"],"from":t["from"],"to":t["to"]})).collect::<Vec<_>>());
-            v["anchors"] = json!([{"kind":"pause","selection":view["timings"][0]["expected"],"audioFrame":7200}]);
+            v["anchors"] = json!([{"kind":"pause","selection":view["timings"][0]["expected"],"audioFrame":7200},
+                {"kind":"focus","selection":{"from":0,"to":phrase.chars().count(),"expected":phrase},"audioFrame":focus_frame}]);
             v
         };
         let latest;
@@ -1647,9 +1677,26 @@ async fn inherited_apply_opens_private_and_retained_line_in_both_pilot_languages
                 "target_block":bid,"asset":staged["assetId"],"trim":[0,24000],"consent":true});
             let sample = call(&app,post("samples"),Body::from(sample.to_string()),StatusCode::OK).await;
             let sid = sample["sample_id"].as_str().unwrap();
-            let raw = line::fixture_review(&st,&editor,&scope,&bid,&profile,sid,false,text,words.clone()).unwrap();
+            let raw = line::fixture_review(&st,&editor,&scope,&bid,&profile,sid,false,&recognized,words.clone()).unwrap();
             assert_eq!(raw["issues"],json!([]),"{lang}: {raw}");
-            let rechecked = call(&app,post("line/recheck"),Body::from(check(&raw,rev).to_string()),StatusCode::OK).await;
+            let selected = check(&raw,rev);
+            if mark == AsciiCommaGradual {
+                let denied = call(&app,post("line/recheck"),Body::from(selected.to_string()),StatusCode::UNPROCESSABLE_ENTITY).await;
+                assert_eq!(denied["error"],"source_pause_unverified");
+                assert!(editor.ticket.lock().unwrap().is_none());
+                assert_eq!(std::fs::read(&project_file).unwrap(),before);
+                continue 'cases;
+            }
+            // Neither the right edge of the first word nor a frame in the
+            // intervening silence cites audible evidence for this phrase.
+            for rejected in [4800,7000,13200] {
+                let mut outside = selected.clone();
+                outside["request_id"] = json!(Uuid::new_v4().to_string());
+                outside["anchors"][1]["audioFrame"] = json!(rejected);
+                call(&app,post("line/recheck"),Body::from(outside.to_string()),StatusCode::UNPROCESSABLE_ENTITY).await;
+            }
+            let rechecked = call(&app,post("line/recheck"),Body::from(selected.to_string()),StatusCode::OK).await;
+            assert_eq!(rechecked["timings"], raw["timings"]);
             let mut consent=meta(rev);
             consent["review"]=rechecked["id"].clone();
             consent["language"]=json!(true);
@@ -1658,6 +1705,41 @@ async fn inherited_apply_opens_private_and_retained_line_in_both_pilot_languages
             if kind=="session" {
                 let plan=call(&app,post("line/audition/plan"),Body::from(consent.to_string()),StatusCode::OK).await;
                 assert_eq!(plan["listenOnly"],true);
+                {
+                    let ticket = editor.ticket.lock().unwrap();
+                    let p = &ticket.as_ref().unwrap().plan;
+                    assert_eq!(p.targets.get(&focus_key),Some(&1.));
+                    // Natural quiet 160 ms, not the 200 ms ASR word gap.
+                    assert!(p.targets.iter().any(|(k,v)|k.starts_with("pause:") && *v==160.));
+                    assert_eq!(p.provenance["axis:focus"],"manual");
+                    assert!(p.losses.iter().any(|s|s=="focus:manual_review_required"));
+                    assert!(plan["plan"].get("targets").is_none(),"private plan remains redacted");
+                }
+                // All words still match, but the asserted 80 ms from 0.55
+                // to 0.63 is loud. Real/source analogue is explicitly in
+                // the acceptance notes; no private WAV is embedded here.
+                let mut loud=check(&rechecked,rev);
+                let last_of_middle = rechecked["timings"].as_array().unwrap().iter()
+                    .rfind(|t|t["to"]==13200).unwrap()["expected"].clone();
+                loud["anchors"]=json!([{"kind":"pause","selection":last_of_middle,"audioFrame":14160}]);
+                let failed=call(&app,post("line/recheck"),Body::from(loud.to_string()),StatusCode::UNPROCESSABLE_ENTITY).await;
+                assert_eq!(failed["error"],"source_pause_unverified");
+                assert!(editor.ticket.lock().unwrap().is_none());
+                consent["request_id"]=json!(Uuid::new_v4().to_string());
+                let denied=call(&app,post("line/audition/plan"),Body::from(consent.to_string()),StatusCode::UNPROCESSABLE_ENTITY).await;
+                assert_eq!(denied["error"],"source_pause_unverified");
+                assert_eq!(std::fs::read(&project_file).unwrap(),before);
+                // Omitting the disputed pause lets the person review the
+                // separate focus. No previous recording or decision changed.
+                let mut only_focus = check(&rechecked,rev);
+                only_focus["anchors"]=json!([only_focus["anchors"][1].clone()]);
+                let new_read=call(&app,post("line/recheck"),Body::from(only_focus.to_string()),StatusCode::OK).await;
+                consent["review"]=new_read["id"].clone();
+                consent["request_id"]=json!(Uuid::new_v4().to_string());
+                let again=call(&app,post("line/recheck"),Body::from(check(&new_read,rev).to_string()),StatusCode::OK).await;
+                consent["review"]=again["id"].clone();
+                let listen_only=call(&app,post("line/audition/plan"),Body::from(consent.to_string()),StatusCode::OK).await;
+                assert_eq!(listen_only["listenOnly"], true);
                 consent["request_id"]=json!(Uuid::new_v4().to_string());
                 consent["confirmed"]=json!(true);
                 call(&app,post("line/retain"),Body::from(consent.to_string()),StatusCode::FORBIDDEN).await;
@@ -1692,14 +1774,33 @@ async fn inherited_apply_opens_private_and_retained_line_in_both_pilot_languages
         // or rewrite the already verified retained plan.
         let prior = std::fs::read(&project_file).unwrap();
         let scope=Scope{expected_revision:latest.1,..scope};
-        let fresh=line::fixture_review(&st,&editor,&scope,&bid,&profile,&retained_id,true,text,words).unwrap();
+        let fresh=line::fixture_review(&st,&editor,&scope,&bid,&profile,&retained_id,true,&recognized,words).unwrap();
         let rechecked=call(&app,post("line/recheck"),Body::from(check(&fresh,scope.expected_revision).to_string()),StatusCode::OK).await;
         let mut req=meta(scope.expected_revision);
         req["review"]=rechecked["id"].clone();
         req["language"]=json!(true); req["pronunciation"]=json!(true);
+        let mut old = req.clone();
+        old["request_id"] = json!(Uuid::new_v4().to_string());
+        old["review"] = fresh["id"].clone();
+        call(&app,post("line/plan"),Body::from(old.to_string()),StatusCode::CONFLICT).await;
         let plan=call(&app,post("line/plan"),Body::from(req.to_string()),StatusCode::OK).await;
         assert_eq!(plan["canAudition"],true);
         assert_eq!(plan["plan"]["snapshot"]["languagePlan"],json!(kept));
+        assert_eq!(plan["plan"]["targets"][focus_key.as_str()],json!(1.0));
+        assert_eq!(plan["plan"]["provenance"]["axis:focus"],"manual");
+        assert!(plan["plan"]["losses"].as_array().unwrap().contains(&json!("focus:manual_review_required")));
+        assert_eq!(std::fs::read(&project_file).unwrap(),prior);
+        // Same-duration, same-size substitution in this TEMP fixture must
+        // invalidate the whole reviewed recording, including phrase anchors.
+        let record=latest.0.performance.as_ref().unwrap().samples.as_ref().unwrap().iter()
+            .find(|s|s.id==retained_id).unwrap();
+        let asset=storage::asset_path(&st.workspace.join(&pid),record).unwrap();
+        let mut pcm=std::fs::read(&asset).unwrap();
+        let last=pcm.len()-1;
+        pcm[last]^=1;
+        std::fs::write(asset,pcm).unwrap();
+        req["request_id"]=json!(Uuid::new_v4().to_string());
+        call(&app,post("line/plan"),Body::from(req.to_string()),StatusCode::UNPROCESSABLE_ENTITY).await;
         assert_eq!(std::fs::read(&project_file).unwrap(),prior);
     }
 }
@@ -2150,4 +2251,322 @@ async fn routed_prosody_trajectory(director: bool, listen_only: bool, compound_p
         assert_eq!(result["reason"], "freshTimingRequired");
         assert_eq!(snapshot(), (edited, newer));
     }
+}
+
+#[tokio::test]
+async fn retained_line_replay_requires_current_review_ticket_and_frozen_recording() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = AppState::new(tmp.path());
+    st.models_root = tmp.path().join("no-models");
+    st.voices_dir = tmp.path().join("voices");
+    std::fs::create_dir_all(&st.voices_dir).unwrap();
+    let global = crate::text::pron_dict::global_path(&st.repo_root);
+    assert!(global.starts_with(tmp.path()));
+    std::fs::create_dir_all(global.parent().unwrap()).unwrap();
+    let dictionary =
+        br#"{"version":1,"entries":[{"id":"fixture","find":"unrelated","say":"one"}]}"#;
+    let changed_dictionary =
+        br#"{"version":1,"entries":[{"id":"fixture","find":"unrelated","say":"two"}]}"#;
+    std::fs::write(&global, dictionary).unwrap();
+    let text = "Мама мыла раму.";
+    let pcm: Vec<_> = (0..24_000).map(|i| (i as f32 * 0.1).sin() * 0.2).collect();
+    let voice = st.voices_dir.join("Fixture.wav");
+    crate::audio::wavio::write_mono_f32(&voice, &pcm, 24_000).unwrap();
+    crate::voices::write_transcript(&st.voices_dir, "Fixture", text).unwrap();
+    let mut recorded = pcm;
+    // A renderable line plan requires a real, verified quiet target. Keep
+    // that in the first word gap and leave the second ASR gap loud.
+    recorded[5_280..9_120].fill(0.);
+    let wav = crate::audio::wavio::encode_wav(&recorded, 24_000, 1);
+    let mut project = project::from_text("Line replay", text, "A");
+    project.settings.engine = "qwen3-tts".into();
+    project.settings.lang = "ru".into();
+    project.settings.voice = Some("Fixture".into());
+    project.settings.auto_stress = false;
+    project.dictionary.push(crate::text::pron_dict::Entry {
+        id: "local-fixture".into(),
+        find: "different".into(),
+        say: "first".into(),
+        ..Default::default()
+    });
+    let bid = project.blocks().next().unwrap().id.clone();
+    let pid = Uuid::new_v4().simple().to_string();
+    storage::save(&st.workspace, &pid, &project).unwrap();
+
+    let capture = Capture::new();
+    let rt = Arc::new(Runtime {
+        sessions: Sessions::new(capture.clone(), true),
+        capture,
+    });
+    let app = configured_runtime(rt.clone()).with_state(st.clone());
+    let base = format!("/projects/{pid}/performance");
+    let window = Uuid::new_v4().to_string();
+    let editor_id = Uuid::new_v4().to_string();
+    let req = |method, uri: &str| {
+        Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("host", "localhost:8797")
+            .header("origin", "http://localhost:8797")
+            .header("x-speech-window", &window)
+            .header("x-acting-editor", &editor_id)
+    };
+    let open = call(&app, req("GET", &base), Body::empty(), StatusCode::OK).await;
+    let editor = rt
+        .sessions
+        .get(req("GET", &base).headers_ref().unwrap(), &pid, true)
+        .unwrap();
+    let post = |op: &str| {
+        req("POST", &format!("{base}/{op}"))
+            .header("content-type", "application/json")
+            .header("x-acting-nonce", open["nonce"].as_str().unwrap())
+    };
+    let send =
+        |op, body: &Value, status| call(&app, post(op), Body::from(body.to_string()), status);
+    let scope = Scope {
+        pid: pid.clone(),
+        owner: editor.nonce,
+        expected_revision: open["revision"].as_u64().unwrap(),
+    };
+    let meta =
+        |rev| json!({"request_id":Uuid::new_v4().to_string(),"expected_revision":rev,"block":bid});
+    let mut reading = meta(scope.expected_revision);
+    reading["profile"] = json!("ru@1");
+    let reading = send("line/reading", &reading, StatusCode::OK).await;
+    let intent = Intent {
+        purpose: Purpose::Line,
+        sample_lang: "ru".into(),
+        reading: Some(serde_json::from_value(reading["reading"]["reading"].clone()).unwrap()),
+        storage: Storage::Project,
+        consent: true,
+    };
+    let staged = editor.capture.import(scope.clone(), intent, &wav).unwrap();
+    let sample = editor
+        .capture
+        .confirm(
+            &scope,
+            &staged.asset_id,
+            [0, 24_000],
+            true,
+            |sample, wav, _| {
+                *editor.draft.lock().unwrap() = Some(Draft {
+                    target: Some(bid.clone()),
+                    revision: scope.expected_revision,
+                    sample: sample.clone(),
+                    wav: wav.to_vec(),
+                    signal: None,
+                    style: None,
+                });
+                Ok(sample.clone())
+            },
+        )
+        .unwrap();
+    let timings = vec![
+        ("Мама".into(), 0.05, 0.2),
+        ("мыла".into(), 0.4, 0.55),
+        ("раму".into(), 0.63, 0.9),
+    ];
+    let raw = line::fixture_review(
+        &st,
+        &editor,
+        &scope,
+        &bid,
+        "ru@1",
+        &sample.id,
+        false,
+        text,
+        timings.clone(),
+    )
+    .unwrap();
+    let confirmation = |revision, review: &Value| {
+        let mut body = meta(revision);
+        body["review"] = review["id"].clone();
+        body["language"] = json!(true);
+        body["pronunciation"] = json!(true);
+        body
+    };
+    let mut retain = confirmation(scope.expected_revision, &raw);
+    retain["confirmed"] = json!(true);
+    let retained = send("line/retain", &retain, StatusCode::OK).await;
+    let rev = retained["revision"].as_u64().unwrap();
+    let scope = Scope {
+        expected_revision: rev,
+        ..scope
+    };
+    let frozen = line::fixture_review(
+        &st, &editor, &scope, &bid, "ru@1", &sample.id, true, text, timings,
+    )
+    .unwrap();
+    let check = |review: &Value, anchors| {
+        let mut body = meta(rev);
+        body["review"] = review["id"].clone();
+        body["transcript"] = review["transcript"].clone();
+        body["timings"] = json!(
+            review["timings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|t| json!({"id":t["id"],"from":t["from"],"to":t["to"]}))
+                .collect::<Vec<_>>()
+        );
+        body["anchors"] = anchors;
+        body
+    };
+    let pause = |view: &Value, word: usize, frame| json!([{"kind":"pause","selection":view["timings"][word]["expected"],"audioFrame":frame}]);
+    let checked = check(&frozen, pause(&frozen, 0, 7_200));
+    let review = send("line/recheck", &checked, StatusCode::OK).await;
+    assert_eq!(send("line/recheck", &checked, StatusCode::OK).await, review);
+    let initial = confirmation(rev, &review);
+    assert_eq!(
+        send("line/plan", &initial, StatusCode::OK).await["canAudition"],
+        true
+    );
+    let current = confirmation(rev, &review);
+    let current_plan = send("line/plan", &current, StatusCode::OK).await;
+    assert_eq!(
+        send("line/plan", &current, StatusCode::OK).await,
+        current_plan
+    );
+    send("line/plan", &initial, StatusCode::CONFLICT).await;
+
+    let saved = storage::load_with_revision(&st.workspace, &pid).unwrap();
+    let original_voice = std::fs::read(&voice).unwrap();
+    let mut changed_voice = original_voice.clone();
+    *changed_voice.last_mut().unwrap() ^= 1;
+    let local = storage::dictionary_file(&st.workspace.join(&pid));
+    let original_local = std::fs::read_to_string(&local).unwrap();
+    let changed_local = original_local.replace("\"say\":\"first\"", "\"say\":\"other\"");
+    assert_ne!(original_local, changed_local);
+    let replace_exact_stamp = |path: &std::path::Path, bytes: &[u8]| {
+        let before = std::fs::metadata(path).unwrap();
+        assert_eq!(bytes.len() as u64, before.len());
+        let stamp = before.modified().unwrap();
+        std::fs::write(path, bytes).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+        let after = std::fs::metadata(path).unwrap();
+        assert_eq!(
+            (after.len(), after.modified().unwrap()),
+            (before.len(), stamp)
+        );
+    };
+    for (path, original, changed) in [
+        (&voice, original_voice.as_slice(), changed_voice.as_slice()),
+        (
+            &global,
+            dictionary.as_slice(),
+            changed_dictionary.as_slice(),
+        ),
+        (&local, original_local.as_bytes(), changed_local.as_bytes()),
+    ] {
+        replace_exact_stamp(path, changed);
+        assert_eq!(
+            storage::load_with_revision(&st.workspace, &pid).unwrap().1,
+            rev
+        );
+        // The author recording and review remain current; only the synthesis
+        // receipt depends on the library voice and each raw dictionary file.
+        assert_eq!(send("line/recheck", &checked, StatusCode::OK).await, review);
+        send("line/plan", &current, StatusCode::CONFLICT).await;
+        replace_exact_stamp(path, original);
+        if path == &local {
+            // If another test evicted the shared storage cache, it may now
+            // contain the temporary sidecar. Refresh the ordinary cache;
+            // the replay witness itself only cares about bytes.
+            let stamp = std::fs::metadata(path).unwrap().modified().unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(stamp + std::time::Duration::from_secs(2))
+                .unwrap();
+        }
+        assert_eq!(
+            send("line/plan", &current, StatusCode::OK).await,
+            current_plan
+        );
+    }
+
+    let record = &saved
+        .0
+        .performance
+        .as_ref()
+        .unwrap()
+        .samples
+        .as_ref()
+        .unwrap()[0];
+    let asset = storage::asset_path(&st.workspace.join(&pid), record).unwrap();
+    let original = std::fs::read(&asset).unwrap();
+    let mut changed = original.clone();
+    *changed.last_mut().unwrap() ^= 1;
+    std::fs::write(&asset, changed).unwrap();
+    send("line/plan", &current, StatusCode::CONFLICT).await;
+    send("line/recheck", &checked, StatusCode::UNPROCESSABLE_ENTITY).await;
+    std::fs::write(&asset, &original).unwrap();
+    assert_eq!(
+        send("line/plan", &current, StatusCode::OK).await,
+        current_plan
+    );
+
+    // The next ASR gap is still loud; only the first gap verifies.
+    let rejected = check(&review, pause(&review, 1, 14_160));
+    assert_eq!(
+        send("line/recheck", &rejected, StatusCode::UNPROCESSABLE_ENTITY).await["error"],
+        "source_pause_unverified"
+    );
+    send("line/recheck", &checked, StatusCode::CONFLICT).await;
+    send("line/plan", &current, StatusCode::CONFLICT).await;
+    send(
+        "line/plan",
+        &confirmation(rev, &review),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+
+    let mut clip = meta(rev);
+    clip["review"] = review["id"].clone();
+    clip["from"] = json!(1_200);
+    clip["to"] = json!(13_200);
+    let audio = app
+        .clone()
+        .oneshot(
+            post("line/listen")
+                .body(Body::from(clip.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(audio.status(), StatusCode::OK);
+    let bytes = to_bytes(audio.into_body(), 64 * 1024).await.unwrap();
+    assert_eq!(
+        hound::WavReader::new(std::io::Cursor::new(bytes))
+            .unwrap()
+            .duration(),
+        12_000
+    );
+    clip["to"] = json!(24_001);
+    send("line/listen", &clip, StatusCode::BAD_REQUEST).await;
+
+    let again = check(&review, pause(&review, 0, 7_200));
+    let recovered = send("line/recheck", &again, StatusCode::OK).await;
+    assert_ne!(recovered["id"], review["id"]);
+    let new_plan = confirmation(rev, &recovered);
+    assert_eq!(
+        send("line/plan", &new_plan, StatusCode::OK).await["canAudition"],
+        true
+    );
+    send("line/plan", &current, StatusCode::CONFLICT).await;
+    assert_eq!(
+        storage::load_with_revision(&st.workspace, &pid).unwrap(),
+        saved
+    );
+    assert_eq!(std::fs::read(&asset).unwrap(), original);
+    storage::edit(&st.workspace, &pid, |p| p.name = "A newer snapshot".into()).unwrap();
+    send("line/plan", &new_plan, StatusCode::CONFLICT).await;
+    send("line/recheck", &again, StatusCode::CONFLICT).await;
+    assert!(st.jobs.list(None).await.is_empty());
 }
