@@ -366,7 +366,7 @@ fn paired_stage_authorizes_neither_store_until_commit_and_recovers_both() {
         let (file, _) = pack(&source, "synthetic", false).unwrap();
         let bytes = std::fs::read(source.workspace.join("synthetic/exports").join(file)).unwrap();
         let plan = prepare_archive(&bytes, &[], None).unwrap();
-        let groups = crate::voices::zip_plan::parse(&plan.entries["voices.zip"]).unwrap();
+        let groups = plan.voice_groups().unwrap();
         let pid = sp::new_id();
         let voice = crate::voices::zip_plan::staging::seal(
             &roots.library_private,

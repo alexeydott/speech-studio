@@ -21,6 +21,7 @@ const SAMPLE_BUDGET: u64 = 128 * 1024 * 1024;
 mod preparation_stage;
 mod paired_stage;
 mod paired_import;
+mod archive_read;
 use super::archive_import::journal as transaction_journal;
 #[cfg(test)]
 mod boundary_tests;
@@ -448,50 +449,43 @@ pub fn unpack(p: &SpeechPaths, bytes: &[u8]) -> Result<(String, Vec<String>), St
     unpack_reviewed(p, bytes, &[], None)
 }
 
-struct PreparedArchive {
+struct PreparedArchive<'a> {
     request_key: String,
     manifest: Manifest,
     project: SpeechProject,
-    entries: BTreeMap<String, Vec<u8>>,
+    archive: archive_read::SliceZip<'a>,
     assets: BTreeMap<String, String>,
-    recordings: BTreeMap<String, String>,
+    recordings: BTreeMap<String, Vec<u8>>,
+}
+
+impl PreparedArchive<'_> {
+    fn voice_groups(&self) -> Result<Vec<crate::voices::zip_plan::VoiceZipGroup>, String> {
+        use std::io::Seek;
+        // The nested ZIP needs random access. Use an owned unnamed temporary
+        // file, not a byte vector or a user-controlled archive path.
+        let mut nested = tempfile::tempfile().map_err(|e| e.to_string())?;
+        self.archive.transfer("voices.zip", &mut nested)?;
+        nested.rewind().map_err(|e| e.to_string())?;
+        crate::voices::zip_plan::parse_reader(nested)
+    }
+
+    fn recording_bytes(&self) -> Vec<(&crate::performance::types::PerformanceSample, &[u8])> {
+        self.project.performance.iter().flat_map(|p| p.samples.iter().flatten())
+            .filter(|s| s.asset_id.is_some())
+            .map(|s| (s, self.recordings[&s.id].as_slice()))
+            .collect()
+    }
 }
 
 /// Decode and validate the reviewed archive without consulting either store.
 /// A later stager can consume this plan without entering the live project writer.
-fn prepare_archive(bytes: &[u8], include: &[String], reviewed_sha256: Option<&str>) -> Result<PreparedArchive, String> {
+fn prepare_archive<'a>(bytes: &'a [u8], include: &[String], reviewed_sha256: Option<&str>) -> Result<PreparedArchive<'a>, String> {
     let digest = sha(bytes);
     if !include.is_empty() && reviewed_sha256 != Some(digest.as_str()) {
         return Err("performance: conflict: archive not reviewed".into());
     }
-    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|_| t!("speechproj-not-a-package"))?;
-    let mut sample_budget = SAMPLE_BUDGET;
-    let mut entries: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-    for i in 0..archive.len() {
-        let f = archive.by_index(i).map_err(|e| e.to_string())?;
-        if f.is_dir() {
-            continue;
-        }
-        let name = f.name().map_err(|e| e.to_string())?.replace('\\', "/");
-        if name.contains("..") || name.starts_with('/') {
-            return Err(t!("speechproj-bad-path", path = name));
-        }
-        let mut data = Vec::new();
-        if entries.contains_key(&name) || name=="manifest.json" && f.size()>16*1024*1024 {
-            return Err("speechproj: duplicate entry or oversized manifest".into());
-        }
-        if name.starts_with("performance/") {
-            sample_budget=sample_budget.checked_sub(f.size()).ok_or("performance: archive too large")?;
-        }
-        let size=f.size();
-        f.take(size.saturating_add(1)).read_to_end(&mut data).map_err(|e| e.to_string())?;
-        if data.len() as u64 != size {return Err("speechproj: inconsistent entry size".into());}
-        entries.insert(name, data);
-    }
-    let manifest: Manifest = entries
-        .get("manifest.json")
-        .ok_or_else(|| t!("speechproj-not-a-package"))
-        .and_then(|b| serde_json::from_slice(b).map_err(|e| t!("speechproj-bad-manifest", detail = e.to_string())))?;
+    let archive = archive_read::CheckedZip::open(std::io::Cursor::new(bytes))?;
+    let manifest = archive.manifest()?;
     if manifest.format != FORMAT {
         return Err(t!("speechproj-not-a-package"));
     }
@@ -506,19 +500,14 @@ fn prepare_archive(bytes: &[u8], include: &[String], reviewed_sha256: Option<&st
     let mut declared=BTreeSet::new();
     for a in &manifest.assets {
         if !declared.insert(&a.path){return Err("speechproj: duplicate manifest entry".into());}
-        let data = entries.get(&a.path).ok_or_else(|| t!("speechproj-asset-missing", path = a.path.clone()))?;
-        if data.len() as u64 != a.size || sha(data) != a.sha256 {
-            return Err(t!("speechproj-asset-damaged", path = a.path.clone()));
-        }
     }
-    if entries.keys().any(|k|k!="manifest.json" && !declared.contains(k)){return Err("speechproj: unlisted archive entry".into());}
-    let mut project: SpeechProject = serde_json::from_slice(entries.get("project.json").ok_or_else(|| t!("speechproj-asset-missing", path = "project.json".to_string()))?)
-        .map_err(|e| t!("speechproj-bad-manifest", detail = e.to_string()))?;
+    if archive.names().any(|k|k!="manifest.json" && !declared.contains(k)){return Err("speechproj: unlisted archive entry".into());}
+    let mut project = archive.project()?;
     super::validate(&project)?;
     let assets = project_assets(&project);
     check_project_asset_names(&assets)?;
     check_portable_destinations(assets.values().cloned().chain(
-        entries.keys()
+        archive.names()
             .filter_map(|path| path.strip_prefix("audio/"))
             .filter(|name| safe_asset_name(name))
             .map(|name| format!("takes/{name}")),
@@ -528,19 +517,30 @@ fn prepare_archive(bytes: &[u8], include: &[String], reviewed_sha256: Option<&st
         // those references, so surviving recipe, approval and pin references need real audio.
         for take in project.blocks().flat_map(|b| &b.takes) {
             let name = format!("audio/{}", take.file);
-            if !manifest.with_audio || !safe_asset_name(&take.file) || entries.get(&name).is_none_or(Vec::is_empty) {
+            if !manifest.with_audio || !safe_asset_name(&take.file) || archive.size(&name).unwrap_or_default() == 0 {
                 return Err("performance: missing take audio".into());
             }
         }
     }
+    // Validate every member, including entries not needed after parsing.
+    // No visible project or library mutation begins on a CRC/hash/size failure.
+    for asset in &manifest.assets {
+        archive.verify(asset)?;
+    }
     let mut recordings = BTreeMap::new();
+    let mut seen_recordings = BTreeSet::new();
     for s in project.performance.iter().flat_map(|p|p.samples.iter().flatten()).filter(|s|s.asset_id.is_some()){
         let path = format!("performance/sample-{}.wav",s.asset_id.as_ref().unwrap());
-        let wav = entries.get(&path).ok_or("performance: missing recording")?;
-        super::storage::check_wav(s,wav)?;
-        recordings.insert(s.id.clone(),path);
+        if !seen_recordings.insert(path.clone()) {
+            return Err("performance: unexpected sample".into());
+        }
+        let wav = archive.bytes(&path, SAMPLE_BUDGET)?;
+        super::storage::check_wav(s,&wav)?;
+        if include.contains(&s.id) {
+            recordings.insert(s.id.clone(),wav);
+        }
     }
-    if include.iter().collect::<BTreeSet<_>>().len()!=include.len() || recordings.len()!=entries.keys().filter(|k|k.starts_with("performance/")).count() || include.iter().any(|id|!recordings.contains_key(id)){
+    if include.iter().collect::<BTreeSet<_>>().len()!=include.len() || seen_recordings.len()!=archive.names().filter(|k|k.starts_with("performance/")).count() || include.iter().any(|id|!recordings.contains_key(id)){
         return Err("performance: unexpected sample".into());
     }
     if let Some(perf)=project.performance.as_mut() {
@@ -549,26 +549,23 @@ fn prepare_archive(bytes: &[u8], include: &[String], reviewed_sha256: Option<&st
     }
     let approved: BTreeSet<_> = include.iter().collect();
     let request_key = sha(&serde_json::to_vec(&(digest, approved)).map_err(|e| e.to_string())?);
-    Ok(PreparedArchive { request_key, manifest, project, entries, assets, recordings })
+    Ok(PreparedArchive { request_key, manifest, project, archive, assets, recordings })
 }
 
 pub fn unpack_reviewed(
     p: &SpeechPaths, bytes: &[u8], include: &[String], reviewed_sha256: Option<&str>,
 ) -> Result<(String, Vec<String>), String> {
-    let prepared = prepare_archive(bytes, include, reviewed_sha256)?;
-    if prepared.entries.contains_key("voices.zip") {
+    let mut prepared = prepare_archive(bytes, include, reviewed_sha256)?;
+    if prepared.archive.size("voices.zip").is_some() {
         return paired_import::run(p, prepared, || Ok(()));
     }
-    let PreparedArchive { manifest, mut project, entries, assets, recordings, .. } = prepared;
-    if !manifest.take_keys.is_empty() {
-        restore_take_keys(p, &mut project, &manifest.take_keys);
+    if !prepared.manifest.take_keys.is_empty() {
+        restore_take_keys(p, &mut prepared.project, &prepared.manifest.take_keys);
     }
     let pid = sp::new_id();
     let project_dir = p.workspace.join(&pid);
-    materialize_assets(&project_dir, &assets, &entries)?;
-    let files: Vec<_> = project.performance.iter().flat_map(|p| p.samples.iter().flatten())
-        .filter(|s| s.asset_id.is_some()).map(|s| (s, entries[&recordings[&s.id]].as_slice())).collect();
-    super::storage::save_samples(&p.workspace,&pid,&project,&files)?;
+    materialize_assets(&project_dir, &prepared.assets, &prepared.archive)?;
+    super::storage::save_samples(&p.workspace,&pid,&prepared.project,&prepared.recording_bytes())?;
     Ok((pid, Vec::new()))
 }
 
@@ -584,23 +581,25 @@ pub(crate) fn import_archive_fixture_with_hook(
 pub(crate) fn recover_archive_imports(p: &SpeechPaths) -> std::io::Result<()> { paired_import::recover(p) }
 
 fn materialize_assets(
-    project_dir: &Path, assets: &BTreeMap<String, String>, entries: &BTreeMap<String, Vec<u8>>,
+    project_dir: &Path, assets: &BTreeMap<String, String>, archive: &archive_read::SliceZip<'_>,
 ) -> Result<(), String> {
     for (archive_path, project_path) in assets {
-        let Some(data) = entries.get(archive_path) else { continue };
+        if archive.size(archive_path).is_none() { continue; }
         let target = project_dir.join(project_path);
         let dir = target.parent().expect("project asset directory");
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        std::fs::write(&target, data).map_err(|e| format!("{}: {e}", target.display()))?;
+        let output = std::fs::File::create_new(&target).map_err(|e| format!("{}: {e}", target.display()))?;
+        archive.transfer(archive_path, output)?;
     }
     let takes = project_dir.join("takes");
-    for (path, data) in entries.iter().filter(|(k, _)| k.starts_with("audio/")) {
+    for path in archive.names().filter(|k| k.starts_with("audio/")) {
         let file = path.trim_start_matches("audio/");
         if !safe_asset_name(file) {
             continue;
         }
         std::fs::create_dir_all(&takes).map_err(|e| format!("{}: {e}", takes.display()))?;
-        std::fs::write(takes.join(file), data).map_err(|e| format!("{file}: {e}"))?;
+        let output = std::fs::File::create_new(takes.join(file)).map_err(|e| format!("{file}: {e}"))?;
+        archive.transfer(path, output)?;
     }
     Ok(())
 }

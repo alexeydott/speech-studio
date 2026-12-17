@@ -163,7 +163,7 @@ pub(super) fn recover(p: &SpeechPaths) -> io::Result<()> {
 
 pub(super) fn run(
     p: &SpeechPaths,
-    mut plan: PreparedArchive,
+    mut plan: PreparedArchive<'_>,
     fault: impl Fn() -> io::Result<()>,
 ) -> Result<(String, Vec<String>), String> {
     let store =
@@ -171,11 +171,7 @@ pub(super) fn run(
     // Invalid/rejected ZIP and a destination that cannot even write its
     // normal project data are refused before reserving any global name.
     preflight_import_workspace(&p.workspace)?;
-    let groups = zip_plan::parse(
-        plan.entries
-            .get("voices.zip")
-            .ok_or("missing voice archive")?,
-    )?;
+    let groups = plan.voice_groups()?;
 
     let tx = journal::Id::new();
     let pid = sp::new_id();

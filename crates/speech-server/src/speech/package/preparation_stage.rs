@@ -82,7 +82,7 @@ pub(super) struct SealedWorkspace {
 pub(super) fn stage_workspace(
     volume_private_parent: &Path,
     pid: &str,
-    plan: &PreparedArchive,
+    plan: &PreparedArchive<'_>,
     before_project_metadata: impl FnOnce() -> Result<(), String>,
 ) -> Result<SealedWorkspace, String> {
     if !crate::platform::workspace::is_pid(pid) {
@@ -94,16 +94,9 @@ pub(super) fn stage_workspace(
         .map_err(|e| e.to_string())?;
     let project_directory = private.path().join(pid);
     std::fs::create_dir(&project_directory).map_err(|e| e.to_string())?;
-    materialize_assets(&project_directory, &plan.assets, &plan.entries)?;
+    materialize_assets(&project_directory, &plan.assets, &plan.archive)?;
     before_project_metadata()?;
-    let recordings: Vec<_> = plan
-        .project
-        .performance
-        .iter()
-        .flat_map(|p| p.samples.iter().flatten())
-        .filter(|s| s.asset_id.is_some())
-        .map(|s| (s, plan.entries[&plan.recordings[&s.id]].as_slice()))
-        .collect();
+    let recordings = plan.recording_bytes();
     super::super::storage::write_private_import(private.path(), pid, &plan.project, &recordings)?;
     let table = serde_json::to_vec(&files_in_stage(private.path())?).map_err(|e| e.to_string())?;
     let mut manifest = std::fs::File::create_new(private.path().join(".stage-manifest.json"))

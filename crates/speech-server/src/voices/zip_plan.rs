@@ -1,6 +1,6 @@
 //! Format-checked voice ZIP payload, independent of any public voice directory.
 use std::collections::BTreeMap;
-use std::io::Read;
+use std::io::{Read, Seek};
 use std::path::Path;
 
 use super::library as lib;
@@ -20,18 +20,65 @@ fn without_words_json(leaf: &str) -> Option<&str> {
     leaf.get(split..)?.eq_ignore_ascii_case(".words.json").then(|| &leaf[..split])
 }
 
+struct VoiceBudget {
+    remaining: u64,
+    media_member: u64,
+    metadata_member: u64,
+}
+
+impl VoiceBudget {
+    fn new() -> Self {
+        Self {
+            remaining: 256 * 1024 * 1024,
+            media_member: 128 * 1024 * 1024,
+            metadata_member: 8 * 1024 * 1024,
+        }
+    }
+
+    fn read_member<R: Read>(&mut self, mut f: zip::read::ZipFile<'_, R>, ext: &str) -> Result<Vec<u8>, String> {
+        let size = f.size();
+        let max = if lib::AUDIO_EXTS.contains(&ext) || lib::PHOTO_EXTS.contains(&ext) {
+            self.media_member
+        } else {
+            self.metadata_member
+        };
+        if size > max || size > self.remaining {
+            return Err("voice ZIP: member or total payload exceeds import budget".into());
+        }
+        let mut data = Vec::new();
+        data.try_reserve_exact(size as usize).map_err(|e| e.to_string())?;
+        data.resize(size as usize, 0);
+        f.read_exact(&mut data).map_err(|e| e.to_string())?;
+        if f.read(&mut [0]).map_err(|e| e.to_string())? != 0 {
+            return Err("voice ZIP: inconsistent entry size".into());
+        }
+        self.remaining -= size;
+        Ok(data)
+    }
+}
+
 /// Old packages may omit cards and may carry unrelated or metadata-only entries.
 /// Keep that decoder behavior; all recognized cards are checked before any write.
 pub(crate) fn parse(bytes: &[u8]) -> Result<Vec<VoiceZipGroup>, String> {
-    let mut archive =
-        zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
+    parse_reader(std::io::Cursor::new(bytes))
+}
+
+pub(crate) fn parse_reader<R: Read + Seek>(source: R) -> Result<Vec<VoiceZipGroup>, String> {
+    parse_with_budget(source, VoiceBudget::new())
+}
+
+fn parse_with_budget<R: Read + Seek>(source: R, mut budget: VoiceBudget) -> Result<Vec<VoiceZipGroup>, String> {
+    let mut archive = zip::ZipArchive::new(source).map_err(|e| e.to_string())?;
+    if archive.len() > 16_000 {
+        return Err("voice ZIP: too many entries".into());
+    }
     // Scan names before contents: <voice>.words.json may mean timings
     // for <voice>, or the card of a bundled voice literally named <voice>.words.
     let mut leaves = Vec::new();
     let mut audio_stems = std::collections::HashSet::new();
     let voice_slot = crate::speech::archive_import::voice_slot;
     for i in 0..archive.len() {
-        let f = archive.by_index(i).map_err(|e| e.to_string())?;
+        let f = archive.by_index_raw(i).map_err(|e| e.to_string())?;
         if f.is_dir() {
             continue;
         }
@@ -73,22 +120,23 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Vec<VoiceZipGroup>, String> {
             layout.push((i, name, ext));
         }
     }
+    let importable: std::collections::BTreeSet<_> = layout.iter()
+        .filter(|(_, _, ext)| lib::AUDIO_EXTS.contains(&ext.as_str()))
+        .map(|(_, name, _)| name.clone())
+        .collect();
     let mut groups: std::collections::BTreeMap<String, Vec<(String, Vec<u8>)>> = Default::default();
     for (i, name, ext) in layout {
-        let mut f = archive.by_index(i).map_err(|e| e.to_string())?;
-        let mut data = Vec::new();
-        f.read_to_end(&mut data).map_err(|e| e.to_string())?;
+        if !importable.contains(&name) {
+            continue;
+        }
+        let f = archive.by_index(i).map_err(|e| e.to_string())?;
+        let data = budget.read_member(f, &ext)?;
         groups.entry(name).or_default().push((ext, data));
     }
     // Parse every importable group's optional cards before touching the library.
     // Metadata-only groups remain ignored, like groups with an unknown extension.
     groups
         .into_iter()
-        .filter(|(_, files)| {
-            files
-                .iter()
-                .any(|(ext, _)| lib::AUDIO_EXTS.contains(&ext.as_str()))
-        })
         .map(|(name, files)| {
             let cards = files
                 .iter()
@@ -131,7 +179,48 @@ impl VoiceZipGroup {
             .as_deref()
             .unwrap_or_default()
             == transcript
-            && std::fs::read(existing).ok().as_deref() == Some(audio.as_slice())
+            && equal_file_bytes(&existing, audio)
+    }
+}
+
+fn equal_file_bytes(path: &Path, expected: &[u8]) -> bool {
+    let Ok(mut f) = std::fs::File::open(path) else { return false; };
+    if f.metadata().map_or(true, |m| m.len() != expected.len() as u64) {
+        return false;
+    }
+    let mut buffer = [0; 64 * 1024];
+    expected.chunks(buffer.len()).all(|chunk| {
+        let window = &mut buffer[..chunk.len()];
+        f.read_exact(window).is_ok() && window == chunk
+    }) && f.read(&mut buffer[..1]).is_ok_and(|n| n == 0)
+}
+
+#[cfg(test)]
+#[test]
+fn nested_voice_payload_checks_member_and_aggregate_budgets() {
+    use std::io::{Cursor, Write};
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, data) in [
+        ("A.wav", b"audio A".as_slice()),
+        ("B.wav", b"audio B".as_slice()),
+        ("A.txt", b"spoken".as_slice()),
+        ("discard.bin", &[1; 100]),
+        ("not-bundled.txt", &[2; 100]),
+    ] {
+        zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(data).unwrap();
+    }
+    let bytes = zip.finish().unwrap().into_inner();
+    let run = |remaining, media_member, metadata_member| {
+        parse_with_budget(Cursor::new(&bytes), VoiceBudget {
+            remaining,
+            media_member,
+            metadata_member,
+        })
+    };
+    assert_eq!(run(20, 7, 6).unwrap().len(), 2);
+    for limits in [(19, 7, 6), (50, 6, 6), (50, 7, 5)] {
+        assert!(run(limits.0, limits.1, limits.2).err().unwrap().contains("import budget"));
     }
 }
 

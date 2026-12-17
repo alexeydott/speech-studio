@@ -18,6 +18,12 @@ pub(super) fn paths(root: &std::path::Path) -> SpeechPaths {
 }
 
 pub(super) fn legacy_package(project: &[u8], extra: &[(&str, &[u8])]) -> Vec<u8> {
+    legacy_package_with_method(project, extra, zip::CompressionMethod::Deflated)
+}
+
+fn legacy_package_with_method(
+    project: &[u8], extra: &[(&str, &[u8])], method: zip::CompressionMethod,
+) -> Vec<u8> {
     let mut files = vec![("project.json", project)];
     files.extend_from_slice(extra);
     let manifest = serde_json::json!({
@@ -26,7 +32,7 @@ pub(super) fn legacy_package(project: &[u8], extra: &[(&str, &[u8])]) -> Vec<u8>
         "assets":files.iter().map(|(path, bytes)| serde_json::json!({"path":path,"size":bytes.len(),"sha256":sha(bytes)})).collect::<Vec<_>>()
     });
     let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    let options = zip::write::SimpleFileOptions::default();
+    let options = zip::write::SimpleFileOptions::default().compression_method(method);
     out.start_file("manifest.json", options).unwrap();
     out.write_all(&serde_json::to_vec(&manifest).unwrap()).unwrap();
     for (name, bytes) in files {
@@ -34,6 +40,27 @@ pub(super) fn legacy_package(project: &[u8], extra: &[(&str, &[u8])]) -> Vec<u8>
         out.write_all(bytes).unwrap();
     }
     out.finish().unwrap().into_inner()
+}
+
+#[test]
+fn package_crc_failure_never_materializes_project_or_voice() {
+    let root = tempfile::tempdir().unwrap();
+    let p = paths(root.path());
+    let marker = b"synthetic CRC mutation in stored media";
+    let voices = archive_with_voice_members(&[("Synthetic.wav", b"fixture")]);
+    let mut package = legacy_package_with_method(
+        LEGACY, &[("voices.zip", &voices), ("audio/old.flac", marker)], zip::CompressionMethod::Stored,
+    );
+    let data_start = {
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&package)).unwrap();
+        let media = zip.by_name("audio/old.flac").unwrap();
+        assert_eq!(media.compression(), zip::CompressionMethod::Stored);
+        media.data_start().unwrap() as usize
+    };
+    assert_eq!(&package[data_start..data_start + marker.len()], marker);
+    package[data_start] ^= 1;
+    assert!(unpack(&p, &package).is_err());
+    assert!(!p.workspace.exists() && !p.voices_dir.exists());
 }
 
 #[test]
