@@ -879,9 +879,30 @@ fn reviewed_line_uses_character_voice_and_publishes_measured_timing() {
     l.sample_lang = Some(l.speech_lang.clone());
     let reading = o.binding.reading.as_ref().unwrap();
     let revision = reading.selected.clone();
+    use sha2::{Digest, Sha256};
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    let mut writer = hound::WavWriter::new(
+        &mut bytes,
+        hound::WavSpec {
+            channels: 1,
+            sample_rate: SR,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        },
+    )
+    .unwrap();
+    let mut hash = Sha256::new();
+    hash.update(b"pcm_s16le_mono\0");
+    hash.update(SR.to_le_bytes());
+    for n in 0..(3 * SR) {
+        let v = (n as f32 * 0.042).sin().mul_add(2500., 0.) as i16;
+        writer.write_sample(v).unwrap();
+        hash.update(v.to_le_bytes());
+    }
+    writer.finalize().unwrap();
     let audio = AudioSlice {
-        hash: digest("private synthetic bytes"),
-        format: "pcm16le-mono".into(),
+        hash: hash.finalize().iter().map(|b| format!("{b:02x}")).collect(),
+        format: "pcm_s16le_mono".into(),
         from: 0,
         to: 3 * SR,
         sample_rate: SR,
@@ -910,8 +931,15 @@ fn reviewed_line_uses_character_voice_and_publishes_measured_timing() {
         purpose: Purpose::Line,
     });
     let mut proj = s.load();
-    proj.performance.as_mut().unwrap().samples = Some(vec![sample]);
-    storage::save(&s.p.workspace, &s.pid, &proj).unwrap();
+    proj.performance.as_mut().unwrap().samples = Some(vec![sample.clone()]);
+    storage::save_samples_checked_revision(
+        &s.p.workspace,
+        &s.pid,
+        &proj,
+        &[(&sample, bytes.get_ref())],
+        crate::app::revision(&s.pid),
+    )
+    .unwrap();
     let rev = crate::app::revision(&s.pid);
     let first_word = TEXT.split_whitespace().next().unwrap();
     let anchor = first_word.chars().count() as u32;
@@ -957,10 +985,18 @@ fn reviewed_line_uses_character_voice_and_publishes_measured_timing() {
     let flag = alive.clone();
     let proof = LineProof {
         evidence: Arc::new(LineReviewEvidence::from_server_review(receipt).unwrap()),
-        audio: Arc::new(move |_, _, s| {
+        audio: Arc::new(move |paths, pid, s| {
             if !flag.load(Ordering::Acquire) {
                 return Err(stale());
             }
+            let wav = fs::read(
+                paths
+                    .workspace
+                    .join(pid)
+                    .join("performance/sample-line.wav"),
+            )
+            .map_err(|_| stale())?;
+            storage::check_wav(s, &wav)?;
             Ok(s.audio.clone())
         }),
     };

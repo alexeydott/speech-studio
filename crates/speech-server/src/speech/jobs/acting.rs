@@ -785,6 +785,18 @@ pub(in crate::speech) fn candidate(
     request: &Candidate,
     accepted_losses: &[String],
 ) -> Result<Value, String> {
+    if d.line.is_some() {
+        let lang = d
+            .plan
+            .snapshot
+            .language_plan
+            .speech_lang
+            .engine_code
+            .as_deref()
+            .ok_or_else(unsupported)?;
+        crate::app::recognition::choice(&p.repo_root, &p.models_root, lang, "performance")
+            .map_err(|_| fail(Status::Inapplicable, Reason::MissingModel))?;
+    }
     execute(
         p,
         pid,
@@ -866,12 +878,6 @@ fn execute(
                 let final_wav = work.path().join("checked-line.flac");
                 write_flac(&samples, &final_wav)?;
                 take.duration = samples.len() as f64 / f64::from(SR);
-                let kept = crate::audio::trim::tidy_keeping_pauses(&samples, SR)
-                    .samples
-                    .len() as f64
-                    / f64::from(SR);
-                take.tidy = Some(kept);
-                take.tidy_pauses = Some(kept);
                 let added = (samples.len() - original) as f64 / f64::from(SR);
                 take.inserted_silence = Some(added);
                 take.inserted_silence_inner = Some(added);
@@ -883,6 +889,12 @@ fn execute(
                 std::fs::remove_file(&tmp).map_err(|e| e.to_string())?;
                 std::fs::rename(&final_wav, &tmp).map_err(|e| e.to_string())?;
             }
+            let kept = crate::audio::trim::tidy_keeping_pauses(&samples, SR)
+                .samples
+                .len() as f64
+                / f64::from(SR);
+            take.tidy = Some(kept);
+            take.tidy_pauses = Some(kept);
             line.final_check(take.duration, &checked, &mut measurements)?;
             timing = Some(serde_json::to_string(&measurements).map_err(|_| unsupported())?);
         }
