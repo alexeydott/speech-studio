@@ -12,7 +12,12 @@ class Observer {
   static current: Observer;
   private watching = new Set<Element>();
 
-  constructor(private callback: IntersectionObserverCallback) { Observer.current = this; }
+  private callback: IntersectionObserverCallback;
+
+  constructor(callback: IntersectionObserverCallback) {
+    this.callback = callback;
+    Observer.current = this;
+  }
   observe(node: Element) { this.watching.add(node); }
   unobserve(node: Element) { this.watching.delete(node); }
   notify(entries: [Element, boolean][]) {
