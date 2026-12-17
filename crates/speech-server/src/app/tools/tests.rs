@@ -481,6 +481,15 @@ async fn actual_mcp_project_and_archive_hide_acting_recording_metadata_but_prese
         let plan=(speech_tools::tools().into_iter().chain(studio_tools::tools()).find(|t|t.name==name).unwrap().call)(&args).unwrap();
         async move {dispatch_to(app,plan).await.unwrap()}
     };
+    let expected=serde_json::to_value(&before).unwrap();
+    let nested=Router::new().route("/synthetic",axum::routing::get(move || {
+        let p=expected.clone();
+        async move {Json(json!({"project":p,"unrelated":{"performance":"legacy unrelated value"}}))}
+    }));
+    let nested=dispatch_to(nested,get("/synthetic".into()).unwrap()).await.unwrap();
+    let nested:Value=serde_json::from_slice(&reply_of(nested,128000).await.unwrap().bytes).unwrap();
+    assert!(nested["project"].get("performance").is_none());
+    assert_eq!(nested["unrelated"]["performance"],"legacy unrelated value");
     let shown=reply_of(call("project_get",json!({"pid":pid})).await,128000).await.unwrap();
     assert_eq!(shown.status,StatusCode::OK);
     let text=reply_text(&shown);
