@@ -43,6 +43,7 @@ impl Admission {
         Ok(bytes)
     }
 
+    #[cfg(test)]
     pub fn take(&self, file: impl Read) -> Result<Vec<u8>, String> {
         let mut bytes = Vec::new();
         file.take((MAX_BYTES + 1) as u64)
@@ -304,6 +305,7 @@ impl Capture {
     }
 
     /// Multipart WAV or server-resolved immutable take bytes. Never accept a client path.
+    #[cfg(test)]
     pub fn import(&self, scope: Scope, intent: Intent, wav: &[u8]) -> Result<Preview, String> {
         self.admit(scope)?.stage(intent, wav)
     }

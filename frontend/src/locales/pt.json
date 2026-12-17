@@ -51,6 +51,17 @@
     "listenOnly": "Apenas escuta. A tomada ativa não muda.",
     "reviewBook": "Comparar a tomada dirigida com o livro"
   },
+  "actingErrors": {
+    "acting_asr_unavailable": "O reconhecimento local está indisponível. Confira o modelo e o idioma falado.",
+    "acting_asr_failed": "Falha no reconhecimento local de fala.",
+    "acting_vad_unavailable": "A detecção local de voz está indisponível. Confira o Silero VAD e o ambiente transcribe.cpp escolhido.",
+    "acting_vad_failed": "Falha na detecção local de atividade vocal.",
+    "acting_qc_failed": "O teste não passou na verificação de qualidade.",
+    "acting_qc_normalization_failed": "Não foi possível normalizar o áudio para verificar a qualidade.",
+    "acting_voice_check_failed": "Falhou a verificação de identidade da voz.",
+    "acting_alignment_failed": "Não foi possível alinhar a fala com confiança.",
+    "acting_store_failed": "Não foi possível salvar o teste. A tomada ativa não foi substituída."
+  },
   "actingScenes": {
     "suggest": "Sugerir uma ação interpretativa",
     "noSuggestion": "Não há sugestão fundamentada para esta fala.",

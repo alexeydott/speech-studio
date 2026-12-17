@@ -1,6 +1,7 @@
 import { api, apiFetch, BASE } from "../api";
 import { followJob } from "../followJob";
 import i18n from "../i18n";
+import { actingError } from "./errors";
 import type { ActingScope, AuditionPair, SceneActions, SceneCue, ScenePreview, StyleEdit, StylePreview, TakeEvidence } from "./editor";
 import type { StyleRevision } from "./types";
 
@@ -18,7 +19,7 @@ const fail = (key: "speech.deliveryChanged" | "styleEditor.unavailable" | "style
 async function check(response: Response) {
   if (response.ok) return response;
   const { error } = await response.json().catch(() => ({ error: undefined })) as { error?: string };
-  throw new Error(response.status === 409 ? i18n.t("speech.deliveryChanged") : error || i18n.t("styleEditor.unavailable"));
+  throw new Error(response.status === 409 ? i18n.t("speech.deliveryChanged") : (error && (actingError(error) ?? error)) || i18n.t("styleEditor.unavailable"));
 }
 
 async function read(pid: string, editor: string, signal: AbortSignal): Promise<ContextRead | null> {

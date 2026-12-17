@@ -51,6 +51,17 @@
     "listenOnly": "仅供试听，不会改变当前录音。",
     "reviewBook": "将定向录音与作品比较"
   },
+  "actingErrors": {
+    "acting_asr_unavailable": "本地语音识别不可用。请检查模型和语音语言。",
+    "acting_asr_failed": "本地语音识别失败。",
+    "acting_vad_unavailable": "本地语音活动检测不可用。请检查 Silero VAD 模型和所选 transcribe.cpp 运行时。",
+    "acting_vad_failed": "本地语音活动检测失败。",
+    "acting_qc_failed": "试听未通过质量检查。",
+    "acting_qc_normalization_failed": "无法为质量检查归一化音频。",
+    "acting_voice_check_failed": "声音身份检查失败。",
+    "acting_alignment_failed": "无法可靠对齐语音。",
+    "acting_store_failed": "无法保存试听。当前录音未被替换。"
+  },
   "actingScenes": {
     "suggest": "建议表演动作",
     "noSuggestion": "此台词没有可用建议。",

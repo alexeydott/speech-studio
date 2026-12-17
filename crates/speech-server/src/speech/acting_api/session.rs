@@ -59,6 +59,27 @@ fn owner(h: &HeaderMap, pid: &str, open: bool) -> Result<Owner, Error> {
 }
 type Table = Mutex<HashMap<Owner, (Instant, Arc<Editor>)>>;
 type Tombstones = Mutex<HashMap<(String, String, Uuid), (Instant, Uuid)>>;
+// Invalidate under the index lock, but never wait for a recorder, render
+// or pending publication while preventing unrelated editors from opening.
+fn expired(table: &Table, now: Instant) -> Result<Vec<Arc<Editor>>, Error> {
+    let mut pending = Vec::new();
+    let mut all = table.lock().map_err(|_| Error::Busy)?;
+    all.retain(|_, (t, e)| {
+        if now.saturating_duration_since(*t) < TTL {
+            return true;
+        }
+        e.closed.store(true, Ordering::Release);
+        pending.push(e.clone());
+        false
+    });
+    Ok(pending)
+}
+fn cleanup(pending: Vec<Arc<Editor>>) {
+    for e in pending {
+        e.revoke();
+    }
+}
+
 pub(super) struct Sessions(Arc<Table>, Tombstones, Capture);
 impl Sessions {
     pub fn new(capture: Capture) -> Self {
@@ -67,15 +88,10 @@ impl Sessions {
         std::thread::spawn(move || loop {
             std::thread::sleep(Duration::from_secs(15));
             let Some(table) = weak.upgrade() else { break };
-            let Ok(mut all) = table.lock() else { break };
-            all.retain(|_, (t, e)| {
-                if t.elapsed() < TTL {
-                    true
-                } else {
-                    e.revoke();
-                    false
-                }
-            });
+            let Ok(pending) = expired(&table, Instant::now()) else {
+                break;
+            };
+            cleanup(pending);
         });
         Self(leases, Tombstones::default(), capture)
     }
@@ -109,15 +125,15 @@ impl Sessions {
     }
     pub fn get(&self, h: &HeaderMap, pid: &str, open: bool) -> Result<Arc<Editor>, Error> {
         let k = owner(h, pid, open)?;
-        let mut all = self.0.lock().map_err(|_| Error::Busy)?;
-        all.retain(|_, (t, e)| {
-            if t.elapsed() < TTL {
-                true
+        let pending = expired(&self.0, Instant::now())?;
+        if !pending.is_empty() {
+            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                drop(runtime.spawn_blocking(move || cleanup(pending)));
             } else {
-                e.revoke();
-                false
+                cleanup(pending);
             }
-        });
+        }
+        let mut all = self.0.lock().map_err(|_| Error::Busy)?;
         if open && !all.contains_key(&k) {
             if all.len() >= 32 {
                 return Err(Error::Busy);
@@ -131,6 +147,7 @@ impl Sessions {
         if !open && uuid(h, "x-acting-nonce")? != e.nonce {
             return Err(Error::Forbidden);
         }
+        e.check()?;
         *t = Instant::now();
         Ok(e.clone())
     }
@@ -202,6 +219,22 @@ mod tests {
             forged.insert(k, v.parse().unwrap());
             assert!(s.get(&forged, pid, false).is_err());
         }
+    }
+    #[test]
+    fn expiry_revokes_immediately_without_holding_other_editors_hostage() {
+        let h = headers();
+        let s = Sessions::new(Capture::new());
+        let old = s.get(&h, "project", true).unwrap();
+        let admission = old.live().unwrap();
+        let pending = expired(&s.0, Instant::now() + TTL).unwrap();
+        assert_eq!(pending.len(), 1);
+        assert!(matches!(old.check(), Err(Error::Conflict)));
+        let next = s.get(&h, "project", true).unwrap();
+        assert_ne!(next.scope_key, old.scope_key);
+        assert_ne!(next.nonce, old.nonce);
+        drop(admission);
+        cleanup(pending);
+        next.check().unwrap();
     }
     #[test]
     fn reopening_cannot_spend_another_lease_receipt() {

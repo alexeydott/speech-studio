@@ -1,6 +1,7 @@
 import i18n from "./i18n";
 import { api, JobCancelledError, type JobKind, type JobSnapshot } from "./api";
 import { useStore } from "../store";
+import { actingError } from "./performance/errors";
 import { playSfx } from "./sfx";
 
 // The editor, the bridge and a reopened project can all meet the same server job.
@@ -47,9 +48,11 @@ async function watch(jobId: string, kind: JobKind, snapshot?: JobSnapshot): Prom
       finish("done", i18n.t("jobs.cancelledKind", { kind: label }));
       throw e;
     }
-    const text = e instanceof Error ? e.message : String(e);
+    const raw = e instanceof Error ? e.message : String(e);
+    const message = actingError(raw);
+    const text = message ?? raw;
     finish("error", i18n.t("bridge.jobFailed", { kind: label, error: text }));
     playSfx("error");
-    throw e;
+    throw message ? new Error(message, { cause: e }) : e;
   }
 }

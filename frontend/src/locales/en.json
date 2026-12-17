@@ -51,6 +51,17 @@
     "listenOnly": "This audition is listening only. It does not change the active take.",
     "reviewBook": "Review directed take against the book"
   },
+  "actingErrors": {
+    "acting_asr_unavailable": "Local speech recognition is unavailable. Check the model and speech language.",
+    "acting_asr_failed": "Local speech recognition failed.",
+    "acting_vad_unavailable": "Local voice activity detection is unavailable. Check the Silero VAD model and selected transcribe.cpp runtime.",
+    "acting_vad_failed": "Local voice activity detection failed.",
+    "acting_qc_failed": "The audition did not pass quality checks.",
+    "acting_qc_normalization_failed": "Audio could not be normalized for quality checks.",
+    "acting_voice_check_failed": "The voice identity check failed.",
+    "acting_alignment_failed": "Speech could not be aligned reliably.",
+    "acting_store_failed": "The audition could not be saved. The active take was not replaced."
+  },
   "actingScenes": {
     "suggest": "Suggest an acting action",
     "noSuggestion": "No supported suggestion for this line.",

@@ -2,6 +2,16 @@ use super::*;
 use crate::audio::flags::Role;
 use crate::audio::qc::Check;
 
+// Keep raw engine diagnostics out of the editor job stream. Cancellation and
+// structured domain failures keep their own semantics at the HTTP boundary.
+pub(super) fn stage(err: String, code: &'static str) -> String {
+    if err == crate::jobs::CANCELLED || err.starts_with("performance: ") {
+        err
+    } else {
+        code.into()
+    }
+}
+
 pub(super) fn native(
     p: &SpeechPaths,
     d: &Prepared,
@@ -88,9 +98,10 @@ pub(super) fn synth(
         .map(|_| Reason::MissingProfile);
     let rate = alignment.as_ref().map_or(1., |a| a.rate);
     if rate != 1. {
-        samples = at_rate(&samples, rate)?
+        samples = at_rate(&samples, rate).map_err(|e| stage(e, "acting_alignment_failed"))?
     }
-    let fitted = fit_to_cue(project, b, samples)?;
+    let fitted =
+        fit_to_cue(project, b, samples).map_err(|e| stage(e, "acting_alignment_failed"))?;
     let samples = fitted.samples;
     if samples.is_empty() {
         return Err(unsupported());
@@ -161,15 +172,17 @@ pub(super) fn check(
         path,
         &prefs.heuristics,
         voice_norm(project, Some(&take.voice)),
-    )?;
+    )
+    .map_err(|e| stage(e, "acting_qc_failed"))?;
     let mut qc = Check {
         passed: true,
         ..Default::default()
     };
     if asr || prefs.asr_check || prefs.takes > 1 || take.alignment.is_some() {
         tts_host::make_room(&p.models_root);
-        let heard = recognize(p, path, lang)?;
-        let (want, said) = crate::audio::qc::said_alike(spoken, &heard.text, lang)?;
+        let heard = recognize(p, path, lang).map_err(|e| stage(e, "acting_asr_failed"))?;
+        let (want, said) = crate::audio::qc::said_alike(spoken, &heard.text, lang)
+            .map_err(|e| stage(e, "acting_qc_normalization_failed"))?;
         qc = crate::audio::qc::check(&want, &said, &prefs.strictness, lang);
         qc.heard = heard.text;
         qc.timed = checked_timings(take, &heard.words);
@@ -185,16 +198,18 @@ pub(super) fn check(
         ) {
             qc.issues.push("repeat".into())
         }
-        if non_speech(p, path)? {
+        if non_speech(p, path).map_err(|e| stage(e, "acting_vad_failed"))? {
             qc.issues.push("noise".into())
         }
     }
     if prefs.similarity {
         let clip = d.clip.as_ref().ok_or_else(unsupported)?;
         let mut emb = dub_faces::VoiceEmbedder::load(&dub_faces::wespeaker_path(&p.models_root))
-            .map_err(|e| e.to_string())?;
-        let a = voice_embedding(&mut emb, path)?;
-        let b = voice_embedding(&mut emb, &clip.wav)?;
+            .map_err(|e| stage(e.to_string(), "acting_voice_check_failed"))?;
+        let a =
+            voice_embedding(&mut emb, path).map_err(|e| stage(e, "acting_voice_check_failed"))?;
+        let b = voice_embedding(&mut emb, &clip.wav)
+            .map_err(|e| stage(e, "acting_voice_check_failed"))?;
         let cos = a
             .iter()
             .zip(b)

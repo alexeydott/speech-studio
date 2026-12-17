@@ -572,14 +572,14 @@ Bundled release news and GitHub updates do not use this API.
 
 ## Acting editor (opt-in, local, v1)
 
-Set `SPEECH_STUDIO_ACTING=1` before starting the server. Otherwise the editor routes are absent (404).
+Set `SPEECH_STUDIO_ACTING=1` before starting the server. Otherwise the reserved editor namespace returns 404, not the desktop HTML fallback.
 This is a trial UI, not a quality certification. Saved performance metadata and checked-take guards remain
 in force when disabled. An incompatible client must refresh or open a separate compatible copy, never strip metadata.
 
 `POST /projects` also accepts the embedded spoken-only corpora `ru_acting` (24 blocks) and `zh_acting` (18).
 No private voice is auto-selected for those fixtures. Unknown nonempty IDs return 400; `ru_hard` is unchanged.
 
-Let P be `/projects/{pid}/performance`. All responses are no-store. The existing origin guard applies.
+Let P be `/projects/{pid}/performance`. Enabled editor responses are no-store. The existing origin guard applies.
 Only the local editor opens a lease with GET P, the window UUID header `x-speech-window` and a fresh
 `x-acting-editor` UUID. The response contains revision, styles, block scopes and a process-local nonce.
 Pass it back as `x-acting-nonce`. Never put it in URLs, reports or logs. Window IDs correlate requests;
@@ -591,7 +591,8 @@ Each editor action is POST relative to P unless stated otherwise. Include `reque
 same action. In-flight, differently scoped or mismatched retries conflict; completed actions replay their
 original receipt within the lease. Keys are scoped by project and operation. Per-process limits: 32 leases,
 512 receipts per lease, 8,192 project-operation reservations (24-hour retention before pressure eviction).
-After restart or expiration, reload the project before deciding on any new action. Pulse and listen are
+Unknown fields or mixed operations are rejected. After restart or expiration, reload the project before
+deciding on any new action. Pulse, listen and post-choice evidence are
 live reads, not replayed. The idle lease expires after ten minutes. POST /close drops that editor's
 temporary data even after a revision change. No automatic approval, retry or model download.
 
@@ -609,9 +610,28 @@ temporary data even after a revision change. No automatic approval, retry or mod
   affected and blocked IDs. /apply takes plan_id, selected_ids and accepted_losses (including empty lists).
   For scenes, selected_ids are scene IDs. To undo that assignment, send undo_id instead, with the current
   revision and a new request ID. No whole-project rollback or implicit audio deletion.
+* /suggest accepts chapter and block. This explicit, local-only request returns job_id for an analysis job.
+  The terminal result contains cue (possibly null). An unavailable local component reports missing_model,
+  not a remote fallback. Reviewing a cue never writes a scene, assignment or take.
 * /candidate takes block, plan_id and accepted_losses. Follow job_id to candidate_take. A first candidate
   is not approved: POST /accept with block, plan_id, candidate_take, selection:use_first and confirmed:true,
   never a fake reference. Otherwise use the existing block director comparison in neighbors mode, then
   POST /accept with selection:approve, confirmed:true, mode, fresh comparison and fingerprint plus
   approved_take (current comparison reference). Neither a prior comparison nor a generic PUT authorizes this.
   Changed revisions, recipes, sources and previews require a fresh plan. Remain in listen-only mode when unsure.
+* For a neutral/style trial supply both `"variant":"pair"` and `"budget":2` on the block /plan and again
+  on /candidate. Omit both for a single style trial. Each prepared plan can be submitted once; use the same
+  request ID for transport retries. Reservations across previews in a lease cost at most three calls per
+  block and revision, including failed attempts. Check style_pair_mode and renders in the job result.
+  A reused neutral_take is the same take, not two independent observations. A distinct neutral_take
+  is listen-only. A rank_only pair is not evidence for a matched comparison.
+* /evidence is a read-only post-choice operation. Send the same proof fields as the neighbors /accept
+  request, including selection:approve and confirmed:true, **to /evidence**, not /accept. The response
+  describes retained audio only after rechecking the live pair against its fingerprint. It does not
+  authorize adoption. Only a separate explicit /accept can change project state.
+
+Before a candidate enters the queue, the editor checks the selected local ASR engine, VAD and TTS
+weights/runtime. Missing components return HTTP 503 with `acting_asr_unavailable`,
+`acting_vad_unavailable` or `missing_model`; the editor does not run the legacy installer. The user
+must install missing components separately. A later engine, QC, alignment or storage failure is a job
+error with a stage code, never a transcript or local path. A failed audition does not authorize a take.

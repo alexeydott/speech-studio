@@ -960,7 +960,7 @@ fn execute(
         d.live()?;
         let (mut take, mut samples, mut fit) = render::synth(arm, &project, b, &mut run)?;
         let tmp = work.path().join(format!("candidate-{}.flac", arm.number));
-        write_flac(&samples, &tmp)?;
+        write_flac(&samples, &tmp).map_err(|e| render::stage(e, "acting_store_failed"))?;
         take.bytes = std::fs::metadata(&tmp).map_err(|e| e.to_string())?.len();
         let (now, rev) = storage::load_with_revision(&p.workspace, pid)?;
         d.verify(p, pid, bid, &now, rev)?;
@@ -973,7 +973,7 @@ fn execute(
                 let (now, rev) = storage::load_with_revision(&p.workspace, pid)?;
                 d.verify(p, pid, bid, &now, rev)?;
                 let final_wav = work.path().join("checked-line.flac");
-                write_flac(&samples, &final_wav)?;
+                write_flac(&samples, &final_wav).map_err(|e| render::stage(e, "acting_store_failed"))?;
                 take.duration = samples.len() as f64 / f64::from(SR);
                 let added = (samples.len() - original) as f64 / f64::from(SR);
                 take.inserted_silence = Some(added);
@@ -983,8 +983,8 @@ fn execute(
                     .map_err(|e| e.to_string())?
                     .len();
                 checked = check(&project, b, &take, &final_wav)?;
-                std::fs::remove_file(&tmp).map_err(|e| e.to_string())?;
-                std::fs::rename(&final_wav, &tmp).map_err(|e| e.to_string())?;
+                std::fs::remove_file(&tmp).map_err(|e| render::stage(e.to_string(), "acting_store_failed"))?;
+                std::fs::rename(&final_wav, &tmp).map_err(|e| render::stage(e.to_string(), "acting_store_failed"))?;
             }
             let kept = crate::audio::trim::tidy_keeping_pauses(&samples, SR)
                 .samples
@@ -1099,7 +1099,7 @@ fn execute(
                     msg.push_str(&format!("; rollback: {e}"))
                 }
             }
-            Err(msg)
+            Err(render::stage(msg, "acting_store_failed"))
         }
     }
 }

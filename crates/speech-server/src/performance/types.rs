@@ -63,33 +63,39 @@ fn is_hash(v: &str) -> bool {
 }
 
 macro_rules! checks {
-    ($($name:ident : $ty:ty => $test:expr),+ $(,)?)=>{
+    (@optional $name:ident : $ty:ty) => {
+        pub fn $name<'de, D: Deserializer<'de>>(d: D) -> Result<Option<$ty>, D::Error> {
+            required::$name(d).map(Some)
+        }
+    };
+    (@required $name:ident : $ty:ty) => {};
+    ($($kind:ident $name:ident : $ty:ty => $test:expr),+ $(,)?) => {
         mod required {
             use super::*;
-            $(pub fn $name<'de,D:Deserializer<'de>>(d:D)->Result<$ty,D::Error>{
-                let value=<$ty>::deserialize(d)?;
-                if !($test)(&value){return Err(D::Error::custom(concat!("invalid ",stringify!($name))))}
+            $(pub fn $name<'de, D: Deserializer<'de>>(d: D) -> Result<$ty, D::Error> {
+                let value = <$ty>::deserialize(d)?;
+                if !($test)(&value) {
+                    return Err(D::Error::custom(concat!("invalid ", stringify!($name))));
+                }
                 Ok(value)
             })+
         }
         mod present {
             use super::*;
-            $(pub fn $name<'de,D:Deserializer<'de>>(d:D)->Result<Option<$ty>,D::Error>{
-                required::$name(d).map(Some)
-            })+
+            $(checks!(@$kind $name : $ty);)+
         }
-    }
+    };
 }
 checks! {
-    positive:u32 => |v:&u32|*v>0,
-    revision:u64 => |v:&u64|*v < (1u64<<53),
-    seed:String => |v:&str|v.parse::<u64>().is_ok_and(|n|n.to_string()==v),
-    string:String => |v:&str| !v.trim().is_empty(),
-    hash:String => |v:&str|is_hash(v),
-    hash_list:Vec<String> => |v:&[String]|v.iter().all(|s|is_hash(s)),
-    string_list:Vec<String> => |v:&[String]|v.iter().all(|s|!s.trim().is_empty()),
-    string_map:BTreeMap<String,String> => |v:&BTreeMap<String,String>|v.values().all(|s|!s.trim().is_empty()),
-    unit:f64 => |v:&f64|(0.0..=1.0).contains(v),
+    optional positive:u32 => |v:&u32|*v>0,
+    required revision:u64 => |v:&u64|*v < (1u64<<53),
+    optional seed:String => |v:&str|v.parse::<u64>().is_ok_and(|n|n.to_string()==v),
+    optional string:String => |v:&str| !v.trim().is_empty(),
+    optional hash:String => |v:&str|is_hash(v),
+    required hash_list:Vec<String> => |v:&[String]|v.iter().all(|s|is_hash(s)),
+    optional string_list:Vec<String> => |v:&[String]|v.iter().all(|s|!s.trim().is_empty()),
+    required string_map:BTreeMap<String,String> => |v:&BTreeMap<String,String>|v.values().all(|s|!s.trim().is_empty()),
+    optional unit:f64 => |v:&f64|(0.0..=1.0).contains(v),
 }
 
 pub fn digest(text: &str) -> String {

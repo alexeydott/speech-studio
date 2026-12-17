@@ -63,7 +63,7 @@ export function useActingSession({ pid, project, revision, disabled, isPending, 
       const scopes: EditorContext["blocks"] = new Map(project.chapters.flatMap(chapter => chapter.blocks.flatMap(block => {
         if (!Object.hasOwn(blocks, block.id)) return [];
         const dto = blocks[block.id];
-        const key = JSON.stringify([editor, nonce, revision, block.id, dto.key]);
+        const key = JSON.stringify([editor, revision, block.id, dto.key]);
         return [[block.id, transport.bind(session, block.id, { ...dto, key }, styles, requireCurrent, () => callbacks.current.refresh(),
           block.review === "approved" || block.approved_take != null)] as const];
       })));
