@@ -27,7 +27,14 @@ async fn long_batch_polls_do_not_spend_mutation_receipts_and_cancel_is_scoped() 
     let tmp = tempfile::tempdir().unwrap();
     let st = AppState::new(tmp.path());
     let pid = Uuid::new_v4().simple().to_string();
-    let p = project::from_text("Test", "Hello.", "N");
+    let mut p = project::from_text("Test", "Hello.", "N");
+    let chapter = &p.chapters[0];
+    let bid = &chapter.blocks[0].id;
+    p.performance = Some(serde_json::from_value(json!({"schema":1,"characters":[{
+        "id":"a","speaker":"N","traits":[],"moods":{},"locks":[],"overrides":{},"calibrations":[]
+    }],"scenes":[{"id":"scene","chapter":chapter.id,"firstBlock":bid,"lastBlock":bid,"participants":["a"],
+        "addressees":[],"intent":"speak","changes":[],"tempoMarks":[],"transitions":[],"reset":true,"origin":"user"
+    }]})).unwrap());
     storage::save(&st.workspace, &pid, &p).unwrap();
     let capture = Capture::new();
     let rt = Arc::new(Runtime { sessions: Sessions::new(capture.clone(), false), capture });
