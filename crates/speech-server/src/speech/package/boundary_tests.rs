@@ -85,6 +85,37 @@ fn export_checks_the_same_portable_limits_before_touching_the_existing_archive()
     assert_eq!(std::fs::read(target.voices_dir.join("Narrator.wav")).unwrap(), b"synthetic audio");
 }
 
+#[test]
+fn export_refuses_an_ambiguous_voice_sidecar_without_overwriting_prior_archive() {
+    let root = tempfile::tempdir().unwrap();
+    let p = paths(root.path());
+    let pid = sp::new_id();
+    let mut project = sp::from_text("Both voices", "A synthetic book.", "Narrator");
+    project.settings.voice = Some("Narrator".into());
+    project.settings.lang_voices.insert("en".into(), "Narrator.words".into());
+    super::super::storage::save(&p.workspace, &pid, &project).unwrap();
+    std::fs::create_dir_all(&p.voices_dir).unwrap();
+    for (name, bytes) in [("Narrator.wav", b"first".as_slice()), ("Narrator.words.wav", b"second".as_slice())] {
+        std::fs::write(p.voices_dir.join(name), bytes).unwrap();
+    }
+    let (name, _) = pack(&p, &pid, false).unwrap();
+    let path = p.workspace.join(&pid).join("exports").join(name);
+    let previous = std::fs::read(&path).unwrap();
+    // Both names are legal and can round-trip without the ambiguous sidecar.
+    let imported_root = tempfile::tempdir().unwrap();
+    let restored = paths(imported_root.path());
+    let (imported, _) = unpack(&restored, &previous).unwrap();
+    let loaded = crate::speech::load(&restored.workspace, &imported).unwrap();
+    // The destination may assign a nonconflicting name for reserved sidecar aliases.
+    let second = loaded.settings.lang_voices.get("en").unwrap();
+    assert_eq!(std::fs::read(restored.voices_dir.join("Narrator.wav")).unwrap(), b"first");
+    assert_eq!(std::fs::read(restored.voices_dir.join(format!("{second}.wav"))).unwrap(), b"second");
+    std::fs::write(p.voices_dir.join("Narrator.words.json"), b"[]").unwrap();
+    let error = pack(&p, &pid, false).unwrap_err();
+    assert!(error.contains("ambiguous voice ZIP entry Narrator.words.json"), "{error}");
+    assert_eq!(std::fs::read(path).unwrap(), previous);
+}
+
 pub(super) fn legacy_package(project: &[u8], extra: &[(&str, &[u8])]) -> Vec<u8> {
     legacy_package_with_method(project, extra, zip::CompressionMethod::Deflated)
 }

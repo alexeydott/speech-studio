@@ -602,6 +602,7 @@ pub(crate) fn export_zip_with_limits(
 ) -> Result<Vec<u8>, String> {
     use std::io::Read;
     let mut budget = super::zip_plan::VoiceBudget::new(limits);
+    let bundled = names.iter().map(|name| crate::speech::archive_import::voice_slot(name)).collect();
     let mut remaining_entries = limits.entries;
     let mut count_entry = || {
         remaining_entries = remaining_entries.checked_sub(1).ok_or("voice ZIP: too many entries")?;
@@ -614,10 +615,12 @@ pub(crate) fn export_zip_with_limits(
         for name in names {
             let (files, transcript) = lib::export_snapshot(dir, name, limits.metadata_member)?;
             for (ext, mut file) in files {
+                let leaf = format!("{name}.{ext}");
+                let _ = super::zip_plan::words_sidecar_owner(&leaf, &bundled)?;
                 count_entry()?;
                 let size = file.metadata().map_err(|e| e.to_string())?.len();
                 budget.admit(size, &ext)?;
-                zip.start_file(format!("{name}.{ext}"), opts).map_err(|e| e.to_string())?;
+                zip.start_file(leaf, opts).map_err(|e| e.to_string())?;
                 let written = std::io::copy(&mut (&mut file).take(size), &mut zip).map_err(|e| e.to_string())?;
                 if written != size || file.read(&mut [0]).map_err(|e| e.to_string())? != 0 {
                     return Err("voice ZIP: source file changed during export; retry".into());

@@ -20,6 +20,21 @@ fn without_words_json(leaf: &str) -> Option<&str> {
     leaf.get(split..)?.eq_ignore_ascii_case(".words.json").then(|| &leaf[..split])
 }
 
+/// A timing sidecar and the card of a voice ending in `.words` share a
+/// filename. ZIP import and export use the same bundled-stem decision.
+pub(super) fn words_sidecar_owner<'a>(
+    leaf: &'a str, audio_stems: &std::collections::HashSet<String>,
+) -> Result<Option<(&'a str, &'static str)>, String> {
+    let Some(words_stem) = without_words_json(leaf) else { return Ok(None) };
+    let (card_stem, _) = leaf.rsplit_once('.').ok_or("missing voice ZIP extension")?;
+    let voice_slot = crate::speech::archive_import::voice_slot;
+    match (audio_stems.contains(&voice_slot(words_stem)), audio_stems.contains(&voice_slot(card_stem))) {
+        (true, true) => Err(format!("ambiguous voice ZIP entry {leaf}: both audio stems are bundled")),
+        (false, true) => Ok(Some((card_stem, "json"))),
+        _ => Ok(Some((words_stem, "words.json"))),
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct VoiceLimits {
     pub(crate) total: u64,
@@ -117,18 +132,7 @@ pub(super) fn parse_with_limits<R: Read + Seek>(source: R, limits: VoiceLimits) 
     let mut layout = Vec::new();
     for (i, leaf) in leaves {
         let Some((card_stem, ext)) = leaf.rsplit_once('.') else { continue };
-        let (stem, ext) = if let Some(words_stem) = without_words_json(&leaf) {
-            match (
-                audio_stems.contains(&voice_slot(words_stem)),
-                audio_stems.contains(&voice_slot(card_stem)),
-            ) {
-                (true, true) => return Err(format!("ambiguous voice ZIP entry {leaf}: both audio stems are bundled")),
-                (false, true) => (card_stem, "json"),
-                _ => (words_stem, "words.json"),
-            }
-        } else {
-            (card_stem, ext)
-        };
+        let (stem, ext) = words_sidecar_owner(&leaf, &audio_stems)?.unwrap_or((card_stem, ext));
         let Some(name) = normalized_entry_name(stem) else { continue };
         let ext = ext.to_ascii_lowercase();
         let known = lib::AUDIO_EXTS.contains(&ext.as_str())
