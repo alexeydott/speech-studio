@@ -1,0 +1,187 @@
+import { content } from './measures.mjs'
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { byId, cards, corpora, focuses, integration, projects, registry, scene,
+  signal, slice, validate } from './fixtures.mjs'
+import { approveAnchor, drama, matrix, plan, referencePlan, verifyPair } from './plan.mjs'
+import { journal, packet } from './blind.mjs'
+
+test('baseline K9 unchanged, A12 cases, matrix and synthetic U projects', () => {
+  const data = readFileSync(new URL('../../crates/speech-server/data/ru_hard_corpus.tsv', import.meta.url))
+  assert.equal(createHash('sha1').update('blob ' + data.length + '\0').update(data).digest('hex'),
+    'e12ac3932b38c4f8fb47d283b400b55e35af4bb9')
+  assert.deepEqual(projects.map(x => [x.body.corpus, x.baseline, x.target]),
+    [['ru_acting',400,200], ['zh_acting',400,200], ['ru_hard',200,200], ['unknown_acting',400,400]])
+  assert.equal(new Set(integration.cases.map(x => x.id)).size, 47)
+  assert.equal(integration.cases.filter(x => x.track === 'baseline').length, 29)
+  assert.equal(cards.length, 8)
+  for (const card of cards) assert.ok((card.scene ?? card.lines).length && card.action && card.expected)
+  assert.equal(scene[0].castSlot, scene[1].castSlot)
+  assert.notEqual(scene[0].role, scene[1].role)
+  assert.equal(scene[2].state, scene[4].state)
+  assert.notEqual(scene[2].lang, scene[4].lang)
+  assert.equal(scene[5].state, scene[0].state)
+  assert.ok(scene.every(block => block.audioParent === null))
+  assert.equal(drama.renders.length, 3)
+  assert.equal(drama.renders[1].source, drama.renders[2].source)
+  assert.notEqual(drama.renders[0].source, drama.renders[1].source)
+})
+
+test('exact scalar spans, grapheme boundaries and third listener-only configuration', () => {
+  assert.equal(byId.size, 42)
+  const fr = { id: 'fr_trial', profile: 'fr-pilot-1', metric: 'manual', unit: 'listener',
+    lang: 'fr', variant: 'Français', protocol: 'Transcribe independently', file: 'trial.json' }
+  const pilot = { schema: 1, spec_revision: '1.4', corpus: fr.id, profile: fr.profile, lang: fr.lang,
+    provenance: 'Synthetic', scene: [], negative_tests: [], cases: [
+      { id: 'FR01', text: 'Je rentrerai demain.', intent: 'date', focus: 'demain', range: [13,19] },
+    ] }
+  const check = () => validate({ ...registry, corpora: [fr] }, () => pilot)
+  assert.equal(check()[0].entry.metric, 'manual')
+  pilot.cases[0].range = [13,18]
+  assert.throws(check)
+  pilot.cases[0].range = [13,19]
+  pilot.cases[0].path = 'secret.wav'
+  assert.throws(check)
+  assert.throws(() => slice('Cafe\u0301', [3,4]))
+  assert.throws(() => validate({ ...registry, corpora: [...registry.corpora, registry.corpora[0]] }))
+  for (const [id, expected] of [['RU19',[33,39]], ['ZH14',[10,12]]]) {
+    const { text, range } = byId.get(id)
+    assert.ok(text.includes('\r\n'))
+    assert.deepEqual(range.map(i => [...text].slice(0, i).join('').length), expected)
+  }
+})
+
+const projected = { RU07: ['пятнадцать тридцать', 'пятн+адцать тр+идцать'],
+  RU18: ['вернулся', 'верн+улся'], RU19: ['сказал', 'сказ+ал'], RU20: ['всё', 'всё'],
+  ZH02: ['明天', '明天'], ZH07: ['十五点三十分', '十五点三十分'], ZH08: ['等等', '等等'], ZH14: ['明天', '明天'] }
+
+for (const { c } of corpora) {
+  test(c.lang + ': focus contrasts, negative checks, scene, normalized and stressed anchors', () => {
+    const rows = focuses[c.lang].map(id => byId.get(id))
+    assert.equal(new Set(rows.map(x => x.text)).size, 1)
+    assert.equal(new Set(rows.map(x => x.focus)).size, 3)
+    assert.equal(c.negative_tests.length, c.lang === 'ru' ? 15 : 7)
+    assert.equal(c.scene.length, c.lang === 'ru' ? 8 : 4)
+    const edges = []
+    for (const a of c.alignment_checks) {
+      const row = byId.get(a.case_id)
+      if (a.expected === 'project') {
+        assert.deepEqual([slice(a.normalized, a.normalized_range), slice(a.stressed, a.stressed_range)],
+          projected[row.id])
+      } else {
+        assert.equal(a.expected, 'blocked_422')
+        assert.equal(slice(row.text, a.atomic_source), '15:30')
+        assert.equal(a.normalized_range, null)
+        assert.equal(a.stressed_range, null)
+        const [lo, hi] = a.atomic_source
+        const [start, end] = row.range
+        assert.ok((lo === start && end < hi) || (lo < start && end === hi))
+        edges.push(row.focus)
+      }
+    }
+    assert.deepEqual(edges.sort(), ['15', '30'])
+  })
+
+  test(c.lang + ': Higgs contract, not Drama nor an engine execution', () => {
+    const base = c.continuation_base
+    assert.equal(base.engine, 'higgs')
+    assert.equal(c.continuation_checks.length, 15)
+    for (const { patch, events, allow, id } of c.continuation_checks) {
+      const target = { ...base, ...patch }
+      const stable = ['characterId','styleRev','moodId','sceneId','voiceFingerprint','lang','pronunciationProfile']
+        .every(field => target[field] === base[field])
+      assert.equal(stable && target.pinned && target.eligible && !target.own_ref && target.continuation
+        && events.every(event => event === 'narrator'), allow, id)
+    }
+  })
+
+  test(c.lang + ': paired clone receipts, held-out controls, route budgets', () => {
+    const plans = referencePlan(c)
+    assert.equal(plans.length, c.lang === 'ru' ? 10 : 5)
+    for (const p of plans) {
+      if (p.stage === 'new-anchor') {
+        const approval = { caseId: p.anchor, lang: c.lang, accepted: true, transcript: byId.get(p.anchor).text,
+          origin: 'capture', hash: 'anchor', independentReference: 'other', sourceIsAnchor: false, heldOutHeard: false }
+        assert.equal(approveAnchor(p, approval).status, 'ready')
+        assert.throws(() => approveAnchor(p, { ...approval, heldOutHeard: true }))
+        assert.throws(() => approveAnchor(p, { ...approval, independentReference: 'anchor' }))
+        continue
+      }
+      const shared = { ...p, engine_build: 'test', model_hash: 'stub', voice: 'target',
+        wav_hash: 'same-segment', sample_range: [120, 12000], seed: 42, sampling: { top_k: 10 } }
+      const exact = p.refLang === 'ru' ? 'Я здесь.' : '我在这里。'
+      const a = { ...shared, requested: 'in_context', effective: 'in_context', exactTranscript: exact, reference_text: exact }
+      const b = { ...shared, requested: 'x_vector_only', effective: 'x_vector_only', x_vector_only_mode: true }
+      verifyPair(p, a, b)
+      assert.throws(() => verifyPair(p, { ...a, voiceKind: 'preset' }, b))
+      assert.throws(() => verifyPair(p, { ...a, sample_range: [1,1] }, { ...b, sample_range: [1,1] }))
+      for (const field of p.fixed) assert.throws(() => verifyPair(p, a, { ...b, [field]: 'changed' }))
+      assert.throws(() => verifyPair(p, a, { ...b, reference_text: exact }))
+      assert.throws(() => verifyPair(p, { ...a, reference_text: 'translation' }, b))
+    }
+    for (const route of ['style', 'line', 'VC', 'rank_only']) {
+      const conditions = matrix(c.lang, route)
+      assert.equal(conditions.length, 96)
+      assert.equal(new Set(conditions.map(x => x.control)).size, 16)
+      assert.ok(conditions.every(x => x.budgetPerArm === 3 && x.target !== x.demonstrator))
+    }
+  })
+}
+
+function wav(label) {
+  const bytes = Buffer.from('524946462600000057415645666d74201000000001000100803e0000007d00000200100064617461020000000000', 'hex')
+  bytes.writeInt16LE(label.charCodeAt(0), 44)
+  return bytes
+}
+
+const row = { id: 'RU03', a: 'a.wav', b: 'b.wav', demo: 'demo.wav', independent: 'i.wav', consent: true }
+const input = { fluent: 'Русский', lang: 'ru', question: 'manner', seed: 92,
+  pairs: [{ ...row, repeat: true }, row, row, row, { ...row, natural: true }] }
+
+test('blind packets: seeded, no leaks, no tags, no silent replacement of missing data', () => {
+  const { listener, key } = packet(input, wav)
+  assert.deepEqual(listener, packet(input, wav).listener)
+  assert.notDeepEqual(listener, packet({ ...input, seed: 94 }, wav).listener)
+  assert.doesNotMatch(JSON.stringify(listener), /RU03|\.wav|вернусь|seed|natural|identity|repeat/)
+  assert.equal(listener.tasks.length, 6)
+  assert.throws(() => packet({ ...input, fluent: 'other' }, wav))
+  assert.throws(() => packet(input, () => Buffer.concat([wav('x'), Buffer.from('tags')])))
+  assert.throws(() => packet({ ...input, pairs: [{ ...row, consent: false }] }, wav))
+  assert.throws(() => packet({ ...input, question: 'identity' }, () => wav('x')))
+  assert.ok(packet({ ...input, question: 'words' }, wav).listener.tasks.every(t => !t.context))
+  const [first,, second, third] = key.pairs
+  const answers = [{ code: first.code, choice: first.left === 'b' ? 'left' : 'right' },
+    { code: second.code, choice: 'tie' }, { code: third.code, choice: 'both_bad' }]
+  const log = journal(key, answers)
+  assert.deepEqual(log.totals, { a: 0, b: 1, tie: 1, both_bad: 1, skip: 1 })
+  assert.equal(log.mannerScore, 0.5)
+  assert.throws(() => journal(key, [...answers, answers[0]]))
+  assert.throws(() => journal(key, [{ code: 'unknown', choice: 'tie' }]))
+})
+
+test('synthetic signals and plan cannot certify audio quality', () => {
+  for (const kind of ['noise', 'whisper-proxy']) {
+    const samples = signal(kind)
+    assert.ok(samples.every(x => Number.isFinite(x) && Math.abs(x) < 1))
+    assert.ok(samples.some(x => x !== 0))
+    assert.deepEqual(samples, signal(kind))
+  }
+  const manifest = plan('style')
+  assert.ok(manifest.pilots.every(p => p.audio === 'не проверено'))
+  assert.ok(manifest.checks.every(x => x.actual === null && x.testedSha === null))
+})
+
+test('WER and CER use pooled denominators per language, route, mode, engine and arm', () => {
+  const row = { profile: 'ru-pilot-1', metric: 'WER', engine: 'higgs', route: 'style', mode: 'clone',
+    arm: 'C', units: 3, errors: 1, status: 'measured' }
+  const [ru, zh, missing] = content([row, { ...row, units: 17, errors: 0 }, { ...row, status: 'rejected' },
+    { ...row, profile: 'zh-mandarin-pilot-1', metric: 'CER' }, { ...row, arm: 'A', status: 'missing' }])
+  assert.equal(ru.rate, 0.05)
+  assert.equal(ru.rejected, 1)
+  assert.equal(zh.rate, 1 / 3)
+  assert.equal(missing.rate, null)
+  assert.throws(() => content([{ ...row, metric: 'CER' }]))
+  assert.throws(() => content([{ ...row, units: 0 }]))
+})
