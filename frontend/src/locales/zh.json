@@ -3491,7 +3491,7 @@
     "noExtendedQuiet": "此检查未发现较长的安静区间。",
     "unverified": "未验证。",
     "noCompounds": "本次读法没有符合条件的复合词边界。",
-    "punctuation": "标点边界（与复合词分开）",
+    "punctuation": "紧跟在复合词后的标点 (, : ;)",
     "interval": "{{from}}–{{to}} 秒",
     "rhythm": "节奏",
     "activeSpan": "有声区间：",

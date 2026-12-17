@@ -3491,7 +3491,7 @@
     "noExtendedQuiet": "La revisión no detectó silencio prolongado.",
     "unverified": "Sin verificar.",
     "noCompounds": "No hay límites de palabras compuestas que se puedan comprobar.",
-    "punctuation": "Límites de puntuación (separados de los compuestos)",
+    "punctuation": "Puntuación justo después de un compuesto (, : ;)",
     "interval": "{{from}}–{{to}} s",
     "rhythm": "Ritmo",
     "activeSpan": "Tramo con sonido:",

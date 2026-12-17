@@ -223,7 +223,7 @@ it("opens paired auditions with neighbors without requesting acceptance", async 
 vi.mock("../src/lib/followJob", () => ({ followJob: vi.fn() }));
 import { followJob } from "../src/lib/followJob";
 
-it.each([false,true])("requires can_accept=%s and a revealed comparison before approval", async allowed => {
+it.each([false,true])("requires person-only reveal and keeps prosody separate from can_accept=%s", async allowed => {
   const s = scope();
   s.checkProsody = vi.fn();
   vi.spyOn(Math, "random").mockReturnValue(0.99);
@@ -234,7 +234,7 @@ it.each([false,true])("requires can_accept=%s and a revealed comparison before a
   const accept = vi.spyOn(directorApi, "accept");
   vi.mocked(followJob).mockResolvedValue({
     candidate_take: 2, approved_take: 1, reference_take: 1, mode: "neighbors", can_accept: allowed,
-    comparison: "server-proof", fingerprint: "pair", duration_delta: 0, text_changed: false, prosody_ready: allowed ? true : undefined,
+    comparison: "server-proof", fingerprint: "pair", duration_delta: 0, text_changed: false, prosody_ready: true,
     sides: [{ take: 1, reference: true, playback_duration: 2, anchor: 0 }, { take: 2, reference: false, playback_duration: 2, anchor: 0 }],
   });
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
@@ -245,7 +245,11 @@ it.each([false,true])("requires can_accept=%s and a revealed comparison before a
   expect(m.button("directorReview.reveal")).toBeUndefined();
   expect(m.button("actingEvidence.inspect")).toBeUndefined();
   await m.click("styleEditor.prefer:directorReview.sideB");
-  expect(!!m.button("directorProsody.check")).toBe(allowed);
+  expect(m.button("directorProsody.check")).toBeUndefined();
+  const person = await import("../src/lib/person");
+  vi.spyOn(person, "byPerson").mockReturnValueOnce(true);
+  await m.click("styleEditor.prefer:directorReview.sideB");
+  expect(m.button("directorProsody.check")).toBeDefined();
   if (allowed) {
     expect(m.button("actingEvidence.inspect").hasAttribute("data-person-only")).toBe(true);
     await m.click("actingEvidence.inspect");

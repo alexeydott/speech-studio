@@ -3491,7 +3491,7 @@
     "noExtendedQuiet": "Aucun silence prolongé détecté par cette vérification.",
     "unverified": "Non vérifié.",
     "noCompounds": "Aucune frontière de mot composé ne peut être vérifiée dans cette lecture.",
-    "punctuation": "Frontières de ponctuation (distinctes des mots composés)",
+    "punctuation": "Ponctuation juste après les mots composés (, : ;)",
     "interval": "{{from}}–{{to}} s",
     "rhythm": "Rythme",
     "activeSpan": "Intervalle sonore :",

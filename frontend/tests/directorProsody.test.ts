@@ -18,12 +18,15 @@ vi.mock("../src/lib/person", async original => ({
 }));
 
 const snapshot = {projectId:"book",blockId:"line",revision:4,take:2};
+// Scalar indexes: the emoji is one position. «общем-то» is [8,16),
+// hyphen at 13, immediate comma at 16; «кое-что» is [18,25).
+const bookSource = "🧪 Ну, в общем-то, кое-что.";
 const measured: TakeProsody = {schema:1,snapshot,status:"ready",checkedWords:5,language:"ru",compound:{
   schema:1,seams:[
-    {after:8,compound:[1,12],status:"quietBreak",evidence:{asrFromMs:400,asrToMs:750,quietFromMs:500,quietToMs:710}},
-    {after:20,compound:[17,22],status:"unverified"},
+    {after:13,compound:[8,16],status:"quietBreak",evidence:{asrFromMs:400,asrToMs:750,quietFromMs:500,quietToMs:710}},
+    {after:21,compound:[18,25],status:"unverified"},
   ],
-  punctuation:[{after:24,evidence:{asrFromMs:800,asrToMs:850}}],
+  punctuation:[{after:16,evidence:{asrFromMs:800,asrToMs:850}}],
 },acoustic:{
   version:"prosody-qc-relative-v1",time_basis:"kept_pcm",sample_rate:16000,sample_count:32000,linguistic_evidence:"not_assessed",
   rhythm:{status:"measured",metrics:{active_span:{start_sample:1600,end_sample:28800},stable_quiet_count:1,
@@ -41,9 +44,12 @@ async function mount(value:TakeProsody) {
   const flush = vi.fn(async () => {});
   const div = document.createElement("div"), root = createRoot(div);
   cleanups.push(() => act_(() => root.unmount()));
-  await act_(() => root.render(createElement(DirectorProsody,{pid:"book",bid:"line",take:2,revision:4,flush,inspect:start})));
+  const render = (sourceText = bookSource, revision = 4) => act_(() => root.render(createElement(
+    DirectorProsody,{pid:"book",bid:"line",take:2,revision,sourceText,flush,inspect:start},
+  )));
+  await render();
   const button = (key:string) => [...div.querySelectorAll("button")].find(button => button.textContent === key)!;
-  return {div,start,flush,button,click:(person=true)=>act_(() => button("directorProsody.check").dispatchEvent(
+  return {div,start,flush,button,render,click:(person=true)=>act_(() => button("directorProsody.check").dispatchEvent(
     new MouseEvent("click",{bubbles:true,detail:person?1:0}))) };
 }
 
@@ -60,6 +66,9 @@ it("runs only after a click and keeps compound, punctuation, rhythm and pitch ob
   expect(m.div.textContent).toContain("directorProsody.quietBreak directorProsody.interval:0.5,0.71");
   expect(m.div.textContent).toContain("directorProsody.unverified");
   expect(m.div.textContent).toContain("directorProsody.punctuation");
+  const labels = [...m.div.querySelectorAll("bdi")].map(node => node.textContent);
+  expect(labels).toEqual(["общем-то","кое-что","общем-то,"]);
+  expect(m.div.querySelector("bdi span")?.textContent).toBe("-то");
   expect(m.div.textContent).toContain("directorProsody.stableQuiet:1");
   expect(m.div.textContent).toContain("directorProsody.thresholdSensitive");
   expect(m.div.textContent).toContain("directorProsody.pitchSpan:2.55");
@@ -88,6 +97,29 @@ it("requests cancellation, discards a late report and does not retry until it se
   await m.click();
   expect(m.start).toHaveBeenCalledTimes(2);
   expect(m.div.textContent).toContain("directorProsody.pitchSpan:2.55");
+});
+
+it("hides mismatched UTF-16 ranges, unsupported punctuation and old source text",async () => {
+  const source = await mount(measured);
+  await source.click();
+  expect(source.div.querySelector("bdi")?.textContent).toBe("общем-то");
+  // Unsaved local text changes do not necessarily change the server revision.
+  // Never apply the returned scalar indexes to that new text.
+  await source.render("🧪 Ну, в общем-то, заменено.");
+  expect(source.div.querySelector("bdi")).toBeNull();
+  expect(source.div.textContent).toContain("directorProsody.stale");
+
+  const ranges = await mount({...measured,compound:{schema:1,seams:[
+    // Incorrect UTF-16 indexes would select the first compound here.
+    {compound:[9,17],after:14,status:"quietBreak"},
+    {compound:[-1,16],after:13,status:"noExtendedQuiet"},
+    {compound:[8,16],after:13,status:"unverified"},
+  ],punctuation:[{after:16}]}});
+  await ranges.render("🧪 Ну, в общем-то», кое-что.");
+  await ranges.click();
+  expect([...ranges.div.querySelectorAll("bdi")].map(node => node.textContent)).toEqual(["общем-то"]);
+  expect(ranges.div.textContent).not.toContain("directorProsody.punctuation");
+  expect(ranges.div.textContent).not.toMatch(/quietBreak|noExtendedQuiet/);
 });
 
 it("displays version 2 observations without inventing an uncertain active span",async () => {

@@ -4,7 +4,7 @@
 
 ## English
 
-With experimental Acting enabled, open a current comparison of two saved takes
+With experimental Acting enabled, open a current A/B comparison of two saved takes
 for the same wording and block. Listen before revealing the sides. After reveal,
 choose **Check prosody** beside the take. This version can use verified word
 timing from an unchanged, untrimmed take from ordinary synthesis. When evidence
@@ -16,6 +16,9 @@ the comparison. An unchecked status is not an instruction to unlock or edit a ta
 Word timing, quiet inside a Russian compound, punctuation, physical rhythm and
 relative pitch are separate observations. A quiet marker is a place to listen
 in the original saved take, not a chapter timecode or a recommendation to edit.
+Punctuation markers cover only a comma, colon or semicolon immediately
+after an eligible Russian compound. A closing quote between the word and
+the mark is not covered.
 No match, or not measured, is not a pass. Pitch does not measure intent, lexical
 stress, accent, or voice quality. This view does not change or approve a take.
 
@@ -39,7 +42,10 @@ polling the proposal.
 
 Тайминги слов, тишина внутри русского сложного слова, пунктуация, ритм и
 относительная высота тона — разные наблюдения. Указанное время отсчитывается от
-начала сохранённого дубля, а не главы. Неподтверждённый результат не означает,
+начала сохранённого дубля, а не главы. Из знаков препинания учитываются
+только запятая, двоеточие или точка с запятой сразу после подходящего
+русского сложного слова. Если между словом и знаком стоят закрывающие
+кавычки, отметки не будет. Неподтверждённый результат не означает,
 что проблем нет. Высота тона не оценивает замысел, ударения, акцент или качество
 голоса. Проверка ничего не редактирует и не утверждает.
 
@@ -63,6 +69,9 @@ de texto activada y vuelve a abrir la comparación.
 Los tiempos de palabras, los silencios internos de compuestos rusos, la
 puntuación, el ritmo físico y el tono relativo se muestran por separado. Los
 tiempos se cuentan desde el comienzo de la toma guardada, no desde el capítulo.
+La puntuación solo incluye coma, dos puntos o punto y coma inmediatamente
+después de un compuesto ruso apto. No se admite una comilla de cierre
+entre la palabra y el signo.
 Un resultado sin verificar no es un visto bueno. El tono no evalúa la intención,
 la acentuación, el acento ni la calidad de la voz. No se cambia ni se aprueba
 ninguna toma.
@@ -87,7 +96,10 @@ la vérification du texte activée puis rouvrez la comparaison.
 
 Le minutage des mots, les silences dans les mots composés russes, la ponctuation,
 le rythme physique et la hauteur relative restent distincts. Les repères partent
-du début de la prise, non du chapitre. Un résultat non vérifié n’est pas un
+du début de la prise, non du chapitre. Seuls une virgule, un deux-points
+ou un point-virgule placé immédiatement après un composé russe admissible
+sont couverts. Un guillemet fermant entre le mot et le signe n’est pas pris
+en compte. Un résultat non vérifié n’est pas un
 feu vert. La hauteur ne juge ni l’intention, ni l’accentuation, ni l’accent, ni
 la qualité de la voix. Aucune prise n’est modifiée ni approuvée.
 
@@ -111,7 +123,10 @@ texto ativada e reabra a comparação.
 
 Tempos das palavras, silêncio interno em compostos russos, pontuação, ritmo físico
 e altura relativa do tom são observações separadas. Os tempos começam na tomada
-salva, não no capítulo. Um resultado não verificado não é um sinal de aprovação.
+salva, não no capítulo. A pontuação inclui apenas vírgula, dois-pontos ou
+ponto e vírgula imediatamente após um composto russo elegível. Aspas de
+fechamento entre a palavra e o sinal ainda não são contempladas. Um resultado
+não verificado não é um sinal de aprovação.
 O tom não mede intenção, tonicidade, sotaque ou qualidade vocal. Nenhuma tomada
 é alterada ou aprovada.
 
@@ -131,7 +146,9 @@ aprovação.
 重新进行一次常规合成，再重新打开对比。
 
 词语时间、俄语复合词内部的安静区间、标点、声学节奏和相对音高分别显示。提示时间
-从已保存版本的开头算起，不是章节或拼接预览的时间。未验证并不代表通过。音高不评判
+从已保存版本的开头算起，不是章节或拼接预览的时间。标点检查仅涵盖紧跟在
+合格俄语复合词后的逗号、冒号或分号。如果词与标点之间有右引号，则暂不支持。
+未验证并不代表通过。音高不评判
 表达意图、重音、口音或音质；检查不会修改或批准版本。
 
 选择“取消”会请求停止当前编辑器的本地检查，并丢弃迟到的结果。请等当前检查结束后再重试。

@@ -358,7 +358,8 @@ function Compare({ actingLeaseNotice, controlPair, audition, pid, block, previou
               <DirectorPronunciation pid={pid} bid={block.id} take={side.take} flush={flush} />
               {acting?.checkProsody && prosodyPair &&
                 <DirectorProsody key={JSON.stringify([acting.key,comparison.comparison])} pid={pid} bid={block.id} take={side.take}
-                  revision={acting.revision} flush={flush} inspect={signal => acting.checkProsody!(side.take,comparison,signal)} />}
+                  revision={acting.revision} sourceText={block.text} flush={flush}
+                  inspect={signal => acting.checkProsody!(side.take,comparison,signal)} />}
             </>}
           </section>)}
         </div>

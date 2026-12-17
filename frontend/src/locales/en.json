@@ -3491,7 +3491,7 @@
     "noExtendedQuiet": "No extended quiet detected by this check.",
     "unverified": "Not verified.",
     "noCompounds": "No eligible compound boundary in this reading.",
-    "punctuation": "Punctuation boundaries (separate from compounds)",
+    "punctuation": "Punctuation immediately after compounds (, : ;)",
     "interval": "{{from}}–{{to}} s",
     "rhythm": "Rhythm",
     "activeSpan": "Audible span:",
