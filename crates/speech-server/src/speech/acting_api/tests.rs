@@ -173,6 +173,32 @@ async fn project_capture_real_router_replay_consent_and_analysis() {
     let style = &job["result"]["style"];
     plan["block"] = json!(bid);
     plan["edit"] = json!({"target":"block","mode":"explicit","styleRev":format!("{}@1",style["id"].as_str().unwrap()),"unlink":false});
+    // Even a valid plan may not smuggle a separate command or engine override.
+    // A corrected request with the same ID is still admitted.
+    for (op, key) in [
+        ("plan", "voice"),
+        ("plan", "chapter"),
+        ("candidate", "rate"),
+        ("apply", "undo_id"),
+        ("close", "confirmed"),
+    ] {
+        let mut invalid = plan.clone();
+        invalid[key] = json!("unexpected");
+        call(
+            &app,
+            post(op),
+            Body::from(invalid.to_string()),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    }
+    call(
+        &app,
+        post("samples/invalid/nested/analyze"),
+        Body::from(meta().to_string()),
+        StatusCode::NOT_FOUND,
+    )
+    .await;
     let preview = call(
         &app,
         post("plan"),

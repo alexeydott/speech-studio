@@ -213,6 +213,7 @@ async fn remove(
         .filter(|x| !x.contains('/') && !x.is_empty() && x.len() <= 128)
         .ok_or(Error::Missing)?
         .to_owned();
+    fields(&v, &["confirmed"])?;
     if v["confirmed"] != true {
         return Err(Error::Forbidden);
     }
@@ -339,6 +340,7 @@ async fn upload(
     }
     drop(meta);
     let v: Value = serde_json::from_slice(&raw).map_err(|_| Error::Invalid)?;
+    fields(&v, &["intent"])?;
     let i = intent(&v)?;
     let (s, id) = scope(&e, pid, &v)?;
     rt.sessions.claim(&s.pid, "upload", id, &e)?;
@@ -406,6 +408,56 @@ async fn upload(
     })
     .await
 }
+// Reject unknown controls before claiming request IDs or reserving a job.
+// In particular a candidate cannot carry voice, rate or authority overrides.
+fn fields(v: &Value, permitted: &[&str]) -> Result<(), Error> {
+    if v.as_object().ok_or(Error::Invalid)?.keys().any(|k| {
+        !matches!(k.as_str(), "request_id" | "expected_revision")
+            && !permitted.contains(&k.as_str())
+    }) {
+        return Err(Error::Invalid);
+    }
+    Ok(())
+}
+fn envelope<'a>(op: &'a str, v: &Value) -> Result<Option<&'a str>, Error> {
+    let permitted: &[&str] = match op {
+        "close" => &[],
+        "record/start" => &["intent", "device"],
+        "record/pulse" | "record/stop" => &["session"],
+        "record/cancel" => &["token"],
+        "listen" => &["asset"],
+        "stage" => &["intent", "block", "take"],
+        "samples" => &["asset", "trim", "consent"],
+        "suggest" => &["chapter", "block"],
+        "plan" if v.get("scenes").is_some() => &["chapter", "scenes"],
+        "plan" => &["block", "edit", "variant", "budget"],
+        "candidate" => &["block", "plan_id", "accepted_losses", "variant", "budget"],
+        "apply" if v.get("undo_id").is_some() => &["undo_id"],
+        "apply" => &["plan_id", "selected_ids", "accepted_losses"],
+        "accept" | "evidence" => &[
+            "block",
+            "plan_id",
+            "candidate_take",
+            "approved_take",
+            "selection",
+            "confirmed",
+            "mode",
+            "fingerprint",
+            "comparison",
+        ],
+        _ => {
+            let token = op
+                .strip_prefix("samples/")
+                .and_then(|o| o.strip_suffix("/analyze"))
+                .filter(|s| s.len() == 32 && s.bytes().all(|c| c.is_ascii_hexdigit()))
+                .ok_or(Error::Missing)?;
+            fields(v, &[])?;
+            return Ok(Some(token));
+        }
+    };
+    fields(v, permitted)?;
+    Ok(None)
+}
 async fn command(
     State(st): State<AppState>,
     Extension(rt): Extension<Arc<Runtime>>,
@@ -415,8 +467,9 @@ async fn command(
 ) -> Result<Response, Error> {
     let e = rt.sessions.get(&h, &pid, false)?;
     let (s, id) = scope(&e, pid, &v)?;
+    let analyze = envelope(&op, &v)?;
     if op == "close" {
-        rt.sessions.close(&e)?;
+        blocking(move || rt.sessions.close(&e)).await?;
         return Ok(Json(json!({})).into_response());
     }
     if op == "evidence" {
@@ -448,10 +501,7 @@ async fn command(
         render::candidate(st, editor, s, v).await
     } else if op == "suggest" {
         suggest(st, editor, s, v).await
-    } else if let Some(token) = op
-        .strip_prefix("samples/")
-        .and_then(|o| o.strip_suffix("/analyze"))
-    {
+    } else if let Some(token) = analyze {
         let job = analysis(st.clone(), s.clone(), editor, token.to_owned());
         st.jobs
             .enqueue(
@@ -518,6 +568,11 @@ fn dispatch(
         "accept" => render::accept(st, e, s, v)?,
         "apply" => plans::apply(st, e, s, v)?,
         "record/start" => {
+            if v.get("device")
+                .is_some_and(|device| !device.is_string() && !device.is_null())
+            {
+                return Err(Error::Invalid);
+            }
             let device = v["device"]
                 .as_str()
                 .filter(|s| !s.is_empty())
