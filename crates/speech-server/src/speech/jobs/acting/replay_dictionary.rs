@@ -5,7 +5,7 @@ use std::{
     fs::File,
     io::{self, Read},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Weak},
 };
 
 // Raw JSON per file (global and local sidecar independently). The read-only
@@ -16,7 +16,8 @@ type Digest = Option<blake3::Hash>;
 #[derive(Clone)]
 pub(super) struct Pinned {
     files: [Digest; 2],
-    rules: Arc<Compiled>,
+    // An idle editor may not keep an evicted dictionary index alive.
+    rules: Weak<Compiled>,
 }
 
 fn files(p: &SpeechPaths, pid: &str) -> [PathBuf; 2] {
@@ -97,9 +98,9 @@ impl Pinned {
             entries.extend(pron_dict::decode_global(&raw).map_err(|_| stale())?);
         }
         drop(raw);
-        // At plan creation only. Existing dictionary cache shares this Arc
-        // for identical rules. The ticket owns no JSON or second index.
-        let rules = pron_dict::compiled(&entries);
+        // At plan creation only. Keep a weak witness to the existing index,
+        // not ownership beyond the normal cache's lifetime.
+        let rules = Arc::downgrade(&pron_dict::compiled(&entries));
         Ok((
             entries,
             Self {
@@ -114,13 +115,26 @@ impl Pinned {
         p: &SpeechPaths,
         pid: &str,
         cancelled: &dyn Fn() -> bool,
-    ) -> Result<&Compiled, String> {
+    ) -> Result<Arc<Compiled>, String> {
+        // An evicted index requires an explicit fresh plan. A retry must
+        // never rebuild it or consult the shared dictionary cache.
+        let rules = self.rules.upgrade().ok_or_else(stale)?;
+        self.verify_files(p, pid, cancelled)?;
+        Ok(rules)
+    }
+
+    fn verify_files(
+        &self,
+        p: &SpeechPaths,
+        pid: &str,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(), String> {
         for (path, expected) in files(p, pid).iter().zip(&self.files) {
             if &scan(path, |_| (), cancelled)? != expected {
                 return Err(stale());
             }
         }
-        Ok(&self.rules)
+        Ok(())
     }
 }
 
@@ -145,15 +159,46 @@ mod tests {
         }];
         let (effective, pinned) = Pinned::capture(&p, "fixture", &entries).unwrap();
         assert_eq!(effective.as_slice(), entries.as_slice());
-        assert!(pinned.verify(&p, "fixture", &|| false).is_ok());
+        assert!(pinned.verify_files(&p, "fixture", &|| false).is_ok());
 
         let [local, _] = files(&p, "fixture");
         std::fs::create_dir_all(local.parent().unwrap()).unwrap();
         std::fs::write(&local, b"[]").unwrap();
-        assert!(pinned.verify(&p, "fixture", &|| false).is_err());
+        assert!(pinned.verify_files(&p, "fixture", &|| false).is_err());
         assert!(Pinned::capture(&p, "fixture", &entries).is_err());
         let (effective, pinned) = Pinned::capture(&p, "fixture", &[]).unwrap();
         assert!(effective.is_empty());
-        assert!(pinned.verify(&p, "fixture", &|| false).is_ok());
+        assert!(pinned.verify_files(&p, "fixture", &|| false).is_ok());
+    }
+
+    #[test]
+    fn evicted_rules_refuse_replay_without_reading_or_recompiling_matching_files() {
+        let root = tempfile::tempdir().unwrap();
+        let p = SpeechPaths {
+            repo_root: root.path().to_owned(),
+            workspace: root.path().join("workspace"),
+            voices_dir: root.path().join("voices"),
+            models_root: root.path().join("models"),
+        };
+        let [local, _] = files(&p, "fixture");
+        std::fs::create_dir_all(local.parent().unwrap()).unwrap();
+        std::fs::write(&local, b"[]").unwrap();
+        let (_, mut pinned) = Pinned::capture(&p, "fixture", &[]).unwrap();
+
+        // Model an evicted owner directly, without altering the process-wide
+        // cache or racing other tests which build their own dictionaries.
+        pinned.rules = Weak::new();
+        assert_eq!(pinned.rules.strong_count(), 0);
+        assert!(pinned.verify_files(&p, "fixture", &|| false).is_ok());
+        let entered_read = std::cell::Cell::new(false);
+        assert!(
+            pinned
+                .verify(&p, "fixture", &|| {
+                    entered_read.set(true);
+                    false
+                })
+                .is_err()
+        );
+        assert!(!entered_read.get());
     }
 }

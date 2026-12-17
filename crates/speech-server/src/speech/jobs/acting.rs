@@ -1206,7 +1206,7 @@ impl Prepared {
         } else {
             None
         };
-        let current_key = |book: &SpeechProject, b: &Block| match rules {
+        let current_key = |book: &SpeechProject, b: &Block| match rules.as_deref() {
             Some(rules) => Ok(block_key_with(p, book, b, rules)),
             None => block_key(p, book, b),
         };
@@ -1286,7 +1286,7 @@ impl Prepared {
             let origin = if let Some((_, origin)) = &library_ids {
                 origin.clone()
             } else {
-                source::origin(p, pid, &proposed, b, &plan.voice_id, c.source, rules)?
+                source::origin(p, pid, &proposed, b, &plan.voice_id, c.source, rules.as_deref())?
             };
             if origin != c.source_hash {
                 return Err(stale());
@@ -1302,7 +1302,8 @@ impl Prepared {
         }
         if let Some(s) = &self.restored_source {
             if s.source != snap.transition.source
-                || source::origin(p, pid, &proposed, b, &plan.voice_id, s.source, rules)? != s.hash
+                || source::origin(p, pid, &proposed, b, &plan.voice_id, s.source, rules.as_deref())?
+                    != s.hash
             {
                 return Err(stale());
             }
