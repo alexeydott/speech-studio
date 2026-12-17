@@ -148,6 +148,7 @@ fn source(st: &AppState, s: &Scope, bid: &str, profile: &str) -> Result<Source, 
 
 #[derive(Default)]
 pub(super) struct Workspace {
+    assets: std::collections::HashMap<String, String>,
     pub(super) target: Option<(u64, String, TextRevision)>,
     pub(super) draft: Option<(String, String)>,
     review: Option<Review>,
@@ -331,7 +332,7 @@ pub(super) async fn analyze(
     let check_st = st.clone();
     let check_s = s.clone();
     let check_e = e.clone();
-    let (src, sample, pcm, code) = blocking(move || {
+    let (src, sample, pcm, code, token) = blocking(move || {
         let src = source(&check_st, &check_s, &bid, &profile)?;
         let (sample, wav) = audio(&check_st, &check_e, &check_s, &bid, &id, retained)?;
         if sample.reading.as_ref() != Some(&src.seed.reading.selected) || !sample.consent {
@@ -351,13 +352,9 @@ pub(super) async fn analyze(
         render::check_recognizer(&paths.repo_root, &paths.models_root, &code)?;
         let a = &sample.audio;
         let pcm = clip(&wav, a, a.from, a.to)?;
-        Ok((src, sample, pcm, code))
-    })
-    .await?;
-    let token = sid();
-    {
-        let _guard = e.live()?;
-        let mut state = e.line.lock().map_err(|_| Error::Busy)?;
+        let token = sid();
+        let _guard = check_e.live()?;
+        let mut state = check_e.line.lock().map_err(|_| Error::Busy)?;
         if !retained
             && !state
                 .draft
@@ -368,7 +365,9 @@ pub(super) async fn analyze(
         }
         state.review = None;
         state.pending = Some(token.clone());
-    }
+        Ok((src, sample, pcm, code, token))
+    })
+    .await?;
     let meta = jobs::JobMeta::new(jobs::JobKind::Analyze, Some(&s.pid));
     let state = st.clone();
     let run: jobs::JobFn = Box::new(move |_| {
@@ -720,4 +719,51 @@ pub(super) fn dispatch(
     let result = json!({"plan":safe,"limitations":safe.losses,"canAudition":true});
     *e.ticket.lock().map_err(|_| Error::Busy)? = Some(Arc::new(prepared));
     Ok(result)
+}
+
+pub(super) fn enabled() -> bool {
+    super::available() && std::env::var("SPEECH_STUDIO_ACTING_LINE").as_deref() == Ok("1")
+}
+pub(super) fn target(
+    e: &Editor,
+    s: &Scope,
+    v: &Value,
+    i: &Intent,
+) -> Result<Option<String>, Error> {
+    match i.purpose {
+        Purpose::Style if v.get("target_block").is_none() => Ok(None),
+        Purpose::Line if enabled() && i.storage != Storage::Parameters => {
+            let bid = field(v, "target_block")?;
+            let w = e.line.lock().map_err(|_| Error::Busy)?;
+            if !w.target.as_ref().is_some_and(|(rev, block, reading)| {
+                *rev == s.expected_revision && block == bid && i.reading.as_ref() == Some(reading)
+            }) {
+                return Err(Error::Conflict);
+            }
+            Ok(Some(bid.to_owned()))
+        }
+        _ => Err(Error::Sample("sample_purpose".into())),
+    }
+}
+pub(super) fn track(e: &Editor, token: &str, target: Option<String>) -> Result<(), Error> {
+    if let Some(block) = target {
+        e.line
+            .lock()
+            .map_err(|_| Error::Busy)?
+            .assets
+            .insert(token.into(), block);
+    }
+    Ok(())
+}
+pub(super) fn check_target(e: &Editor, token: &str, v: &Value) -> Result<Option<String>, Error> {
+    let w = e.line.lock().map_err(|_| Error::Busy)?;
+    let expected = w.assets.get(token);
+    if let Some(b) = expected {
+        if !enabled() || field(v, "target_block")? != b {
+            return Err(Error::Conflict);
+        }
+    } else if v.get("target_block").is_some() {
+        return Err(Error::Conflict);
+    }
+    Ok(expected.cloned())
 }

@@ -138,7 +138,7 @@ fn tts_present(repo: &Path, root: &Path, engine: &str, voice_kind: VoiceKind) ->
 
 // This is an installed-only path, never the legacy synthesis/setup path.
 // Require ASR and VAD before spending an audition or starting a model.
-fn check_components(
+pub(super) fn check_recognizer(
     repo: &std::path::Path,
     models: &std::path::Path,
     lang: &str,
@@ -152,12 +152,16 @@ fn check_components(
             return Err(Error::Unavailable("acting_asr_unavailable"));
         }
     }
+    Ok(())
+}
+fn check_components(repo: &Path, models: &Path, lang: &str) -> Result<(), Error> {
+    check_recognizer(repo, models, lang)?;
     if !crate::engines::vad::installed(models) {
         return Err(Error::Unavailable("acting_vad_unavailable"));
     }
     Ok(())
 }
-fn job_error(msg: String) -> String {
+pub(super) fn job_error(msg: String) -> String {
     match msg.as_str() {
         jobs::CANCELLED
         | "acting_asr_failed"
@@ -192,7 +196,14 @@ pub(super) async fn candidate(
     if ticket.plan.snapshot.revision != s.expected_revision || losses != ticket.plan.losses {
         return Err(Error::Conflict);
     }
-    let (variant, budget) = variant(&v)?;
+    let (variant, budget) = if ticket.plan.route == Route::TtsLine {
+        if !line::enabled() || v["variant"] != "line" || v["budget"].as_u64() != Some(1) {
+            return Err(Error::Invalid);
+        }
+        ("line", 1)
+    } else {
+        variant(&v)?
+    };
     if (variant == "pair") != ticket.plan.provenance.contains_key("style_pair_mode") {
         return Err(Error::Conflict);
     }

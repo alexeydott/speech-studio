@@ -22,6 +22,7 @@ use std::sync::{
     Arc, Mutex,
 };
 use uuid::Uuid;
+mod line;
 mod plans;
 mod render;
 mod session;
@@ -47,8 +48,10 @@ struct Editor {
     ticket: Mutex<Option<render::Ticket>>,
     budget: Mutex<render::Budget>,
     draft: Mutex<Option<Draft>>,
+    line: Mutex<line::Workspace>,
 }
 struct Draft {
+    target: Option<String>,
     revision: u64,
     sample: PerformanceSample,
     wav: Vec<u8>,
@@ -88,6 +91,7 @@ impl Editor {
             ticket: Mutex::default(),
             budget: Mutex::default(),
             draft: Mutex::new(None),
+            line: Mutex::default(),
         }
     }
 }
@@ -343,12 +347,16 @@ fn editor_view(st: &AppState, pid: &str, e: &Editor) -> Result<Json<Value>, Erro
         rows.insert(b.id.clone(), row);
     }
     e.check()?;
-    Ok(Json(json!({
+    let mut view = json!({
         "nonce":e.nonce.to_string(),
         "revision":rev,
         "styles":per.and_then(|x|x.styles.as_deref()).unwrap_or_default(),
         "blocks":rows
-    })))
+    });
+    if line::enabled() {
+        view["lineEnabled"] = json!(true)
+    }
+    Ok(Json(view))
 }
 
 fn field<'a>(v: &'a Value, key: &str) -> Result<&'a str, Error> {
@@ -359,7 +367,7 @@ fn field<'a>(v: &'a Value, key: &str) -> Result<&'a str, Error> {
 }
 fn intent(v: &Value) -> Result<Intent, Error> {
     let i: Intent = serde_json::from_value(v["intent"].clone()).map_err(|_| Error::Invalid)?;
-    if i.purpose != Purpose::Style {
+    if i.purpose != Purpose::Style && !(line::enabled() && i.purpose == Purpose::Line) {
         return Err(Error::Sample("sample_purpose".into()));
     }
     Ok(i)
@@ -411,7 +419,10 @@ async fn upload(
     }
     drop(meta);
     let v: Value = serde_json::from_slice(&raw).map_err(|_| Error::Invalid)?;
-    fields(&v, &["intent"])?;
+    if !line::enabled() && v.get("target_block").is_some() {
+        return Err(Error::Invalid);
+    }
+    fields(&v, &["intent", "target_block"])?;
     let i = intent(&v)?;
     let (s, id) = scope(&e, pid, &v)?;
     rt.sessions.claim(&s.pid, "upload", id, &e)?;
@@ -473,8 +484,12 @@ async fn upload(
             return Ok(Json(v));
         }
         let _guard = e.live()?;
-        let result = current(&st, &s)
-            .and_then(|_| permit.stage(i, &bytes).map(|p| json!(p)).map_err(sample));
+        let result = current(&st, &s).and_then(|_| {
+            let target = line::target(&e, &s, &v, &i)?;
+            let preview = permit.stage(i, &bytes).map_err(sample)?;
+            line::track(&e, &preview.asset_id, target)?;
+            Ok(json!(preview))
+        });
         e.replay.finish("upload".into(), id, result).map(Json)
     })
     .await
@@ -493,12 +508,20 @@ fn fields(v: &Value, permitted: &[&str]) -> Result<(), Error> {
 fn envelope<'a>(op: &'a str, v: &Value) -> Result<Option<&'a str>, Error> {
     let permitted: &[&str] = match op {
         "close" => &[],
-        "record/start" => &["intent", "device"],
-        "record/pulse" | "record/stop" => &["session"],
+        "record/start" => &["intent", "device", "target_block"],
+        "record/pulse" => &["session"],
+        "record/stop" => &["session", "target_block"],
+        "line/reading" => &["block", "profile"],
+        "line/analyze" | "line/reopen" => &["block", "profile", "sample_id"],
+        "line/result" => &["block", "review"],
+        "line/listen" => &["block", "review", "from", "to"],
+        "line/recheck" => &["block", "review", "transcript", "timings", "anchors"],
+        "line/retain" => &["block", "review", "language", "pronunciation", "confirmed"],
+        "line/plan" => &["block", "review", "language", "pronunciation"],
         "record/cancel" => &["token"],
         "listen" => &["asset"],
-        "stage" => &["intent", "block", "take"],
-        "samples" => &["asset", "trim", "consent"],
+        "stage" => &["intent", "block", "take", "target_block"],
+        "samples" => &["asset", "trim", "consent", "target_block"],
         "suggest" => &["chapter", "block"],
         "plan" if v.get("scenes").is_some() => &["chapter", "scenes"],
         "plan" => &["block", "edit", "variant", "budget"],
@@ -538,7 +561,21 @@ async fn command(
 ) -> Result<Response, Error> {
     let e = rt.sessions.get(&h, &pid, false)?;
     let (s, id) = scope(&e, pid, &v)?;
+    if op.starts_with("line/") && !line::enabled() {
+        return Err(Error::Missing);
+    }
+    if !line::enabled() && v.get("target_block").is_some() {
+        return Err(Error::Invalid);
+    }
     let analyze = envelope(&op, &v)?;
+    if op == "line/listen" {
+        let bytes = blocking(move || line::listen(&st, &e, &s, &v)).await?;
+        return Ok(([("content-type", "audio/wav")], bytes).into_response());
+    }
+    if matches!(op.as_str(), "line/reading" | "line/result") {
+        let result = blocking(move || dispatch(&st, &rt, &e, &s, &op, &v, &h)).await?;
+        return Ok(Json(result).into_response());
+    }
     if op == "close" {
         blocking(move || rt.sessions.close(&e)).await?;
         return Ok(Json(json!({})).into_response());
@@ -570,6 +607,8 @@ async fn command(
     let name = op.clone();
     let result = if op == "candidate" {
         render::candidate(st, editor, s, v).await
+    } else if matches!(op.as_str(), "line/analyze" | "line/reopen") {
+        line::analyze(st, editor, s, v, op == "line/reopen").await
     } else if op == "suggest" {
         suggest(st, editor, s, v).await
     } else if let Some(token) = analyze {
@@ -635,6 +674,7 @@ fn dispatch(
     // Keep admission and publication inside the same editor lifetime as close.
     let _guard = e.live()?;
     Ok(match op {
+        o if o.starts_with("line/") => line::dispatch(st, e, s, o, v)?,
         "plan" => plans::plan(st, e, s, v)?,
         "accept" => render::accept(st, e, s, v)?,
         "apply" => plans::apply(st, e, s, v)?,
@@ -648,11 +688,22 @@ fn dispatch(
                 .as_str()
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned);
-            json!({"session":c.start(s.clone(),intent(v)?,device,h).map_err(sample)?})
+            let i = intent(v)?;
+            let target = line::target(e, s, v, &i)?;
+            let session = c.start(s.clone(), i, device, h).map_err(sample)?;
+            line::track(e, &session, target)?;
+            json!({"session":session})
         }
-        "record/stop" => json!(c.stop(s, field(v, "session")?).map_err(sample)?),
+        "record/stop" => {
+            let session = field(v, "session")?;
+            let target = line::check_target(e, session, v)?;
+            let preview = c.stop(s, session).map_err(sample)?;
+            line::track(e, &preview.asset_id, target)?;
+            json!(preview)
+        }
         "stage" => {
             let i = intent(v)?;
+            let target = line::target(e, s, v, &i)?;
             let bid = field(v, "block")?;
             let n = v["take"].as_u64().ok_or(Error::Invalid)?;
             let b = p.blocks().find(|b| b.id == bid).ok_or(Error::Missing)?;
@@ -667,9 +718,12 @@ fn dispatch(
                 super::acting::raw_take::decode_kept_take(&paths, &s.pid, take).map_err(sample)?;
             let wav = crate::audio::wavio::encode_wav(&samples, rate as i32, 1);
             e.check()?;
-            json!(permit.stage(i, &wav).map_err(sample)?)
+            let preview = permit.stage(i, &wav).map_err(sample)?;
+            line::track(e, &preview.asset_id, target)?;
+            json!(preview)
         }
         "samples" => {
+            let target = line::check_target(e, field(v, "asset")?, v)?;
             let trim = serde_json::from_value(v["trim"].clone()).map_err(|_| Error::Invalid)?;
             c.confirm(
                 s,
@@ -677,7 +731,14 @@ fn dispatch(
                 trim,
                 v["consent"] == true,
                 |sample, wav, signal| {
+                    if (sample.purpose == Purpose::Line) != target.is_some() {
+                        return Err("sample_purpose".into());
+                    }
+                    let mut line = e.line.lock().map_err(|_| "sample_state")?;
+                    line.draft = target.as_ref().map(|b| (b.clone(), sample.id.clone()));
+                    line.pending = None;
                     *e.draft.lock().map_err(|_| "sample_state")? = Some(Draft {
+                        target,
                         revision: s.expected_revision,
                         sample: sample.clone(),
                         wav: wav.to_owned(),
@@ -700,7 +761,11 @@ fn analysis(st: AppState, s: Scope, e: Arc<Editor>, id: String) -> jobs::JobFn {
             let mut draft = e.draft.lock().map_err(|_| "acting_busy")?;
             let d = draft
                 .as_mut()
-                .filter(|d| d.revision == s.expected_revision && d.sample.id == id)
+                .filter(|d| {
+                    d.revision == s.expected_revision
+                        && d.sample.id == id
+                        && d.sample.purpose == Purpose::Style
+                })
                 .ok_or("acting_conflict")?;
             (
                 d.signal.take().ok_or("sample_consumed")?,
