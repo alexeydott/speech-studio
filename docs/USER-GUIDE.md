@@ -178,6 +178,26 @@ audition it. Changing the editor inputs clears the confirmation. The generated
 candidate does not replace the active or approved take. Other languages and
 unsupported cues remain manual rather than being rendered with a silent fallback.
 
+### Choose how Qwen uses a voice reference
+
+A compatible local Qwen Base block can audition a whole, permitted WAV from
+the voice library. In **Acting style**, leave the reference mode automatic
+unless you want to test one of these two modes:
+
+- **Audio and exact reference text** uses the recording and its reviewed
+  transcript. Listen to the full clip and verify the displayed text before
+  confirming. If the transcript is missing or differs, do not use this mode.
+- **Voice only (x-vector)** uses the recording without its transcript. It still
+  requires listening to the full clip and confirming it. It is not a request
+  to copy the reference's pauses, emotion or accent.
+
+The clip's language comes from the voice card, not the interface language.
+If the reference changes, review it again. Preview the plan, then explicitly
+request an audition. This choice is for the audition only: it is not saved as
+the block's reference, does not queue synthesis by itself and cannot replace
+an active or approved take. Agents can propose an editor action but cannot
+confirm a reference on your behalf.
+
 ### Install and update local Acting components
 
 In **Settings → Models → Models by task**, open **Acting checks (local)** to

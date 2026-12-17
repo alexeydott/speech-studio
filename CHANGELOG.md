@@ -15,6 +15,13 @@ release notes on GitHub are taken from the release's section.
 - **Experimental acting editor** (off by default): analyze a style demonstration, review scene transitions and run opt-in chapter batches of up to 32 blocks. A trial, a batch or a blind preference never approves a take. The comparison against the book remains a separate action.
 - **Separately gated line-review pilot**, in builds that include it: choose a Russian or Chinese reading profile, review local timing evidence, and explicitly retain project recordings before preparing a synthesis candidate. Where enabled, session recordings can produce private listening audio, not a saved take. The pilot does not do voice conversion.
 
+- **Reviewed Qwen Base reference auditions** can use a permitted whole WAV with its exact reviewed transcript, or use the recording for the voice only. An explicit reference choice does not rewrite a block or approve audio.
+
+### Fixed
+
+- **Recent projects** list names and summary information without hashing pronunciation dictionaries or recalculating Speech take readiness before a project opens.
+- **Project archive import** does not leave a visible orphan voice when the project cannot be saved. If the app closes after committing the import, it can recover the same import without overwriting later edits.
+
 ## 0.6.1-preview.7 — 2026-12-16
 
 ### Fixed
