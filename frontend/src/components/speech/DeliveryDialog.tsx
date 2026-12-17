@@ -31,12 +31,12 @@ export default function DeliveryDialog({ pid, onCompare, block, engine, voice, n
   const presetOnly = caps?.direction_presets_only && start.voice !== null && !caps.presets.some((p) => p.id === start.voice);
   const allowsDirection = caps?.direction && !presetOnly;
   const changed = !block || !start.block || block.id !== start.block.id || engine !== start.engine || voice !== start.voice ||
-    block.text !== start.block.text || block.direction !== start.block.direction || block.fx !== start.block.fx || block.review === "approved";
+    block.text !== start.block.text || block.direction !== start.block.direction || block.fx !== start.block.fx;
   const patch: Partial<Pick<Block, "text" | "direction" | "fx">> = {};
   if (text !== start.block?.text) patch.text = text;
   if (direction !== start.block?.direction && allowsDirection) patch.direction = direction;
   if (fx !== (start.block?.fx ?? "")) patch.fx = fx;
-  const canApply = !changed && text.trim().length > 0 && Object.keys(patch).length > 0;
+  const canApply = block?.review !== "approved" && !scope?.protectedBlock && !changed && text.trim().length > 0 && Object.keys(patch).length > 0;
   useEscapeLayer(onClose);
   return (
     <div className="fixed inset-0 z-[80] grid place-items-center glass-scrim anim-fade">
@@ -49,6 +49,7 @@ export default function DeliveryDialog({ pid, onCompare, block, engine, voice, n
           <button type="button" onClick={onClose} className="p-1.5 rounded-md hover:bg-[var(--color-surface-2)]" {...named(t("a11y.close"))}><X size={16} /></button>
         </div>
         <div className="overflow-y-auto px-5 py-4 space-y-4 text-xs">
+          <fieldset className="space-y-4" disabled={scope?.protectedBlock || block?.review === "approved"}>
           <div className="space-y-1.5">
             <label className="font-medium" htmlFor="delivery-words">{t("speech.blockText", { n: index })}</label>
             <textarea id="delivery-words" ref={input} rows={3} autoFocus onChange={(e) => setText(e.target.value)}
@@ -73,10 +74,11 @@ export default function DeliveryDialog({ pid, onCompare, block, engine, voice, n
             <h3 className="font-medium">{t("speech.tagsTitle")}</h3>
             <TagPalette engine={start.engine} input={input} onChange={setText} />
           </div>
-          {scope && block && !changed && !Object.keys(patch).length &&
-            <StyleEditor key={scope.key} pid={pid} scope={scope} block={block} input={input} onSaved={onClose} onCompare={onCompare} />}
           <BlockVoiceFx value={fx} onChange={setFx} />
           <p className="text-[var(--color-muted)]">{t("hint.voiceFx")}</p>
+          </fieldset>
+          {scope && block && !changed && !Object.keys(patch).length &&
+            <StyleEditor key={scope.key} pid={pid} scope={scope} block={block} input={input} onSaved={onClose} onCompare={onCompare} />}
         </div>
         <div className="flex items-center gap-3 px-5 py-3 border-t border-[var(--color-border)]">
           {changed ? <p role="alert" className="text-xs text-[var(--color-warn)]">{t("speech.deliveryChanged")}</p>

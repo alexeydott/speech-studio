@@ -5,6 +5,7 @@ import type { Source, StyleRevision } from "../../lib/performance/types";
 import { fromSelection } from "../../lib/performance/ranges";
 import { errorText } from "../../lib/voices";
 import type { Block } from "../../lib/speech";
+import { byPerson, PERSON_ONLY } from "../../lib/person";
 import SampleCapture from "./SampleCapture";
 
 const control = "rounded-md border border-[var(--color-border)] p-1.5 bg-[var(--color-surface)] disabled:opacity-50";
@@ -61,7 +62,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare }: Props) {
     setPreview(undefined);
     setAccepted(false);
     setError("");
-    setEdit({ ...edit, ...patch });
+    setEdit({ ...edit, ...patch, ...(Object.hasOwn(patch, "styleRev") && patch.styleRev !== edit.styleRev ? { axesOff: undefined } : {}) });
   };
   const mark = (pause: boolean) => {
     const el = input.current;
@@ -122,7 +123,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare }: Props) {
     {scope.capture && <button type="button" className={control} disabled={busy} onClick={() => {
       change({}); setCapture(!capture);
     }}>{capture ? t("common.cancel") : t("actingCapture.style")}</button>}
-    {capture && scope.capture && <SampleCapture driver={scope.capture} scopeKey={scope.key}
+    {capture && scope.capture && <SampleCapture personOnly={scope.personOnly} driver={scope.capture} scopeKey={scope.key}
       take={block.active ? { block: block.id, take: block.active } : undefined}
       onConfirmed={() => { setSample(true); setCapture(false); }} />}
     <fieldset disabled={busy || capture} className="grid gap-2">
@@ -145,7 +146,10 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare }: Props) {
         {styles.map(s => <option key={revision(s)} value={revision(s)}>{s.name} · {revision(s)} · {s.sampleLang}</option>)}
       </select>}
       {selected && Object.entries(selected.features).map(([axis,f]) =>
-        <p key={axis}>{axis}: {f.low}…{f.high} · {t("styleEditor.confidence")} {Math.round(f.confidence * 100)}%</p>)}
+        <label key={axis}><input type="checkbox" checked={!edit.axesOff?.includes(axis)} onChange={e => change({
+          axesOff: e.target.checked ? edit.axesOff?.filter(other => other !== axis) : [...edit.axesOff ?? [], axis],
+        })} /> {axis}: {f.low}…{f.high} · {t("styleEditor.confidence")} {Math.round(f.confidence * 100)}%
+          {!!f.observations.length && ` · ${f.observations.join(", ")}`}</label>)}
       {!character && <>
         {edit.mode !== "off" && <label>{t("styleEditor.intensity")} {edit.intensity}
           <input type="range" min="0" max="1" step="0.05" value={edit.intensity} onChange={e => change({ intensity: e.target.valueAsNumber })} /></label>}
@@ -160,7 +164,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare }: Props) {
         {edit.pauses?.map((p,i) => <button type="button" key={i} className={control} onClick={() => change({ pauses: edit.pauses?.filter((_,j) => i !== j) })}>{p.after}: {p.ms} ×</button>)}
         {block.match_previous && <label><input type="checkbox" checked={edit.unlink} onChange={e => change({ unlink: e.target.checked })} /> {t("styleEditor.unlink")}</label>}
       </>}
-      <button type="button" className={control} disabled={edit.mode === "explicit" && !selected} onClick={() => void run("preview")}>{t("styleEditor.preview")}</button>
+      <button type="button" className={control} disabled={edit.mode === "explicit" && (!selected || (!!edit.axesOff?.length && edit.axesOff.length === Object.keys(selected.features).length))} onClick={() => void run("preview")}>{t("styleEditor.preview")}</button>
       {preview && plan && languages && <>
         <p>{plan.engine} · {plan.voiceId} · {plan.id}</p>
         <p>{t("styleEditor.languages")}: {languages.sourceLang.effective} → {languages.textLang.effective} → {languages.speechLang.effective}</p>
@@ -172,7 +176,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare }: Props) {
         <p>{t("styleEditor.affected")}: {preview.affected.join(", ")}</p>
         {[...preview.axes, ...plan.commands, ...plan.constraints, ...plan.losses, ...preview.blocked].map((item,i) => <p key={i}>{item}</p>)}
         {plan.losses.length > 0 && <label><input type="checkbox" checked={accepted} onChange={e => setAccepted(e.target.checked)} /> {t("styleEditor.losses")}</label>}
-        <button type="button" className={control} disabled={!canProceed || !preview.canApply || !!preview.blocked.length} onClick={() => void run("apply")}>{t("styleEditor.apply")}</button>
+        <button type="button" className={control} {...(scope.personOnly ? PERSON_ONLY : {})} disabled={scope.protectedBlock || !canProceed || !preview.canApply || !!preview.blocked.length} onClick={e => { if (!scope.personOnly || byPerson(e)) void run("apply"); }}>{t("styleEditor.apply")}</button>
         <button type="button" className={control} disabled={!canProceed || !preview.canAudition || !!preview.blocked.length} onClick={() => void run("audition")}>{t("directorReview.newCandidate")}</button>
       </>}
     </fieldset>

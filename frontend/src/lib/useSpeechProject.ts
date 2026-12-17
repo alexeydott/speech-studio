@@ -717,5 +717,5 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
     if (timer.current !== null || busy.current > 0) manualReloadMissed.current = true;
     return load();
   }, [load]);
-  return { project, error, saving, conflict, resolveConflict, edit, undo, redo, canUndo: history.undo > 0, canRedo: history.redo > 0, reload, refresh, pending: () => timer.current !== null || busy.current > 0, clearHistory, install, replace, flush, flushStrict };
+  return { project, revision: baseRev.current, error, saving, conflict, resolveConflict, edit, undo, redo, canUndo: history.undo > 0, canRedo: history.redo > 0, reload, refresh, pending: () => timer.current !== null || busy.current > 0, clearHistory, install, replace, flush, flushStrict };
 }

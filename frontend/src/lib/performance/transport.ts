@@ -1,0 +1,135 @@
+import { api, apiFetch, BASE } from "../api";
+import { followJob } from "../followJob";
+import i18n from "../i18n";
+import type { ActingScope, StyleEdit, StylePreview } from "./editor";
+import type { StyleRevision } from "./types";
+
+type Session = { pid: string; editor: string; nonce: string; revision: number };
+type Candidate = { take: number; planId: string; reason?: string };
+export type ScopeRead = Pick<ActingScope, "key" | "binding" | "effectiveStyle" | "characterStyle" | "source" | "previous" | "unavailable"> & {
+  pairs?: Candidate[];
+  first?: Candidate;
+};
+export type ContextRead = Pick<Session, "nonce" | "revision"> & { styles: StyleRevision[]; blocks: Record<string, ScopeRead> };
+
+const route = (pid: string) => BASE + "/projects/" + encodeURIComponent(pid) + "/performance";
+const fail = (key: "speech.deliveryChanged" | "styleEditor.unavailable" | "styleEditor.noAnalysis" = "speech.deliveryChanged") => new Error(i18n.t(key));
+
+async function check(response: Response) {
+  if (response.ok) return response;
+  const { error } = await response.json().catch(() => ({ error: undefined })) as { error?: string };
+  throw new Error(response.status === 409 ? i18n.t("speech.deliveryChanged") : error || i18n.t("styleEditor.unavailable"));
+}
+
+async function read(pid: string, editor: string, signal: AbortSignal): Promise<ContextRead | null> {
+  const r = await apiFetch(route(pid), { headers: { "x-speech-peek": "1", "x-acting-editor": editor }, signal });
+  if (r.status === 404) return null;
+  const value = await (await check(r)).json() as ContextRead;
+  if (!value || !value.nonce || !Number.isSafeInteger(value.revision) || !Array.isArray(value.styles) || !value.blocks) {
+    throw fail("styleEditor.unavailable");
+  }
+  return value;
+}
+
+function post(s: Session, path: string, data: object, signal?: AbortSignal, file?: File) {
+  const meta = { request_id: crypto.randomUUID(), expected_revision: s.revision, ...data };
+  const headers = new Headers({ "x-speech-peek": "1", "x-acting-editor": s.editor, "x-acting-nonce": s.nonce });
+  if (!file) {
+    headers.set("Content-Type", "application/json");
+    return apiFetch(route(s.pid) + path, { method: "POST", headers, body: JSON.stringify(meta), signal }).then(check);
+  }
+  const body = new FormData();
+  body.append("meta", JSON.stringify(meta));
+  body.append("file", file);
+  return apiFetch(route(s.pid) + path, { method: "POST", headers, body, signal }).then(check);
+}
+
+async function job<T>(start: Promise<Response>, signal: AbortSignal, kind: "analyze" | "synth") {
+  const { job_id } = await (await start).json() as { job_id: string };
+  if (!job_id) throw fail("styleEditor.unavailable");
+  const cancel = () => { void api.cancelJob(job_id).catch((error: unknown) => console.warn("Acting job cancellation failed", error)); };
+  if (signal.aborted) { cancel(); signal.throwIfAborted(); }
+  signal.addEventListener("abort", cancel, { once: true });
+  try {
+    const result = await followJob(job_id, kind);
+    signal.throwIfAborted();
+    return result as T;
+  } finally { signal.removeEventListener("abort", cancel); }
+}
+
+export interface ActingTransport {
+  read: typeof read;
+  bind(session: Session, bid: string, dto: ScopeRead, styles: StyleRevision[], guard: () => void, refresh: () => void, protectedBlock: boolean): ActingScope;
+}
+
+export const actingTransport: ActingTransport = {
+  read,
+  bind(s, block, dto, styles, guard, refresh, protectedBlock) {
+    const previewed = new Map<string, StylePreview>();
+    let sample: string | undefined;
+    async function send<T>(path: string, data: object, signal?: AbortSignal, file?: File): Promise<T> {
+      if (path !== "/record/cancel") guard();
+      signal?.throwIfAborted();
+      return (await post(s, path, data, signal, file)).json() as Promise<T>;
+    }
+    async function mutation(path: string, data: object, signal: AbortSignal) {
+      guard();
+      signal.throwIfAborted();
+      try { await post(s, path, data); }
+      finally { refresh(); }
+    }
+    const pairs = new Map(dto.pairs?.map(p => [p.take, { planId: p.planId, reason: p.reason,
+      approve: p.reason ? undefined : (c: import("../directorReview").Comparison, signal: AbortSignal) => mutation("/accept", {
+        block, plan_id: p.planId, candidate_take: p.take, approved_take: c.approved_take ?? c.reference_take,
+        comparison: c.comparison, fingerprint: c.fingerprint, mode: c.mode, selection: "approve", confirmed: true,
+      }, signal),
+    }]));
+    return {
+      ...dto, pairs, styles, revision: s.revision, protectedBlock, personOnly: true,
+      first: dto.first && !protectedBlock ? {
+        take: dto.first.take, reason: dto.first.reason,
+        use: dto.first.reason ? undefined : signal => mutation("/accept", { block, plan_id: dto.first!.planId,
+          candidate_take: dto.first!.take, selection: "use_first", confirmed: true }, signal),
+      } : undefined,
+      capture: {
+        devices: async () => { guard(); return (await api.recordDevices()).devices; },
+        start: async (intent, device) => (await send<{ session: string }>("/record/start", { intent, device })).session,
+        pulse: async session => (await send<{ level: number }>("/record/pulse", { session })).level,
+        stop: session => send("/record/stop", { session }),
+        stage: (intent, source) => source instanceof File ? send("/upload", { intent }, undefined, source) : send("/stage", { intent, ...source }),
+        listen: async asset => { guard(); return (await post(s, "/listen", { asset })).blob(); },
+        cancel: async token => { await post(s, "/record/cancel", { token }); },
+        saveSample: async (asset, trim, consent) => { sample = (await send<{sample_id: string}>("/samples", { asset, trim, consent })).sample_id; },
+      },
+      async analyze(signal) {
+        guard();
+        signal.throwIfAborted();
+        if (!sample) throw fail("styleEditor.noAnalysis");
+        const result = await job<{ style: StyleRevision }>(post(s, "/samples/" + encodeURIComponent(sample) + "/analyze", {}), signal, "analyze");
+        return result.style;
+      },
+      async preview(edit: StyleEdit, signal) {
+        const result = await send<StylePreview>("/plan", { block, edit }, signal);
+        if (protectedBlock) result.canApply = false;
+        previewed.clear();
+        previewed.set(result.plan.id, result);
+        return result;
+      },
+      async apply(plan_id, accepted_losses, signal) {
+        const p = previewed.get(plan_id);
+        if (!p?.canApply || p.blocked.length || protectedBlock) throw fail();
+        await mutation("/apply", { plan_id, accepted_losses, selected_ids: p.affected }, signal);
+      },
+      async audition(plan_id, accepted_losses, signal) {
+        const p = previewed.get(plan_id);
+        guard();
+        signal.throwIfAborted();
+        if (!p?.canAudition || p.blocked.length) throw fail();
+        try {
+          const result = await job<{candidate_take: number}>(post(s, "/candidate", { block, plan_id, accepted_losses }), signal, "synth");
+          return result.candidate_take;
+        } finally { refresh(); }
+      },
+    };
+  },
+};

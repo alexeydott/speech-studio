@@ -1,7 +1,7 @@
 # A11 · M1 editor integration boundary
 
 The opt-in provider is `ActingContext` in `frontend/src/lib/performance/editor.ts`.
-A12 wraps ProjectEditor with a value containing the current pid and a map of stable
+ProjectEditor installs a provider only after a successful server discovery, with the current pid and a map of stable
 block IDs to ActingScope. A missing provider, wrong project or missing entry keeps
 the existing editor. Do not install a speculative route or construct a scope from browser
 locale. Use the server's actual resolution. Scope keys must change on editor instance,
@@ -27,7 +27,7 @@ server jobs on abort; reload the true project if a commit raced cancellation.
   atomic per [persistence](persistence.md). Do not clear own_ref, voice or approvals.
 - apply and audition are separate revision-checked actions with exact plan id and
   accepted losses. Apply refreshes the saved document. Audition returns only the new
-  take number; route to DirectorCompare before publishing a replacement scope, then
+  take number; route to DirectorCompare, then
   expose the refreshed takes and capability map. No operation synthesizes acceptance.
 - Register **all** performance pairs in pairs, including historical/listen-only entries.
   Use reason and omit approve when acceptance is blocked. K7 compare uses neighbors
@@ -41,5 +41,23 @@ server jobs on abort; reload the true project if a commit raced cancellation.
 
 Rollback: remove the provider to disable entry points. Keep project compatibility and
 server guards on historical takes. Never overwrite or downgrade saved projects in place.
-The mounted tests use mock adapters, not a project reopen, real analyzer, synthesis,
+The mounted tests use mock adapters or HTTP fixtures, not a project reopen, real analyzer, synthesis,
 or end-to-end P06/U01 certification.
+
+## Windows editor transport
+
+Feature detection is GET /projects/{pid}/performance with a window-scoped editor id.
+A 404 is legacy mode. Never ask for microphone access during capability discovery.
+The discovery body must match the revision of the installed document, not a global API
+cache. Lock protected blocks out of both apply buttons but allow preview and comparison.
+See frontend/src/lib/performance/transport.ts for the agreed request and response fields.
+Scopes are invalidated on every editor snapshot replacement and pending saves disable
+them. Mutations reload the actual server document, including when a cancellation races
+completion. Await returned job ids even if the user aborts while the initial HTTP request
+is pending; cancel that job rather than abandoning it. Token cleanup uses original
+credentials on scope loss; the server remains responsible for expiry and revocation.
+
+A paired style audition requires a blind preference before reveal. Tie, both bad, or a
+preference for the current take cannot enable approval. The separate approval action
+still needs valid server evidence and is allowed only on a trusted person gesture.
+Approved project audio is unchanged until the server accepts a valid explicit choice.

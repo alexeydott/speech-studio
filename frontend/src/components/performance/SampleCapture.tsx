@@ -32,6 +32,7 @@ export interface CaptureDriver {
 
 interface Props {
   driver: CaptureDriver;
+  personOnly?: boolean;
   /** Includes the open editor instance, project, revision, source take and reading revision. */
   scopeKey: string;
   reading?: TextRevision;
@@ -43,7 +44,7 @@ export default function SampleCapture(props: Props) {
   return <Editor key={props.scopeKey} {...props} />;
 }
 
-function Editor({ driver, reading, take, onConfirmed }: Props) {
+function Editor({ driver, reading, take, personOnly, onConfirmed }: Props) {
   const { t } = useTranslation();
   const [devices, setDevices] = useState<string[]>([]);
   const [device, setDevice] = useState("");
@@ -185,7 +186,7 @@ function Editor({ driver, reading, take, onConfirmed }: Props) {
         <option value="session">{t("actingCapture.session")}</option>
         <option value="project">{t("actingCapture.project")}</option>
       </select></label>
-      <label><input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} /> {t("actingCapture.consent")}</label>
+      <label><input type="checkbox" {...(personOnly ? PERSON_ONLY : {})} checked={consent} onChange={e => { if (!personOnly || byPerson(e)) setConsent(e.target.checked); }} /> {t("actingCapture.consent")}</label>
       <label>{t("voices.device")} <select value={device} onChange={(e) => setDevice(e.target.value)}>
         {devices.length === 0 && <option value="">{t("voices.noDevices")}</option>}
         {devices.map((name) => <option key={name} value={name}>{name}</option>)}
@@ -219,7 +220,7 @@ function Editor({ driver, reading, take, onConfirmed }: Props) {
           void audio.current.play().catch((e: unknown) => setError(errorText(e)));
         }
       }}>{t("actingCapture.listen")}</button>
-      <button type="button" disabled={preview.quality.includes("silence")} onClick={() => void commitSample()}>{t("actingCapture.confirm")}</button>
+      <button type="button" disabled={preview.quality.includes("silence")} {...(personOnly ? PERSON_ONLY : {})} onClick={e => { if (!personOnly || byPerson(e)) void commitSample(); }}>{t("actingCapture.confirm")}</button>
     </fieldset>}
     {(preview || busy || mic) && <button type="button" disabled={saving} onClick={discard}>{t("actingCapture.discard")}</button>}
     {error && <p role="alert">{error}</p>}

@@ -26,6 +26,8 @@ import type { BlockVoiceVariants } from "./VoiceVariants";
 import { comboOf, matches, modalOpen, typingIn, unclaimedDelete, useShortcuts } from "../../lib/shortcuts";
 import { currentUiZoom, menuPlacement } from "../../lib/uiScale";
 import DirectorAsk from "./DirectorAsk";
+import { ActingContext } from "../../lib/performance/editor";
+import { useActingSession } from "../../lib/performance/session";
 import DeliveryDialog from "./DeliveryDialog";
 import EnrichDialog, { type EnrichChange, type EnrichMode } from "./EnrichDialog";
 import { cloudApi } from "../../lib/cloud";
@@ -125,7 +127,8 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
   // job's reload never passes through the local edit path.
   const localChange = useRef<((before: SpeechProject, after: SpeechProject) => void) | null>(null);
   const onLocalChange = useCallback((before: SpeechProject, after: SpeechProject) => { localChange.current?.(before, after); }, []);
-  const { project, error, saving, edit, undo, redo, canUndo, canRedo, flush, flushStrict, reload, refresh, replace } = useSpeechProject(pid, onLocalChange);
+  const { project, revision, error, saving, pending, conflict, edit, undo, redo, canUndo, canRedo, flush, flushStrict, reload, refresh, replace } = useSpeechProject(pid, onLocalChange);
+  const acting = useActingSession({ pid, project, revision, disabled: saving || !!conflict, isPending: pending, refresh: reload });
   const [job, setJob] = useState<{ id: string; ids: string[] | null; suffix?: string[] | null; forced?: boolean } | null>(null);
   const latestProject = useRef(project);
   const latestJob = useRef(job);
@@ -1669,7 +1672,9 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
   const menuItem = "w-full inline-flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-[var(--color-surface-2)] text-left";
   const bar = "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--color-border)] text-[12px] font-medium hover:border-[var(--color-accent)] disabled:opacity-40 transition-colors";
   return (
+    <ActingContext.Provider value={acting.value}>
     <main className="flex-1 min-h-0 flex flex-col" data-mcp-page={`Speech: ${project.name}`}>
+      {acting.error && <p role="status" className="px-3 text-xs text-[var(--color-warn)]">{t("styleEditor.unavailable")}</p>}
       <div className="flex flex-wrap lg:flex-nowrap items-center gap-x-2 gap-y-2 px-3 md:px-5 py-2.5 border-b border-[var(--color-border)] bg-[var(--color-surface)]/60">
         <button onClick={onBack} className="grid place-items-center w-9 h-9 rounded-md text-[var(--color-muted)] hover:text-[var(--color-text)]" {...named(t("speech.allProjects"))}><ArrowLeft size={16} /></button>
         <input value={project.name} onChange={(e) => edit((p) => ({ ...p, name: e.target.value }))} aria-label={t("speech.name")}
@@ -2047,7 +2052,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
                   <Play size={13} />{playing === menuTarget.id ? t("voices.stop") : t("voice.preview")}
                 </button>
               )}
-              {menuTarget && <button role="menuitem" className={menuItem + " disabled:opacity-40"} disabled={menuTarget.review === "approved"}
+              {menuTarget && <button role="menuitem" className={menuItem + " disabled:opacity-40"} disabled={menuTarget.review === "approved" && !acting.value?.blocks.has(menuTarget.id)}
                 title={menuTarget.review === "approved" ? t("review.approvedHint") : undefined}
                 onClick={() => { setMenu(null); setDelivery(menuTarget.id); }}>
                 <AudioLines size={13} />{t("speech.deliveryMenu")}
@@ -2083,5 +2088,6 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
           </>
       )}
     </main>
+    </ActingContext.Provider>
   );
 }

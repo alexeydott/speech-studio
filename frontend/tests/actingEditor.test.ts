@@ -10,7 +10,7 @@ import { block, take } from "./support/factories";
 
 vi.mock("react-i18next", async original => ({
   ...await original<typeof import("react-i18next")>(),
-  useTranslation: () => ({ t: (key: string) => key, i18n: { language: "en" } }),
+  useTranslation: () => ({ t: (key: string, opts?: { side?: string }) => opts?.side ? key + ":" + opts.side : key, i18n: { language: "en" } }),
 }));
 vi.mock("../src/lib/engines", async original => ({
   ...await original<typeof import("../src/lib/engines")>(), useEngines: () => [],
@@ -145,19 +145,22 @@ import { followJob } from "../src/lib/followJob";
 
 it.each([false,true])("requires can_accept=%s and a revealed comparison before approval", async allowed => {
   const s = scope();
+  vi.spyOn(Math, "random").mockReturnValue(0.99);
   const approve = vi.fn(async () => undefined);
   s.pairs = new Map([[2,{ planId: "p2", approve }]]);
   vi.spyOn(directorApi, "compare").mockResolvedValue({job_id:"test"});
   const accept = vi.spyOn(directorApi, "accept");
   vi.mocked(followJob).mockResolvedValue({
     candidate_take: 2, approved_take: 1, reference_take: 1, mode: "neighbors", can_accept: allowed,
-    comparison: "server-proof", fingerprint: "pair", duration_delta: 0, sides: [], text_changed: false,
+    comparison: "server-proof", fingerprint: "pair", duration_delta: 0, text_changed: false,
+    sides: [{ take: 1, reference: true, playback_duration: 2, anchor: 0 }, { take: 2, reference: false, playback_duration: 2, anchor: 0 }],
   });
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
   const m = await mount(s,"pair");
   await m.click("directorReview.compareCandidates");
   expect(m.button("directorReview.acceptCandidate")).toBeUndefined();
-  await m.click("directorReview.reveal");
+  expect(m.button("directorReview.reveal")).toBeUndefined();
+  await m.click("styleEditor.prefer:directorReview.sideB");
   expect(m.button("directorReview.acceptCandidate").disabled).toBe(!allowed);
   await m.click("directorReview.acceptCandidate");
   expect(approve).toHaveBeenCalledTimes(allowed ? 1 : 0);
@@ -196,4 +199,38 @@ it("only analyzes a confirmed style sample, without registering a voice or start
   expect(s.preview).toHaveBeenCalledWith(expect.objectContaining({ styleRev: "analyzed@3" }),expect.anything());
   expect(s.capture.start).not.toHaveBeenCalled();
   expect(m.onApply).not.toHaveBeenCalled();
+});
+
+it("protected delivery has a comparison path without generic or style apply", async () => {
+  const s = { ...scope(), protectedBlock: true };
+  const m = await mount(s);
+  expect(m.div.querySelector<HTMLFieldSetElement>("fieldset")?.disabled).toBe(true);
+  expect(m.button("speech.deliveryApply").disabled).toBe(true);
+  await m.click("styleEditor.preview");
+  await m.check("styleEditor.losses");
+  expect(m.button("styleEditor.apply").disabled).toBe(true);
+  await m.click("directorReview.newCandidate");
+  expect(m.onCompare).toHaveBeenCalledWith(2);
+  expect(s.apply).not.toHaveBeenCalled();
+});
+
+it.each(["styleEditor.bothBad","directorReview.equivalent"])("blind %s reveals sides but cannot approve", async choice => {
+  const s = scope();
+  const approve = vi.fn(async () => undefined);
+  s.pairs = new Map([[2,{ planId: "person-identifying-plan", approve }]]);
+  vi.spyOn(directorApi,"compare").mockResolvedValue({job_id:"test"});
+  vi.mocked(followJob).mockResolvedValue({
+    candidate_take: 2, approved_take: 1, reference_take: 1, mode: "neighbors", can_accept: true,
+    comparison: "server-proof", fingerprint: "pair", duration_delta: 0, text_changed: false,
+    sides: [{ take: 1, reference: true, playback_duration: 2, anchor: 0 }, { take: 2, reference: false, playback_duration: 2, anchor: 0 }],
+  });
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+  const m = await mount(s,"pair");
+  await m.click("directorReview.compareCandidates");
+  expect(m.div.textContent).not.toContain("person-identifying-plan");
+  expect(m.div.textContent).not.toContain("directorReview.durationDelta");
+  await m.click(choice);
+  expect(m.div.textContent).toContain("person-identifying-plan");
+  expect(m.button("directorReview.acceptCandidate").disabled).toBe(true);
+  expect(approve).not.toHaveBeenCalled();
 });

@@ -366,7 +366,7 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
       </div>
       <WordNoteField block={block} a={a} text={text} />
       {acting && <>
-        <button type="button" className="text-xs underline" onClick={a.delivery} disabled={!a.delivery || block.review === "approved"}>
+        <button type="button" className="text-xs underline" onClick={a.delivery} disabled={!a.delivery}>
           {t("styleEditor.title")} · {acting.effectiveStyle ?? t("styleEditor.off")}
         </button>
         <ActingSource source={acting.source} previous={acting.previous} masked={!!block.match_previous && !!block.own_ref?.file} reason={acting.unavailable} />

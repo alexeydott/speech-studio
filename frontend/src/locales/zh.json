@@ -1,5 +1,9 @@
 {
   "styleEditor": {
+    "unavailable": "表演功能不可用。",
+    "prefer": "选择 {{side}}",
+    "bothBad": "两条录音都不理想",
+
     "useFirst": "设为当前录音，不批准",
     "title": "表演风格",
     "inherit": "跟随场景",

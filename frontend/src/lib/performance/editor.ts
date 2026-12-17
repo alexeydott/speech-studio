@@ -7,6 +7,7 @@ export interface StyleEdit {
   target: "block" | "character";
   mode: Mode;
   styleRev?: string;
+  axesOff?: string[];
   intensity?: number;
   intent?: string;
   addressee?: string;
@@ -28,6 +29,8 @@ export interface StylePreview {
 
 export interface ActingScope {
   key: string;
+  protectedBlock?: boolean;
+  personOnly?: boolean;
   revision: number;
   binding?: BlockBinding;
   effectiveStyle?: string;

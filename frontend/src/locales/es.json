@@ -1,5 +1,9 @@
 {
   "styleEditor": {
+    "unavailable": "La interpretación no está disponible.",
+    "prefer": "Elegir lado {{side}}",
+    "bothBad": "Ambas tomas suenan mal",
+
     "useFirst": "Activar sin aprobar",
     "title": "Estilo de interpretación",
     "inherit": "Seguir la escena",

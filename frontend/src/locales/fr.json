@@ -1,5 +1,9 @@
 {
   "styleEditor": {
+    "unavailable": "Le mode de jeu est indisponible.",
+    "prefer": "Choisir le côté {{side}}",
+    "bothBad": "Les deux prises sont mauvaises",
+
     "useFirst": "Activer sans valider",
     "title": "Style de jeu",
     "inherit": "Suivre la scène",

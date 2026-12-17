@@ -1,5 +1,9 @@
 {
   "styleEditor": {
+    "unavailable": "Acting is unavailable.",
+    "prefer": "Choose side {{side}}",
+    "bothBad": "Both sound poor",
+
     "useFirst": "Make active without approval",
     "title": "Acting style",
     "inherit": "Follow scene",
