@@ -2,6 +2,7 @@ mod api;
 pub(crate) mod fx;
 mod jobs;
 mod library;
+pub(crate) mod namespace;
 mod profiles;
 pub(crate) mod record;
 pub(crate) mod ref_pick;
