@@ -107,9 +107,14 @@ pub(super) fn prepare(
     preview: &style::Preview,
     variant: &str,
     instruction_language: Option<&str>,
+    mode: Option<Requested>,
+    reference: Option<(Requested, &engine::ReferenceReview)>,
 ) -> Result<Ticket, Error> {
     let p = current(st, s)?;
     let mut binding = preview.binding.clone();
+    if mode == Some(Requested::Auto) {
+        binding.reference_mode = None;
+    }
     let b = p
         .blocks()
         .find(|b| b.id == binding.block_id && !b.hidden)
@@ -159,8 +164,12 @@ pub(super) fn prepare(
         seed: None,
         variant: variant.into(),
     };
-    let mut prepared = engine::preview(&api::paths(st), &s.pid, &b.id, s.expected_revision, opts)
-        .map_err(plans::failure)?;
+    let paths = api::paths(st);
+    let mut prepared = if let Some((mode, review)) = reference {
+        engine::preview_reference(&paths, &s.pid, &b.id, s.expected_revision, opts, mode, review)
+    } else {
+        engine::preview(&paths, &s.pid, &b.id, s.expected_revision, opts)
+    }.map_err(plans::failure)?;
     if native_cue.as_ref().is_some_and(|command| {
         prepared
             .plan

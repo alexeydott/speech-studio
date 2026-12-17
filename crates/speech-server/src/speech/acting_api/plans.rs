@@ -71,6 +71,18 @@ pub(super) fn plan(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<Va
         (Pending::Scene(chapter.into(), view), reply)
     } else {
         let (variant, _) = render::variant(v)?;
+        use super::super::jobs::acting::ReferenceReview;
+        let mode = v.get("reference_mode").cloned().map(serde_json::from_value::<Requested>)
+            .transpose().map_err(|_| Error::Invalid)?;
+        let review = v.get("reference_review").cloned().map(serde_json::from_value::<ReferenceReview>)
+            .transpose().map_err(|_| Error::Invalid)?;
+        let explicit = mode.filter(|m| *m != Requested::Auto);
+        let reference = match (explicit, review.as_ref()) {
+            (Some(m), Some(r)) if r.valid(m) => Some((m, r)),
+            (None, None) => None,
+            (Some(_), None) => return Err(Error::Sample("reference_review_required".into())),
+            _ => return Err(Error::Invalid),
+        };
         let instruction_language = v
             .get("instruction_language")
             .map(|value| value.as_str().ok_or(Error::Invalid))
@@ -108,8 +120,11 @@ pub(super) fn plan(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<Va
             && preview.binding.mode != Mode::Off
             && sample.is_none()
             && losses.is_empty();
+        if reference.is_some() && (!can_try || variant != "style" || instruction_language.is_some()) {
+            return Err(Error::Sample("unsupported_mode".into()));
+        }
         if can_try {
-            match render::prepare(st, e, s, &preview, variant, instruction_language) {
+            match render::prepare(st, e, s, &preview, variant, instruction_language, mode, reference) {
                 Ok(ticket) => {
                     if protected {
                         blocked.clear()
@@ -126,6 +141,7 @@ pub(super) fn plan(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<Va
                     }
                     prepared = Some(ticket);
                 }
+                Err(error) if reference.is_some() => return Err(error),
                 Err(Error::Conflict) => return Err(Error::Conflict),
                 Err(Error::Sample(code)) => reason = code,
                 Err(_) => reason = "acting_unavailable".into(),

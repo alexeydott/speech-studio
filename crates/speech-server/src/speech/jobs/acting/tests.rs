@@ -77,12 +77,15 @@ impl Setup {
         storage::load(&self.p.workspace, &self.pid).unwrap()
     }
     fn preview(&self) -> Prepared {
-        preview(
+        preview_impl(
             &self.p,
             &self.pid,
             "b17",
             crate::app::revision(&self.pid),
             self.options(),
+            None,
+            None,
+            None,
         )
         .unwrap()
     }
@@ -2095,4 +2098,83 @@ fn frozen_language_change_is_rejected_by_native_preview_without_touching_approve
     assert!(preview(&s.p,&s.pid,"b17",before.1,o).is_err_and(|error| error==stale()));
     let after=storage::load_with_revision(&s.p.workspace, &s.pid).unwrap();
     assert_eq!(before,after);
+}
+
+#[test]
+fn editor_reference_review_freezes_whole_clip_and_only_changes_reference_mode() {
+    let s = setup("qwen3-tts");
+    let card = crate::voices::VoiceCard {
+        lang: "zh".into(), consent: "own".into(), ..Default::default()
+    };
+    crate::voices::write_card(&s.p.voices_dir, VOICE, &card).unwrap();
+    let v = crate::voices::get(&s.p.voices_dir, VOICE).unwrap();
+    let transcript_digest = digest(v.transcript.as_deref().unwrap().trim());
+    let in_context = serde_json::from_value::<ReferenceReview>(json!({
+        "audioRevision":v.audio_revision, "transcriptDigest":transcript_digest,"consent":true
+    })).unwrap();
+    let x_vector = serde_json::from_value::<ReferenceReview>(json!({
+        "audioRevision":v.audio_revision, "consent":true
+    })).unwrap();
+    assert!(in_context.valid(Requested::InContext));
+    assert!(x_vector.valid(Requested::XVectorOnly));
+    assert!(!in_context.valid(Requested::XVectorOnly));
+    let mut unreviewed = s.options();
+    unreviewed.binding.reference_mode = Some(Requested::XVectorOnly);
+    assert!(preview(&s.p, &s.pid, "b17", crate::app::revision(&s.pid), unreviewed).is_err());
+    let prepare = |mode, review| preview_reference(
+        &s.p, &s.pid, "b17", crate::app::revision(&s.pid), s.options(), mode, review,
+    );
+    let a = prepare(Requested::InContext, &in_context).unwrap();
+    let b = prepare(Requested::XVectorOnly, &x_vector).unwrap();
+    let ap = a.plan.reference_policy.as_ref().unwrap();
+    let bp = b.plan.reference_policy.as_ref().unwrap();
+    assert_eq!(ap.voice_ref_lang, "zh");
+    assert_eq!(ap.speech_lang, "ru");
+    assert_eq!(ap.audio, bp.audio);
+    assert_eq!(ap.transcript_hash.as_deref(), Some(transcript_digest.as_str()));
+    assert!(bp.transcript_hash.is_none());
+    assert_eq!(a.text, b.text);
+    assert_eq!(a.plan.snapshot.proposed_key,b.plan.snapshot.proposed_key);
+    assert_ne!(a.input_key, b.input_key);
+    assert!(a.binding.reference_mode.is_none());
+    assert!(b.binding.reference_mode.is_none());
+    s.run(&b, |req| {
+        assert!(req.ref_text.is_none());
+        assert_eq!(req.lang, "ru");
+        assert_eq!(req.text, b.text);
+        backend(req)
+    }).unwrap();
+
+    // Revoke the locally recorded permission after a plan exists, before publishing.
+    crate::voices::write_card(&s.p.voices_dir, VOICE, &crate::voices::VoiceCard {
+        consent: String::new(), ..card
+    }).unwrap();
+    assert!(s.use_first(&b).is_err());
+    assert_eq!(s.load().chapters[0].blocks[0].text, TEXT);
+}
+
+#[test]
+fn editor_reference_review_does_not_infer_language_or_fall_back_to_asr() {
+    let s = setup("qwen3-tts");
+    let v = crate::voices::get(&s.p.voices_dir, VOICE).unwrap();
+    let review: ReferenceReview = serde_json::from_value(json!({
+        "audioRevision": v.audio_revision, "transcriptDigest":digest("Original words"), "consent":true
+    })).unwrap();
+    let prepare = || preview_reference(
+        &s.p, &s.pid, "b17", crate::app::revision(&s.pid), s.options(), Requested::InContext, &review,
+    );
+    let card = crate::voices::VoiceCard { consent: "own".into(), ..Default::default() };
+    crate::voices::write_card(&s.p.voices_dir, VOICE, &card).unwrap();
+    assert!(prepare().err().unwrap().contains("ambiguous_language"));
+    let card = crate::voices::VoiceCard { lang: "zh".into(), ..card };
+    crate::voices::write_card(&s.p.voices_dir, VOICE, &card).unwrap();
+    crate::voices::write_transcript(&s.p.voices_dir, VOICE, "").unwrap();
+    assert!(prepare().err().unwrap().contains("missing_text"));
+    crate::voices::write_transcript(&s.p.voices_dir, VOICE, "Replacement words").unwrap();
+    assert!(prepare().err().unwrap().contains("stale_source"));
+    crate::voices::write_transcript(&s.p.voices_dir, VOICE, "Original words").unwrap();
+    crate::voices::write_card(&s.p.voices_dir, VOICE, &crate::voices::VoiceCard {
+        rotate: true, ..card
+    }).unwrap();
+    assert!(prepare().err().unwrap().contains("unsupported_mode"));
 }

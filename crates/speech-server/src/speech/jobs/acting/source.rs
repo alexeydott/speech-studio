@@ -156,6 +156,91 @@ pub(super) fn select_from(b: &Block, kind: VoiceKind, usable: impl FnOnce() -> b
     }
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(in crate::speech) struct ReferenceReview {
+    audio_revision: String,
+    transcript_digest: Option<String>,
+    consent: bool,
+}
+
+impl ReferenceReview {
+    pub(in crate::speech) fn valid(&self, mode: Requested) -> bool {
+        !self.audio_revision.is_empty()
+            && self.audio_revision.len() <= 128
+            && match (mode, &self.transcript_digest) {
+                (Requested::InContext, Some(hex)) => {
+                    hex.len() == 64
+                        && hex
+                            .bytes()
+                            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                }
+                (Requested::XVectorOnly, None) => true,
+                _ => false,
+            }
+    }
+}
+
+/// An editor review authorizes one observed whole clip, not arbitrary supplied language/text.
+pub(super) fn reference_evidence(
+    p: &SpeechPaths,
+    voice: &str,
+    mode: Requested,
+    review: Option<&ReferenceReview>,
+) -> Result<(Language, String), String> {
+    let v = voices::get(&p.voices_dir, voice)?;
+    let audio = library(p, voice)?;
+    if !matches!(v.card.consent.as_str(), "own" | "permitted" | "public")
+        || review.is_some_and(|r| !r.consent)
+    {
+        return Err(fail(Status::Inapplicable, Reason::MissingConsent));
+    }
+    let tag = v.card.lang.as_str();
+    if tag.contains('_')
+        || tag.parse::<fluent_templates::LanguageIdentifier>().is_err()
+        || speech_engines::qwen::lang_name(tag.split('-').next().unwrap_or_default()).is_none()
+    {
+        return Err(fail(Status::Inapplicable, Reason::AmbiguousLanguage));
+    }
+    let transcript_digest = match mode {
+        Requested::InContext => Some(
+            v.transcript
+                .as_deref()
+                .map(str::trim)
+                .filter(|t| !t.is_empty() && !v.card.transcript_auto)
+                .map(digest)
+                .ok_or_else(|| fail(Status::Inapplicable, Reason::MissingText))?,
+        ),
+        Requested::XVectorOnly => None,
+        Requested::Auto => return Err(unsupported()),
+    };
+    if review.is_some_and(|r| {
+        r.audio_revision != v.audio_revision || r.transcript_digest != transcript_digest
+    }) {
+        return Err(stale());
+    }
+    let proof = key(&(
+        "local-reference-review-v1",
+        mode,
+        hash(&audio)?,
+        &v.audio_revision,
+        tag,
+        &v.card.consent,
+        &v.card.source,
+        &v.card.source_revision,
+        v.card.rotate,
+        transcript_digest,
+    ))?;
+    let lang = Language {
+        selected: tag.into(),
+        effective: tag.into(),
+        source: LanguageSource::Legacy,
+        engine_code: None,
+        pronunciation: None,
+    };
+    Ok((lang, proof))
+}
+
 pub(super) fn pin(
     p: &SpeechPaths,
     pid: &str,
@@ -166,9 +251,17 @@ pub(super) fn pin(
     n: u32,
     mode: Requested,
     lang: &LanguagePlan,
+    reviewed: bool,
 ) -> Result<(String, Option<Pinned>), String> {
     let limit = synth_ref_limit(p, project.engine_of(b));
     let source = select(project, b, limit, kind);
+    if reviewed
+        && (source != Source::Library
+            || kind != VoiceKind::Clone
+            || !matches!(project.engine_of(b), "qwen3-tts" | "qwen3-tts-ru"))
+    {
+        return Err(unsupported());
+    }
     let fp = fingerprint(p, pid, b, v, source, kind)?;
     if kind == VoiceKind::Preset {
         return if source == Source::Library {
@@ -202,6 +295,14 @@ pub(super) fn pin(
             let duration = media::duration(&file)?;
             let mut end = duration;
             let mut transcript = card.transcript;
+            if reviewed
+                && (card.card.rotate
+                    || !duration.is_finite()
+                    || duration <= 0.5
+                    || !(duration <= limit + 0.5))
+            {
+                return Err(unsupported());
+            }
             if duration > limit + 0.5 {
                 end = limit;
                 transcript = None;
@@ -231,7 +332,8 @@ pub(super) fn pin(
                     end = pick.end;
                     transcript = Some(pick.text.clone());
                 }
-            } else if compile::needs_transcript(mode)
+            } else if !reviewed
+                && compile::needs_transcript(mode)
                 && transcript.as_ref().is_none_or(|x| x.trim().is_empty())
             {
                 transcript = Some(recognize(p, &file, language(lang)?)?.text)

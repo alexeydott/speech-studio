@@ -11,6 +11,7 @@ mod pair;
 pub(in crate::speech) use attestation::{reattest, available as reattest_available};
 mod render;
 mod source;
+pub(in crate::speech) use source::ReferenceReview;
 #[cfg(test)]
 pub(in crate::speech) mod tests;
 
@@ -433,10 +434,25 @@ pub(in crate::speech) fn preview(
     expected_revision: u64,
     o: Options,
 ) -> Result<Prepared, String> {
-    if o.variant == "line" {
+    if o.variant == "line" || o.binding.reference_mode.is_some_and(|mode| mode != Requested::Auto) {
         return Err(unsupported());
     }
-    preview_impl(p, pid, bid, expected_revision, o, None, None)
+    preview_impl(p, pid, bid, expected_revision, o, None, None, None)
+}
+
+pub(in crate::speech) fn preview_reference(
+    p: &SpeechPaths,
+    pid: &str,
+    bid: &str,
+    expected_revision: u64,
+    o: Options,
+    mode: Requested,
+    review: &ReferenceReview,
+) -> Result<Prepared, String> {
+    if o.variant != "style" || o.previous.is_some() || !review.valid(mode) {
+        return Err(unsupported());
+    }
+    preview_impl(p, pid, bid, expected_revision, o, None, None, Some((mode, review)))
 }
 
 pub(in crate::speech) fn preview_line(
@@ -448,6 +464,7 @@ pub(in crate::speech) fn preview_line(
     review: LineProof,
 ) -> Result<Prepared, String> {
     if o.variant != "line"
+        || o.binding.reference_mode.is_some_and(|mode| mode != Requested::Auto)
         || o.previous.is_some()
         || o.binding
             .sample
@@ -456,7 +473,7 @@ pub(in crate::speech) fn preview_line(
     {
         return Err(unsupported());
     }
-    preview_impl(p, pid, bid, expected_revision, o, Some(review), None)
+    preview_impl(p, pid, bid, expected_revision, o, Some(review), None, None)
 }
 
 /// Private line preview keeps the reviewed sample outside the project graph.
@@ -470,6 +487,7 @@ pub(in crate::speech) fn preview_session_line(
 ) -> Result<Prepared, String> {
     let sample = proof.sample;
     if o.variant != "line"
+        || o.binding.reference_mode.is_some_and(|mode| mode != Requested::Auto)
         || o.previous.is_some()
         || sample.storage != Storage::Session
         || sample.purpose != Purpose::Line
@@ -496,6 +514,7 @@ pub(in crate::speech) fn preview_session_line(
             evidence: proof.evidence,
         }),
         Some(std::sync::Arc::new(sample)),
+        None,
     )
 }
 
@@ -598,6 +617,7 @@ fn preview_impl(
     mut o: Options,
     review: Option<LineProof>,
     session: Option<std::sync::Arc<PerformanceSample>>,
+    reference_review: Option<(Requested, &ReferenceReview)>,
 ) -> Result<Prepared, String> {
     let (mut project, revision) = storage::load_with_revision(&p.workspace, pid)?;
     if revision != expected_revision || bid != o.binding.block_id {
@@ -621,7 +641,7 @@ fn preview_impl(
         .or_else(|| original.own_ref.as_ref().map(|_| "own_ref".into()))
         .ok_or_else(|| fail(Status::Inapplicable, Reason::MissingVoice))?;
     let kind = voice_kind(&engine, &voice);
-    let lang = o
+    let mut lang = o
         .binding
         .language_plan
         .clone()
@@ -634,6 +654,19 @@ fn preview_impl(
                 stale()
             }
         })?;
+    let mode = reference_review.map(|(mode, _)| mode).or(o.binding.reference_mode).unwrap_or(Requested::Auto);
+    let reference_proof = if let Some((_, review)) = reference_review {
+        if kind != VoiceKind::Clone || !matches!(engine.as_str(), "qwen3-tts" | "qwen3-tts-ru")
+            || original.match_previous || original.own_ref.is_some()
+        {
+            return Err(unsupported());
+        }
+        let (language, proof) = source::reference_evidence(p, &voice, mode, Some(review))?;
+        lang.voice_ref_lang = Some(language);
+        Some(proof)
+    } else {
+        None
+    };
     let code = lang
         .speech_lang
         .engine_code
@@ -663,9 +696,14 @@ fn preview_impl(
     let artifact = artifacts(p, &engine, kind)?;
     let selected = selection(&project, b)?;
     let proposed_key = block_key(p, &project, b)?;
-    let mode = o.binding.reference_mode.unwrap_or(Requested::Auto);
-    let (voice_fingerprint, clip) =
-        source::pin(p, pid, &project, b, &voice, kind, number, mode, &lang)?;
+    let (voice_fingerprint, clip) = source::pin(
+        p, pid, &project, b, &voice, kind, number, mode, &lang, reference_proof.is_some(),
+    )?;
+    if let Some(proof) = &reference_proof {
+        if source::reference_evidence(p, &voice, mode, reference_review.map(|(_, review)| review))?.1 != *proof {
+            return Err(stale());
+        }
+    }
     let mut params = take_params(project.params_of(b), number);
     params.seed = o.seed.unwrap_or_else(|| {
         if params.seed_mode == "random" {
@@ -703,6 +741,9 @@ fn preview_impl(
         proposed_key,
     };
     let mut inherited = o.binding.clone();
+    if reference_review.is_some() {
+        inherited.reference_mode = Some(mode);
+    }
     inherited.style_rev = context.state.style.clone();
     if context.state.transition.is_some() && o.binding.style_rev.is_none() {
         inherited.intensity = Some(inherited.intensity.unwrap_or(1.) * context.state.fraction);
@@ -771,6 +812,9 @@ fn preview_impl(
     })
     .map_err(failure)?;
     let mut plan = output.plan;
+    if let Some(proof) = reference_proof {
+        plan.provenance.insert("reference_review".into(), proof);
+    }
     if let Some(previous) = &plan.snapshot.transition.previous {
         if previous.audio != c.ok_or_else(stale)?.audio {
             return Err(stale());
@@ -986,6 +1030,13 @@ impl Prepared {
             || plan.provenance.get("model") != Some(&engine_tag(p, &proposed, &plan.engine))
         {
             return Err(stale());
+        }
+        if let Some(proof) = plan.provenance.get("reference_review") {
+            if source::reference_evidence(p, &plan.voice_id, snap.reference_mode, None)
+                .ok().is_none_or(|(lang, current)| current != *proof || Some(lang) != snap.language_plan.voice_ref_lang)
+            {
+                return Err(stale());
+            }
         }
         if let Some(c) = &self.clip {
             c.verify()?;
