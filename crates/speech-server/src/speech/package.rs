@@ -218,6 +218,7 @@ pub fn pack_reviewed(
     }
     if let Some(perf)=project.performance.as_mut() {
         super::acting::detach(perf,include,crate::performance::types::Availability::Detached);
+        super::acting::redact_line_archive(perf);
         if !with_audio { perf.takes=None; perf.plans=None; }
     }
     let assets = project_assets(&project);
@@ -400,6 +401,7 @@ pub fn unpack_reviewed(
     }
     if let Some(perf)=project.performance.as_mut() {
         super::acting::detach(perf,include,crate::performance::types::Availability::Detached);
+        super::acting::redact_line_archive(perf);
     }
     let mut added = Vec::new();
     if let Some(zip) = entries.get("voices.zip") {

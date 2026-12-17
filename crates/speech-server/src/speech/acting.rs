@@ -387,3 +387,20 @@ pub(super) fn detach(p: &mut Performance, keep: &[String], reason: Availability)
 #[cfg(test)]
 #[path = "acting/transition_tests.rs"]
 mod transition_tests;
+
+/// Review receipts are never project fields. An explicit archive WAV selection
+/// is not permission to share a transcript or transfer local review authority.
+pub(super) fn redact_line_archive(p:&mut Performance) {
+    let line_ids:std::collections::HashSet<_>=p.samples.iter_mut().flatten()
+        .filter(|s|s.purpose==Purpose::Line).map(|s|{
+            s.transcript=None;
+            s.id.as_str()
+        }).collect();
+    let derived:std::collections::HashSet<_>=p.plans.iter().flatten().filter(|plan|
+        plan.sample.as_ref().is_some_and(|r|r.purpose==Purpose::Line || line_ids.contains(r.id.as_str())) ||
+        plan.conversion.as_ref().is_some_and(|c|line_ids.contains(c.sample_id.as_str())))
+        .map(|plan|plan.id.as_str()).collect();
+    for take in p.takes.iter_mut().flatten().filter(|t|derived.contains(t.plan_id.as_str())){
+        take.reproducible=false;
+    }
+}
