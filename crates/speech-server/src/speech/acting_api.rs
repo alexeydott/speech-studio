@@ -898,13 +898,9 @@ async fn command(
             blocking(move || line::check_style_replay(&st, &e, &s, &v, &result)).await?;
             return Ok(Json(r).into_response());
         }
-        if op == "line/recheck" {
-            // Reconstruct only the still-current checked view; replay is not
-            // authority to hear a superseded recording or retrieve its words.
-            let request = json!({"block":v["block"],"review":r["review"]});
-            let view =
-                blocking(move || dispatch(&st, &rt, &e, &s, "line/result", &request, &h)).await?;
-            return Ok(Json(view).into_response());
+        if matches!(op.as_str(), "line/plan" | "line/recheck") {
+            let result = blocking(move || line::replay(&st, &e, &s, &op, &v, r)).await?;
+            return Ok(Json(result).into_response());
         }
         return Ok(Json(r).into_response());
     }

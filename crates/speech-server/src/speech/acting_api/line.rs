@@ -748,6 +748,60 @@ fn prove(
     Ok((confirmed, evidence))
 }
 
+pub(super) fn replay(
+    st: &AppState,
+    e: &Editor,
+    s: &Scope,
+    op: &str,
+    v: &Value,
+    receipt: Value,
+) -> Result<Value, Error> {
+    let _guard = e.live()?;
+    current(st, s)?;
+    let state = e.line.lock().map_err(|_| Error::Busy)?;
+    let review = state.review.as_ref().ok_or(Error::Conflict)?;
+    // A failed pause check keeps the review ID for listening and correction,
+    // but revokes the checked view and plan receipts for that ID.
+    if review.pause_unverified || !review.current.load(Ordering::Acquire) {
+        return Err(Error::Conflict);
+    }
+    let from_plan = match op {
+        "line/plan" => {
+            review.check(s, v)?;
+            if !review.retained {
+                return Err(Error::Conflict);
+            }
+            let plan_id = receipt["plan"]["id"].as_str().ok_or(Error::Conflict)?;
+            let ticket = e.ticket.lock().map_err(|_| Error::Busy)?;
+            if !ticket.as_ref().is_some_and(|t| {
+                t.plan.id == plan_id
+                    && t.plan.route == Route::TtsLine
+                    && t.plan.snapshot.project_id == s.pid
+                    && t.plan.snapshot.block_id == review.src.block
+                    && t.plan.snapshot.revision == s.expected_revision
+                    && !t.is_private_session()
+                    && !t.is_reattested()
+            }) {
+                return Err(Error::Conflict);
+            }
+            true
+        }
+        "line/recheck" => {
+            // The receipt names the resulting review, not the old input ID.
+            review.check(
+                s,
+                &json!({"block": v["block"], "review": receipt["review"]}),
+            )?;
+            false
+        }
+        _ => return Err(Error::Invalid),
+    };
+    review.verified_audio(st, e, s)?;
+    let result = if from_plan { receipt } else { review.view(s)? };
+    e.check()?;
+    Ok(result)
+}
+
 pub(super) fn check_style_replay(st: &AppState, e: &Editor, s: &Scope, v: &Value, response: &Value) -> Result<(), Error> {
     current(st, s)?;
     e.check()?;

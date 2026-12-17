@@ -2144,3 +2144,243 @@ async fn routed_prosody_trajectory(director: bool, listen_only: bool) {
         assert_eq!(snapshot(), (edited, newer));
     }
 }
+
+#[tokio::test]
+async fn retained_line_replay_requires_current_review_ticket_and_frozen_recording() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = AppState::new(tmp.path());
+    st.models_root = tmp.path().join("no-models");
+    st.voices_dir = tmp.path().join("voices");
+    std::fs::create_dir_all(&st.voices_dir).unwrap();
+    let text = "Мама мыла раму.";
+    let pcm: Vec<_> = (0..24_000).map(|i| (i as f32 * 0.1).sin() * 0.2).collect();
+    crate::audio::wavio::write_mono_f32(&st.voices_dir.join("Fixture.wav"), &pcm, 24_000).unwrap();
+    crate::voices::write_transcript(&st.voices_dir, "Fixture", text).unwrap();
+    let wav = crate::audio::wavio::encode_wav(&pcm, 24_000, 1);
+    let mut project = project::from_text("Line replay", text, "A");
+    project.settings.engine = "qwen3-tts".into();
+    project.settings.lang = "ru".into();
+    project.settings.voice = Some("Fixture".into());
+    project.settings.auto_stress = false;
+    let bid = project.blocks().next().unwrap().id.clone();
+    let pid = Uuid::new_v4().simple().to_string();
+    storage::save(&st.workspace, &pid, &project).unwrap();
+
+    let capture = Capture::new();
+    let rt = Arc::new(Runtime {
+        sessions: Sessions::new(capture.clone(), true),
+        capture,
+    });
+    let app = configured_runtime(rt.clone()).with_state(st.clone());
+    let base = format!("/projects/{pid}/performance");
+    let window = Uuid::new_v4().to_string();
+    let editor_id = Uuid::new_v4().to_string();
+    let req = |method, uri: &str| {
+        Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("host", "localhost:8797")
+            .header("origin", "http://localhost:8797")
+            .header("x-speech-window", &window)
+            .header("x-acting-editor", &editor_id)
+    };
+    let open = call(&app, req("GET", &base), Body::empty(), StatusCode::OK).await;
+    let editor = rt
+        .sessions
+        .get(req("GET", &base).headers_ref().unwrap(), &pid, true)
+        .unwrap();
+    let post = |op: &str| {
+        req("POST", &format!("{base}/{op}"))
+            .header("content-type", "application/json")
+            .header("x-acting-nonce", open["nonce"].as_str().unwrap())
+    };
+    let send =
+        |op, body: &Value, status| call(&app, post(op), Body::from(body.to_string()), status);
+    let scope = Scope {
+        pid: pid.clone(),
+        owner: editor.nonce,
+        expected_revision: open["revision"].as_u64().unwrap(),
+    };
+    let meta =
+        |rev| json!({"request_id":Uuid::new_v4().to_string(),"expected_revision":rev,"block":bid});
+    let mut reading = meta(scope.expected_revision);
+    reading["profile"] = json!("ru@1");
+    let reading = send("line/reading", &reading, StatusCode::OK).await;
+    let intent = Intent {
+        purpose: Purpose::Line,
+        sample_lang: "ru".into(),
+        reading: Some(serde_json::from_value(reading["reading"]["reading"].clone()).unwrap()),
+        storage: Storage::Project,
+        consent: true,
+    };
+    let staged = editor.capture.import(scope.clone(), intent, &wav).unwrap();
+    let sample = editor
+        .capture
+        .confirm(
+            &scope,
+            &staged.asset_id,
+            [0, 24_000],
+            true,
+            |sample, wav, _| {
+                *editor.draft.lock().unwrap() = Some(Draft {
+                    target: Some(bid.clone()),
+                    revision: scope.expected_revision,
+                    sample: sample.clone(),
+                    wav: wav.to_vec(),
+                    signal: None,
+                    style: None,
+                });
+                Ok(sample.clone())
+            },
+        )
+        .unwrap();
+    let timings = vec![
+        ("Мама".into(), 0.05, 0.2),
+        ("мыла".into(), 0.4, 0.55),
+        ("раму".into(), 0.63, 0.9),
+    ];
+    let raw = line::fixture_review(
+        &st,
+        &editor,
+        &scope,
+        &bid,
+        "ru@1",
+        &sample.id,
+        false,
+        text,
+        timings.clone(),
+    )
+    .unwrap();
+    let confirmation = |revision, review: &Value| {
+        let mut body = meta(revision);
+        body["review"] = review["id"].clone();
+        body["language"] = json!(true);
+        body["pronunciation"] = json!(true);
+        body
+    };
+    let mut retain = confirmation(scope.expected_revision, &raw);
+    retain["confirmed"] = json!(true);
+    let retained = send("line/retain", &retain, StatusCode::OK).await;
+    let rev = retained["revision"].as_u64().unwrap();
+    let scope = Scope {
+        expected_revision: rev,
+        ..scope
+    };
+    let frozen = line::fixture_review(
+        &st, &editor, &scope, &bid, "ru@1", &sample.id, true, text, timings,
+    )
+    .unwrap();
+    let check = |review: &Value, anchors| {
+        let mut body = meta(rev);
+        body["review"] = review["id"].clone();
+        body["transcript"] = review["transcript"].clone();
+        body["timings"] = json!(
+            review["timings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|t| json!({"id":t["id"],"from":t["from"],"to":t["to"]}))
+                .collect::<Vec<_>>()
+        );
+        body["anchors"] = anchors;
+        body
+    };
+    let checked = check(&frozen, json!([]));
+    let review = send("line/recheck", &checked, StatusCode::OK).await;
+    assert_eq!(send("line/recheck", &checked, StatusCode::OK).await, review);
+    let initial = confirmation(rev, &review);
+    assert_eq!(
+        send("line/plan", &initial, StatusCode::OK).await["canAudition"],
+        true
+    );
+    let current = confirmation(rev, &review);
+    let current_plan = send("line/plan", &current, StatusCode::OK).await;
+    assert_eq!(
+        send("line/plan", &current, StatusCode::OK).await,
+        current_plan
+    );
+    send("line/plan", &initial, StatusCode::CONFLICT).await;
+
+    let saved = storage::load_with_revision(&st.workspace, &pid).unwrap();
+    let record = &saved
+        .0
+        .performance
+        .as_ref()
+        .unwrap()
+        .samples
+        .as_ref()
+        .unwrap()[0];
+    let asset = storage::asset_path(&st.workspace.join(&pid), record).unwrap();
+    let original = std::fs::read(&asset).unwrap();
+    let mut changed = original.clone();
+    *changed.last_mut().unwrap() ^= 1;
+    std::fs::write(&asset, changed).unwrap();
+    send("line/plan", &current, StatusCode::UNPROCESSABLE_ENTITY).await;
+    send("line/recheck", &checked, StatusCode::UNPROCESSABLE_ENTITY).await;
+    std::fs::write(&asset, &original).unwrap();
+    assert_eq!(
+        send("line/plan", &current, StatusCode::OK).await,
+        current_plan
+    );
+
+    // The time is in an ASR gap, but our native waveform is loud throughout.
+    let rejected = check(
+        &review,
+        json!([{"kind":"pause","selection":review["timings"][0]["expected"],"audioFrame":7200}]),
+    );
+    assert_eq!(
+        send("line/recheck", &rejected, StatusCode::UNPROCESSABLE_ENTITY).await["error"],
+        "source_pause_unverified"
+    );
+    send("line/recheck", &checked, StatusCode::CONFLICT).await;
+    send("line/plan", &current, StatusCode::CONFLICT).await;
+    send(
+        "line/plan",
+        &confirmation(rev, &review),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+
+    let mut clip = meta(rev);
+    clip["review"] = review["id"].clone();
+    clip["from"] = json!(1_200);
+    clip["to"] = json!(13_200);
+    let audio = app
+        .clone()
+        .oneshot(
+            post("line/listen")
+                .body(Body::from(clip.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(audio.status(), StatusCode::OK);
+    let bytes = to_bytes(audio.into_body(), 64 * 1024).await.unwrap();
+    assert_eq!(
+        hound::WavReader::new(std::io::Cursor::new(bytes))
+            .unwrap()
+            .duration(),
+        12_000
+    );
+    clip["to"] = json!(24_001);
+    send("line/listen", &clip, StatusCode::BAD_REQUEST).await;
+
+    let again = check(&review, json!([]));
+    let recovered = send("line/recheck", &again, StatusCode::OK).await;
+    assert_ne!(recovered["id"], review["id"]);
+    let new_plan = confirmation(rev, &recovered);
+    assert_eq!(
+        send("line/plan", &new_plan, StatusCode::OK).await["canAudition"],
+        true
+    );
+    send("line/plan", &current, StatusCode::CONFLICT).await;
+    assert_eq!(
+        storage::load_with_revision(&st.workspace, &pid).unwrap(),
+        saved
+    );
+    assert_eq!(std::fs::read(&asset).unwrap(), original);
+    storage::edit(&st.workspace, &pid, |p| p.name = "A newer snapshot".into()).unwrap();
+    send("line/plan", &new_plan, StatusCode::CONFLICT).await;
+    send("line/recheck", &again, StatusCode::CONFLICT).await;
+    assert!(st.jobs.list(None).await.is_empty());
+}

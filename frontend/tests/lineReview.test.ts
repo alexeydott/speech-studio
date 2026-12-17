@@ -97,6 +97,55 @@ it("reports different speech even with zero WER and permits listening without au
   expect(m.el.querySelector("audio")?.hasAttribute("autoplay")).toBe(false);
 });
 
+it.each([false, true])("keeps frozen words listenable after an unverified pause (retained: %s)", async retained => {
+  const s = scope();
+  s.line.live = {retained,canRetain:false,sampleLang:"ru"};
+  s.line.recheck = vi.fn<LineScope["recheck"]>()
+    .mockRejectedValueOnce(new Error("actingLine.sourcePauseUnverified"))
+    .mockResolvedValueOnce({...result,id:"fresh"});
+  const m = await mount(s);
+  if (retained) await m.click("actingLine.title");
+  else await m.capture();
+  await m.click("actingLine.align");
+  await m.click("actingLine.word");
+  const words = () => [...m.el.querySelectorAll("button")].filter(button => button.textContent === "actingLine.word");
+  const selected = [...m.el.querySelectorAll("textarea")].find(el => el.parentElement?.textContent?.startsWith("actingLine.selected"))!;
+  selected.setSelectionRange(0,2);
+  const frame = [...m.el.querySelectorAll("input[type=number]")].find(el => el.parentElement?.textContent?.startsWith("actingLine.anchorFrame"))!;
+  await act_(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(frame,"920");
+    frame.dispatchEvent(new Event("input",{bubbles:true}));
+  });
+  await m.click("styleEditor.after");
+  expect(m.el.querySelector("audio")).toBeNull();
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:audition");
+  await m.click("actingLine.recheck");
+  expect(s.line.recheck).toHaveBeenLastCalledWith(expect.objectContaining({
+    review:"draft",anchors:[{kind:"pause",selection:result.timings[0].expected,audioFrame:920}],
+  }),expect.any(AbortSignal));
+  expect(m.el.textContent).toContain("actingLine.sourcePauseUnverified");
+  expect(m.button("styleEditor.preview")).toBeUndefined();
+  expect(m.button("actingLine.retain")).toBeUndefined();
+  expect(m.button("actingPrivate.preview")).toBeUndefined();
+  for (const word of words()) {
+    expect(word.disabled).toBe(false);
+    await act_(() => word.click());
+  }
+  expect(s.line.listen).toHaveBeenNthCalledWith(2,"draft",0,4900,expect.any(AbortSignal));
+  expect(s.line.listen).toHaveBeenNthCalledWith(3,"draft",0,6000,expect.any(AbortSignal));
+  expect(m.el.querySelector("audio")?.autoplay).toBe(false);
+  expect(m.el.textContent).toContain("actingLine.sourcePauseUnverified");
+  await m.click(`${result.timings[0].expected.expected} · styleEditor.pause 920 ×`);
+  await m.click("actingLine.recheck");
+  expect(s.line.recheck).toHaveBeenLastCalledWith(expect.objectContaining({review:"draft",anchors:[]}),expect.any(AbortSignal));
+  expect(m.el.textContent).not.toContain("actingLine.sourcePauseUnverified");
+  expect(m.el.querySelector("audio")).toBeNull();
+  if (retained) expect(m.button("styleEditor.preview").disabled).toBe(true);
+  expect(s.line.preview).not.toHaveBeenCalled();
+  await m.click("actingLine.word");
+  expect(s.line.listen).toHaveBeenLastCalledWith("fresh",0,4900,expect.any(AbortSignal));
+});
+
 it("rejects mismatched revisions and ambiguous overlap independently of recognition rates", () => {
   expect(checkLineReview(result,lineReading,"p","b",11)).toBe("staleReading");
   expect(checkLineReview({ ...result, timings:[result.timings[0],{ ...result.timings[1],from:500 }] },lineReading,"p","b",10)).toBe("ambiguousAnchor");
@@ -132,6 +181,7 @@ it("requires fresh review of transcript and manually projected scalar anchors", 
   selected.setSelectionRange(3,7);
   await m.click("styleEditor.focus");
   expect(m.button("styleEditor.preview")).toBeUndefined();
+  expect(m.button("actingLine.word").disabled).toBe(true); // Legacy timings are editable.
   await m.click("actingLine.recheck");
   expect(s.line.recheck).toHaveBeenCalledWith(expect.objectContaining({review:"draft",anchors:[
     {kind:"focus",selection:{from:3,to:7,expected:"один"},audioFrame:0},
@@ -154,6 +204,7 @@ it("only sends a capability-gated transcript correction with checked timings and
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(editor,"Не  один.");
     editor.dispatchEvent(new Event("input",{bubbles:true}));
   });
+  expect(m.button("actingLine.word").disabled).toBe(true); // Dirty transcript is not an anchor edit.
   await m.click("actingLine.correctAndClear");
   expect(s.line.recheck).toHaveBeenCalledWith({
     review:"draft",transcript:"Не  один.",timings:result.timings.map(({id,from,to}) => ({id,from,to})),anchors:[],
