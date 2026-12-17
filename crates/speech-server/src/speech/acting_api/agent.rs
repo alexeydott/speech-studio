@@ -859,8 +859,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn prosody_proposal_opens_only_a_block_and_never_names_a_take_or_an_observation() {
+    #[tokio::test]
+    async fn prosody_proposal_opens_only_a_block_and_never_names_a_take_or_an_observation() {
         let tmp = tempfile::tempdir().unwrap();
         let st = AppState::new(tmp.path());
         let mut p = project::from_text("Book", "Synthetic.", "A");
