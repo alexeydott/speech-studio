@@ -246,10 +246,16 @@ fn exact_reading(
         speech_jobs::acting::author_projection_bounded(p, project, block, &block.text, lang, MAX_TEXT_BYTES).ok()?;
     // Ignore only the combining stress annotation. Case, spelling, compound
     // spelling and punctuation remain exact; no transcript text leaves the job.
-    let without_stress = |s: &str| s.chars().filter(|&c| c != '\u{0301}').collect::<String>();
-    (without_stress(&crate::speech::text::visible(&projection.engine))
-        == without_stress(&take.spoken))
-    .then_some(projection)
+    same_frozen_reading(&crate::speech::text::visible(&projection.engine), &take.spoken, lang)
+        .then_some(projection)
+}
+
+fn same_frozen_reading(a: &str, b: &str, lang: &str) -> bool {
+    if lang == "ru" {
+        a.chars().filter(|&c| c != '\u{0301}').eq(b.chars().filter(|&c| c != '\u{0301}'))
+    } else {
+        a == b
+    }
 }
 
 #[cfg(test)]
@@ -378,6 +384,13 @@ fn run_bound(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn acoustic_scope_ignores_written_stress_only_for_russian() {
+        assert!(same_frozen_reading("о\u{0301}бщем-то", "общем-то", "ru"));
+        assert!(!same_frozen_reading("ba\u{0301}n", "ban", "vi"));
+        assert!(!same_frozen_reading("в общем-то", "в общем то", "ru"));
+    }
 
     #[test]
     fn prosody_is_bound_to_one_verified_saved_take_and_does_not_publish() {

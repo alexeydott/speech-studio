@@ -278,7 +278,7 @@ fn inspect_clock(
     }
     let n = pcm.len() as u32;
     let bounds = [0., f64::from(n) / f64::from(sample_rate)];
-    let comparison = line::compare_until(projection, words, Some(bounds), Some(bounds), cancelled);
+    let comparison = line::compare_until(projection, words, Some(bounds), Some(bounds), true, cancelled);
     live()?;
     let checked = match comparison {
         Ok(words) if words.exact() => {
@@ -501,6 +501,14 @@ mod tests {
         assert_eq!(inspect(&p, &timings, &pcm, 16000).seams[0].status, Status::QuietBreak);
         let conservative = inspect_until(&p, &timings, &pcm, 16000, &|| false).unwrap();
         assert_eq!(conservative.seams[0].status, Status::Unverified);
+    }
+
+    #[test]
+    fn explicit_russian_combining_acute_does_not_hide_a_defective_compound() {
+        let text = TEXT.replace("общем", "о\u{0301}бщем");
+        let p = projection(&text, &text, &text);
+        let r = inspect(&p, &words(0.85), &signal(500..850), 16000);
+        assert_eq!(r.seams[0].status, Status::QuietBreak);
     }
 
     #[test]

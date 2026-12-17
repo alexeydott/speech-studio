@@ -79,7 +79,7 @@ pub fn compare(
     checked_cut: Option<[f64; 2]>,
     current_cut: Option<[f64; 2]>,
 ) -> Result<Comparison, Status> {
-    compare_until(p, checked, checked_cut, current_cut, &|| false)
+    compare_until(p, checked, checked_cut, current_cut, false, &|| false)
 }
 
 pub(in crate::performance) fn compare_until(
@@ -87,8 +87,20 @@ pub(in crate::performance) fn compare_until(
     checked: &[(String, f64, f64)],
     checked_cut: Option<[f64; 2]>,
     current_cut: Option<[f64; 2]>,
+    russian_stress_marks: bool,
     cancelled: &impl Fn() -> bool,
 ) -> Result<Comparison, Status> {
+    let lexical_units = |input: &str| {
+        let mut result = units(input);
+        if russian_stress_marks {
+            for (_, word) in &mut result {
+                if word.chars().any(|c| matches!(c, 'а'..='я' | 'ё')) {
+                    word.retain(|c| c != '\u{0301}');
+                }
+            }
+        }
+        result
+    };
     if cancelled() {
         return Err(Stale);
     }
@@ -118,10 +130,10 @@ pub(in crate::performance) fn compare_until(
             return Err(Inapplicable);
         }
         times.push([*a, *b]);
-        got.extend(units(s).into_iter().map(|(_, u)| (i, u)));
+        got.extend(lexical_units(s).into_iter().map(|(_, u)| (i, u)));
         prev = *b;
     }
-    let want = units(&p.pronounced);
+    let want = lexical_units(&p.pronounced);
     let (mut i, mut j) = (want.len(), got.len());
     let width = j + 1;
     let size = (i + 1)
