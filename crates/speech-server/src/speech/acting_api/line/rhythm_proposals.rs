@@ -170,6 +170,10 @@ fn unavailable(reason: &'static str) -> Value {
     json!({"status":"unavailable","suggestions":[],"reason":reason})
 }
 
+fn preset_trial_blocker(settings:&project::QcSettings)->Option<&'static str>{
+    settings.similarity.then_some("acting_similarity_reference_required")
+}
+
 fn usable_take(take: &Take, text: &str, spoken: &str, voice: &str) -> bool {
     raw_take::timing_candidate(take)
         && take.text == text
@@ -310,6 +314,7 @@ pub(super) fn dispatch(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Resul
         return Ok(unavailable("no_verified_boundary"));
     }
     let mut trials = Vec::new();
+    let mut trial_reason=None;
     let profile_digest=style_measure::fingerprint(&style)?;
     let target_words=style_measure::wording(&src.projection.pronounced);
     let fresh_profile=e.line.lock().map_err(|_|Error::Busy)?.measured_styles.iter()
@@ -321,6 +326,10 @@ pub(super) fn dispatch(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Resul
         let projection = Arc::new(src.projection);
         for p in &mut suggestions {
             if p.pure && engine::target_rhythm::eligible_extension(p.baseline_ms,p.ms) {
+                if let Some(reason)=preset_trial_blocker(&project.settings.qc) {
+                    trial_reason=Some(reason);
+                    continue;
+                }
                 let token = Uuid::new_v4().simple().to_string();
                 trials.push((token.clone(),engine::target_rhythm::Goal {
                     project:s.pid.clone(), block:bid.into(), revision:s.expected_revision,
@@ -333,7 +342,9 @@ pub(super) fn dispatch(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Resul
         }
     }
     e.line.lock().map_err(|_| Error::Busy)?.rhythm_trials=trials;
-    Ok(json!({"status":"ready","suggestions":suggestions}))
+    let mut result=json!({"status":"ready","suggestions":suggestions});
+    if let Some(reason)=trial_reason {result["trialReason"]=json!(reason);}
+    Ok(result)
 }
 
 pub(in crate::speech::acting_api) fn prepare_trial(st:&AppState,e:&Editor,s:&Scope,v:&Value, ticket:&mut render::Ticket) -> Result<(),Error> {
@@ -429,6 +440,14 @@ mod tests {
         assert_eq!(ratio(&legacy,Class::Clause),Some(1.));
         legacy.features.get_mut("pace_ratio").unwrap().observations[1]="third".into();
         assert!(ratio(&legacy,Class::Clause).is_none());
+    }
+
+    #[test]
+    fn target_quiet_presets_never_offer_a_trial_when_similarity_needs_a_recording() {
+        let mut q=project::QcSettings::default();q.similarity=true;
+        assert_eq!(preset_trial_blocker(&q),Some("acting_similarity_reference_required"));
+        assert!(q.similarity);
+        q.similarity=false;assert_eq!(preset_trial_blocker(&q),None);
     }
 
     fn ru_timed() -> Vec<(String, f64, f64)> {

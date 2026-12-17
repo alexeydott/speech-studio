@@ -91,7 +91,7 @@ it("sends a target quiet trial only after explicitly selecting it, without apply
   vi.spyOn(person,"byPerson").mockReturnValue(true);
   const s=scope();
   s.binding={schema:1,blockId:"b",mode:"explicit",styleRev:"calm@3"};
-  s.styles=[{...s.styles[0],analyzerVersion:"acting-relative-rhythm-v1",features:{
+  s.styles=[{...s.styles[0],analyzerVersion:"acting-relative-rhythm-v2",features:{
     rhythm_clause_pause_ratio:{low:1.6,high:1.6,confidence:1,origin:"measured",observations:["one","two"]},
   }}];
   const row={kind:"clause" as const,after:1,ms:220,baselineMs:125,trial:"a".repeat(32)};
@@ -101,9 +101,16 @@ it("sends a target quiet trial only after explicitly selecting it, without apply
   expect(s.preview).not.toHaveBeenCalled();
   await m.click("actingRhythmProposal.trial");
   expect(s.apply).not.toHaveBeenCalled();
+  expect(m.button("styleEditor.preview").hasAttribute("data-person-only")).toBe(true);
+  vi.mocked(person.byPerson).mockReturnValue(false);
+  await m.click("styleEditor.preview");expect(s.preview).not.toHaveBeenCalled();
+  vi.mocked(person.byPerson).mockReturnValue(true);
   await m.click("styleEditor.preview");
   expect(s.preview).toHaveBeenLastCalledWith(expect.objectContaining({pauses:undefined}),
     expect.anything(),undefined,undefined,undefined,row);
+  expect(m.button("styleEditor.preview").disabled).toBe(true);
+  await m.click("styleEditor.preview");
+  expect(s.preview).toHaveBeenCalledTimes(1);
   expect(s.audition).not.toHaveBeenCalled();
   await m.click("styleEditor.apply");
   await m.click("styleEditor.apply");
@@ -116,6 +123,29 @@ it("sends a target quiet trial only after explicitly selecting it, without apply
   await m.click("styleEditor.preview");
   expect(s.preview).toHaveBeenLastCalledWith(expect.objectContaining({pauses:undefined}),expect.anything(),true);
   expect(s.apply).not.toHaveBeenCalled();
+});
+
+it("discards a consumed trial on failure and offers a fresh suggestion without changing the draft", async () => {
+  const person=await import("../src/lib/person");vi.spyOn(person,"byPerson").mockReturnValue(true);
+  const s=scope();
+  s.binding={schema:1,blockId:"b",mode:"explicit",styleRev:"calm@3"};
+  s.styles=[{...s.styles[0],analyzerVersion:"acting-relative-rhythm-v2",features:{
+    rhythm_clause_pause_ratio:{low:1.6,high:1.6,confidence:1,origin:"measured",observations:["one","two"]},
+  }}];
+  const row={kind:"clause" as const,after:1,ms:220,baselineMs:125,trial:"a".repeat(32)};
+  s.proposeRhythmPauses=vi.fn(async()=>({status:"ready" as const,suggestions:[row]}));
+  vi.mocked(s.preview).mockRejectedValueOnce(new Error("expired"));
+  const m=await mount(s);
+  await m.click("actingRhythmProposal.suggest");await m.click("actingRhythmProposal.trial");await m.click("styleEditor.preview");
+  expect(m.div.textContent).toContain("actingRhythmProposal.tryAgain");
+  expect(m.button("actingRhythmProposal.trial")).toBeUndefined();
+  await m.click("actingRhythmProposal.suggest");expect(s.proposeRhythmPauses).toHaveBeenCalledTimes(2);
+  expect(s.apply).not.toHaveBeenCalled();
+  s.proposeRhythmPauses=vi.fn(async()=>({status:"ready" as const,trialReason:"acting_similarity_reference_required" as const,
+    suggestions:[{kind:"clause" as const,after:1,ms:220,baselineMs:125}]}));
+  await m.click("actingRhythmProposal.suggest");
+  expect(m.div.textContent).toContain("actingErrors.acting_similarity_reference_required");
+  expect(m.button("actingRhythmProposal.trial")).toBeUndefined();
 });
 
 it("keeps an unsaved author cue when a measured profile replaces the selected style", async () => {

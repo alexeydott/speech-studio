@@ -62,6 +62,13 @@ pub(in crate::speech) fn roundtrip(p:&SpeechPaths,pid:&str,bid:&str,d:&Prepared)
     let (saved,rev)=storage::load_with_revision(&p.workspace,pid).unwrap();
     let b=block(&saved,bid).unwrap();assert_eq!((b.active,b.approved_take),(Some(1),None));assert_eq!(b.takes[0],old);
     let t=b.takes.iter().find(|t|t.n==d.number).unwrap();let sound=takes_dir(p,pid).join(&t.file);
+    assert_eq!(take_check_pace(&saved,b,t),tts_host::pace_of(d.params.speed));
+    for actual in [0.84,1.26] {
+        let mut history=saved.clone();
+        let h=history.performance.as_mut().unwrap().plans.as_mut().unwrap().iter_mut().find(|h|h.id==d.plan.id).unwrap();
+        h.provenance.insert("rendered_native_speed".into(),actual.to_string());
+        assert_eq!(take_check_pace(&history,b,t),tts_host::pace_of(actual));
+    }
     let retained=source::hash(&sound).unwrap();
     assert!(target_rhythm::verified_output(&saved,b,t,&sound,true).unwrap().is_some());
     assert!(target_rhythm::verified_output(&saved,b,t,&sound,false).unwrap().is_none());

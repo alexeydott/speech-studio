@@ -79,6 +79,7 @@
     "saveFailed": "Não foi possível guardar a configuração do modo de interpretação."
   },
   "actingRhythmProposal": {
+    "tryAgain": "É necessária uma nova sugestão para este teste. Peça sugestões de pausas relativas novamente.",
     "trial": "Experimentar uma pausa maior em uma nova tomada",
     "trialHint": "O Supertonic tentará prolongar apenas o silêncio verificado entre estas palavras na voz do personagem. Confira o plano, gere a tomada e escute. Se não for possível verificar as palavras ou o silêncio, a tomada não será salva. A tomada atual continuará selecionada.",
     "controlHint": "As sugestões usam o perfil medido completo. Defina a intensidade para 100% e mantenha ativos os controles de ritmo. Nada muda até adicionar a sugestão ao rascunho e aplicá-la.",

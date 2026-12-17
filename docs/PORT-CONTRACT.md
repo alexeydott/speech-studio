@@ -818,6 +818,13 @@ the edit with `/apply`. Neither a duration supplied by a caller nor an ordinary
 pause marker is evidence. Pair auditions, translations, Mandarin, cloned
 voices and shortening are not supported by this control.
 
+With voice-similarity QC enabled the preset has no suitable reference: eligible
+suggestions remain readable but have no token, and the response reports
+`trialReason: "acting_similarity_reference_required"`. No settings are changed.
+A long quiet can trigger ordinary pause QC and may require two distinct installed
+recognizers to confirm the same text; a stubbed-PCM fixture is not a live proof
+of that condition. No acoustic or recognition threshold is relaxed.
+
 The baseline is the target character’s current neutral take at that word
 boundary, not a timestamp, pitch or voice from the demonstration. A successful
 candidate returns `style_quiet_result` with neutral target, requested, new dry

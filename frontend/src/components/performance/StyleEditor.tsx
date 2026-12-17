@@ -243,7 +243,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
     }
   }
   async function run(action: "analyze" | "preview" | "apply" | "audition") {
-    if (active.current || (action === "preview" && (!canPreviewReference || emptyRoleReset || !trialCurrent))) return;
+    if (active.current || (action === "preview" && (!canPreviewReference || emptyRoleReset || !trialCurrent || (!!trial && !!preview)))) return;
     const op = new AbortController();
     active.current = op;
     activeReference.current = explicitReference ? referenceKey : undefined;
@@ -302,10 +302,18 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
     } catch (e) {
       if (!op.signal.aborted) {
         if (action === "preview" && explicitReference) { setReferenceHeard(false); confirmReference(false); setProofAudio(undefined); }
-        setPreview(undefined); setError(errorText(e));
+        if (trial && (action==="preview" || action==="audition")) {
+          setTrial(undefined);setRhythm(undefined);setAccepted(false);
+          setPreview(undefined);setError(errorText(e)+" "+t("actingRhythmProposal.tryAgain"));
+        } else {setPreview(undefined); setError(errorText(e));}
       }
     } finally {
-      if (active.current === op) { active.current = null; activeReference.current = undefined; setBusy(false); }
+      if (active.current === op) {
+        if (op.signal.aborted && trial && (action==="preview" || action==="audition")) {
+          setTrial(undefined);setRhythm(undefined);setAccepted(false);setPreview(undefined);setError(t("actingRhythmProposal.tryAgain"));
+        }
+        active.current = null; activeReference.current = undefined; setBusy(false);
+      }
     }
   }
 
@@ -385,6 +393,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
             {t("actingRhythmProposal.suggest")}
           </button>
           {currentRhythm?.status === "unavailable" && <p role="status">{t(`actingRhythmProposal.${currentRhythm.reason}`)}</p>}
+          {currentRhythm?.status === "ready" && currentRhythm.trialReason && <p role="status">{t(`actingErrors.${currentRhythm.trialReason}`)}</p>}
           {currentRhythm?.status === "ready" && currentRhythm.suggestions.map(p => {
             const text = Array.from(block.text);
             if (p.after >= text.length) return null;
@@ -442,7 +451,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
           </>}
         </>}
       </section>}
-      <button {...help.control("style")} type="button" className={control} disabled={!canPreviewReference || emptyRoleReset || (edit.mode === "explicit" && (!selected || (!!edit.axesOff?.length && edit.axesOff.length === Object.keys(selected.features).length)))} {...(explicitReference ? PERSON_ONLY : {})} onClick={e => { if (!explicitReference || byPerson(e)) void run("preview"); }}>{t("styleEditor.preview")}</button>
+      <button {...help.control("style")} type="button" className={control} disabled={!canPreviewReference || emptyRoleReset || (!!trial && !!preview) || (edit.mode === "explicit" && (!selected || (!!edit.axesOff?.length && edit.axesOff.length === Object.keys(selected.features).length)))} {...(explicitReference || trial ? PERSON_ONLY : {})} onClick={e => { if ((!explicitReference && !trial) || byPerson(e)) void run("preview"); }}>{t("styleEditor.preview")}</button>
       {preview && plan && <>
         {manual && <p role="status">{t("styleEditor.manualPlan")} {manual.reason && (actingError(manual.reason) ?? styleDetail(t, manual.reason))}</p>}
         {rendered && languages && <>

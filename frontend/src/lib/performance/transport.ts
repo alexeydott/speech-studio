@@ -380,6 +380,8 @@ export const actingTransport: ActingTransport = {
         guard(); signal.throwIfAborted();
         const result = await send<RhythmPauseResult>("/line/rhythm-proposals",{block,style_rev},signal);
         if (!result || !Array.isArray(result.suggestions) || result.suggestions.length > 64) throw fail();
+        if (result.status==="ready" && result.trialReason!==undefined &&
+            (result.trialReason!=="acting_similarity_reference_required" || result.suggestions.some(p=>p?.trial!==undefined))) throw fail();
         if (result.status === "unavailable") {
           if (result.suggestions.length || !["style_required","baseline_required","wrong_language","no_verified_boundary","timing_unverified","author_constraint"].includes(result.reason)) throw fail();
         } else if (result.status !== "ready" || !result.suggestions.length || result.suggestions.some((p,i,list) =>

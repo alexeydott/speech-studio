@@ -1522,6 +1522,18 @@ fn asked_pace(project: &SpeechProject, b: &Block) -> f64 {
     if speeds { tts_host::pace_of(project.params_of(b).speed) } else { 1.0 }
 }
 
+fn take_check_pace(project:&SpeechProject,b:&Block,t:&Take)->f64{
+    if t.native_speed_relative && matches!(t.source.as_str(),"acting"|"acting_candidate") {
+        if let Some(plan)=sp::acting::frozen(project,&b.id,t.n).filter(|plan|plan.engine=="supertonic") {
+            let speed=plan.provenance.get("rendered_native_speed").and_then(|x|x.parse::<f64>().ok())
+                .or_else(|| (plan.provenance.get("axis:pace_ratio").map(String::as_str)==Some("native"))
+                    .then(||plan.targets.get("pace_ratio").copied()).flatten());
+            if let Some(speed)=speed.filter(|s|s.is_finite()&&*s>0.) {return tts_host::pace_of(speed);}
+        }
+    }
+    asked_pace(project,b)
+}
+
 /// Whether a take's sound is measured: the flags of `want` are read from it, and recognition judges the tail by where
 /// the sound ends, so the words need it even when no flag is asked for.
 fn measures_sound(want: &[String], asr_on: bool) -> bool {
@@ -2185,7 +2197,7 @@ fn check_run_observing(p: &SpeechPaths, pid: &str, made: &BTreeMap<String, Vec<u
             };
             let spoken = take_check_text(p, &project, &b, take)?;
             let sound = if measures_sound(&want, asr_on) {
-                let flags = sound_flags(take, &spoken, &lang, asked_pace(&project, &b), &file, &want, norm)?;
+                let flags = sound_flags(take, &spoken, &lang, take_check_pace(&project,&b,take), &file, &want, norm)?;
                 Some((spoken.as_str(), flags))
             } else {
                 None

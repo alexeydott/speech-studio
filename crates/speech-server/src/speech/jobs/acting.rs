@@ -1602,6 +1602,11 @@ fn execute(
             _ => Qc::Unavailable,
         };
         let mut plan = arm.plan.clone();
+        if plan.engine=="supertonic" {
+            // The ongoing QC pass must use the speed actually sent on this
+            // generation, not a new block setting or a ratio applied twice.
+            plan.provenance.insert("rendered_native_speed".into(),arm.params.speed.to_string());
+        }
         let timing_key = if arm.rhythm.is_some() { "style_quiet_result" } else { "line_timing" };
         if let Some(timing) = timing {
             if timing.verified_output.as_ref().is_some_and(|checked|checked!=&output) {return Err(stale());}
