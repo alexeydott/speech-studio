@@ -1150,6 +1150,20 @@ fn admission(d: &Prepared, request: &Candidate, accepted_losses: &[String]) -> R
     Ok(())
 }
 
+fn write_acting_flac(d: &Prepared, samples: &[f32], dst: &Path) -> Result<(), String> {
+    d.live()?;
+    let dir = dst.parent().ok_or_else(unsupported)?;
+    let input = tempfile::tempdir_in(dir).map_err(|e| e.to_string())?;
+    let wav = input.path().join("generated.wav");
+    crate::audio::wavio::write_mono_f32(&wav, samples, SR)?;
+    crate::audio::media::encode_acting_flac_bounded(
+        &wav,
+        dst,
+        std::time::Duration::from_secs(30),
+        || d.live(),
+    )
+}
+
 fn render_arm(
     p: &SpeechPaths,
     pid: &str,
@@ -1173,7 +1187,7 @@ fn render_arm(
         return Err(unsupported());
     }
     let tmp = work.join(format!("candidate-{}.flac", arm.number));
-    write_flac(&samples, &tmp).map_err(|e| render::stage(e, "acting_store_failed"))?;
+    write_acting_flac(d, &samples, &tmp).map_err(|e| render::stage(e, "acting_store_failed"))?;
     take.bytes = std::fs::metadata(&tmp).map_err(|e| e.to_string())?.len();
     let (now, rev) = storage::load_with_revision(&p.workspace, pid)?;
     d.verify(p, pid, bid, &now, rev)?;
@@ -1186,7 +1200,7 @@ fn render_arm(
             let (now, rev) = storage::load_with_revision(&p.workspace, pid)?;
             d.verify(p, pid, bid, &now, rev)?;
             let final_wav = work.join("checked-line.flac");
-            write_flac(&samples, &final_wav)
+            write_acting_flac(d, &samples, &final_wav)
                 .map_err(|e| render::stage(e, "acting_store_failed"))?;
             take.duration = samples.len() as f64 / f64::from(SR);
             let added = (samples.len() - original) as f64 / f64::from(SR);
