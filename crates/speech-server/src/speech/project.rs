@@ -1042,7 +1042,11 @@ fn match_pair<'a>(project: &'a SpeechProject, left: &'a Block, right: &Block, in
         && project.engine_of(left) == crate::engines::models::DRAMA_TTS
         && take.engine == crate::engines::models::DRAMA_TTS
         && take.voice == voice
-        && if index.map_or_else(||acting::binding(project,right), |i|i.binding(right)).is_some() { acting::compatible_indexed(project, (left, take), right, true, index) } else { same_review_language(project, left, right) }
+        && if index.map_or_else(||acting::binding(project,right), |i|i.binding(right)).is_some() {
+            acting::compatible_indexed(project, (left, take), right, true, index)
+        } else {
+            !acting_anchor(project, left, Some(take), index) && same_review_language(project, left, right)
+        }
         && left.pause_ms.unwrap_or(project.settings.pause_same_ms) >= 0
         && !take.spoken.trim().is_empty()
         && take.cut.is_none()
@@ -1068,16 +1072,33 @@ pub fn continuation_source<'a>(project: &'a SpeechProject, b: &Block) -> Option<
     let mut preceding = project.blocks().rev();
     preceding.find(|x| x.id == b.id)?;
     preceding.find_map(|src| {
+        if src.hidden { return None; }
+        if acting_anchor(project, src, active_take(src), None) {
+            return (project.voice_of(src) == voice).then_some(None);
+        }
         let (candidate, source) = recorded_source(project, src)?;
-        (candidate == voice).then_some(source)
-    })
+        (candidate == voice).then_some(Some(source))
+    }).flatten()
+}
+
+// A managed block or a historical acting take ends the ordinary same-voice chain.
+// It is not a candidate to skip on the way to an older ordinary recording.
+fn acting_anchor<'a>(
+    project: &'a SpeechProject, block: &Block, take: Option<&Take>, index: Option<&acting::KeyIndex<'a>>,
+) -> bool {
+    take.is_some_and(|take| take.source == "acting")
+        || index.map_or_else(|| acting::binding(project, block), |i| i.binding(block)).is_some()
+}
+
+fn active_take(block: &Block) -> Option<&Take> {
+    let n = block.active?;
+    block.takes.iter().find(|take| take.n == n)
 }
 
 type Source<'a> = (&'a Block, &'a Take);
 
 fn recorded_source<'a>(project: &SpeechProject, block: &'a Block) -> Option<(Option<String>, Source<'a>)> {
-    let active = block.active?;
-    let take = block.takes.iter().find(|take| take.n == active)?;
+    let take = active_take(block)?;
     if block.hidden || take.alignment.is_some() || take.spoken.trim().is_empty() {
         return None;
     }
@@ -1112,13 +1133,15 @@ pub(super) fn continuation_index_for<'a>(project:&'a SpeechProject,index:Option<
                 let source = if managed {
                     roles.get(block.speaker.as_str()).copied().and_then(|left|acting::continuation_from(project,block,left,index))
                 } else {
-                    last.get(&project.voice_of(block)).copied()
+                    last.get(&project.voice_of(block)).copied().flatten()
                 };
                 if let Some(source)=source { sources.insert(block.id.as_str(),source); }
             }
-            if project.settings.continuation {
-                if let Some((voice, source)) = recorded_source(project, block) {
-                    last.insert(voice, source);
+            if project.settings.continuation && !block.hidden {
+                if acting_anchor(project, block, active_take(block), index) {
+                    last.insert(project.voice_of(block), None);
+                } else if let Some((voice, source)) = recorded_source(project, block) {
+                    last.insert(voice, Some(source));
                 }
             }
             if !block.hidden {

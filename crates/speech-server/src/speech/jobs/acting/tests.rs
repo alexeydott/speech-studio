@@ -1978,6 +1978,7 @@ fn editor_source_index_matches_single_block_hints() {
     p.settings.one_voice = false;
     let left = &mut p.chapters[0].blocks[0];
     left.takes[0].duration = crate::engines::qwen_tts::STRESS_REF_SECS + 0.6;
+    left.takes[0].source.clear();
     let right = &mut p.chapters[0].blocks[1];
     right.match_previous = false;
     right.own_ref = None;
@@ -2002,7 +2003,8 @@ fn editor_source_index_large_book() {
     let (s, mut p) = linked("higgs");
     p.performance = None;
     p.settings.continuation = true;
-    let template = p.chapters[0].blocks[0].clone();
+    let mut template = p.chapters[0].blocks[0].clone();
+    template.takes[0].source.clear();
     p.chapters[0].blocks = (0..6000)
         .map(|i| Block { id: format!("book-{i}"), ..template.clone() })
         .collect();
@@ -2018,4 +2020,53 @@ fn editor_source_index_large_book() {
     assert_eq!(black_box(new), old);
     assert!(old.iter().any(|(s, _)| *s == Source::Continuation));
     eprintln!("{} rows: baseline {unindexed:?}; indexed {indexed:?}", old.len());
+}
+
+#[test]
+fn managed_anchor_stops_ordinary_same_clone_continuation_without_looking_behind_it() {
+    let (s, mut p) = linked("higgs");
+    let mut older = p.chapters[0].blocks[0].clone();
+    older.id = "older".into();
+    older.speaker = "Narrator".into();
+    older.takes[0].source.clear();
+    p.chapters[0].blocks.insert(0, older);
+    p.performance.as_mut().unwrap().bindings.as_mut().unwrap().last_mut().unwrap().mode = Mode::Off;
+    p.block_mut("right").unwrap().speaker = "Narrator".into();
+    let check = |p: &SpeechProject, expected| {
+        let b = block(p, "right").unwrap();
+        assert_eq!(sp::continuation_source(p, b).map(|(left, _)| left.id.as_str()), expected);
+        assert_eq!(sp::continuation_index(p).get("right").map(|(left, _)| left.id.as_str()), expected);
+        assert_eq!(SourceHints::new(&s.p, p).hint(b), source_hint(&s.p, p, b));
+    };
+    check(&p, None);
+
+    let mut unbound = p.clone();
+    unbound.performance = None;
+    check(&unbound, None); // The historical take remains acting after removing its binding.
+    unbound.block_mut("b17").unwrap().takes[0].source.clear();
+    check(&unbound, Some("b17"));
+    unbound.block_mut("b17").unwrap().active = None;
+    check(&unbound, Some("older"));
+
+    p.block_mut("b17").unwrap().active = None;
+    check(&p, None); // A managed but not yet voiced block is still a boundary.
+    p.block_mut("b17").unwrap().hidden = true;
+    check(&p, Some("older")); // Invisible blocks have no effect on ordinary continuation.
+}
+
+#[test]
+fn ordinary_drama_link_cannot_use_an_acting_take_after_unbinding() {
+    let (s, mut p) = linked("drama3");
+    let right = block(&p, "right").unwrap();
+    assert!(sp::continuation_source(&p, right).is_some());
+    p.performance = None;
+    let check = |p: &SpeechProject, expected| {
+        let b = block(p, "right").unwrap();
+        assert_eq!(sp::continuation_source(p, b).is_some(), expected);
+        assert_eq!(sp::continuation_index(p).contains_key("right"), expected);
+        assert_eq!(SourceHints::new(&s.p, p).hint(b), source_hint(&s.p, p, b));
+    };
+    check(&p, false);
+    p.block_mut("b17").unwrap().takes[0].source.clear();
+    check(&p, true);
 }
