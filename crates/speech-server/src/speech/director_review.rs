@@ -99,7 +99,7 @@ fn sound_snapshot(
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
             Err(err) => return Err(format!("{}: {err}", path.display())),
         };
-        files.insert(&take.file, hash);
+        files.insert(take.file.clone(), hash);
     }
     let hashes = project
         .blocks()
