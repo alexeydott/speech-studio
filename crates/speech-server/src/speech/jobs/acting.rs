@@ -87,6 +87,37 @@ fn recognize(
     crate::app::recognition::transcribe(&p.repo_root, &p.models_root, file, lang, "performance")
 }
 
+/// Recognize a *server-cropped* file then place word times once on the
+/// original recording timeline. This path never installs an ASR model.
+pub(in crate::speech) fn line_words(
+    p: &SpeechPaths,
+    cut_wav: &Path,
+    lang: &str,
+    cut: [f64; 2],
+) -> Result<(String, Vec<(String, f64, f64)>), String> {
+    if cut.iter().any(|t| !t.is_finite()) || cut[0] < 0. || cut[0] >= cut[1] {
+        return Err(fail(Status::Invalid, Reason::AmbiguousRange));
+    }
+    crate::app::recognition::choice(&p.repo_root, &p.models_root, lang, "performance")
+        .map_err(|_| fail(Status::Inapplicable, Reason::MissingModel))?;
+    let mut heard = recognize(p, cut_wav, lang).map_err(|e| {
+        if e == crate::jobs::CANCELLED || e.starts_with("performance: {") {
+            e
+        } else {
+            "acting_asr_failed".into()
+        }
+    })?;
+    if heard.words.is_empty() {
+        return Err(fail(Status::Inapplicable, Reason::MissingText));
+    }
+    let take = Take {
+        cut: Some(cut),
+        ..Default::default()
+    };
+    place_checked_words(&take, &mut heard.words);
+    Ok((heard.text, checked_timings(&take, &heard.words)))
+}
+
 /// Trusted adapter inputs. Evidence and version must come from the server.
 /// The binding is an overlay; even a protected block is unchanged until accept.
 #[derive(Clone)]
@@ -386,6 +417,97 @@ pub(in crate::speech) fn preview_line(
     preview_impl(p, pid, bid, expected_revision, o, Some(review))
 }
 
+/// Prepare the same pinned S→N→U→E path used by synthesis, without looking
+/// at a voice reference, loading a TTS host, or mutating the project.
+pub(in crate::speech) fn prepare_line_reading(
+    p: &SpeechPaths,
+    pid: &str,
+    bid: &str,
+    expected_revision: u64,
+    o: &Options,
+) -> Result<(Reading, LanguagePlan, Projection), String> {
+    let (mut project, rev) = storage::load_with_revision(&p.workspace, pid)?;
+    if rev != expected_revision || o.binding.block_id != bid {
+        return Err(stale());
+    }
+    if o.variant != "line" || o.binding.mode == Mode::Off {
+        return Err(unsupported());
+    }
+    register(&mut project, &o.binding)?;
+    overlay(&mut project, &o.binding, o.draft.as_ref())?;
+    let b = block(&project, bid)?;
+    let engine = project.engine_of(b);
+    let voice = project
+        .voice_of(b)
+        .or_else(|| b.own_ref.as_ref().map(|_| "own_ref".into()))
+        .ok_or_else(|| fail(Status::Inapplicable, Reason::MissingVoice))?;
+    let language = o
+        .binding
+        .language_plan
+        .clone()
+        .ok_or_else(|| fail(Status::Inapplicable, Reason::MissingProfile))?;
+    let code = language
+        .speech_lang
+        .engine_code
+        .as_deref()
+        .ok_or_else(unsupported)?;
+    let mut reading = o.binding.reading.clone().ok_or_else(stale)?;
+    if project.reading_text(&reading.original)? != b.text {
+        return Err(stale());
+    }
+    let projection = project_reading(
+        p,
+        &project,
+        &mut reading,
+        code,
+        engine,
+        &voice,
+        &dictionary(p, &project),
+    )?;
+    projection
+        .check(&language, &reading)
+        .map_err(|s| fail(s, Reason::AmbiguousRange))?;
+    Ok((reading, language, projection))
+}
+
+fn project_reading(
+    p: &SpeechPaths,
+    project: &SpeechProject,
+    reading: &mut Reading,
+    code: &str,
+    engine: &str,
+    voice: &str,
+    entries: &[crate::text::pron_dict::Entry],
+) -> Result<Projection, String> {
+    let text = project.reading_text(&reading.selected)?;
+    let opts = prep_opts(
+        p,
+        project,
+        code,
+        engine,
+        Some(voice),
+        entries,
+        project.settings.auto_stress,
+    );
+    let prepared = preparation::prepare(text, &opts)?;
+    let rules = crate::text::prep::Opts {
+        lang: code,
+        engine,
+        voice: Some(voice),
+        entries,
+        normalize: opts.normalize,
+        normalize_off: opts.normalize_off,
+    };
+    let projection = Projection::from_prepared(text, &rules, &prepared.text, &prepared.engine_text)
+        .map_err(|s| fail(s, Reason::AmbiguousRange))?;
+    // K1 selected S is immutable. Derive U on the server, never from a client hash.
+    reading.prepared_digest = digest(&prepared.text);
+    if !matches!(stx::pieces(&prepared.text).as_slice(), [Piece::Say(_)]) {
+        return Err(unsupported());
+    }
+    Ok(projection)
+}
+
 fn preview_impl(
     p: &SpeechPaths,
     pid: &str,
@@ -427,34 +549,9 @@ fn preview_impl(
     if project.reading_text(&reading.original)? != original.text {
         return Err(stale());
     }
-    let text = project.reading_text(&reading.selected)?;
     let entries = dictionary(p, &project);
-    let opts = prep_opts(
-        p,
-        &project,
-        code,
-        &engine,
-        Some(&voice),
-        &entries,
-        project.settings.auto_stress,
-    );
-    let prepared = preparation::prepare(text, &opts)?;
-    let rules = crate::text::prep::Opts {
-        lang: code,
-        engine: &engine,
-        voice: Some(&voice),
-        entries: &entries,
-        normalize: opts.normalize,
-        normalize_off: opts.normalize_off,
-    };
-    let projection = Projection::from_prepared(text, &rules, &prepared.text, &prepared.engine_text)
-        .map_err(|s| fail(s, Reason::AmbiguousRange))?;
-    // K1 selected S is immutable. Derive U on the server, never from a client hash.
-    reading.prepared_digest = digest(&prepared.text);
+    let projection = project_reading(p, &project, reading, code, &engine, &voice, &entries)?;
     let reading = reading.clone();
-    if !matches!(stx::pieces(&prepared.text).as_slice(), [Piece::Say(_)]) {
-        return Err(unsupported());
-    }
     bind(&mut project, &o.binding, o.previous.is_some())?;
     crate::speech::acting::validate(&project)
         .map_err(|_| fail(Status::Invalid, Reason::IncompatibleRecipe))?;
@@ -544,7 +641,7 @@ fn preview_impl(
         scene: context.scene.as_deref(),
         mood: context.state.mood.as_deref(),
         fit_conflict: project.settings.timeline
-            || crate::text::markup::has_explicit_pause(&prepared.text),
+            || crate::text::markup::has_explicit_pause(&projection.pronounced),
     };
     let id = sp::new_id();
     let output = compile::compile(compile::Input {
@@ -674,7 +771,7 @@ fn preview_impl(
         target_key,
         binding: o.binding,
         text: output.text,
-        spoken: stx::visible(&prepared.engine_text),
+        spoken: stx::visible(&projection.engine),
         instruction: output.instruction,
         clip: clip.clone(),
         params,

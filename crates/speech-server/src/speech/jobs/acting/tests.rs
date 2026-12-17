@@ -877,7 +877,7 @@ fn reviewed_line_uses_character_voice_and_publishes_measured_timing() {
     o.variant = "line".into();
     let l = o.binding.language_plan.as_mut().unwrap();
     l.sample_lang = Some(l.speech_lang.clone());
-    let reading = o.binding.reading.as_ref().unwrap();
+    let reading = o.binding.reading.clone().unwrap();
     let revision = reading.selected.clone();
     use sha2::{Digest, Sha256};
     let mut bytes = std::io::Cursor::new(Vec::new());
@@ -941,6 +941,7 @@ fn reviewed_line_uses_character_voice_and_publishes_measured_timing() {
     )
     .unwrap();
     let rev = crate::app::revision(&s.pid);
+    let (reading, language, mapping) = prepare_line_reading(&s.p, &s.pid, "b17", rev, &o).unwrap();
     let first_word = TEXT.split_whitespace().next().unwrap();
     let anchor = first_word.chars().count() as u32;
     let words = TEXT
@@ -970,8 +971,8 @@ fn reviewed_line_uses_character_voice_and_publishes_measured_timing() {
             transcript_digest: digest(TEXT),
             original: reading.original.clone(),
             selected: revision,
-            prepared_digest: digest(TEXT),
-            language_plan_digest: line_language_plan_digest(l).unwrap(),
+            prepared_digest: reading.prepared_digest,
+            language_plan_digest: line_language_plan_digest(&language).unwrap(),
             language_plan_rev: rev,
         },
         units: words.clone(),
@@ -1001,6 +1002,7 @@ fn reviewed_line_uses_character_voice_and_publishes_measured_timing() {
         }),
     };
     let d = preview_line(&s.p, &s.pid, "b17", rev, o, proof).unwrap();
+    assert_eq!(d.plan.range_map, mapping.map);
     let mut req = request(&d);
     req.performance.route = Route::TtsLine;
     let utterance = TEXT
