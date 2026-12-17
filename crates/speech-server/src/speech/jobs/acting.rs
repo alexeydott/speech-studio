@@ -45,6 +45,43 @@ pub(in crate::speech) fn source_hint(
     (source, previous)
 }
 
+/// Advisory source identities for one immutable editor view. Never caches source bytes or settings across requests.
+pub(in crate::speech) struct SourceHints<'a> {
+    project: &'a SpeechProject,
+    base_limit: f64,
+    sources: std::collections::HashMap<&'a str, (&'a Block, &'a Take)>,
+}
+
+impl<'a> SourceHints<'a> {
+    pub(in crate::speech) fn new(p: &SpeechPaths, project: &'a SpeechProject) -> Self {
+        let index = ctx::KeyIndex::new(project);
+        Self {
+            project,
+            base_limit: ref_limit(&p.models_root),
+            sources: sp::continuation_index_for(project, index.as_ref()),
+        }
+    }
+
+    pub(in crate::speech) fn hint(&self, b: &Block) -> (Source, Option<MatchPrevious>) {
+        let engine = self.project.engine_of(b);
+        let voice = self.project.voice_of(b).unwrap_or_else(|| "own_ref".into());
+        let candidate = self.sources.get(b.id.as_str()).copied();
+        let kind = voice_kind(engine, &voice);
+        let limit = engine_ref_limit(self.base_limit, engine);
+        let source = source::select_from(b, kind, || {
+            candidate.is_some_and(|(_, take)| usable_ref_duration(take, limit))
+        });
+        let previous = match source {
+            Source::Continuation | Source::MatchPrevious => candidate.map(|(left, take)| MatchPrevious {
+                block: left.id.clone(),
+                take: take.n,
+            }),
+            _ => None,
+        };
+        (source, previous)
+    }
+}
+
 fn failure(f: Failure) -> String {
     format!(
         "performance: {}",

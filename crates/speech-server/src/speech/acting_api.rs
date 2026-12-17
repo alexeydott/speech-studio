@@ -328,8 +328,14 @@ fn editor_view(st: &AppState, pid: &str, e: &Editor) -> Result<Json<Value>, Erro
         })
         .map(|plan| plan.id.as_str())
         .collect();
+    let mut frozen_plans = HashMap::new();
+    for plan in per.into_iter().flat_map(|x| x.plans.iter().flatten()) {
+        frozen_plans.entry((plan.snapshot.block_id.as_str(), plan.id.as_str())).or_insert(plan);
+    }
+    let mut frozen_takes = HashMap::new();
     let mut takes = HashMap::new();
     for t in per.into_iter().flat_map(|x| x.takes.iter().flatten()) {
+        frozen_takes.entry((t.block_id.as_str(), t.take)).or_insert(t.plan_id.as_str());
         takes
             .entry(t.block_id.as_str())
             .or_insert_with(Vec::new)
@@ -337,6 +343,7 @@ fn editor_view(st: &AppState, pid: &str, e: &Editor) -> Result<Json<Value>, Erro
     }
 
     let paths = api::paths(st);
+    let source_hints = super::jobs::acting::SourceHints::new(&paths, &p);
     let ticket = e.ticket.lock().map_err(|_| Error::Busy)?.clone();
     for b in p.blocks() {
         if b.hidden {
@@ -344,7 +351,7 @@ fn editor_view(st: &AppState, pid: &str, e: &Editor) -> Result<Json<Value>, Erro
         }
         let role = roles.get(b.speaker.as_str()).copied();
         let binding = bindings.get(b.id.as_str()).copied();
-        let (source, previous) = super::jobs::acting::source_hint(&paths, &p, b);
+        let (source, previous) = source_hints.hint(b);
         let mut row = json!({"key":format!("{}:{rev}:{}",e.scope_key,b.id),"source":source});
         if let Some(r) = binding {
             row["binding"] = json!(r)
@@ -387,7 +394,17 @@ fn editor_view(st: &AppState, pid: &str, e: &Editor) -> Result<Json<Value>, Erro
                     pair["reattested"] = json!(true);
                 } else if !neutral.contains(r.plan_id.as_str())
                     && (b.approved_take.or(b.active)).is_some_and(|n| n != r.take)
-                    && super::jobs::acting::reattest_available(&paths, pid, &p, b, r, rev)
+                    && super::jobs::acting::reattest_available(
+                        &paths,
+                        pid,
+                        b,
+                        r,
+                        rev,
+                        frozen_takes
+                            .get(&(b.id.as_str(), r.take))
+                            .and_then(|id| frozen_plans.get(&(b.id.as_str(), *id)))
+                            .copied(),
+                    )
                 {
                     pair["canReattest"] = json!(true);
                 }

@@ -135,12 +135,12 @@ pub(super) fn store(p: &SpeechPaths, d: &Prepared, receipts: &[String]) -> Resul
 pub(in crate::speech) fn available(
     p: &SpeechPaths,
     pid: &str,
-    pr: &SpeechProject,
     b: &Block,
     t: &TakePerformance,
     rev: u64,
+    frozen: Option<&PerformancePlan>,
 ) -> bool {
-    ctx::frozen(pr, &b.id, t.take).is_some_and(|plan| {
+    frozen.is_some_and(|plan| {
         plan.id == t.plan_id
             && plan.route == Route::TtsStyle
             && plan.snapshot.revision.checked_add(1) == Some(rev)

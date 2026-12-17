@@ -1961,3 +1961,61 @@ fn check_acting_history_export_archive(sentinel_seconds: u32) -> u32 {
     assert_eq!(s.load(), accepted);
     timing.1
 }
+
+#[test]
+fn editor_source_index_matches_single_block_hints() {
+    for engine in ["higgs", "drama3"] {
+        let (s, p) = linked(engine);
+        let hints = SourceHints::new(&s.p, &p);
+        for b in p.blocks() {
+            assert_eq!(hints.hint(b), source_hint(&s.p, &p, b), "{}", b.id);
+        }
+    }
+
+    let (s, mut p) = linked("higgs");
+    p.performance = None;
+    p.settings.continuation = true;
+    p.settings.one_voice = false;
+    let left = &mut p.chapters[0].blocks[0];
+    left.takes[0].duration = crate::engines::qwen_tts::STRESS_REF_SECS + 0.6;
+    let right = &mut p.chapters[0].blocks[1];
+    right.match_previous = false;
+    right.own_ref = None;
+    let mut stress = right.clone();
+    stress.id = "stress".into();
+    stress.engine = Some(crate::engines::qwen_tts::ENGINE_STRESS.into());
+    p.chapters[0].blocks.push(stress);
+    fs::create_dir_all(&s.p.models_root).unwrap();
+    fs::write(s.p.models_root.join("active.json"), br#"{"higgs_ref_secs":"60"}"#).unwrap();
+    let hints = SourceHints::new(&s.p, &p);
+    for b in p.blocks() {
+        assert_eq!(hints.hint(b), source_hint(&s.p, &p, b), "{}", b.id);
+    }
+    assert_eq!(hints.hint(block(&p, "right").unwrap()).0, Source::Continuation);
+    assert_eq!(hints.hint(block(&p, "stress").unwrap()).0, Source::Library);
+}
+
+#[test]
+#[ignore = "synthetic timing receipt; run explicitly"]
+fn editor_source_index_large_book() {
+    use std::{hint::black_box, time::Instant};
+    let (s, mut p) = linked("higgs");
+    p.performance = None;
+    p.settings.continuation = true;
+    let template = p.chapters[0].blocks[0].clone();
+    p.chapters[0].blocks = (0..6000)
+        .map(|i| Block { id: format!("book-{i}"), ..template.clone() })
+        .collect();
+    fs::create_dir_all(&s.p.models_root).unwrap();
+    fs::write(s.p.models_root.join("active.json"), br#"{"higgs_ref_secs":"15"}"#).unwrap();
+    let start = Instant::now();
+    let old: Vec<_> = p.blocks().map(|b| source_hint(&s.p, &p, b)).collect();
+    let unindexed = start.elapsed();
+    let start = Instant::now();
+    let index = SourceHints::new(&s.p, &p);
+    let new: Vec<_> = p.blocks().map(|b| index.hint(b)).collect();
+    let indexed = start.elapsed();
+    assert_eq!(black_box(new), old);
+    assert!(old.iter().any(|(s, _)| *s == Source::Continuation));
+    eprintln!("{} rows: baseline {unindexed:?}; indexed {indexed:?}", old.len());
+}

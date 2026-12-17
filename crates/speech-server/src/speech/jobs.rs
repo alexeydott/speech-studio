@@ -3601,12 +3601,19 @@ fn fresh_synthesis(take: &mut Take, voiced: &Take) {
 }
 
 fn synth_ref_limit(p: &SpeechPaths, engine: &str) -> f64 {
-    let limit = ref_limit(&p.models_root);
+    engine_ref_limit(ref_limit(&p.models_root), engine)
+}
+
+fn engine_ref_limit(limit: f64, engine: &str) -> f64 {
     if engine == crate::engines::qwen_tts::ENGINE_STRESS { limit.min(crate::engines::qwen_tts::STRESS_REF_SECS) } else { limit }
 }
 
+fn usable_ref_duration(take: &Take, limit: f64) -> bool {
+    take.duration > 0.5 && take.duration <= limit + 0.5
+}
+
 fn usable_continuation<'a>(project: &'a SpeechProject, block: &Block, limit: f64) -> Option<(&'a Block, &'a Take)> {
-    sp::continuation_source(project, block).filter(|(_, take)| take.duration > 0.5 && take.duration <= limit + 0.5)
+    sp::continuation_source(project, block).filter(|(_, take)| usable_ref_duration(take, limit))
 }
 
 fn ensure_clone_transcript(p: &crate::voices::VoicePaths, voice: &str, lang: &str) -> Result<(), String> {

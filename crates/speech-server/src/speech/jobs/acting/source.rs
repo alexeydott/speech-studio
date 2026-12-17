@@ -141,11 +141,15 @@ pub(super) fn origin(
 }
 
 pub(super) fn select(project: &SpeechProject, b: &Block, limit: f64, kind: VoiceKind) -> Source {
+    select_from(b, kind, || usable_continuation(project, b, limit).is_some())
+}
+
+pub(super) fn select_from(b: &Block, kind: VoiceKind, usable: impl FnOnce() -> bool) -> Source {
     if b.match_previous {
         Source::MatchPrevious
     } else if b.own_ref.is_some() {
         Source::OwnRef
-    } else if kind == VoiceKind::Clone && usable_continuation(project, b, limit).is_some() {
+    } else if kind == VoiceKind::Clone && usable() {
         Source::Continuation
     } else {
         Source::Library
