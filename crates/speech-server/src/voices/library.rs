@@ -153,7 +153,11 @@ pub(super) fn visibility(dir: &Path, name: &str) -> io::Result<ImportVisibility>
 }
 
 pub fn audio_path(dir: &Path, name: &str) -> Option<PathBuf> {
-    read_visible(dir, name, || raw_audio_path(dir, name)).ok().flatten()
+    checked_audio_path(dir, name).ok().flatten()
+}
+
+pub(crate) fn checked_audio_path(dir: &Path, name: &str) -> io::Result<Option<PathBuf>> {
+    read_visible(dir, name, || raw_audio_path(dir, name))
 }
 
 fn raw_audio_path(dir: &Path, name: &str) -> Option<PathBuf> {
@@ -421,25 +425,41 @@ impl ReferenceSnapshot {
     }
 
     fn read_audio(&mut self, output: &mut impl io::Write) -> Result<(), String> {
-        use io::{Read, Seek};
-        let initial = self.file.metadata().map_err(|e| e.to_string())?;
-        let initial_time = initial.modified().map_err(|e| e.to_string())?;
-        self.file.rewind().map_err(|e| e.to_string())?;
-        let mut remaining = initial.len();
-        let mut data = [0; 65536];
-        while remaining != 0 {
-            crate::jobs::check_cancelled()?;
-            let n = remaining.min(data.len() as u64) as usize;
-            self.file.read_exact(&mut data[..n]).map_err(|e| e.to_string())?;
-            output.write_all(&data[..n]).map_err(|e| e.to_string())?;
-            remaining -= n as u64;
-        }
-        let after = self.file.metadata().map_err(|e| e.to_string())?;
-        if after.len() != initial.len() || after.modified().map_err(|e| e.to_string())? != initial_time {
-            return Err("voice audio changed during the read; retry".into());
-        }
-        Ok(())
+        read_open_audio(&mut self.file, output)
     }
+}
+
+fn read_open_audio(audio: &mut std::fs::File, output: &mut impl io::Write) -> Result<(), String> {
+    use io::{Read, Seek};
+    let initial = audio.metadata().map_err(|e| e.to_string())?;
+    let initial_time = initial.modified().map_err(|e| e.to_string())?;
+    audio.rewind().map_err(|e| e.to_string())?;
+    let mut remaining = initial.len();
+    let mut data = [0; 65536];
+    while remaining != 0 {
+        crate::jobs::check_cancelled()?;
+        let n = remaining.min(data.len() as u64) as usize;
+        audio.read_exact(&mut data[..n]).map_err(|e| e.to_string())?;
+        output.write_all(&data[..n]).map_err(|e| e.to_string())?;
+        remaining -= n as u64;
+    }
+    let after = audio.metadata().map_err(|e| e.to_string())?;
+    if after.len() != initial.len() || after.modified().map_err(|e| e.to_string())? != initial_time {
+        return Err("voice audio changed during the read; retry".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn portable_voice_identity(dir: &Path, name: &str) -> io::Result<Option<Result<(blake3::Hash, blake3::Hash), String>>> {
+    let source = read_visible(dir, name, || raw_audio_path(dir, name).map(|p| {
+        (std::fs::File::open(p), raw_read_transcript(dir, name).unwrap_or_default())
+    }))?;
+    Ok(source.map(|(audio, transcript)| {
+        let mut audio = audio.map_err(|e| e.to_string())?;
+        let mut hash = blake3::Hasher::new();
+        read_open_audio(&mut audio, &mut hash)?;
+        Ok((hash.finalize(), blake3::hash(transcript.as_bytes())))
+    }))
 }
 
 pub(crate) fn reference_snapshot(dir: &Path, name: &str) -> Result<ReferenceSnapshot, String> {

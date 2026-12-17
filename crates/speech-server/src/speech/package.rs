@@ -105,17 +105,16 @@ fn portable_voice_tag(voices: &Path, name: Option<&str>) -> super::preparation::
 }
 
 fn portable_identity(voices: &Path, name: Option<&str>) -> String {
-    let audio = name.and_then(|name| crate::voices::audio_path(voices, name));
-    if let Some((name, audio)) = name.zip(audio) {
-        return match std::fs::read(audio) {
-            Ok(bytes) => {
-                let transcript = crate::voices::read_transcript(voices, name).unwrap_or_default();
-                format!("package-voice:{}:{}", blake3::hash(&bytes).to_hex(), blake3::hash(transcript.as_bytes()).to_hex())
-            }
-            Err(_) => format!("package-unreadable:{name}"),
-        };
+    let Some(voice) = name else { return crate::speech::voice_tag(voices, None) };
+    match crate::voices::portable_voice_identity(voices, voice) {
+        Ok(Some(Ok((audio, transcript)))) => format!("package-voice:{}:{}", audio.to_hex(), transcript.to_hex()),
+        Ok(Some(Err(_))) => format!("package-unreadable:{voice}"),
+        Ok(None) => crate::speech::voice_tag(voices, name),
+        Err(error) if matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted) => {
+            format!("archive-pending:{voice}")
+        }
+        Err(_) => format!("archive-unavailable:{voice}"),
     }
-    crate::speech::voice_tag(voices, name)
 }
 
 fn restore_take_keys(p: &SpeechPaths, project: &mut SpeechProject, archived: &BTreeMap<String, TakeKey>) {
@@ -301,7 +300,12 @@ fn pack_inner(
         project.performance = None;
         project.reading_revisions.clear();
     }
-    let voices: Vec<String> = voices_of(&project).into_iter().filter(|v| crate::voices::audio_path(&p.voices_dir, v).is_some()).collect();
+    let mut voices = Vec::new();
+    for voice in voices_of(&project) {
+        if crate::voices::checked_audio_path(&p.voices_dir, &voice).map_err(|e| e.to_string())?.is_some() {
+            voices.push(voice);
+        }
+    }
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     let project_dir = p.workspace.join(pid);
     for id in include {

@@ -54,10 +54,10 @@ pub fn warm(p: &SpeechPaths, engine: &str, voice: Option<&str>, lang: &str) -> R
 }
 
 fn load(p: &SpeechPaths, engine: &str, voice: Option<&str>, lang: &str) -> Result<(), String> {
-    if let Some(name) = voice {
-        crate::voices::require_visible_voice(&p.voices_dir, name)?;
-    }
-    let clones = voice.is_some_and(|v| crate::voices::audio_path(&p.voices_dir, v).is_some());
+    let clones = match voice {
+        Some(name) => crate::voices::checked_audio_path(&p.voices_dir, name).map_err(|e| e.to_string())?.is_some(),
+        None => false,
+    };
     if engine == crate::engines::models::DRAMA_TTS {
         tts_host::drama(&p.models_root)?;
     } else if engine == crate::engines::supertonic::ENGINE {

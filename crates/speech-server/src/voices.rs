@@ -32,4 +32,4 @@ pub(crate) mod matching {
     pub(crate) use super::profiles::{forget, listing, matches, remember, Paths, Speaker, MAX_SECS, MIN_SECS};
 }
 
-pub(crate) use library::{get, read_words, reference_snapshot, require_visible_voice, synthesis_identity, ReferenceSnapshot};
+pub(crate) use library::{checked_audio_path, get, portable_voice_identity, read_words, reference_snapshot, require_visible_voice, synthesis_identity, ReferenceSnapshot};
