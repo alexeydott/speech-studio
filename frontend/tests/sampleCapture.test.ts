@@ -15,7 +15,7 @@ const driver = ():CaptureDriver => ({
   devices: vi.fn(async () => ["test"]), start: vi.fn(async () => "mic"),
   pulse: vi.fn(async () => 0.4), stop: vi.fn(async () => preview),
   stage: vi.fn(async () => preview), listen: vi.fn(async () => new Blob()),
-  cancel: vi.fn(async () => undefined), confirm: vi.fn(async () => undefined),
+  cancel: vi.fn(async () => undefined), saveSample: vi.fn(async () => undefined),
 });
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const close of cleanup.splice(0)) await close(); vi.restoreAllMocks(); });
@@ -65,7 +65,7 @@ it("disposes a late stage reply after a text, audio or timing revision change",a
   await act_(()=>resolve(preview));
   expect(d.cancel).toHaveBeenCalledWith("temp");
   expect(d.listen).not.toHaveBeenCalled();
-  expect(d.confirm).not.toHaveBeenCalled();
+  expect(d.saveSample).not.toHaveBeenCalled();
 });
 
 it("keeps the original take and confirms only the requested native frame range",async () => {
@@ -78,7 +78,7 @@ it("keeps the original take and confirms only the requested native frame range",
   expect(d.stage).toHaveBeenCalledWith({purpose:"style",consent:true,sampleLang:"zh-Hans",storage:"parameters"},{block:"b1",take:3});
   await change(div.querySelector<HTMLInputElement>("input[type=range]")!,"1200");
   await act_(()=>button("actingCapture.confirm").click());
-  expect(d.confirm).toHaveBeenCalledWith("temp",[1200,8000],true);
+  expect(d.saveSample).toHaveBeenCalledWith("temp",[1200,8000],true);
   expect(onConfirmed).toHaveBeenCalledTimes(1);
   expect(d.cancel).not.toHaveBeenCalled();
   expect(revoke).toHaveBeenCalledWith("blob:test");

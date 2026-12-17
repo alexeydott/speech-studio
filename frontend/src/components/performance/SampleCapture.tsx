@@ -27,7 +27,7 @@ export interface CaptureDriver {
   stage(intent: Intent, source: File | { block: string; take: number }): Promise<Preview>;
   listen(asset: string): Promise<Blob>;
   cancel(token: string): Promise<void>;
-  confirm(asset: string, trim: [number, number], consent: true): Promise<void>;
+  saveSample(asset: string, trim: [number, number], consent: true): Promise<void>;
 }
 
 interface Props {
@@ -162,12 +162,12 @@ function Editor({ driver, reading, take, onConfirmed }: Props) {
     } finally { if (op === active.current) setBusy(false); }
   }
 
-  async function confirm() {
+  async function commitSample() {
     const op = active.current;
     if (!op || !preview || saving || !allowed || !(trim[0] < trim[1])) return;
     setSaving(true);
     try {
-      await op.driver.confirm(preview.assetId, trim, true);
+      await op.driver.saveSample(preview.assetId, trim, true);
       if (op === active.current) { active.current = { ...op, token: undefined }; discard(); onConfirmed(); }
     } catch (e) {
       if (op === active.current) { discard(); setError(errorText(e)); }
@@ -219,7 +219,7 @@ function Editor({ driver, reading, take, onConfirmed }: Props) {
           void audio.current.play().catch((e: unknown) => setError(errorText(e)));
         }
       }}>{t("actingCapture.listen")}</button>
-      <button type="button" disabled={preview.quality.includes("silence")} onClick={() => void confirm()}>{t("actingCapture.confirm")}</button>
+      <button type="button" disabled={preview.quality.includes("silence")} onClick={() => void commitSample()}>{t("actingCapture.confirm")}</button>
     </fieldset>}
     {(preview || busy || mic) && <button type="button" disabled={saving} onClick={discard}>{t("actingCapture.discard")}</button>}
     {error && <p role="alert">{error}</p>}
