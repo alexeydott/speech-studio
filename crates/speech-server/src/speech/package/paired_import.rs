@@ -27,7 +27,7 @@ fn stamp(library: &Path, name: &str) -> io::Result<Vec<DedupFile>> {
     let transcripts = audio
         .iter()
         .flat_map(|ext| [format!("{ext}.txt"), format!("{}.txt", ext.to_uppercase())])
-        .chain(["lab".into(), "txt".into()]);
+        .chain(["lab".into(), "txt".into(), "json".into()]);
     let mut result = Vec::new();
     for suffix in audio.iter().map(|s| s.to_string()).chain(transcripts) {
         let path = library.join(format!("{name}.{suffix}"));
@@ -181,6 +181,7 @@ pub(super) fn run<R: Read + Seek>(
     for group in &groups {
         let before = stamp(&p.voices_dir, &group.name).map_err(|e| e.to_string())?;
         if !before.is_empty()
+            && group.same_variant_parent_as(&p.voices_dir)
             && group.same_as(&p.voices_dir)
             && stamp(&p.voices_dir, &group.name).map_err(|e| e.to_string())? == before
         {
@@ -398,6 +399,61 @@ pub(super) fn run<R: Read + Seek>(
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn paired_dedup_requires_the_variant_parent_even_when_the_bundled_parent_keeps_its_name() {
+        use crate::voices::{get, VoiceCard};
+
+        let source_root = tempfile::tempdir().unwrap();
+        let source = super::super::boundary_tests::paths(source_root.path());
+        let target_root = tempfile::tempdir().unwrap();
+        let target = super::super::boundary_tests::paths(target_root.path());
+        for location in [&source, &target] {
+            fs::create_dir_all(&location.voices_dir).unwrap();
+            for (name, audio) in [
+                ("Parent", b"same parent".as_slice()),
+                ("Collision", b"same collision voice".as_slice()),
+                ("Matching", b"same matching voice".as_slice()),
+            ] {
+                fs::write(location.voices_dir.join(format!("{name}.wav")), audio).unwrap();
+                fs::write(location.voices_dir.join(format!("{name}.txt")), b"same reference text").unwrap();
+            }
+            for child in ["Collision", "Matching"] {
+                let parent = if child == "Collision" && location.voices_dir == target.voices_dir {
+                    "Foreign parent"
+                } else {
+                    "Parent"
+                };
+                crate::voices::write_card(&location.voices_dir, child, &VoiceCard {
+                    variant_of: parent.into(), variant: "quiet".into(), ..Default::default()
+                }).unwrap();
+            }
+        }
+        fs::write(target.voices_dir.join("Foreign parent.wav"), b"unrelated local parent").unwrap();
+        let old_card = fs::read(target.voices_dir.join("Collision.json")).unwrap();
+        let parent_before = stamp(&target.voices_dir, "Parent").unwrap();
+        let matching_before = stamp(&target.voices_dir, "Matching").unwrap();
+
+        let mut project = sp::from_text("Synthetic cast", "A short example.", "Narrator");
+        project.settings.voice = Some("Parent".into());
+        project.cast.insert("Role 1".into(), "Collision".into());
+        project.cast.insert("Role 2".into(), "Matching".into());
+        crate::speech::save(&source.workspace, "fixture", &project).unwrap();
+        let (part, _) = crate::speech::package::pack(&source, "fixture", false).unwrap();
+        let archive = fs::read(source.workspace.join("fixture/exports").join(part)).unwrap();
+        let (pid, renamed) = crate::speech::package::unpack(&target, &archive).unwrap();
+
+        assert_eq!(renamed, ["Collision 2"]);
+        let reopened = crate::speech::load(&target.workspace, &pid).unwrap();
+        assert_eq!(reopened.settings.voice.as_deref(), Some("Parent"));
+        assert_eq!(reopened.cast["Role 1"], "Collision 2");
+        assert_eq!(reopened.cast["Role 2"], "Matching");
+        assert_eq!(get(&target.voices_dir, "Collision 2").unwrap().card.variant_of, "Parent");
+        assert_eq!(get(&target.voices_dir, "Collision").unwrap().card.variant_of, "Foreign parent");
+        assert_eq!(fs::read(target.voices_dir.join("Collision.json")).unwrap(), old_card);
+        assert_eq!(stamp(&target.voices_dir, "Parent").unwrap(), parent_before);
+        assert_eq!(stamp(&target.voices_dir, "Matching").unwrap(), matching_before);
+    }
 
     #[test]
     fn paired_archive_remaps_only_bundled_variant_parents_and_preserves_existing_dedup_voice() {

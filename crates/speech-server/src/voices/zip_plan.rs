@@ -157,6 +157,16 @@ impl VoiceZipGroup {
         self.cards.values().map(|card| card.variant_of.as_str()).filter(|name| !name.is_empty())
     }
 
+    /// Paired project imports may lease a voice, but never rewrite its
+    /// card. A different parent is therefore a collision, not a reuse.
+    /// Manual voice ZIP dedup keeps its existing audio/transcript behavior.
+    pub(crate) fn same_variant_parent_as(&self, dir: &Path) -> bool {
+        let mut cards = self.cards.values();
+        let bundled_parent = cards.next().map_or("", |card| card.variant_of.as_str());
+        cards.next().is_none()
+            && lib::read_card(dir, &self.name).is_ok_and(|local| local.variant_of == bundled_parent)
+    }
+
     pub(crate) fn same_as(&self, dir: &Path) -> bool {
         let Some(existing) = lib::audio_path(dir, &self.name) else {
             return false;
