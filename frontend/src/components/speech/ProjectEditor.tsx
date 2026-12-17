@@ -1617,7 +1617,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     compare: () => void flush().then(() => setComparing(b.id)),
     directorReview: () => openDirectorCompare(b.id),
     delivery: () => setDelivery(b.id),
-    roleStyles: roleStylesFor(b.speaker, b)?.open,
+    roleStyles: roleStyleTargetFor(b.speaker, b) ? () => openRoleStyles(b.speaker, b) : undefined,
     split: (pos) => edit((p) => {
       const at = locate(p, b.id);
       if (!at) return p;
@@ -1689,16 +1689,17 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
       </main>
     );
   }
-  function roleStylesFor(speaker: string, preferred?: Block) {
-    if (!acting.value || acting.value.pid !== pid) return undefined;
+  function roleStyleTargetFor(speaker: string, preferred?: Block) {
+    if (!acting.value || acting.value.pid !== pid || delivery || directorCompare) return undefined;
     const bid = preferred
       ? (preferred.speaker === speaker && canAnchorRoleStyle(preferred, acting.value.blocks.get(preferred.id), project?.status) ? preferred.id : undefined)
       : roleAnchors.get(speaker);
-    if (!bid) return undefined;
-    const destination = roleStyleDestination(bid);
-    return canOpenActingDestination(destination)
-      ? { speaker, open: () => { openActingDestination(destination); } }
-      : undefined;
+    return bid ? roleStyleDestination(bid) : undefined;
+  }
+
+  function openRoleStyles(speaker: string, preferred?: Block) {
+    const destination = roleStyleTargetFor(speaker, preferred);
+    if (destination) openActingDestination(destination);
   }
 
   function canOpenActingDestination(destination: ProposalDestination) {
@@ -1886,7 +1887,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
           {speakers.map((s) => (
             <label key={s} className={`block text-[11px] ${project.settings.one_voice ? "opacity-50" : ""}`}>
               <span className="flex items-baseline gap-1.5"><span className="font-semibold" style={{ color: tintOf(s) }}>{s}</span><span className="text-[10px] tabnum text-[var(--color-muted)]">{t("speech.castBlocks", { n: blocks.filter((b) => b.speaker === s && !b.hidden).length })}</span><Hint text={t("hint.castCard")} /></span>
-              <VoicePicker engine={project.cast_engines?.[s] || project.settings.engine} value={project.cast[s] ?? null} onChange={(v) => castVoice(s, v)} inherit={t("speech.voiceAsProject")} label={t("speech.voiceFor", { speaker: s })} roleStyles={roleStylesFor(s)}
+              <VoicePicker engine={project.cast_engines?.[s] || project.settings.engine} value={project.cast[s] ?? null} onChange={(v) => castVoice(s, v)} inherit={t("speech.voiceAsProject")} label={t("speech.voiceFor", { speaker: s })} roleStyles={roleStyleTargetFor(s) ? { speaker: s, open: () => openRoleStyles(s) } : undefined}
                 className="mt-1 w-full bg-[var(--color-surface-2)] border border-[var(--color-border)] rounded-lg px-2 py-1.5 text-[12px]" />
               <EngineSelect value={project.cast_engines?.[s] ?? null} projectEngine={project.settings.engine} inheritEngine={project.settings.engine} voice={project.cast[s] || project.settings.voice || null} lang={project.settings.lang}
                 onChange={(e, v) => edit((p) => { const all = { ...(p.cast_engines ?? {}) }; if (e) all[s] = e; else delete all[s]; p.cast_engines = all; if (v) p.cast[s] = v; else if (v === null) delete p.cast[s]; return p; })}
@@ -2085,7 +2086,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
       {dictionary && <DictionaryDialog pid={pid} project={project} onSaved={onDictionarySaved} onClose={() => setDictionary(false)} />}
       {recast && (
         <RecastDialog speaker={recast.speaker} from={project.cast[recast.speaker] ?? null} to={recast.to} blocks={castBlocks(recast.speaker)} engine={project.settings.engine}
-          onOpenRoleStyles={roleStylesFor(recast.speaker)?.open} covered={!!delivery || !!directorCompare}
+          onOpenRoleStyles={roleStyleTargetFor(recast.speaker) ? () => openRoleStyles(recast.speaker) : undefined} covered={!!delivery || !!directorCompare}
           onApply={(revoice) => {
             const ids = castBlocks(recast.speaker).map((b) => b.id);
             setCast(recast.speaker, recast.to);
