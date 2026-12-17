@@ -30,8 +30,40 @@ fn language(tag: &str, source: LanguageSource) -> Language {
     }
 }
 
-/// Returns stable refusal IDs. Capability evidence and explicit plan validation remain the
-/// compiler's responsibility; this function only fills a missing language plan.
+/// A saved plan is evidence for its checked source, not permission to ignore
+/// a newer explicit language on the block. Do not rewrite the recipe or any
+/// accepted take. A verified translation may legitimately speak another
+/// language; checked segment maps retain their independently bound languages.
+pub(in crate::speech) fn check_block_override(
+    block: &Block,
+    binding: &BlockBinding,
+    plan: &LanguagePlan,
+) -> Result<(), &'static str> {
+    if block.lang.is_empty() {
+        return Ok(());
+    }
+    let tag = block.lang.as_str();
+    let root = primary(tag).ok_or("ambiguous_language")?;
+    let agrees = |v: &Language| {
+        v.source != LanguageSource::Unknown
+            && (v.effective.eq_ignore_ascii_case(tag)
+                || (!tag.contains('-')
+                    && primary(&v.effective).is_some_and(|p| p.eq_ignore_ascii_case(root))))
+    };
+    let translated = binding.reading.as_ref().is_some_and(|r| {
+        r.approved && r.requires_translation && r.original != r.selected
+    });
+    if !agrees(&plan.source_lang)
+        || (!translated && plan.segments.is_empty()
+            && (!agrees(&plan.text_lang) || !agrees(&plan.speech_lang)))
+    {
+        return Err("stale_source");
+    }
+    Ok(())
+}
+
+/// Returns stable refusal IDs. Capability evidence and explicit plan validation
+/// remain the compiler's responsibility; an existing plan is never rewritten.
 pub(crate) fn resolve(
     project: &SpeechProject,
     block: &Block,
@@ -42,6 +74,7 @@ pub(crate) fn resolve(
         return Err("stale_source".into());
     }
     if let Some(plan) = &binding.language_plan {
+        check_block_override(block, binding, plan)?;
         return Ok(plan.clone());
     }
 
@@ -230,6 +263,65 @@ mod tests {
             resolve(&SpeechProject::default(), &block(), &binding, None).unwrap(),
             plan
         );
+    }
+
+
+    #[test]
+    fn frozen_project_language_never_overrides_a_new_explicit_block_locale() {
+        let mut p = SpeechProject::default();
+        p.settings.lang = "ru".into();
+        p.settings.engine = "drama3".into();
+        let mut b = block();
+        let mut bound = binding();
+        let prior = resolve(&p, &b, &bound, None).unwrap();
+        assert_eq!(prior.speech_lang.source, LanguageSource::Project);
+        bound.language_plan = Some(prior.clone());
+
+        b.lang = "zh".into();
+        assert_eq!(resolve(&p, &b, &bound, None).unwrap_err(), "stale_source");
+        assert_eq!(bound.language_plan, Some(prior));
+        let fresh = resolve(&p, &b, &binding(), None).unwrap();
+        assert_eq!(fresh.speech_lang.source, LanguageSource::Block);
+        assert_eq!(fresh.speech_lang.engine_code.as_deref(), Some("zh"));
+
+        b.lang = "ru-RU".into();
+        assert_eq!(resolve(&p, &b, &bound, None).unwrap_err(), "stale_source");
+        bound.language_plan = Some(resolve(&p, &b, &binding(), None).unwrap());
+        assert_eq!(resolve(&p, &b, &bound, None).unwrap().speech_lang.effective,"ru-RU");
+    }
+
+    #[test]
+    fn matching_source_keeps_verified_translation_and_segment_overrides() {
+        let mut p = SpeechProject::default();
+        p.settings.lang = "ru".into();
+        p.settings.engine = "drama3".into();
+        let mut b = block();
+        b.lang = "ru-RU".into();
+        let mut bound = binding();
+        let mut old = resolve(&p, &b, &bound, None).unwrap();
+        old.text_lang = language("zh", LanguageSource::Block);
+        old.speech_lang = old.text_lang.clone();
+        old.speech_lang.engine_code = Some("zh".into());
+        let rev = |id: &str, text: &str| crate::performance::types::TextRevision {
+            id: id.into(), rev: 1, digest: digest(text),
+        };
+        bound.reading = Some(crate::performance::types::Reading {
+            original: rev("original","Текст."), selected: rev("selected","你好"),
+            approved: true, requires_translation:true, prepared_digest:digest("你好"),
+        });
+        bound.language_plan = Some(old.clone());
+        assert_eq!(resolve(&p,&b,&bound,None).unwrap(),old);
+        b.lang = "zh-Hans".into();
+        assert_eq!(resolve(&p,&b,&bound,None).unwrap_err(),"stale_source");
+        b.lang = "ru-RU".into();
+        bound.reading.as_mut().unwrap().approved=false;
+        assert_eq!(resolve(&p,&b,&bound,None).unwrap_err(),"stale_source");
+        old.segments.push(crate::performance::types::Segment {
+            from:0,to:1,expected:"你".into(),text_lang:old.text_lang.clone(),speech_lang:old.speech_lang.clone(),profile:old.profile.clone(),
+        });
+        bound.reading=None;
+        bound.language_plan=Some(old.clone());
+        assert_eq!(resolve(&p,&b,&bound,None).unwrap(),old);
     }
 
     #[test]

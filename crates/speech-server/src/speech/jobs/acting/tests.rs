@@ -7,7 +7,7 @@ struct Setup {
     pid: String,
     opts: BlockBinding,
 }
-const TEXT: &str = "Я же сказал, что вернусь";
+const TEXT: &str = "╨п ╨╢╨╡ ╤Б╨║╨░╨╖╨░╨╗, ╤З╤В╨╛ ╨▓╨╡╤А╨╜╤Г╤Б╤М";
 const VOICE: &str = "Acting-test";
 fn wave(shift: f32) -> Vec<f32> {
     (0..SR * 2)
@@ -2075,4 +2075,24 @@ fn ordinary_drama_link_cannot_use_an_acting_take_after_unbinding() {
     check(&p, false);
     p.block_mut("b17").unwrap().takes[0].source.clear();
     check(&p, true);
+}
+
+#[test]
+fn frozen_language_change_is_rejected_by_native_preview_without_touching_approved_history() {
+    let s = setup("drama3");
+    let d = s.preview();
+    let mut p = s.load();
+    let b = p.chapters[0].blocks.first_mut().unwrap();
+    b.lang = "zh".into();
+    b.active = Some(1);
+    b.approved_take = Some(1);
+    b.review = "approved".into();
+    b.takes.push(Take { n:1, file:"approved.flac".into(), duration:1.0, text:b.text.clone(), source:"synth".into(), ..Default::default() });
+    storage::save(&s.p.workspace, &s.pid, &p).unwrap();
+    let before = storage::load_with_revision(&s.p.workspace, &s.pid).unwrap();
+    let mut o=s.options();
+    o.binding.language_plan = Some(d.plan.snapshot.language_plan.clone());
+    assert!(preview(&s.p,&s.pid,"b17",before.1,o).is_err_and(|error| error==stale()));
+    let after=storage::load_with_revision(&s.p.workspace, &s.pid).unwrap();
+    assert_eq!(before,after);
 }

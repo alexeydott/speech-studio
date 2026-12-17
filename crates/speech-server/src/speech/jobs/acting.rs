@@ -626,6 +626,14 @@ fn preview_impl(
         .language_plan
         .clone()
         .ok_or_else(|| fail(Status::Inapplicable, Reason::MissingProfile))?;
+    crate::speech::acting::language::check_block_override(original, &o.binding, &lang)
+        .map_err(|reason| {
+            if reason == "ambiguous_language" {
+                fail(Status::Inapplicable, Reason::WrongLanguage)
+            } else {
+                stale()
+            }
+        })?;
     let code = lang
         .speech_lang
         .engine_code
