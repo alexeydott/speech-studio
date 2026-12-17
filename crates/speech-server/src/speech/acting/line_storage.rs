@@ -327,6 +327,9 @@ pub(crate) fn load_retained(
 }
 
 #[cfg(test)]
+pub(in crate::speech) use tests::saved_fixture;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::speech::project::{from_text, Take};
@@ -399,6 +402,16 @@ mod tests {
             pronunciation_confirmed: true,
         })
         .unwrap()
+    }
+
+    pub(in crate::speech) fn saved_fixture(ws: &Path, pid: &str) -> (String, u64) {
+        let (p, bid, seed, sample, wav) = fixture();
+        storage::save(ws, pid, &p).unwrap();
+        let rev = storage::load_with_revision(ws, pid).unwrap().1;
+        let review = proof(review_context(&p, pid, &bid, rev, &sample, Some(&seed)).unwrap());
+        let rev = persist_reviewed(ws, pid, &bid, rev, &sample, &wav, &review, Some(&seed))
+            .unwrap();
+        (bid, rev)
     }
 
     #[test]

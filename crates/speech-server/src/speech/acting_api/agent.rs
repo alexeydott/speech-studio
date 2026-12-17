@@ -1003,33 +1003,17 @@ mod tests {
 
     #[tokio::test]
     async fn a_retained_line_cannot_be_handed_off_as_private_even_if_its_sample_is_missing() {
-        let example: Performance = serde_json::from_str(include_str!(
-            "../../../../../contracts/performance-v1/example.json"
-        ))
-        .unwrap();
-        let snapshot = &example.plans.as_ref().unwrap()[0].snapshot;
-        let mut p = project::from_text("Synthetic", "First line.", "A");
-        let bid = p.chapters[0].blocks[0].id.clone();
-        let mut perf: Performance = serde_json::from_value(json!({
-            "schema":1,"bindings":[{
-                "schema":1,"blockId":bid,"mode":"inherit",
-                "sample":{"id":"demo-17","purpose":"line"},
-                "languagePlan":snapshot.language_plan,
-            }],
-        }))
-        .unwrap();
-        perf.samples = example.samples;
-        p.performance = Some(perf);
+        let dir = tempfile::tempdir().unwrap();
+        let st = AppState::new(dir.path());
+        let pid = Uuid::new_v4().simple().to_string();
+        let (bid, rev) = crate::speech::acting::line_storage::saved_fixture(&st.workspace, &pid);
+        let (mut p, current) = storage::load_with_revision(&st.workspace, &pid).unwrap();
+        assert_eq!(current, rev);
         let target =
             |mode| serde_json::from_value(json!({"mode":mode,"bid":bid,"profile":"ru@1"})).unwrap();
         let private = target("line_private");
         let retained = target("line");
         assert_eq!(validate(&p, &retained, true).unwrap()["eligible"], true);
-        let dir = tempfile::tempdir().unwrap();
-        let st = AppState::new(dir.path());
-        let pid = Uuid::new_v4().simple().to_string();
-        storage::save(&st.workspace, &pid, &p).unwrap();
-        let rev = get(&st, &pid).unwrap().1;
         let args = json!({"pid":pid,"expected_revision":rev,"bid":bid});
         let caps = run_enabled(&st, "caps", args, true).unwrap();
         assert!(!caps["modes"].as_array().unwrap().contains(&json!("line_private")));
@@ -1044,6 +1028,10 @@ mod tests {
         );
         assert!(matches!(validate(&p, &private, false), Err(Error::Missing)));
         p.performance.as_mut().unwrap().samples = None;
+        // Test the transitional selector state directly; normal persistence
+        // must continue to reject this missing sample reference.
+        assert!(storage::save(&st.workspace, &pid, &p).is_err());
+        assert_eq!(get(&st, &pid).unwrap().1, rev);
         assert!(
             matches!(validate(&p, &retained, true), Err(Error::Sample(code)) if code == "line_retention_required")
         );
