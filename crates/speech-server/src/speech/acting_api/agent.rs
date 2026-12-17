@@ -276,10 +276,10 @@ fn validate(p: &project::SpeechProject, t: &Target, line: bool) -> Result<Value>
         if t.mode == Reading && !reading::available_for_handoff(p, b) {
             return Err(unavailable("reading_unavailable"));
         }
-        if t.mode == LinePrivate
-            && let Some(code) = private_line_blocker(p, b)
-        {
-            return Err(unavailable(code));
+        if t.mode == LinePrivate {
+            if let Some(code) = private_line_blocker(p, b) {
+                return Err(unavailable(code));
+            }
         }
         if t.mode == Line {
             let perf = p
@@ -1035,7 +1035,7 @@ mod tests {
         assert!(!caps["modes"].as_array().unwrap().contains(&json!("line_private")));
         assert!(caps["modes"].as_array().unwrap().contains(&json!("line")));
         let submit = json!({
-            "pid":pid,"expected_revision":rev,"target":private,"request_id":Uuid::new_v4(),
+            "pid":pid,"expected_revision":rev,"target":private,"request_id":Uuid::new_v4().to_string(),
         });
         assert!(matches!(run_enabled(&st, "submit", submit, true), Err(Error::Sample(code)) if code == "line_private_retained_source"));
         assert!(st.performance_requests.0.lock().unwrap().is_empty());
