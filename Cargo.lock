@@ -5075,6 +5075,7 @@ dependencies = [
  "trash",
  "unicode-normalization",
  "ureq",
+ "unicode-segmentation",
  "uuid",
  "voice-merge",
  "vs-providers",

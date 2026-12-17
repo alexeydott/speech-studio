@@ -6,6 +6,7 @@ license.workspace = true
 description = "axum-сервис Speech Studio: озвучка (Speech) и распознавание (Listening)"
 
 [dependencies]
+unicode-segmentation = "1.14"
 speech-text = { path = "../speech-text" }
 speech-i18n = { path = "../speech-i18n" }
 speech-sys = { path = "../speech-sys" }
