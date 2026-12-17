@@ -440,6 +440,24 @@ pub(super) fn line_bootstrap_allowed(
     resolve(project, block, &plain, None).ok().as_ref() == Some(prior)
 }
 
+/// An explicit, checked Reading & language assignment has an executable S
+/// and U but has not yet recorded a demonstration. It can complete only the
+/// separate sample language; the existing reading, profile and engine stay frozen.
+pub(in crate::speech) fn line_authored_completion(binding: &BlockBinding) -> bool {
+    let (Some(plan), Some(reading)) = (&binding.language_plan, &binding.reading) else {
+        return false;
+    };
+    binding.mode != Mode::Off
+        && binding.sample.is_none()
+        && reading.approved
+        && !review_only(plan)
+        && plan.sample_lang.is_none()
+        && plan.text_lang.source == LanguageSource::Block
+        && plan.speech_lang.source == LanguageSource::Block
+        && line_profile(&format!("{}@{}", plan.profile.id, plan.profile.version)).as_ref()
+            == Some(&plan.profile)
+}
+
 /// Bootstrap only after explicit user selection of a registered pilot profile.
 /// This neither confirms pronunciation nor admits a model to line rendering.
 pub(crate) fn resolve_line(
@@ -524,6 +542,13 @@ pub(crate) fn resolve_line(
     }
     if binding.language_plan.is_none() || bootstrap {
         plan.profile = profile;
+    } else if line_authored_completion(binding) {
+        if let Some(tag) = sample_lang {
+            if tag != plan.speech_lang.effective {
+                return Err("wrong_language".into());
+            }
+            plan.sample_lang = Some(language(tag, LanguageSource::Legacy));
+        }
     }
     Ok(plan)
 }

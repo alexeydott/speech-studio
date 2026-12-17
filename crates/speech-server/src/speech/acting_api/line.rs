@@ -78,6 +78,7 @@ fn source(
     // Before capture no sample language has been asserted. Once actual consented
     // audio is selected, bind its declaration separately, never copy the UI or
     // engine code. A frozen plan cannot be silently changed for a new sample.
+    let authored = language::line_authored_completion(&binding);
     let plan = language::resolve_line(&p, block, &binding, sample_lang, profile)
         .map_err(plans::failure)?;
     if sample_lang.is_some_and(|tag| {
@@ -149,6 +150,10 @@ fn source(
     let (reading, language_plan, projection) =
         engine::prepare_line_reading(&api::paths(st), &s.pid, bid, s.expected_revision, &opts)
             .map_err(plans::failure)?;
+    if authored && opts.binding.reading.as_ref() != Some(&reading) {
+        // A changed dictionary/stress pass cannot retarget an authored U.
+        return Err(Error::Conflict);
+    }
     opts.binding.reading = Some(reading.clone());
     let seed = retained::LineSeed {
         reading,

@@ -48,7 +48,7 @@ pub(crate) struct LineSeed {
     pub language_plan: LanguagePlan,
 }
 
-fn seed_binding(p: &mut SpeechProject, bid: &str, seed: &LineSeed) -> Result<(), String> {
+fn seed_binding(p: &mut SpeechProject, bid: &str, seed: &LineSeed, declared_sample: &str) -> Result<(), String> {
     let block = p.blocks().find(|b| b.id == bid).ok_or(STALE)?;
     let source = block.text.clone();
     if digest(&source) != seed.reading.original.digest
@@ -58,17 +58,25 @@ fn seed_binding(p: &mut SpeechProject, bid: &str, seed: &LineSeed) -> Result<(),
     }
     let old = p.performance.iter().flat_map(|x| x.bindings.iter().flatten())
         .find(|b| b.block_id == bid);
-    let line_bootstrap = old.is_some_and(|b| {
-        if !super::language::line_bootstrap_allowed(p, block, b) {
+    let authored = old.is_some_and(super::language::line_authored_completion);
+    let permitted_completion = old.is_some_and(|b| {
+        if !authored && !super::language::line_bootstrap_allowed(p, block, b) {
             return false;
         }
         let profile = format!("{}@{}", seed.language_plan.profile.id, seed.language_plan.profile.version);
-        let sample_lang = seed.language_plan.sample_lang.as_ref().map(|l| l.effective.as_str());
+        let sample_lang = if authored {
+            Some(declared_sample)
+        } else {
+            seed.language_plan.sample_lang.as_ref().map(|l| l.effective.as_str())
+        };
         // The API and the writer share the same derivation. An arbitrary LineSeed
         // cannot change the prior reading or pick a conflicting language/profile.
         super::language::resolve_line(p, block, b, sample_lang, &profile)
             .ok().as_ref() == Some(&seed.language_plan)
     });
+    if authored && !permitted_completion {
+        return Err(STALE.into());
+    }
     let perf = p.performance.get_or_insert_with(|| Performance {
         schema: Version,
         characters: None,
@@ -103,7 +111,7 @@ fn seed_binding(p: &mut SpeechProject, bid: &str, seed: &LineSeed) -> Result<(),
     };
     if binding.mode == Mode::Off
         || binding.reading.as_ref().is_some_and(|r| r != &seed.reading)
-        || (!line_bootstrap && binding
+        || (!permitted_completion && binding
             .language_plan
             .as_ref()
             .is_some_and(|l| l != &seed.language_plan))
@@ -143,13 +151,18 @@ pub(crate) fn review_context(
 ) -> Result<LineReviewContext, String> {
     if let Some(seed) = seed {
         let mut draft = project.clone();
-        seed_binding(&mut draft, bid, seed)?;
+        seed_binding(&mut draft, bid, seed, &sample.sample_lang)?;
         return review_context(&draft, pid, bid, revision, sample, None);
     }
     if !crate::platform::workspace::is_pid(pid) {
         return Err(STALE.into());
     }
     let (block, binding) = binding(project, bid)?;
+    if super::language::line_authored_completion(binding) {
+        // A newly authored plan cannot issue a receipt before the actual
+        // sample language has been bound by a checked server seed.
+        return Err(STALE.into());
+    }
     let reading = binding.reading.as_ref().ok_or(UNAVAILABLE)?;
     let language = binding.language_plan.as_ref().ok_or(UNAVAILABLE)?;
     let original = project.reading_text(&reading.original)?;
@@ -223,7 +236,7 @@ pub(crate) fn persist_reviewed(
             return Err(STALE.into());
         }
         if let Some(seed) = seed {
-            seed_binding(&mut p, bid, seed)?;
+            seed_binding(&mut p, bid, seed, &sample.sample_lang)?;
         }
         let (block, binding) = binding(&p, bid)?;
         if block.hidden

@@ -1522,9 +1522,11 @@ async fn applied_inherit_retains_checked_original_for_batch_preview_but_not_afte
 async fn inherited_apply_opens_private_and_retained_line_in_both_pilot_languages() {
     // All operations use the real router and storage. Only the recognizer
     // output is supplied synthetically; no binary marker is ever loaded.
-    for (lang, text, units) in [
-        ("ru", "Мама мыла раму.", ["Мама", "мыла", "раму"]),
-        ("zh", "把信放在桌上。", ["把信", "放在", "桌上"]),
+    for (lang, text, units, authored) in [
+        ("ru", "Мама мыла раму.", ["Мама", "мыла", "раму"], None),
+        ("zh", "把信放在桌上。", ["把信", "放在", "桌上"], None),
+        ("ru", "Мама мыла раму.", ["Мама", "мыла", "раму"], Some(false)),
+        ("zh", "把信放在桌上。", ["把信", "放在", "桌上"], Some(true)),
     ] {
         let temp = tempfile::tempdir().unwrap();
         let mut st = AppState::new(temp.path());
@@ -1551,8 +1553,9 @@ async fn inherited_apply_opens_private_and_retained_line_in_both_pilot_languages
             .unwrap();
         crate::voices::write_transcript(&st.voices_dir, "Synthetic", text).unwrap();
         let pid = Uuid::new_v4().simple().to_string();
-        let mut project = project::from_text("Test", text, "A");
-        project.settings.lang = lang.into();
+        let authored_source = if authored == Some(true) { "Put the letter on the table." } else { text };
+        let mut project = project::from_text("Test", authored_source, "A");
+        project.settings.lang = if authored == Some(true) { "en" } else { lang }.into();
         project.settings.engine = "drama3".into();
         project.settings.voice = Some("Synthetic".into());
         project.settings.auto_stress = false;
@@ -1587,14 +1590,30 @@ async fn inherited_apply_opens_private_and_retained_line_in_both_pilot_languages
         apply["accepted_losses"] = draft["plan"]["losses"].clone();
         let applied = call(&app,post("apply"),Body::from(apply.to_string()),StatusCode::OK).await;
         let rev = applied["revision"].as_u64().unwrap();
+        let profile = format!("{lang}@1");
+        let rev = if let Some(translated) = authored {
+            let mut author = meta(rev);
+            author["profile"] = json!(profile);
+            author["text"] = json!(text);
+            author["translation_confirmed"] = json!(translated);
+            let selected = call(&app,post("reading/preview"),Body::from(author.to_string()),StatusCode::OK).await;
+            assert_ne!(selected["annotationOnly"], true);
+            let mut apply = meta(rev);
+            apply["plan_id"] = selected["plan_id"].clone();
+            apply["confirmed"] = json!(true);
+            call(&app,post("reading/apply"),Body::from(apply.to_string()),StatusCode::OK)
+                .await["revision"].as_u64().unwrap()
+        } else { rev };
         let project_file = st.workspace.join(&pid).join("project.json");
         let before = std::fs::read(&project_file).unwrap();
         let applied = storage::load(&st.workspace,&pid).unwrap();
         let b = applied.blocks().next().unwrap();
         let accepted = project::acting::binding(&applied,b).unwrap();
         let old_reading = accepted.reading.clone().unwrap();
-        assert_eq!(accepted.language_plan.as_ref().unwrap().profile.id,"legacy-reading");
-        let profile = format!("{lang}@1");
+        let original_language = accepted.language_plan.clone().unwrap();
+        assert_eq!(original_language.profile.id, if authored.is_some() { lang } else { "legacy-reading" });
+        assert!(original_language.sample_lang.is_none());
+        assert_eq!(old_reading.requires_translation, authored == Some(true));
         let mut open_line = meta(rev);
         open_line["profile"] = json!(profile);
         let view = call(&app,post("line/reading"),Body::from(open_line.to_string()),StatusCode::OK).await;
@@ -1658,11 +1677,17 @@ async fn inherited_apply_opens_private_and_retained_line_in_both_pilot_languages
         assert_eq!(latest.1,rev+1);
         let b=latest.0.blocks().next().unwrap();
         assert!(b.takes.is_empty());
+        assert_eq!(b.text, authored_source);
         let binding=project::acting::binding(&latest.0,b).unwrap();
         assert_eq!(*binding.reading.as_ref().unwrap(),old_reading);
         let kept=binding.language_plan.as_ref().unwrap();
         assert_eq!(kept.profile.id,lang);
         assert_eq!(kept.sample_lang.as_ref().unwrap().effective,lang);
+        if authored.is_some() {
+            let mut expected = original_language;
+            expected.sample_lang = kept.sample_lang.clone();
+            assert_eq!(kept, &expected, "authoring fields must not change during Line retention");
+        }
         // Reopening never trusts the earlier transient review, and doesn't upgrade
         // or rewrite the already verified retained plan.
         let prior = std::fs::read(&project_file).unwrap();
