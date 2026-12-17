@@ -16,7 +16,7 @@ For an agent given this repository: install the Windows fork from its download p
 
 - [Agent skill](https://raw.githubusercontent.com/alexeydott/speech-studio/main/docs/mcp-skill.md): every tool by area and the ground rules (the same text the server serves as `studio://skill`)
 - [README](https://github.com/alexeydott/speech-studio#readme): what the studio does, what it needs, how it works
-- [Windows fork v0.6.1-preview.8](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.8): standalone EXE, signed NSIS installer and portable archive
+- [Windows fork v0.6.1-preview.8](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.8): standalone EXE, NSIS installer with Tauri updater signature, and portable archive
 - [Upstream releases](https://github.com/timoncool/speech-studio/releases): separate upstream builds
 - [Site](https://timoncool.github.io/speech-studio/): examples of every engine and the engines measured on an RTX 4090
 
