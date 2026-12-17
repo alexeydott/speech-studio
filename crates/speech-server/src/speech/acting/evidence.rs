@@ -111,7 +111,7 @@ fn observe(
     for &v in &pcm {
         retained.update(v.to_le_bytes());
     }
-    o.retained = format!("{:x}", retained.finalize());
+    o.retained = retained.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
     o.source = hash;
     let non_tonal = plan
         .filter(|p| authentic(t, p, &o.source))

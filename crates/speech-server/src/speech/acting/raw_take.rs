@@ -176,7 +176,7 @@ pub(super) fn decode_kept_take_hashed(
             return Err(DECODE.into());
         }
         f.rewind().map_err(|_| DECODE)?;
-        Ok(format!("{:x}", hash.finalize()))
+        Ok(hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
     };
     let before = hash(&mut file)?;
     // Only use sequentially: duplicate handles share a cursor, and hash() rewinds.
@@ -383,7 +383,7 @@ mod tests {
         let pcm = signal(24000);
         crate::audio::wavio::write_mono_f32(&src, &pcm, 24000).unwrap();
         let bytes = fs::read(&src).unwrap();
-        let expected = format!("{:x}", Sha256::digest(&bytes));
+        let expected = Sha256::digest(&bytes).iter().map(|byte| format!("{byte:02x}")).collect::<String>();
         let mut take = Take {
             file: file.into(),
             duration: 1.,
