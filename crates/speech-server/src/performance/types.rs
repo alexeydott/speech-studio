@@ -730,17 +730,33 @@ impl LineReviewEvidence {
     /// Server-only acoustic observations on the very WAV bound by the receipt.
     /// No persisted or wire value can manufacture a source-pause duration.
     pub(crate) fn with_source_pauses(mut self, cores: &[[u32; 2]]) -> Result<Self, Status> {
-        if self.0.anchors.len() != cores.len() { return Err(Inapplicable); }
+        if self.0.anchors.len() != cores.len() {
+            return Err(Inapplicable);
+        }
         for (anchor, &[a, b]) in self.0.anchors.iter().zip(cores) {
             let units = &self.0.units;
-            let i = units.iter().rposition(|u| u.source[1] == anchor.after).ok_or(Inapplicable)?;
+            let i = units
+                .partition_point(|u| u.source[1] <= anchor.after)
+                .checked_sub(1)
+                .ok_or(Inapplicable)?;
+            if units[i].source[1] != anchor.after {
+                return Err(Inapplicable);
+            }
             let right = units.get(i + 1).ok_or(Inapplicable)?;
-            if self.1[i].checked_add(1) != Some(self.1[i + 1]) || a < units[i].frames[1]
-                || b > right.frames[0] || !(a..b).contains(&anchor.frame) { return Err(Inapplicable); }
+            // Any intervening nonlexical punctuation was matched against both texts
+            // by pause_word_frames while binding these server-only observations.
+            if self.1[i] >= self.1[i + 1]
+                || a < units[i].frames[1]
+                || b > right.frames[0]
+                || !(a..b).contains(&anchor.frame)
+            {
+                return Err(Inapplicable);
+            }
         }
         self.2 = cores.to_vec();
         Ok(self)
     }
+
     pub(crate) fn source_pause(&self, index: usize) -> Option<[u32; 2]> { self.2.get(index).copied() }
 
     pub(crate) fn contains_focus(&self, f: &Focus) -> bool {

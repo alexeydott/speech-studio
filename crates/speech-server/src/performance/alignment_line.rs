@@ -438,6 +438,72 @@ impl Comparison {
         self.observed_adjacent(left, right)
     }
 
+    /// Exact lexical neighbors. An independently timed clause mark is not an
+    /// additional word, but it may be skipped only when the very same marks
+    /// exist in both saved and pronounced text, at this one source position.
+    pub(crate) fn pause_word_frames(
+        &self,
+        p: &Projection,
+        rows: &[(String, f64, f64)],
+        after: u32,
+        rate: u32,
+    ) -> Option<([u32; 2], [u32; 2], [u32; 2])> {
+        p.pause(after).ok()?;
+        let (l, r) = self.gap_words(after).ok()?;
+        if rows.len() != self.times.len() || r <= l {
+            return None;
+        }
+        if r != l + 1 {
+            let marks = rows
+                .get(l + 1..r)?
+                .iter()
+                .map(|(s, _, _)| match s.trim() {
+                    "," => Some(','),
+                    ";" => Some(';'),
+                    "，" => Some('，'),
+                    "、" => Some('、'),
+                    "；" => Some('；'),
+                    _ => None,
+                })
+                .collect::<Option<String>>()?;
+            let i = self.changes.iter().rposition(|c| c.word == Some(l))?;
+            let left = self.changes.get(i)?.source?;
+            let right = self.changes.get(i + 1)?.source?;
+            if left[1] != after || right[0] < after {
+                return None;
+            }
+            let pronounced = |span: Span| -> Option<Span> {
+                let f = Focus {
+                    from: span[0],
+                    to: span[1],
+                    expected: super::super::types::scalar_slice(&p.source, span)
+                        .ok()?
+                        .into(),
+                };
+                Some(p.focus(&f).ok()?[1])
+            };
+            let observed = |text: &str, span: Span| -> Option<String> {
+                Some(
+                    super::super::types::scalar_slice(text, span)
+                        .ok()?
+                        .chars()
+                        .filter(|c| !matches!(c, ' ' | '\t' | '\u{a0}' | '\u{202f}' | '\u{3000}'))
+                        .collect(),
+                )
+            };
+            if observed(&p.source, [after, right[0]])? != marks
+                || observed(&p.pronounced, [pronounced(left)?[1], pronounced(right)?[0]])? != marks
+            {
+                return None;
+            }
+        }
+        Some((
+            reported_frames(self.times[l], rate)?,
+            reported_frames(self.times[r], rate)?,
+            reported_frames([self.times[l][1], self.times[r][0]], rate)?,
+        ))
+    }
+
     fn observed_adjacent(&self, left: usize, right: usize) -> Option<[[f64; 2]; 2]> {
         if left.checked_add(1)? != right {
             return None;

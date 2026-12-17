@@ -68,3 +68,19 @@ language and pronunciation confirmation. This is not a take. The client uses
 writes a project, offers Keep, or enters K7 for this sound. Project-intent drafts
 still use retention and reopen. The FLAC player never autoplays; it discards its
 local URL after two minutes or immediately on review/edit/scope changes or close.
+
+For a pause, use an interval of low energy relative to **both neighboring
+words**, not a distance between recognizer timestamps. All three existing
+10-ms masks must agree inside the same lexical gap. A separate ASR clause
+mark is admissible only when it matches the punctuation in both saved and
+pronounced text. A dictionary-created hyphenated word still cannot be split.
+A clip longer than 24 seconds, clipped samples, or a disputed gap permit
+listening, not a pause claim. Failed rechecking revokes its transient plan;
+it does not modify the recording or approve an alternative.
+
+For a generated line, remeasure the decoded native samples of the exact
+staged FLAC. A natural pause needs the same acoustic evidence even when no
+edit is needed. Insert digital silence only within the verified low-energy
+core; retain the ordinary quality gates and recheck any insertion on the
+final FLAC. An observation is not a verdict on lexical stress, Mandarin
+tone, phrase focus, or listener preference.

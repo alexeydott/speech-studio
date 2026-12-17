@@ -181,10 +181,15 @@ pub(super) fn check(
     if asr || prefs.asr_check || prefs.takes > 1 || take.alignment.is_some() {
         tts_host::make_room(&p.models_root);
         let mut heard = recognize(p, path, lang).map_err(|e| stage(e, "acting_asr_failed"))?;
-        if d.line.is_some() {
+        // Keep the original row sequence and engine precision for the line witness.
+        // Ordinary QC can ignore a standalone clause mark, but the exact line
+        // gate must still compare that mark against saved and prepared text.
+        let raw_line_times=if d.line.is_some() {
+            if take.cut.is_some() {return Err(stale());}
+            let raw=heard.words.iter().map(|w|(w.word.clone(),w.start,w.end)).collect();
             line::lexical_pause_timings(&mut heard.words);
-        }
-        let mut raw_line_times = None;
+            Some(raw)
+        } else {None};
         qc = qc_shared::heard_check_with_reviewed_gaps(
             take,
             spoken,
@@ -195,11 +200,6 @@ pub(super) fn check(
             heard,
             Some(&features),
             |words| {
-                // This callback sees times already placed once, on this take.
-                // B/M1 keep the legacy rounded Check.timed unchanged.
-                if d.line.is_some() {
-                    raw_line_times = Some(words.iter().map(|w| (w.word.clone(),w.start,w.end)).collect());
-                }
                 reviewed.map_or_else(
                     || Ok(Vec::new()),
                     |r| r.gap_allowances(take, path, words, &mut flags),

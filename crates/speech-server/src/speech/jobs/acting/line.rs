@@ -1,6 +1,31 @@
 //! Bounded silence insertion between checked words, never retiming speech.
 use super::*;
-use crate::performance::alignment::line;
+use crate::performance::{alignment::line, prosody_qc::source_pause::SourcePause};
+
+pub(super) fn staged_pause_evidence(
+    path: &Path,
+    take: &Take,
+    frames: usize,
+    hash: &str,
+    stopped: &dyn Fn() -> bool,
+) -> Result<SourcePause, String> {
+    let pcm =
+        crate::speech::acting::raw_take::staged_line_pcm(path, take, frames, SR, hash, stopped)
+            .map_err(|err| {
+                if err == crate::jobs::CANCELLED {
+                    err
+                } else {
+                    fail(Status::Inapplicable, Reason::FailedQc)
+                }
+            })?;
+    SourcePause::from_pcm(&pcm, SR, stopped).ok_or_else(|| {
+        if stopped() {
+            crate::jobs::CANCELLED.into()
+        } else {
+            fail(Status::Inapplicable, Reason::FailedQc)
+        }
+    })
+}
 
 #[derive(Clone, Debug, serde::Serialize)]
 pub(super) struct PauseGoal {
@@ -39,19 +64,13 @@ fn gap_contains_insertion([a, b]: [f64; 2], [start, end]: [usize; 2]) -> bool {
         && b >= end as f64 / sr - tolerance_s - roundoff
 }
 
-fn final_gap_matches(
-    comparison: &line::Comparison,
-    goal: &PauseGoal,
-    measured: &PauseMeasurement,
-    [a, b]: [f64; 2],
-) -> bool {
-    // Touching words are not a pause, even when a small target is within tolerance.
+fn final_gap_matches(goal: &PauseGoal, measured: &PauseMeasurement, [a, b]: [u32; 2]) -> bool {
+    // The entire inserted (zero) span must belong to the acoustic core at the exact lexical seam.
     b > a
-        && gap_matches_target((b - a) * 1000., goal.ms)
-        && measured.inserted_frames.is_none_or(|span| {
-            comparison.adjacent_gap_index(goal.after).is_ok()
-                && gap_contains_insertion([a, b], span)
-        })
+        && gap_matches_target(f64::from(b - a) * 1000. / f64::from(SR), goal.ms)
+        && measured
+            .inserted_frames
+            .is_none_or(|[from, to]| a as usize <= from && to <= b as usize)
 }
 
 fn pause_frames_for_edit(dry_frames: usize, target_ms: u32) -> usize {
@@ -198,11 +217,23 @@ impl<'a> CheckedPause<'a> {
     }
 }
 
-pub(super) fn apply(
+#[cfg(test)]
+fn apply(
     projection: &Projection,
     goals: &[PauseGoal],
     samples: &mut Vec<f32>,
     heard: &[(String, f64, f64)],
+) -> Result<Vec<PauseMeasurement>, String> {
+    let acoustic = SourcePause::from_pcm(samples, SR, || false);
+    apply_observed(projection, goals, samples, heard, acoustic.as_ref())
+}
+
+fn apply_observed(
+    projection: &Projection,
+    goals: &[PauseGoal],
+    samples: &mut Vec<f32>,
+    heard: &[(String, f64, f64)],
+    pcm: Option<&SourcePause>,
 ) -> Result<Vec<PauseMeasurement>, String> {
     let span = [0., samples.len() as f64 / f64::from(SR)];
     let comparison = line::compare(projection, heard, Some(span), Some(span))
@@ -212,7 +243,6 @@ pub(super) fn apply(
     }
     let mut inserts = Vec::new();
     let mut measured = Vec::new();
-    let at = |sec: f64| (sec * f64::from(SR)).round() as usize;
     let ms = |frames: usize| (frames as f64 * 1000. / f64::from(SR)).round() as u32;
     let mut last = 0;
     let mut total = 0;
@@ -221,9 +251,10 @@ pub(super) fn apply(
             return Err(unsupported());
         }
         let [a, b] = comparison
-            .gap(goal.after)
-            .map_err(|s| fail(s, Reason::AmbiguousRange))?
-            .map(at);
+            .pause_word_frames(projection, heard, goal.after, SR)
+            .and_then(|(left, right, gap)| pcm?.observed(left, right, gap))
+            .ok_or_else(|| fail(Status::Inapplicable, Reason::FailedQc))?
+            .map(|n| n as usize);
         if a < last || b > samples.len() {
             return Err(unsupported());
         }
@@ -489,16 +520,22 @@ impl Line {
         }
         Ok(())
     }
+    pub(super) fn has_pauses(&self) -> bool {
+        !self.goals.is_empty()
+    }
+
     pub(super) fn render(
         &self,
         audio: &mut Vec<f32>,
         check: &crate::audio::qc::Check,
+        pcm: Option<&SourcePause>,
     ) -> Result<Vec<PauseMeasurement>, String> {
         if !check.ok() || !check.text_checked {
             return Err(fail(Status::Inapplicable, Reason::FailedQc));
         }
-        apply(&self.projection, &self.goals, audio, &check.timed)
+        apply_observed(&self.projection, &self.goals, audio, &check.timed, pcm)
     }
+
     pub(super) fn checked_pause<'a>(
         &'a self,
         take: &Take,
@@ -560,6 +597,7 @@ impl Line {
         duration: f64,
         check: &crate::audio::qc::Check,
         measured: &mut [PauseMeasurement],
+        pcm: Option<&SourcePause>,
     ) -> Result<(), String> {
         if !check.ok() || !check.text_checked {
             return Err(fail(Status::Inapplicable, Reason::FailedQc));
@@ -574,21 +612,20 @@ impl Line {
             if g.after != m.after || g.ms != m.target_ms {
                 return Err(stale());
             }
-            let [a, b] = result
-                .gap(g.after)
-                .map_err(|s| fail(s, Reason::AmbiguousRange))?;
-            let actual_ms = (b - a) * 1000.;
-            m.final_ms = Some(actual_ms.round() as u32);
-            // Never shorten the character's output. If its natural pause is
-            // too long, stop rather than certify a cadence we didn't match.
-            // A correctly sized gap somewhere else is not the authored edit.
-            // Enforce containment even if ordinary QC needed no allowance.
-            if !final_gap_matches(&result, g, m, [a, b]) {
+            let core = result
+                .pause_word_frames(&self.projection, &check.timed, g.after, SR)
+                .and_then(|(l, r, gap)| pcm?.observed(l, r, gap))
+                .ok_or_else(|| fail(Status::Inapplicable, Reason::FailedQc))?;
+            if !final_gap_matches(g, m, core) {
                 return Err(fail(Status::Inapplicable, Reason::FailedQc));
             }
+            m.final_ms =
+                Some((f64::from(core[1] - core[0]) * 1000. / f64::from(SR)).round() as u32);
         }
         Ok(())
     }
+
+
 }
 
 #[cfg(test)]
@@ -672,26 +709,109 @@ mod tests {
         let span = Some([0., 1.]);
         let mut goal = PauseGoal { after: 3, ms: 75 };
         let mut m = PauseMeasurement {
-            after: 3, target_ms: 75, dry_ms: 75, inserted_ms: 0, final_ms: None,
-            dry_frames: SR as usize * 75 / 1000, inserted_frames: None,
+            after: 3,
+            target_ms: 75,
+            dry_ms: 75,
+            inserted_ms: 0,
+            final_ms: None,
+            dry_frames: SR as usize * 75 / 1000,
+            inserted_frames: None,
         };
         heard[1].1 = 0.25;
         let touching = line::compare(&p, &heard, span, span).unwrap();
         assert_eq!(touching.gap(3).unwrap(), [0.25, 0.25]);
-        assert!(!final_gap_matches(&touching, &goal, &m, touching.gap(3).unwrap()));
+        assert!(touching.pause_word_frames(&p, &heard, 3, SR).is_none());
+        assert!(!final_gap_matches(&goal, &m, [6000, 6000]));
 
         heard[1].1 = 0.5;
         goal.ms = 250;
-        m.inserted_frames = Some([SR as usize * 30 / 100, SR as usize * 40 / 100]);
+        m.inserted_frames = Some([7200, 9600]);
         let adjacent = line::compare(&p, &heard, span, span).unwrap();
-        assert!(final_gap_matches(&adjacent, &goal, &m, adjacent.gap(3).unwrap()));
-
-        // A separately timed sentence punctuation token has not been permitted
-        // by lexical_pause_timings, so it cannot authorize an inserted span.
+        assert!(adjacent.pause_word_frames(&p, &heard, 3, SR).is_some());
+        assert!(final_gap_matches(&goal, &m, [6000, 12000]));
+        assert!(!final_gap_matches(&goal, &m, [7201, 12000]));
         heard.insert(1, (".".into(), 0.29, 0.31));
         let interrupted = line::compare(&p, &heard, span, span).unwrap();
-        assert_eq!(interrupted.gap(3).unwrap(), [0.25, 0.5]);
-        assert!(!final_gap_matches(&interrupted, &goal, &m, interrupted.gap(3).unwrap()));
+        assert!(interrupted.pause_word_frames(&p, &heard, 3, SR).is_none());
+    }
+
+    #[test]
+    fn output_pause_keeps_exact_ru_and_zh_clause_punctuation() {
+        let (_, mut audio, _) = fixture();
+        for (lang, text, left, right, punc) in [
+            ("ru", "Мама, дальше.", "Мама", "дальше", ","),
+            ("zh", "一样，如果。", "一样", "如果", "，"),
+        ] {
+            let p = prepare(
+                text,
+                &speech_text::prep::Opts {
+                    lang,
+                    voice: None,
+                    engine: "qwen3-tts",
+                    entries: &[],
+                    normalize: true,
+                    normalize_off: &[],
+                },
+                speech_text::adapter::Adapter::Plain {
+                    acute: true,
+                    own: &[],
+                },
+                |s| Ok(s.into()),
+            )
+            .unwrap();
+            let rows = vec![
+                (left.into(), 0., 0.25),
+                (punc.into(), 0.29, 0.31),
+                (right.into(), 0.5, 0.8),
+            ];
+            let goal = PauseGoal {
+                after: left.chars().count() as u32,
+                ms: 250,
+            };
+            assert_eq!(
+                apply(&p, std::slice::from_ref(&goal), &mut audio, &rows).unwrap()[0].dry_ms,
+                250
+            );
+            let mut false_punctuation = rows;
+            false_punctuation[1].0 = ";".to_owned();
+            assert!(apply(&p, &[goal], &mut audio, &false_punctuation).is_err());
+        }
+    }
+
+    #[test]
+    fn staged_flac_native_evidence_uses_original_file_hash_and_sample_count() {
+        let (_, audio, _) = fixture();
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("candidate-12.flac");
+        let wav = tmp.path().join("samples.wav");
+        crate::audio::wavio::write_mono_f32(&wav, &audio, SR).unwrap();
+        crate::audio::media::encode_acting_flac_bounded(
+            &wav,
+            &path,
+            std::time::Duration::from_secs(10),
+            || Ok(()),
+        )
+        .unwrap();
+        let take = Take {
+            source: "acting_candidate".into(),
+            duration: 1.,
+            bytes: std::fs::metadata(&path).unwrap().len(),
+            ..Default::default()
+        };
+        let hash = source::hash(&path).unwrap();
+        let actual = staged_pause_evidence(&path, &take, audio.len(), &hash, &|| false).unwrap();
+        assert_eq!(
+            actual.observed([0, 6000], [12000, 19200], [6000, 12000]),
+            Some([6000, 12000])
+        );
+        assert!(staged_pause_evidence(&path, &take, audio.len() - 1, &hash, &|| false).is_err());
+        assert!(staged_pause_evidence(&path, &take, audio.len(), "different", &|| false).is_err());
+        assert_eq!(
+            staged_pause_evidence(&path, &take, audio.len(), &hash, &|| true)
+                .err()
+                .as_deref(),
+            Some(crate::jobs::CANCELLED)
+        );
     }
 
     #[test]
@@ -714,7 +834,7 @@ mod tests {
     #[test]
     fn leaves_within_tolerance_dry_pause_unchanged_without_editing_sound() {
         let (p, mut audio, words) = fixture();
-        audio.fill(0.01); // No acoustically safe splice point.
+        audio[SR as usize/4..SR as usize/2].fill(0.001); // Quiet vs both flanks but not a digital-zero splice point.
         let original = audio.clone();
         let under = PauseGoal { after: 3, ms: 350 }; // Measured gap 250 ms.
         let exact = apply(&p, &[under], &mut audio, &words).unwrap();

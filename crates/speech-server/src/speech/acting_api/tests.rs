@@ -1524,6 +1524,8 @@ async fn inherited_apply_opens_private_and_retained_line_in_both_pilot_languages
     // output is supplied synthetically; no binary marker is ever loaded.
     for (lang, text, units, authored) in [
         ("ru", "Мама мыла раму.", ["Мама", "мыла", "раму"], None),
+        ("ru", "Мама, мыла раму.", ["Мама", "мыла", "раму"], None),
+        ("zh", "把信，放在桌上。", ["把信", "放在", "桌上"], None),
         ("zh", "把信放在桌上。", ["把信", "放在", "桌上"], None),
         ("ru", "Мама мыла раму.", ["Мама", "мыла", "раму"], Some(false)),
         ("zh", "把信放在桌上。", ["把信", "放在", "桌上"], Some(true)),
@@ -1621,8 +1623,12 @@ async fn inherited_apply_opens_private_and_retained_line_in_both_pilot_languages
         assert!(view["reading"]["languages"]["sampleLang"].is_null());
         let reading = view["reading"]["reading"].clone();
         assert_eq!(reading, json!(old_reading.selected));
-        let words = vec![(units[0].into(),0.05,0.2),(units[1].into(),0.4,0.55),(units[2].into(),0.63,0.9)];
-        let phrase = if lang == "ru" { "Мама мыла" } else { "把信放在" };
+        let mut words = vec![(units[0].into(),0.05,0.2),(units[1].into(),0.4,0.55),(units[2].into(),0.63,0.9)];
+        let clause=if text.contains(','){Some(",")}else if text.contains('，'){Some("，")}else{None};
+        if let Some(mark)=clause { words.insert(1,(mark.into(),0.22,0.28)); }
+        // A pause may contain a verified standalone comma; a marked phrase never crosses it.
+        let (phrase, focus_frame) = if clause.is_some() {(units[0],3000)}
+            else if lang == "ru" {("Мама мыла",9600)} else {("把信放在",9600)};
         let focus_key = format!("focus:0:{}", phrase.chars().count());
         // Real quiet only inside the first word boundary; the second
         // reported interval is deliberately loud. The independent character
@@ -1638,7 +1644,7 @@ async fn inherited_apply_opens_private_and_retained_line_in_both_pilot_languages
             v["timings"] = json!(view["timings"].as_array().unwrap().iter().map(|t|
                 json!({"id":t["id"],"from":t["from"],"to":t["to"]})).collect::<Vec<_>>());
             v["anchors"] = json!([{"kind":"pause","selection":view["timings"][0]["expected"],"audioFrame":7200},
-                {"kind":"focus","selection":{"from":0,"to":phrase.chars().count(),"expected":phrase},"audioFrame":9600}]);
+                {"kind":"focus","selection":{"from":0,"to":phrase.chars().count(),"expected":phrase},"audioFrame":focus_frame}]);
             v
         };
         let latest;

@@ -1447,6 +1447,7 @@ fn render_arm(
     take.bytes = std::fs::metadata(&tmp).map_err(|e| e.to_string())?.len();
     let (now, rev) = storage::load_with_revision(&p.workspace, pid)?;
     d.verify(p, pid, bid, &now, rev)?;
+    let line_input_hash = arm.line.as_ref().filter(|l| l.has_pauses()).map(|_| source::hash(&tmp)).transpose()?;
     let mut checked = check(project, b, &take, &tmp, None).inspect_err(|_| {
         if arm.line.is_some() {
             tracing::warn!(stage = "line_dry_check", "acting candidate rejected");
@@ -1455,7 +1456,13 @@ fn render_arm(
     let mut timing = None;
     if let Some(line) = &arm.line {
         let original = samples.len();
-        let mut measurements = line.render(&mut samples, &checked).inspect_err(|_| {
+        // Read the actual staged bytes for both recognition and acoustic verification.
+        // A focus-only plan does not need a decoder or a new pause-specific length cap.
+        let mut evidence = line_input_hash.as_ref().map(|hash| {
+            line::staged_pause_evidence(&tmp, &take, samples.len(), hash, &|| d.live().is_err())
+        }).transpose()?;
+        let mut published_hash = line_input_hash;
+        let mut measurements = line.render(&mut samples, &checked, evidence.as_ref()).inspect_err(|_| {
             tracing::warn!(
                 stage = "line_pause_edit",
                 text_checked = checked.text_checked,
@@ -1492,6 +1499,11 @@ fn render_arm(
                 tracing::warn!(stage = "line_edited_check", "acting candidate rejected");
             })?;
             reviewed.verify_output(&take, &final_wav)?;
+            let hash=source::hash(&final_wav)?;
+            evidence=Some(line::staged_pause_evidence(&final_wav,&take,samples.len(),&hash,&|| d.live().is_err())?);
+            // The held snapshot and the ASR proof refer to exactly the same bytes.
+            reviewed.verify_output(&take, &final_wav)?;
+            published_hash=Some(hash);
             let (now, rev) = storage::load_with_revision(&p.workspace, pid)?;
             d.verify(p, pid, bid, &now, rev)?;
             std::fs::remove_file(&tmp)
@@ -1505,7 +1517,10 @@ fn render_arm(
             / f64::from(SR);
         take.tidy = Some(kept);
         take.tidy_pauses = Some(kept);
-        line.final_check(take.duration, &checked, &mut measurements)
+        if let Some(hash) = published_hash {
+            if source::hash(&tmp)? != hash { return Err(stale()); }
+        }
+        line.final_check(take.duration, &checked, &mut measurements, evidence.as_ref())
             .inspect_err(|_| {
                 tracing::warn!(stage = "line_pause_verification", "acting candidate rejected");
             })?;

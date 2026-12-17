@@ -128,6 +128,11 @@ fn open_take(
     if !matches!(format.as_deref(), Some("wav" | "flac")) {
         return Err(FORMAT.into());
     }
+    let (file, bytes) = open_audio_file(&path, take.bytes, max_bytes)?;
+    Ok((file, bytes, format.ok_or(FORMAT)?))
+}
+
+fn open_audio_file(path: &Path, declared_bytes: u64, max_bytes: u64) -> Result<(File, u64), String> {
     let mut open = fs::OpenOptions::new();
     open.read(true);
     #[cfg(windows)]
@@ -137,7 +142,7 @@ fn open_take(
         // while reading the original source.
         open.custom_flags(0x00200000).share_mode(1);
     }
-    let file = open.open(&path).map_err(|_| DECODE)?;
+    let file = open.open(path).map_err(|_| DECODE)?;
     let m = file.metadata().map_err(|_| DECODE)?;
     #[cfg(windows)]
     {
@@ -147,13 +152,60 @@ fn open_take(
         }
     }
     let bytes = m.len();
-    if !m.is_file() || bytes == 0 || (take.bytes != 0 && take.bytes != bytes) {
+    if !m.is_file() || bytes == 0 || (declared_bytes != 0 && declared_bytes != bytes) {
         return Err(FORMAT.into());
     }
     if bytes > max_bytes {
         return Err(LIMIT.into());
     }
-    Ok((file, bytes, format.ok_or(FORMAT)?))
+    Ok((file, bytes))
+}
+
+/// Open a server-generated line-candidate FLAC, not a user path or a kept take.
+pub(in crate::speech) fn staged_line_pcm(
+    path: &Path,
+    take: &Take,
+    expected_frames: usize,
+    expected_rate: u32,
+    expected_hash: &str,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Vec<f32>, String> {
+    let cap = crate::performance::prosody_qc::MAX_SECONDS;
+    let name = path.file_name().and_then(|f| f.to_str()).ok_or(FORMAT)?;
+    let candidate = name
+        .strip_prefix("candidate-")
+        .and_then(|n| n.strip_suffix(".flac"))
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()));
+    if !(candidate || name == "checked-line.flac")
+        || take.source != "acting_candidate"
+        || take.cut.is_some()
+        || take.bytes == 0
+        || take.duration > cap as f64
+        || expected_frames > cap * expected_rate as usize
+        || !dub_core::proc::ffmpeg().is_absolute()
+        || !metadata(path)?.is_file()
+    {
+        return Err(FORMAT.into());
+    }
+    declared(take)?;
+    let (mut file, bytes) = open_audio_file(path, take.bytes, MAX_BYTES as u64)?;
+    if hash_open_take(&mut file, bytes, cancelled)? != expected_hash {
+        return Err(DECODE.into());
+    }
+    let (samples, rate, admissible) = flac(
+        file.try_clone().map_err(|_| DECODE)?,
+        bytes,
+        take,
+        cancelled,
+    )?;
+    if !admissible
+        || rate != expected_rate
+        || samples.len() != expected_frames
+        || hash_open_take(&mut file, bytes, cancelled)? != expected_hash
+    {
+        return Err(DECODE.into());
+    }
+    Ok(samples)
 }
 
 pub(in crate::speech) fn decode_kept_take_hashed(

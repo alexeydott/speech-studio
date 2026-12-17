@@ -30,6 +30,7 @@ pub struct Projection {
     pub map: RangeMap,
     boundaries: Vec<bool>,
     protected_pause_seams: Vec<u32>,
+    prepared_pause_seams: [Vec<u32>; 3],
     pub(crate) protected_compounds: Vec<ProtectedCompound>,
 }
 
@@ -478,10 +479,12 @@ impl Projection {
                 boundaries[step.src[0] as usize + 1..step.src[1] as usize].fill(false);
             }
         }
+        let seams = |compounds: &[ProtectedCompound]| -> Vec<u32> {
+            compounds.iter().flat_map(|c| c.seams.iter().flat_map(|&i| [i, i + 1])).collect()
+        };
+        let prepared_pause_seams = [n, u, e].map(|text| seams(&protected_compounds(text, ru)));
         let protected_compounds = protected_compounds(source, ru);
-        let protected_pause_seams = protected_compounds.iter()
-            .flat_map(|compound| compound.seams.iter().flat_map(|&after| [after, after + 1]))
-            .collect();
+        let protected_pause_seams = seams(&protected_compounds);
         Ok(Self {
             source: source.into(),
             normalized: n.into(),
@@ -495,6 +498,7 @@ impl Projection {
             },
             boundaries,
             protected_pause_seams,
+            prepared_pause_seams,
             protected_compounds,
         })
     }
@@ -569,7 +573,7 @@ impl Projection {
         if !self.permitted(after) || after == 0 || self.protected_pause_seams.binary_search(&after).is_ok() {
             return Err(Inapplicable);
         }
-        for (src, dst, map) in self.stages() {
+        for ((src, dst, map), seams) in self.stages().into_iter().zip(&self.prepared_pause_seams) {
             map.check(src, dst)?;
             let edge = map
                 .steps
@@ -594,6 +598,9 @@ impl Projection {
                         target = s.dst[1];
                     }
                 }
+            }
+            if seams.binary_search(&target).is_ok() {
+                return Err(Inapplicable);
             }
             after = target;
         }

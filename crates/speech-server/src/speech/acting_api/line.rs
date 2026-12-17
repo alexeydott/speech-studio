@@ -595,11 +595,7 @@ fn recheck(r: &mut Review, s: &Scope, v: &Value, wav: &[u8], editor: &Editor) ->
             .map_err(invalid)?;
             // Only a point on an exact neighbouring ASR pair may be checked
             // acoustically. The lexical clock alone is not proof of silence.
-            let intervals = c.observe_punctuation_words(f.to).and_then(|[left, right]| Some((
-                align::reported_frames(left, a.sample_rate)?,
-                align::reported_frames(right, a.sample_rate)?,
-                align::reported_frames([left[1],right[0]], a.sample_rate)?,
-            )));
+            let intervals = c.pause_word_frames(&r.src.projection, &r.words, f.to, a.sample_rate);
             let measured = intervals.and_then(|(left, right, gap)| {
                 // Word and gap are shrunk independently. Do not enlarge the
                 // fractional gap by reusing the inward ends of the words.

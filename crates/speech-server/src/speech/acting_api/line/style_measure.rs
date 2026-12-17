@@ -426,7 +426,7 @@ mod tests {
                         f64::from(end) / 16000. - 0.01,
                     ),
                 ],
-                anchors: vec![],
+                anchors: vec![], source_pause: None, pause_unverified: false, pause_cores: vec![],
             });
             id
         };

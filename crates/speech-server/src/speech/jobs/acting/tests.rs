@@ -1075,12 +1075,17 @@ fn reviewed_line_keeps_a_natural_pause_within_timing_tolerance() {
 fn reviewed_line_keeps_an_already_acceptable_shorter_pause_without_splicing() {
     // Natural measured gap 225 ms, target 300 ms. Do not demand a
     // splice window for a waveform that needs no corrective edit.
-    reviewed_line_timing(0.425, 0.425, 0., false, false, true);
+    reviewed_line_timing(0.425, 0.425, 0., true, false, true);
 }
 
 #[test]
 fn reviewed_line_preserves_one_gap_and_certifies_the_other_insertion() {
-    reviewed_line_timing(0.425, 0.425, 0., false, true, true);
+    reviewed_line_timing(0.425, 0.425, 0., true, true, true);
+}
+
+#[test]
+fn reviewed_line_rejects_loud_output_under_an_apparent_225ms_asr_pause() {
+    reviewed_line_timing(0.425, 0.425, 0., false, false, false);
 }
 
 #[test]
@@ -1172,7 +1177,7 @@ fn reviewed_line_timing(
                             0.
                         } else {
                             (i as f64 - 1.) * 0.35 + if shift { final_start } else { dry_start }
-                                + if mixed && shift && i >= 2 { 0.15 } else { 0. }
+                                + if mixed && shift && i >= 2 { 0.16 } else { 0. }
                         };
                         let start = start + if shift { shift_final_by } else { 0. };
                         (w.clone(), start, start + 0.2)
@@ -1195,7 +1200,16 @@ fn reviewed_line_timing(
     let p = s.load();
     let plan = ctx::frozen(&p, "b17", 1).unwrap();
     assert_eq!(plan.route, Route::TtsLine);
-    assert!(plan.provenance["line_timing"].contains("300"));
+    let measurements:Vec<Value>=serde_json::from_str(&plan.provenance["line_timing"]).unwrap();
+    for m in &measurements {
+        assert_eq!(m["target_ms"],300);
+        assert!(m["final_ms"].as_u64().unwrap().abs_diff(300)<=100);
+    }
+    if dry_start==0.425 {
+        // The ASR gap is 225 ms; complete PCM windows cover only 220 ms.
+        assert_eq!(measurements[0]["dry_ms"],220);
+        assert_eq!(measurements[0]["final_ms"],220);
+    }
     assert!(block(&p, "b17").unwrap().active.is_none());
     alive.store(false, Ordering::Release);
     assert!(s.use_first(&d).is_err());
@@ -1343,6 +1357,7 @@ fn reviewed_line_qc_allows_only_the_fresh_inserted_boundary() {
                         _ => {}
                     }
                 }
+                let original_rows=words.iter().map(|w|(w.word.clone(),w.start,w.end)).collect();
                 let mut q = qc_shared::heard_check_with_reviewed_gaps(
                     take,
                     &take.spoken,
@@ -1373,6 +1388,7 @@ fn reviewed_line_qc_allows_only_the_fresh_inserted_boundary() {
                         matches!(case, "wrong" | "oversized" | "dry_long_pause")
                     );
                 }
+                q.timed=original_rows;
                 assert!(flags.iter().any(|s| s == "quiet"));
                 let suspects = qc_shared::sound_check(&mut q, &take.spoken, &features, flags);
                 qc_shared::acting_suspects(&mut q, &take.spoken, "ru", suspects, None)?;
@@ -1384,11 +1400,11 @@ fn reviewed_line_qc_allows_only_the_fresh_inserted_boundary() {
                 Ok(q)
             },
         );
-        assert_eq!(checks, 2, "{case}");
+        assert_eq!(checks, if case=="clause_punctuation"{1}else{2}, "{case}");
         let p = s.load();
         let b = block(&p, "b17").unwrap();
         assert!(b.active.is_none() && b.approved_take.is_none());
-        if matches!(case, "exact" | "clause_punctuation") {
+        if case=="exact" {
             assert!(answer.is_ok(), "{answer:?}");
             assert_eq!(b.takes.len(), 1);
             assert!(b.takes[0].qc.as_ref().unwrap().ok());

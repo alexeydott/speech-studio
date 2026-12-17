@@ -3,6 +3,53 @@ use super::*;
 use serde_json::Value;
 use speech_text::pron_dict::Entry;
 
+#[test]
+fn recorded_pause_matches_standalone_clause_mark_in_both_readings_only() {
+    for (lang, text, words, mark) in [
+        ("ru", "Слушай, Андрей.", ["Слушай", "Андрей"], ","),
+        ("zh", "一样，如果。", ["一样", "如果"], "，"),
+    ] {
+        let p = Projection::from_prepared(text, &opts(lang, &[]), text, text).unwrap();
+        let after = words[0].chars().count() as u32;
+        for probe in [mark, if lang == "ru" { ";" } else { "、" }, "!", "…", "-"] {
+            let asr = vec![
+                (words[0].into(), 0.03, 0.2),
+                (probe.into(), 0.22, 0.28),
+                (words[1].into(), 0.4, 0.6),
+            ];
+            let c = line::compare(&p, &asr, Some([0., 0.7]), Some([0., 0.7])).unwrap();
+            assert_eq!(
+                c.pause_word_frames(&p, &asr, after, 16000).is_some(),
+                probe == mark
+            );
+            assert!(
+                c.observe_punctuation_words(after).is_none(),
+                "compound observations stay strict"
+            );
+        }
+    }
+}
+
+#[test]
+fn pause_cannot_split_a_compound_that_a_dictionary_creates() {
+    let original = "где то дальше";
+    let entries = [entry(" то", "-то")];
+    let p = prepare(original, &opts("ru", &entries), PLAIN, |s| Ok(s.into())).unwrap();
+    assert_eq!(p.pronounced, "где-то дальше");
+    assert!(p.protected_compounds.is_empty());
+    assert_eq!(p.pause(3), Err(Inapplicable));
+    assert_eq!(p.pause(6), Ok(6));
+    let rows = [
+        ("где".into(), 0., 0.2),
+        ("то".into(), 0.4, 0.6),
+        ("дальше".into(), 0.8, 1.),
+    ];
+    let c = line::compare(&p, &rows, Some([0., 1.]), Some([0., 1.])).unwrap();
+    assert!(c.exact());
+    assert!(c.pause_word_frames(&p, &rows, 3, 16000).is_none());
+    assert!(c.pause_word_frames(&p, &rows, 6, 16000).is_some());
+}
+
 fn opts<'a>(lang: &'a str, entries: &'a [Entry]) -> Opts<'a> {
     Opts {
         lang,

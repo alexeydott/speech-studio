@@ -6,10 +6,9 @@ use crate::performance::features::native_sample_clipped;
 pub(crate) struct SourcePause {
     rate: u32,
     origin: u32,
-    // All three masks index complete 10 ms native windows. Span uses the
-    // common 16 kHz analysis clock only as an integer window index.
-    quiet: [Vec<Span>; 3],
-    active: Vec<bool>,
+    // 10 ms native windows retained only for this verified recording.
+    // Thresholds are set from the two words at the chosen boundary, never from a faraway transient.
+    rms: Vec<f64>,
 }
 
 #[cfg(test)]
@@ -40,6 +39,44 @@ mod tests {
             observed.core([68796, 98784], [102312, 104076], [98784, 102312], 100000),
             None
         );
+    }
+
+    #[test]
+    fn unrelated_loud_peak_cannot_make_audible_interruptions_count_as_quiet() {
+        let pcm: Vec<_> = (0..16000)
+            .map(|i| {
+                let amp = match i {
+                    160..960 => 0.9,
+                    4800..8000 => 0.008,
+                    _ => 0.05,
+                };
+                amp * (i as f32 * 0.129).sin()
+            })
+            .collect();
+        let q = SourcePause::from_pcm(&pcm, 16000, || false).unwrap();
+        assert!(
+            q.observed([1600, 4800], [8000, 11200], [4800, 8000])
+                .is_none()
+        );
+        let mut quiet = pcm;
+        quiet[4800..8000].fill(0.);
+        assert_eq!(
+            SourcePause::from_pcm(&quiet, 16000, || false)
+                .unwrap()
+                .observed([1600, 4800], [8000, 11200], [4800, 8000]),
+            Some([4800, 8000])
+        );
+        quiet[160] = 1.;
+        assert!(SourcePause::from_pcm(&quiet, 16000, || false).is_none());
+    }
+
+    #[test]
+    fn nearby_quiet_with_both_loud_flanks_does_not_move_to_the_mark() {
+        let q = SourcePause::read(&wav(16000, 16000, &[[1600, 3200]]), 16000, 0, 16000, || {
+            false
+        })
+        .unwrap();
+        assert!(q.observed([0, 4800], [8000, 11200], [4800, 8000]).is_none());
     }
 
     #[test]
@@ -114,7 +151,36 @@ impl SourcePause {
             return None;
         }
         r.seek(origin).ok()?;
-        let mut input = r.samples::<i16>();
+        let input = r
+            .samples::<i16>()
+            .map(|s| s.ok().map(|v| f32::from(v) / 32768.));
+        Self::scan(input, rate, origin, length, stopped)
+    }
+
+    pub(crate) fn from_pcm(pcm: &[f32], rate: u32, stopped: impl Fn() -> bool) -> Option<Self> {
+        Self::scan(
+            pcm.iter().copied().map(Some),
+            rate,
+            0,
+            pcm.len().try_into().ok()?,
+            stopped,
+        )
+    }
+
+    fn scan(
+        mut input: impl Iterator<Item = Option<f32>>,
+        rate: u32,
+        origin: u32,
+        length: u32,
+        stopped: impl Fn() -> bool,
+    ) -> Option<Self> {
+        if !(8000..=96000).contains(&rate)
+            || length == 0
+            || length > MAX_SECONDS as u32 * rate
+            || stopped()
+        {
+            return None;
+        }
         let mut rms = Vec::with_capacity(MAX_SECONDS * 100);
         let edge = |i: u32| (u64::from(i) * u64::from(rate) / 100) as u32;
         let mut from = 0;
@@ -128,8 +194,8 @@ impl SourcePause {
             let to = edge(i).min(length);
             let mut sum = 0.;
             for _ in from..to {
-                let v = f32::from(input.next()?.ok()?) / 32768.;
-                if native_sample_clipped(v) {
+                let v = input.next()??;
+                if !v.is_finite() || native_sample_clipped(v) {
                     return None;
                 }
                 sum += f64::from(v).powi(2);
@@ -139,54 +205,87 @@ impl SourcePause {
             }
             from = to;
         }
-        let peak = rms.iter().copied().fold(0., f64::max);
-        let [strict, base, loose] = [32., 35., 38.].map(|below| {
-            let threshold = peak * 10f64.powf(-below / 20.);
-            rms.iter()
-                .map(|&v| v > 1e-6 && v >= threshold)
-                .collect::<Vec<_>>()
-        });
-        Some(Self {
-            rate,
-            origin,
-            quiet: [
-                inner_quiet(&strict),
-                inner_quiet(&base),
-                inner_quiet(&loose),
-            ],
-            active: strict,
-        })
+        Some(Self { rate, origin, rms })
     }
 
-    fn native(&self, logical: usize) -> u32 {
-        // Only complete windows are emitted by inner_quiet/common_quiet.
-        self.origin + ((logical / HOP) as u64 * u64::from(self.rate) / 100) as u32
+    fn edge(&self, window: usize) -> u32 {
+        self.origin + (window as u64 * u64::from(self.rate) / 100) as u32
     }
 
-    fn active_flank(&self, from: u32, to: u32) -> bool {
-        // A complete 40 ms run within the adjacent word, using the existing
-        // compound observation's flank policy. Don't count a partial window.
-        let mut start = None;
-        for (i, &active) in self.active.iter().enumerate() {
-            let (a, b) = (self.native(i * HOP), self.native((i + 1) * HOP));
-            if b <= from {
-                continue;
-            }
-            if a >= to {
-                break;
-            }
-            if active && from <= a && b <= to {
-                let first = *start.get_or_insert(a);
-                if u64::from(b - first) * 1000
-                    >= u64::from(self.rate) * super::super::compound_qc::MIN_FLANK_SPEECH_MS as u64
-                {
-                    return true;
+    fn complete(&self, from: u32, to: u32) -> Option<std::ops::Range<usize>> {
+        // Ceil/floor on the same integer grid, including non-divisible native 22.05 kHz.
+        let n = self.rms.len();
+        let partition = |pred: &dyn Fn(u32) -> bool| {
+            let (mut lo, mut hi) = (0, n + 1);
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                if pred(self.edge(mid)) {
+                    lo = mid + 1;
+                } else {
+                    hi = mid;
                 }
-            } else {
-                start = None;
+            }
+            lo
+        };
+        let a = partition(&|x| x < from);
+        let b = partition(&|x| x <= to).checked_sub(1)?;
+        (a < b && b <= self.rms.len()).then_some(a..b)
+    }
+
+    fn flank_level(&self, windows: std::ops::Range<usize>) -> Option<f64> {
+        let n = (super::super::compound_qc::MIN_FLANK_SPEECH_MS as usize).div_ceil(10);
+        let best = self
+            .rms
+            .get(windows)?
+            .windows(n)
+            .map(|r| r.iter().copied().fold(f64::INFINITY, f64::min))
+            .fold(0., f64::max);
+        (best > 1e-6).then_some(best)
+    }
+
+    pub(crate) fn observed(
+        &self,
+        left: [u32; 2],
+        right: [u32; 2],
+        [a, b]: [u32; 2],
+    ) -> Option<[u32; 2]> {
+        if left[1] > a || b > right[0] || a >= b {
+            return None;
+        }
+        let flank = self.rate * super::super::compound_qc::FLANK_WINDOW_MS as u32 / 1000;
+        let l = self.complete(left[0].max(left[1].saturating_sub(flank)), left[1])?;
+        let r = self.complete(right[0], right[1].min(right[0].saturating_add(flank)))?;
+        let local = self
+            .flank_level(l.clone())?
+            .min(self.flank_level(r.clone())?);
+        let levels = self.rms.get(l.start..r.end)?;
+        let native = |t: usize| self.edge(l.start + t / HOP);
+        let spans = [32., 35., 38.].map(|d| {
+            let cut = local * 10f64.powf(-d / 20.);
+            let mask = levels
+                .iter()
+                .map(|&v| v > 1e-6 && v >= cut)
+                .collect::<Vec<_>>();
+            inner_quiet(&mask)
+        });
+        let mut one = [Span::from(0..0); 3];
+        for (slot, mask) in one.iter_mut().zip(&spans) {
+            let mut hits = mask
+                .iter()
+                .copied()
+                .filter(|s| native(s.start_sample) < b && a < native(s.end_sample));
+            *slot = hits.next()?;
+            if hits.next().is_some() {
+                return None;
             }
         }
-        false
+        let [strict, base, loose] = one;
+        let core = common_quiet(base, &[strict], &[loose])?.span;
+        let (from, to) = (native(core.start_sample), native(core.end_sample));
+        (a <= from
+            && to <= b
+            && u64::from(to - from) * 1000 >= u64::from(self.rate) * (MIN_QUIET / HOP * 10) as u64)
+            .then_some([from, to])
     }
 
     pub(crate) fn core(
@@ -196,43 +295,7 @@ impl SourcePause {
         gap: [u32; 2],
         clicked: u32,
     ) -> Option<[u32; 2]> {
-        let [a, b] = gap;
-        if left[1] > a || b > right[0] {
-            return None;
-        }
-        if !(a..b).contains(&clicked) {
-            return None;
-        }
-        let flank = self.rate * super::super::compound_qc::FLANK_WINDOW_MS as u32 / 1000;
-        if !self.active_flank(left[0].max(left[1].saturating_sub(flank)), left[1])
-            || !self.active_flank(right[0], right[1].min(right[0].saturating_add(flank)))
-        {
-            return None;
-        }
-        let mut one = [Span::from(0..0); 3];
-        for (slot, mask) in one.iter_mut().zip(&self.quiet) {
-            let mut hits = mask
-                .iter()
-                .copied()
-                .filter(|s| self.native(s.start_sample) < b && a < self.native(s.end_sample));
-            let Some(only) = hits.next() else {
-                return None;
-            };
-            if hits.next().is_some() {
-                return None;
-            }
-            *slot = only;
-        }
-        let [strict, base, loose] = one;
-        let Some(core) = common_quiet(base, &[strict], &[loose]) else {
-            return None;
-        };
-        let from = self.native(core.span.start_sample);
-        let to = self.native(core.span.end_sample);
-        (a <= from
-            && to <= b
-            && (from..to).contains(&clicked)
-            && u64::from(to - from) * 1000 >= u64::from(self.rate) * (MIN_QUIET / HOP * 10) as u64)
-            .then_some([from, to])
+        let [a, b] = self.observed(left, right, gap)?;
+        (a..b).contains(&clicked).then_some([a, b])
     }
 }

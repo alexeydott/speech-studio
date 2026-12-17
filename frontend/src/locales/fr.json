@@ -125,7 +125,7 @@
     "sessionOnly": "La prise de session sert uniquement à la vérification, pas à la génération.",
     "reopened": "Prise enregistrée dans le projet. Analysez-la et confirmez-la à nouveau avant de générer une prise.",
     "recheckRequired": "Revérifiez la prise. Modifier les mots ou les temps ne valide pas un écart.",
-    "sourcePauseUnverified": "L’enregistrement ne confirme pas de pause silencieuse à cet endroit. Écoutez les deux mots, puis choisissez un autre point ou retirez le repère. L’audio n’a pas changé.",
+    "sourcePauseUnverified": "L’enregistrement ne confirme pas de pause silencieuse à cet endroit. Écoutez les deux mots, puis choisissez un autre point ou retirez le repère. L’audio n’a pas changé. Si l’enregistrement dépasse 24 secondes ou présente de la saturation, utilisez un extrait plus court et sans distorsion.",
     "pronunciationRequired": "Confirmez d’abord la langue parlée et la prononciation.",
     "wer": "Taux d’erreur par mot : {{percent}}%",
     "cer": "Taux d’erreur par caractère : {{percent}}%",
