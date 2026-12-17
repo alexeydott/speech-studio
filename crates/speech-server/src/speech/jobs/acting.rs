@@ -1346,7 +1346,14 @@ fn render_arm(
     if let Some(line) = &arm.line {
         let original = samples.len();
         let mut measurements = line.render(&mut samples, &checked).inspect_err(|_| {
-            tracing::warn!(stage = "line_pause_edit", "acting candidate rejected");
+            tracing::warn!(
+                stage = "line_pause_edit",
+                text_checked = checked.text_checked,
+                text_passed = checked.passed,
+                acoustic_rejected = !checked.issues.is_empty(),
+                voice_rejected = checked.similar == Some(false),
+                "acting candidate rejected"
+            );
         })?;
         if samples.len() != original {
             let (now, rev) = storage::load_with_revision(&p.workspace, pid)?;
