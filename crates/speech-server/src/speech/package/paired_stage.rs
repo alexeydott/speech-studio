@@ -662,3 +662,28 @@ impl PairView {
         fault()
     }
 }
+
+impl PairRoots {
+    /// Only call with this operation's OS lease, after verifying the authority
+    /// either did not commit or both public stores are completely available.
+    pub(super) fn retire_private(&self, tx: &Id) -> io::Result<()> {
+        tx.validate()?;
+        let mut result = Ok(());
+        for root in [&self.workspace_private, &self.library_private] {
+            let directory = root.join(tx.as_str());
+            match root_metadata(&directory) {
+                Ok(metadata) if metadata.is_dir() => {
+                    // Targets are exactly private-root/<validated transaction
+                    // UUID>, never a project/voice name or a public path.
+                    if let Err(error) = std::fs::remove_dir_all(&directory) {
+                        result = Err(error);
+                    }
+                }
+                Ok(_) => result = Err(io_invalid("invalid private archive cleanup target")),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => result = Err(error),
+            }
+        }
+        result
+    }
+}

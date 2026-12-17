@@ -51,6 +51,8 @@ pub(crate) struct Placement {
     pub(crate) pid: String,
     pub(crate) voices: Vec<String>,
     pub(crate) reused: Vec<String>,
+    pub(crate) request_key: Option<String>,
+    pub(crate) returned_voices: Vec<String>,
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -175,6 +177,15 @@ fn validate_placement(p: &Placement) -> io::Result<()> {
     if p.workspace_key.len() != 64 || !p.workspace_key.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(invalid("invalid archive workspace identity"));
     }
+    if p.request_key
+        .as_ref()
+        .is_some_and(|key| key.len() != 64 || !key.bytes().all(|b| b.is_ascii_hexdigit()))
+        || p.returned_voices
+            .iter()
+            .any(|name| !p.voices.contains(name))
+    {
+        return Err(invalid("invalid archive request receipt"));
+    }
     let mut aliases = std::collections::BTreeSet::new();
     if p.voices.iter().chain(&p.reused).any(|name| {
         crate::voices::check_name(name).as_deref() != Ok(name.as_str())
@@ -185,23 +196,28 @@ fn validate_placement(p: &Placement) -> io::Result<()> {
     Ok(())
 }
 
+fn placement_aliases(p: &Placement) -> std::collections::HashSet<String> {
+    p.voices
+        .iter()
+        .chain(&p.reused)
+        .flat_map(|name| crate::voices::namespace::voice_alias_slots(name))
+        .collect()
+}
+
 fn read_index(root: &Path) -> io::Result<PlacementIndex> {
     let index: PlacementIndex = document(&root.join(INDEX), MAX_INDEX)?.unwrap_or_default();
     let mut txs = std::collections::BTreeSet::new();
     let mut projects = std::collections::BTreeSet::new();
-    let mut voices = std::collections::BTreeSet::new();
+    let mut voices = std::collections::HashSet::new();
     for placement in &index.pending {
         validate_placement(placement)?;
         if !txs.insert(&placement.tx)
             || !projects.insert((&placement.workspace_key, placement.pid.to_ascii_uppercase()))
-            || placement
-                .voices
-                .iter()
-                .chain(&placement.reused)
-                .any(|name| !voices.insert(voice_slot(name)))
+            || !voices.is_disjoint(&placement_aliases(placement))
         {
             return Err(invalid("conflicting archive namespace reservations"));
         }
+        voices.extend(placement_aliases(placement));
     }
     Ok(index)
 }
@@ -353,13 +369,12 @@ impl ReadScope<'_> {
     }
 
     pub(crate) fn voice(&self, name: &str) -> io::Result<ImportVisibility> {
-        let slot = voice_slot(name);
-        let Some(p) = self
-            .index
-            .pending
-            .iter()
-            .find(|p| p.voices.iter().any(|name| voice_slot(name) == slot))
-        else {
+        let aliases = crate::voices::namespace::voice_alias_slots(name);
+        let Some(p) = self.index.pending.iter().find(|p| {
+            p.voices.iter().any(|name| {
+                !aliases.is_disjoint(&crate::voices::namespace::voice_alias_slots(name))
+            })
+        }) else {
             return Ok(ImportVisibility::Legacy);
         };
         Ok(if complete(self.root, p)? {
@@ -434,13 +449,7 @@ pub(crate) fn lock_voice_namespace(library: &Path) -> io::Result<NamespaceGuard>
 
 impl NamespaceGuard {
     pub(crate) fn voice_claimed(&self, name: &str) -> io::Result<bool> {
-        let slot = voice_slot(name);
-        Ok(read_index(&self.root)?.pending.iter().any(|p| {
-            p.voices
-                .iter()
-                .chain(&p.reused)
-                .any(|name| voice_slot(name) == slot)
-        }))
+        self.any_voice_claimed(&[name])
     }
 
     pub(crate) fn project_claimed(&self, workspace: &Path, pid: &str) -> io::Result<bool> {
@@ -524,6 +533,8 @@ impl NamespaceGuard {
         tx: journal::Id,
         voices: Vec<String>,
         reused: Vec<String>,
+        request_key: Option<String>,
+        returned_voices: Vec<String>,
     ) -> io::Result<Placement> {
         validate_pid(pid)?;
         fs::create_dir_all(workspace)?;
@@ -533,6 +544,8 @@ impl NamespaceGuard {
             pid: pid.into(),
             voices,
             reused,
+            request_key,
+            returned_voices,
         };
         validate_placement(&placement)?;
         if self.project_claimed(workspace, pid)? || safe_metadata(&workspace.join(pid))?.is_some() {
@@ -542,19 +555,15 @@ impl NamespaceGuard {
             ));
         }
         let mut index = read_index(&self.root)?;
-        let names = |p: &Placement| {
-            p.voices
-                .iter()
-                .chain(&p.reused)
-                .map(|name| voice_slot(name))
-                .collect::<std::collections::BTreeSet<_>>()
-        };
-        let new_names = names(&placement);
+        let new_names = placement_aliases(&placement);
         if index.pending.iter().any(|entry| {
             entry.tx == placement.tx
                 || (entry.workspace_key == placement.workspace_key
                     && entry.pid.eq_ignore_ascii_case(&placement.pid))
-                || !names(entry).is_disjoint(&new_names)
+                || (entry.workspace_key == placement.workspace_key
+                    && placement.request_key.is_some()
+                    && entry.request_key == placement.request_key)
+                || !placement_aliases(entry).is_disjoint(&new_names)
         }) {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
@@ -579,6 +588,18 @@ impl NamespaceGuard {
         Ok(placement)
     }
 
+    pub(super) fn pending_request(
+        &self,
+        workspace: &Path,
+        key: &str,
+    ) -> io::Result<Option<Placement>> {
+        let binding = workspace_key(workspace)?;
+        Ok(read_index(&self.root)?
+            .pending
+            .into_iter()
+            .find(|p| p.workspace_key == binding && p.request_key.as_deref() == Some(key)))
+    }
+
     pub(crate) fn journal(&self) -> io::Result<journal::Journal> {
         journal::Journal::open(&ensure_private(&self.root, "decisions")?)
     }
@@ -595,6 +616,8 @@ pub(crate) fn reserve_fixture_pending(
         pid,
         journal::Id::new(),
         voices.iter().map(|name| name.to_string()).collect(),
+        Vec::new(),
+        None,
         Vec::new(),
     )?;
     Ok(())
@@ -744,13 +767,13 @@ impl ArchiveStores {
 
 impl NamespaceGuard {
     pub(crate) fn any_voice_claimed(&self, names: &[&str]) -> io::Result<bool> {
-        let slots: std::collections::BTreeSet<_> =
-            names.iter().map(|name| voice_slot(name)).collect();
-        Ok(read_index(&self.root)?.pending.iter().any(|p| {
-            p.voices
-                .iter()
-                .chain(&p.reused)
-                .any(|name| slots.contains(&voice_slot(name)))
-        }))
+        let slots: std::collections::HashSet<_> = names
+            .iter()
+            .flat_map(|name| crate::voices::namespace::voice_alias_slots(name))
+            .collect();
+        Ok(read_index(&self.root)?
+            .pending
+            .iter()
+            .any(|p| !slots.is_disjoint(&placement_aliases(p))))
     }
 }

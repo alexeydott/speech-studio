@@ -4,7 +4,7 @@ use crate::{
     speech::archive_import::{self as control, journal},
     voices::zip_plan,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::io;
 use std::path::PathBuf;
@@ -46,35 +46,9 @@ fn stamp(library: &Path, name: &str) -> io::Result<Vec<DedupFile>> {
     Ok(result)
 }
 
-// Temporary raw allocator while the namespace writer wave supplies its shared
-// helper. Public visibility filters must never be used to allocate a name.
-fn raw_voice_slots(library: &Path) -> io::Result<BTreeSet<String>> {
-    let mut slots = BTreeSet::new();
-    for dir in [library.to_owned(), library.join(".originals")] {
-        let files = match fs::read_dir(dir) {
-            Ok(files) => files,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(e),
-        };
-        for file in files {
-            let item = file?;
-            let name = item.file_name().to_string_lossy().into_owned();
-            slots.insert(control::voice_slot(&name));
-            // Include possible primary and compound legacy sidecars.
-            if let Some((base, _)) = name.rsplit_once('.') {
-                slots.insert(control::voice_slot(base));
-                if let Some((base, _)) = base.rsplit_once('.') {
-                    slots.insert(control::voice_slot(base));
-                }
-            }
-        }
-    }
-    Ok(slots)
-}
-
 fn allocate_voice(
     source: &str,
-    occupied: &mut BTreeSet<String>,
+    occupied: &mut HashSet<String>,
     guard: &control::NamespaceGuard,
 ) -> io::Result<String> {
     for number in 1..=10_000 {
@@ -83,9 +57,10 @@ fn allocate_voice(
         } else {
             format!("{source} {number}")
         };
-        let slot = control::voice_slot(&name);
-        if !occupied.contains(&slot) && !guard.voice_claimed(&name)? {
-            occupied.insert(slot);
+        let aliases = crate::voices::namespace::voice_alias_slots(&name);
+        let candidates: Vec<_> = aliases.iter().map(String::as_str).collect();
+        if aliases.is_disjoint(occupied) && !guard.any_voice_claimed(&candidates)? {
+            occupied.extend(aliases);
             return Ok(name);
         }
     }
@@ -114,6 +89,7 @@ fn recover_one(
             stores
                 .lock_namespace()?
                 .abort_before_commit(&p.workspace, placement)?;
+            cleanup_private(&roots, &placement.tx);
             return Ok(false);
         }
     };
@@ -130,7 +106,17 @@ fn recover_one(
     stores
         .lock_namespace()?
         .finish(&p.workspace, placement, &committed)?;
+    cleanup_private(&roots, &placement.tx);
     Ok(true)
+}
+
+fn cleanup_private(roots: &PairRoots, tx: &journal::Id) {
+    if roots.retire_private(tx).is_err() {
+        tracing::warn!(
+            transaction = tx.as_str(),
+            "private archive stage cleanup pending"
+        );
+    }
 }
 
 pub(super) fn recover(p: &SpeechPaths) -> io::Result<()> {
@@ -183,9 +169,49 @@ pub(super) fn run(
         }
     }
 
-    let guard = store.lock_namespace().map_err(|e| e.to_string())?;
+    // Provision the authority before acquiring the new operation lease, so
+    // startup recovery and foreground imports share operation->namespace order.
+    drop(store.lock_namespace().map_err(|e| e.to_string())?);
     let _operation = store.operation_lock(&tx).map_err(|e| e.to_string())?;
-    let mut used = raw_voice_slots(&p.voices_dir).map_err(|e| e.to_string())?;
+    let mut guard = store.lock_namespace().map_err(|e| e.to_string())?;
+    if let Some(previous) = guard
+        .pending_request(&p.workspace, &plan.request_key)
+        .map_err(|e| e.to_string())?
+    {
+        drop(guard);
+        let pending_message = || {
+            format!(
+                "speechproj: import finalization pending ({})",
+                previous.tx.as_str()
+            )
+        };
+        let Some(_previous_operation) = store
+            .try_operation_lock(&previous.tx)
+            .map_err(|e| e.to_string())?
+        else {
+            return Err(pending_message());
+        };
+        if store
+            .pending()
+            .map_err(|e| e.to_string())?
+            .contains(&previous)
+        {
+            match recover_one(&store, p, &previous, || Ok(())) {
+                Ok(true) => return Ok((previous.pid, previous.returned_voices)),
+                Ok(false) => {} // Abandoned before the irreversible decision.
+                Err(_) => return Err(pending_message()),
+            }
+        } else if matches!(
+            store
+                .lock_namespace()
+                .and_then(|g| g.journal()?.decision(&previous.tx)),
+            Ok(journal::Decision::Committed(_))
+        ) {
+            return Ok((previous.pid, previous.returned_voices));
+        }
+        guard = store.lock_namespace().map_err(|e| e.to_string())?;
+    }
+    let mut used = crate::voices::namespace::raw_occupied_slots(&p.voices_dir)?;
     let mut owned = BTreeMap::new();
     let mut reused = Vec::new();
     for group in groups.iter() {
@@ -213,6 +239,8 @@ pub(super) fn run(
             tx.clone(),
             owned.values().cloned().collect(),
             reused,
+            Some(plan.request_key.clone()),
+            renamed.clone(),
         )
         .map_err(|e| e.to_string())?;
     drop(guard);
@@ -291,6 +319,18 @@ pub(super) fn run(
                     guard
                         .abort_before_commit(&p.workspace, &placement)
                         .map_err(|e| e.to_string())?;
+                    drop(guard);
+                    if let Ok((journal, workspace_private, library_private)) = store.staging_roots()
+                    {
+                        cleanup_private(
+                            &PairRoots {
+                                journal,
+                                workspace_private,
+                                library_private,
+                            },
+                            &tx,
+                        );
+                    }
                     Err(error.to_string())
                 }
                 Ok(journal::Decision::Committed(_)) | Err(_) => {
@@ -320,7 +360,7 @@ mod tests {
         let (root, p, package, inherited) = fixture();
         let store = control::ArchiveStores::open(&p.workspace, &p.voices_dir).unwrap();
         let interrupted = Cell::new(false);
-        let result = super::super::import_archive_fixture_with_hook(&p, &package, || {
+        let result = crate::speech::import_archive_fixture_with_hook(&p, &package, || {
             interrupted.set(true);
             let placement = store.pending()?.pop().expect("pending reservation");
             assert!(p.voices_dir.join("Synthetic 2.txt").is_file()); // one physical raw link
@@ -346,9 +386,14 @@ mod tests {
         assert!(interrupted.get());
         assert!(result.unwrap_err().contains("finalization pending"));
         let [pending]: [control::Placement; 1] = store.pending().unwrap().try_into().unwrap();
-        recover(&p).unwrap();
+        let already = crate::speech::package::unpack(&p, &package).unwrap();
+        assert_eq!(already.0, pending.pid);
+        assert_eq!(already.1, ["Synthetic 2"]);
         recover(&p).unwrap();
         assert!(store.pending().unwrap().is_empty());
+        let (_, workspace_stage, library_stage) = store.staging_roots().unwrap();
+        assert!(!workspace_stage.join(pending.tx.as_str()).exists());
+        assert!(!library_stage.join(pending.tx.as_str()).exists());
         assert_eq!(
             store.voice_visibility("Synthetic 2").unwrap(),
             control::ImportVisibility::Legacy
@@ -373,7 +418,7 @@ mod tests {
         let (_root, p, package, inherited) = fixture();
         let foreign = p.voices_dir.join("Synthetic 2.wav");
         let fault_once = Cell::new(false);
-        let result = super::super::import_archive_fixture_with_hook(&p, &package, || {
+        let result = crate::speech::import_archive_fixture_with_hook(&p, &package, || {
             if !fault_once.replace(true) {
                 // A raw unmanaged writer ignores reservations. Matching bytes
                 // still do not prove that the file belongs to this transaction.

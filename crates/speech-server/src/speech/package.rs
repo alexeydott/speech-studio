@@ -449,6 +449,7 @@ pub fn unpack(p: &SpeechPaths, bytes: &[u8]) -> Result<(String, Vec<String>), St
 }
 
 struct PreparedArchive {
+    request_key: String,
     manifest: Manifest,
     project: SpeechProject,
     entries: BTreeMap<String, Vec<u8>>,
@@ -459,7 +460,8 @@ struct PreparedArchive {
 /// Decode and validate the reviewed archive without consulting either store.
 /// A later stager can consume this plan without entering the live project writer.
 fn prepare_archive(bytes: &[u8], include: &[String], reviewed_sha256: Option<&str>) -> Result<PreparedArchive, String> {
-    if !include.is_empty() && reviewed_sha256 != Some(sha(bytes).as_str()) {
+    let digest = sha(bytes);
+    if !include.is_empty() && reviewed_sha256 != Some(digest.as_str()) {
         return Err("performance: conflict: archive not reviewed".into());
     }
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|_| t!("speechproj-not-a-package"))?;
@@ -545,7 +547,9 @@ fn prepare_archive(bytes: &[u8], include: &[String], reviewed_sha256: Option<&st
         super::acting::detach(perf,include,crate::performance::types::Availability::Detached);
         super::acting::redact_line_archive(perf);
     }
-    Ok(PreparedArchive { manifest, project, entries, assets, recordings })
+    let approved: BTreeSet<_> = include.iter().collect();
+    let request_key = sha(&serde_json::to_vec(&(digest, approved)).map_err(|e| e.to_string())?);
+    Ok(PreparedArchive { request_key, manifest, project, entries, assets, recordings })
 }
 
 pub fn unpack_reviewed(
@@ -555,7 +559,7 @@ pub fn unpack_reviewed(
     if prepared.entries.contains_key("voices.zip") {
         return paired_import::run(p, prepared, || Ok(()));
     }
-    let PreparedArchive { manifest, mut project, entries, assets, recordings } = prepared;
+    let PreparedArchive { manifest, mut project, entries, assets, recordings, .. } = prepared;
     if !manifest.take_keys.is_empty() {
         restore_take_keys(p, &mut project, &manifest.take_keys);
     }
