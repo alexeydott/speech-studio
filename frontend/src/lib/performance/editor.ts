@@ -1,6 +1,7 @@
 import type { LineProfile, LineScope } from "./lineEditor";
 import type { ProposalActions } from "./proposals";
 import type { BatchActions } from "./batch";
+import type { JevMode, JevReport } from "./jev";
 import type { Comparison } from "../directorReview";
 import { createContext, useContext } from "react";
 import type { CaptureDriver } from "../../components/performance/SampleCapture";
@@ -50,7 +51,7 @@ export interface ActingScope {
   source: Source;
   previous?: { block: string; take: number };
   unavailable?: string;
-  pairs?: ReadonlyMap<number, { planId: string; reason?: string; reattestCompare?: (signal: AbortSignal) => Promise<Comparison>; clearReattestation?: () => void; evidence?: (comparison: Comparison, signal: AbortSignal) => Promise<TakeEvidence>; approve?: (comparison: Comparison, signal: AbortSignal) => Promise<void> }>;
+  pairs?: ReadonlyMap<number, { planId: string; reason?: string; reattestCompare?: (signal: AbortSignal) => Promise<Comparison>; clearReattestation?: () => void; advisory?: (comparison: Comparison, mode: JevMode, signal: AbortSignal) => Promise<JevReport>; evidence?: (comparison: Comparison, signal: AbortSignal) => Promise<TakeEvidence>; approve?: (comparison: Comparison, signal: AbortSignal) => Promise<void> }>;
   first?: { take: number; reason?: string; use?: (signal: AbortSignal) => Promise<void> };
   capture?: CaptureDriver;
   line?: LineScope;

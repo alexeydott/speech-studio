@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 export const actingHelpTopics = [
   "style","source","storage","recording","trim","scene","cue","batch","resume","losses","pair",
-  "first","history","approve","evidence","line","anchors","retain","privateAudio","conversion",
+  "first","history","approve","evidence","line","anchors","retain","privateAudio","conversion","jev",
 ] as const;
 export type ActingHelpTopic = typeof actingHelpTopics[number];
 

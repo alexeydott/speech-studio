@@ -1,3 +1,4 @@
+import { jevComparison, projectJev, type JevMode } from "./jev";
 import type { Comparison } from "../directorReview";
 import { api, apiFetch, BASE } from "../api";
 import { followJob } from "../followJob";
@@ -16,7 +17,7 @@ export type ScopeRead = Pick<ActingScope, "key" | "binding" | "effectiveStyle" |
   pairs?: Candidate[];
   first?: Candidate;
 };
-export type ContextRead = Pick<Session, "nonce" | "revision"> & { styles: StyleRevision[]; blocks: Record<string, ScopeRead>; lineEnabled?: boolean; linePrivateAuditionEnabled?: boolean; batchEnabled?: boolean; agentProposalsEnabled?: boolean };
+export type ContextRead = Pick<Session, "nonce" | "revision"> & { styles: StyleRevision[]; blocks: Record<string, ScopeRead>; lineEnabled?: boolean; linePrivateAuditionEnabled?: boolean; batchEnabled?: boolean; agentProposalsEnabled?: boolean; jevAdvisoryEnabled?: boolean };
 
 const route = (pid: string) => BASE + "/projects/" + encodeURIComponent(pid) + "/performance";
 const fail = (key: "speech.deliveryChanged" | "styleEditor.unavailable" | "styleEditor.noAnalysis" = "speech.deliveryChanged") => new Error(i18n.t(key));
@@ -75,7 +76,7 @@ export interface ActingTransport {
   proposals(session: Session, guard: () => void): ProposalActions;
   batch(session: Session, guard: () => void, refresh: () => void): BatchActions;
   scenes(session: Session, guard: () => void, refresh: () => void): SceneActions;
-  bind(session: Session, bid: string, dto: ScopeRead, styles: StyleRevision[], guard: () => void, refresh: () => void, protectedBlock: boolean, lineEnabled?: boolean, privateLineEnabled?: boolean): ActingScope;
+  bind(session: Session, bid: string, dto: ScopeRead, styles: StyleRevision[], guard: () => void, refresh: () => void, protectedBlock: boolean, lineEnabled?: boolean, privateLineEnabled?: boolean, jevAdvisoryEnabled?: boolean): ActingScope;
 }
 
 export const actingTransport: ActingTransport = {
@@ -187,7 +188,7 @@ export const actingTransport: ActingTransport = {
       },
     };
   },
-  bind(s, block, dto, styles, guard, refresh, protectedBlock, lineEnabled, privateLineEnabled) {
+  bind(s, block, dto, styles, guard, refresh, protectedBlock, lineEnabled, privateLineEnabled, jevAdvisoryEnabled) {
     const previewed = new Map<string, {view: StylePreview; pair?: true}>();
     let sample: string | undefined;
     async function send<T>(path: string, data: object, signal?: AbortSignal, file?: File): Promise<T> {
@@ -232,6 +233,7 @@ export const actingTransport: ActingTransport = {
         if (proof?.comparison !== c || !c.can_accept) throw fail();
         return {restored_proof:proof.token};
       };
+      const advisoryRequests = new WeakMap<Comparison, { id: string; mode: JevMode }>();
       return [p.take,{
       planId: p.planId, reason: p.reason,
       clearReattestation: scoped ? () => { proof = undefined; } : undefined,
@@ -251,6 +253,23 @@ export const actingTransport: ActingTransport = {
           proof = {comparison,token:restored_proof};
         } else comparison.can_accept = false;
         return comparison;
+      } : undefined,
+      advisory: jevAdvisoryEnabled && (!p.reason || scoped) ? async (c: Comparison, mode: JevMode, signal: AbortSignal) => {
+        guard(); signal.throwIfAborted();
+        if (!jevComparison(c,p.take) || (mode !== "manual" && mode !== "automatic")) throw fail();
+        const restored = permit(c);
+        const prior = advisoryRequests.get(c);
+        if (prior && mode !== prior.mode) throw fail();
+        const id = prior?.id ?? crypto.randomUUID();
+        advisoryRequests.set(c,{id,mode});
+        const { advisory } = await job<{ advisory: unknown }>(post(s,"/evidence",{
+          ...fields, approved_take: c.reference_take, comparison: c.comparison, fingerprint: c.fingerprint, mode: "neighbors",
+          view: "assisted", advisory: mode === "automatic" ? "jev_auto" : "jev", ...restored,
+        },signal,undefined,false,id),signal,"analyze");
+        guard(); signal.throwIfAborted();
+        const report = projectJev(advisory,mode,block,p.take);
+        if (!report) throw fail("styleEditor.unavailable");
+        return report;
       } : undefined,
       evidence: async (c: Comparison, signal: AbortSignal) => {
         if (c.mode !== "neighbors" || c.candidate_take !== p.take || !c.fingerprint || !c.comparison || c.text_changed || !c.sides.some(s => s.reference)) throw fail();

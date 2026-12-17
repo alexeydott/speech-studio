@@ -402,6 +402,7 @@ fn editor_view(st: &AppState, pid: &str, e: &Editor) -> Result<Json<Value>, Erro
         "nonce":e.nonce.to_string(),
         "batchEnabled":true,
         "agentProposalsEnabled":true,
+        "jevAdvisoryEnabled":true,
         "revision":rev,
         "styles":per.and_then(|x|x.styles.as_deref()).unwrap_or_default(),
         "blocks":rows

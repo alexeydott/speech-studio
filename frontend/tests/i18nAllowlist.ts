@@ -2,6 +2,9 @@ import type { Allow } from "./scanHardcoded";
 
 export const ALLOW: Allow = {
   tokens: new Set<string>([
+    // Fixed v1 Jev wire choices in jev.ts, mapped to separate localized UI labels.
+    "заметный иностранный акцент", "произношение близко к нейтральному русскому", "слова произнесены отчётливо", "часть слов трудно разобрать",
+    "естественный переход", "неестественно длинная пауза", "резкий обрыв или нахлёст", "недостаточно данных",
     "OpenRouter", "top-k", "top-p", "GitHub", "Telegram", "X", "Claude Code", "Nerual Dreming", "ArtGeneration.me", "Нейро-Софт",
     "Parakeet-TDT", "Nemotron 3.5", "Higgs Audio v3", "Hugging Face", "HTTP", "HTTPS", "SOCKS5", "SOCKS4", "CrisperWhisper", "GigaAM", "GPU", "VRAM", "RAM", "VRAM ·",
     "v",
