@@ -640,6 +640,40 @@ pub(in crate::speech) fn author_projection_bounded(
     author_projection_inner(p, project, block, text, lang, Some(byte_limit))
 }
 
+// Review-only upper bound. Dictionary replacement segments are frozen by
+// apply_compiled: later rules may consume untouched text, not earlier output.
+// Charge every input scalar the largest applicable literal replacement.
+// Scoped regex is not admitted: even a literal replacement may backtrack.
+fn admit_review_dictionary(
+    text: &str,
+    entries: &[crate::text::pron_dict::Entry],
+    scope: &crate::text::pron_dict::Scope<'_>,
+    limit: usize,
+) -> bool {
+    const MAX_ROWS: usize = 2048;
+    const MAX_FIELD: usize = 512;
+    const MAX_WORK: usize = 512 * 1024;
+    if text.len() > limit || text.contains(['<', '[']) || entries.len() > MAX_ROWS {
+        return false;
+    }
+    let mut max_replacement = 0usize;
+    let mut rows = 0usize;
+    for entry in entries.iter().filter(|e| e.applies(scope)) {
+        rows += 1;
+        if entry.find.len() > MAX_FIELD || entry.say.len() > MAX_FIELD
+            || entry.kind == "regex"
+        {
+            return false;
+        }
+        max_replacement = max_replacement.max(entry.say.len() + if entry.kind == "phonemes" { 4 } else { 0 });
+    }
+    // Captured word boundaries are reused input bytes, not new text. Empty
+    // regex matches are ignored by the dictionary implementation.
+    text.len().checked_add(text.chars().count().saturating_mul(max_replacement))
+        .is_some_and(|bound| bound <= limit)
+        && rows.saturating_mul(text.len()) <= MAX_WORK
+}
+
 fn author_projection_inner(
     p: &SpeechPaths,
     project: &SpeechProject,
@@ -651,10 +685,29 @@ fn author_projection_inner(
     if byte_limit.is_some_and(|limit| text.len() > limit) {
         return Err(unsupported());
     }
-    let entries = dictionary(p, project);
+    let entries = if byte_limit.is_some() {
+        let refused = || "prosody_preparation_budget".to_owned();
+        if project.dictionary.len() > 2048
+            || project.dictionary.iter().fold(0usize, |n,e| n.saturating_add(e.find.len()).saturating_add(e.say.len())) > 256*1024
+        {
+            return Err(refused());
+        }
+        let mut local = project.dictionary.clone();
+        local.extend(crate::text::pron_dict::load_global_bounded(&p.repo_root, 1024*1024).map_err(|_| refused())?);
+        local
+    } else {
+        dictionary(p, project)
+    };
     let voice = project.voice_of(block);
     let engine = project.engine_of(block);
     let opts = prep_opts(p, project, lang, engine, voice.as_deref(), &entries, false);
+    if let Some(limit) = byte_limit {
+        let language = crate::text::prep::block_lang(text, lang);
+        let scope = crate::text::pron_dict::Scope { lang: &language, voice: voice.as_deref(), engine };
+        if !admit_review_dictionary(text, &entries, &scope, limit) {
+            return Err("prosody_preparation_budget".into());
+        }
+    }
     let prepared = preparation::prepare(text, &opts)?;
     if byte_limit.is_some_and(|limit| {
         prepared.text.len() > limit || prepared.engine_text.len() > limit
@@ -1772,4 +1825,22 @@ fn guard_key(project: &SpeechProject) -> Result<String, String> {
         project.performance = None
     }
     key(&project)
+}
+
+#[cfg(test)]
+mod author_review_budget_tests {
+    use super::*;
+    #[test]
+    fn legitimate_large_literal_refuses_diagnostic_without_expanding_narration() {
+        let entry = crate::text::pron_dict::Entry {
+            kind: "word".into(), find: "Слово".into(), say: "а".repeat(100), ..Default::default()
+        };
+        let scope = crate::text::pron_dict::Scope { lang:"ru", voice:None, engine:"qwen3-tts" };
+        let text = "Слово ".repeat(220);
+        assert!(crate::text::pron_dict::validate(std::slice::from_ref(&entry)).is_ok());
+        assert!(!admit_review_dictionary(&text, std::slice::from_ref(&entry), &scope, 16*1024));
+        assert!(admit_review_dictionary("Слово.", std::slice::from_ref(&entry), &scope, 16*1024));
+        let rendered = crate::text::pron_dict::apply("Слово.", &[entry], &scope, false);
+        assert!(rendered.text.starts_with(&"а".repeat(100)));
+    }
 }

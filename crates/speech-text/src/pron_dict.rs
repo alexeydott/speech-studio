@@ -535,6 +535,21 @@ pub fn load_global(repo_root: &Path) -> Vec<Entry> {
     std::fs::read_to_string(global_path(repo_root)).ok().and_then(|t| serde_json::from_str::<File>(&t).ok()).map(|f| f.entries).unwrap_or_default()
 }
 
+/// Bounded read for opt-in diagnostics, independent of the narration cache.
+pub fn load_global_bounded(repo_root: &Path, limit: usize) -> Result<Vec<Entry>, ()> {
+    use std::io::Read;
+    let path = global_path(repo_root);
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(_) => return Err(()),
+    };
+    let mut bytes = Vec::new();
+    file.take(limit as u64 + 1).read_to_end(&mut bytes).map_err(|_| ())?;
+    if bytes.len() > limit { return Err(()); }
+    Ok(serde_json::from_slice::<File>(&bytes).map_err(|_| ())?.entries)
+}
+
 /// A render checks the file again at commit. Hash the bytes read, since a replacement can
 /// have the same size and modification time, and parse exactly those bytes on a miss.
 pub fn compiled_with_global(repo_root: &Path, local: &[Entry]) -> Result<std::sync::Arc<Compiled>, String> {
