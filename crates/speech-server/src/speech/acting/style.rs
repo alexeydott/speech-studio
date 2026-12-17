@@ -636,7 +636,9 @@ mod tests {
             Some((&sample, b"invalid"))
         )
         .is_err());
-        assert_eq!(storage::load_with_revision(ws, pid).unwrap(), (p, rev));
+        let (unchanged, unchanged_revision) = storage::load_with_revision(ws, pid).unwrap();
+        assert_eq!(unchanged, p);
+        assert_eq!(unchanged_revision, rev);
         assert!(!ws.join(pid).join("performance/sample-take.wav").exists());
         // A successful apply publishes audio and binding together; undo does not
         // revoke the user's independent decision to keep the recording.
