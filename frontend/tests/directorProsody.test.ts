@@ -56,10 +56,13 @@ async function mount(value:TakeProsody, gapAudition?:GapAudition) {
 
 const gap = {key:"a".repeat(64),fromMs:560,toMs:660};
 
-function checkedGap(): TakeProsody {
+function checkedGap(preview = gap, quiet?: {quietFromMs: number; quietToMs: number}): TakeProsody {
   if (measured.status !== "ready" || !measured.compound) throw new Error("invalid fixture");
+  const first = measured.compound.seams[0];
+  if (!first) throw new Error("missing compound fixture");
   return {...measured,compound:{...measured.compound,seams:[
-    {...measured.compound.seams[0], preview:gap},...measured.compound.seams.slice(1),
+    {...first, preview, evidence:quiet && first.evidence ? {...first.evidence,...quiet} : first.evidence},
+    ...measured.compound.seams.slice(1),
   ]}};
 }
 
@@ -96,7 +99,7 @@ it("cues the native original and short copy separately without autoplay or modif
   expect(original.autoplay).toBe(false);
   Object.defineProperty(original,"duration",{value:2});
   await act_(() => original.dispatchEvent(new Event("loadedmetadata")));
-  expect(original.currentTime).toBeCloseTo(0.26);
+  expect(original.currentTime).toBeCloseTo(0.2);
   const originalCue = original.currentTime;
   await clickPerson(m.button("directorProsody.gapCopy"));
   expect(a.makeCopy).toHaveBeenCalledExactlyOnceWith(13,gap.key,expect.any(AbortSignal));
@@ -115,6 +118,20 @@ it("cues the native original and short copy separately without autoplay or modif
   expect(m.div.querySelector("audio")).toBeNull();
   expect(a.revoked).toHaveBeenCalledExactlyOnceWith("blob:one");
   expect(m.button("directorProsody.gapCopy")).toBeDefined();
+});
+
+it("cues before the whole observed silence even if the removed range starts much later", async () => {
+  const a = auditionHarness();
+  const m = await mount(checkedGap({...gap,fromMs:950,toMs:1100},{quietFromMs:500,quietToMs:1450}),a.audition);
+  await m.click();
+  for (const label of ["directorProsody.gapOriginal","directorProsody.gapCopy"]) {
+    await clickPerson(m.button(label));
+    const audio = m.div.querySelector("audio")!;
+    Object.defineProperty(audio,"duration",{value:2});
+    await act_(() => audio.dispatchEvent(new Event("loadedmetadata")));
+    expect(audio.currentTime).toBeCloseTo(0.2);
+    expect(audio.currentTime).toBeLessThan(0.5);
+  }
 });
 
 it.each(["visibilitychange","pagehide"] as const)("pauses and revokes an installed copy on %s without autoplay", async (event) => {

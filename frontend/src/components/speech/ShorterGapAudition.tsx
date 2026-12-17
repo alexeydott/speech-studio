@@ -102,10 +102,11 @@ export default function ShorterGapAudition({gap, observed, after, audition}: {
       onLoadedMetadata={event => {
         const target = event.currentTarget;
         if (Number.isFinite(target.duration) && target.duration > 0) {
-          // Same native clock on both files before the splice; include some
-          // of the left context and avoid seeking past the shorter copy.
+          // The whole break can start well before the excision. Cue before
+          // the observed break to keep the preceding speech on both players.
+          const cueStart = (observed?.fromMs ?? gap.fromMs) / 1000;
           target.currentTime = Math.min(Math.max(0, target.duration - 0.001),
-            Math.max(0, gap.fromMs / 1000 - PREROLL_SECONDS));
+            Math.max(0, cueStart - PREROLL_SECONDS));
         }
       }} />}
   </div>;
