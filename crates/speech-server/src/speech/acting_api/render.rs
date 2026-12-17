@@ -21,13 +21,6 @@ pub(super) fn prepare(
         .blocks()
         .find(|b| b.id == binding.block_id && !b.hidden)
         .ok_or(Error::Missing)?;
-    binding.reading.get_or_insert_with(|| Reading {
-        original: preview.original.clone(),
-        selected: preview.original.clone(),
-        approved: true,
-        requires_translation: false,
-        prepared_digest: preview.original.digest.clone(),
-    });
     binding.language_plan = Some(
         language::resolve(
             &p,
@@ -37,6 +30,13 @@ pub(super) fn prepare(
         )
         .map_err(plans::failure)?,
     );
+    binding.reading.get_or_insert_with(|| Reading {
+        original: preview.original.clone(),
+        selected: preview.original.clone(),
+        approved: true,
+        requires_translation: false,
+        prepared_digest: preview.original.digest.clone(),
+    });
     let opts = engine::Options {
         draft: Some(engine::Draft {
             character: preview.character.clone(),
