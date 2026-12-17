@@ -1055,51 +1055,60 @@ fn source_witness_fixture(receipt: LineReviewReceipt, bytes: &[u8]) -> LineRevie
 
 #[test]
 fn reviewed_line_uses_character_voice_and_publishes_measured_timing() {
-    reviewed_line_timing(1. / 3., 0.5, 0., true, false, true);
+    reviewed_line_timing(1. / 3., 0.5, 0., TimedQuiet::Here, false, true);
 }
 
 #[test]
 fn reviewed_line_rejects_already_oversized_pause_without_publishing() {
     // Character synthesis already left a 500 ms gap at a 300 ms target.
     // Generic word and acoustic QC can pass, but don't claim timing matched.
-    reviewed_line_timing(0.7, 0.7, 0., true, false, false);
+    reviewed_line_timing(0.7, 0.7, 0., TimedQuiet::Here, false, false);
 }
 
 #[test]
 fn reviewed_line_keeps_a_natural_pause_within_timing_tolerance() {
     // An acceptable natural pause should not be shortened or re-rendered.
-    reviewed_line_timing(0.575, 0.575, 0., true, false, true);
+    reviewed_line_timing(0.575, 0.575, 0., TimedQuiet::Here, false, true);
 }
 
 #[test]
 fn reviewed_line_keeps_an_already_acceptable_shorter_pause_without_splicing() {
     // Natural measured gap 225 ms, target 300 ms. Do not demand a
     // splice window for a waveform that needs no corrective edit.
-    reviewed_line_timing(0.425, 0.425, 0., true, false, true);
+    reviewed_line_timing(0.425, 0.425, 0., TimedQuiet::Here, false, true);
 }
 
 #[test]
 fn reviewed_line_preserves_one_gap_and_certifies_the_other_insertion() {
-    reviewed_line_timing(0.425, 0.425, 0., true, true, true);
+    reviewed_line_timing(0.425, 0.425, 0., TimedQuiet::Here, true, true);
 }
 
 #[test]
 fn reviewed_line_rejects_loud_output_under_an_apparent_225ms_asr_pause() {
-    reviewed_line_timing(0.425, 0.425, 0., false, false, false);
+    reviewed_line_timing(0.425, 0.425, 0., TimedQuiet::Nowhere, false, false);
 }
 
 #[test]
 fn reviewed_line_rejects_correct_duration_when_the_gap_moves_off_inserted_pcm() {
     // Report a 300 ms gap and passing ordinary QC, but displace both
     // recognized neighbors far enough that the inserted PCM is outside it.
-    reviewed_line_timing(1. / 3., 0.5, 0.16, true, false, false);
+    reviewed_line_timing(1. / 3., 0.5, 0.16, TimedQuiet::Here, false, false);
 }
+
+#[test]
+fn reviewed_line_does_not_borrow_an_equally_long_real_pause_at_another_word_boundary() {
+    // Same 3-s waveform length, exact text, five ASR spans, goal and 225-ms total quiet
+    // as the positive no-splice twin; only the quiet moves from the first to the last join.
+    reviewed_line_timing(0.425, 0.425, 0., TimedQuiet::AnotherJoin, false, false);
+}
+
+enum TimedQuiet { Here, Nowhere, AnotherJoin }
 
 fn reviewed_line_timing(
     dry_start: f64,
     final_start: f64,
     shift_final_by: f64,
-    quiet: bool,
+    quiet: TimedQuiet,
     mixed: bool,
     expect_pass: bool,
 ) {
@@ -1154,9 +1163,14 @@ fn reviewed_line_timing(
             let mut synth = backend(req)?;
             assert_eq!(req.ref_text, Some("Original words"));
             synth.samples = vec![0.2; 3 * SR as usize];
-            if quiet {
-                synth.samples[SR as usize / 5..(dry_start * f64::from(SR)).round() as usize]
-                    .fill(0.);
+            match quiet {
+                TimedQuiet::Here => {
+                    synth.samples[SR as usize / 5..(dry_start * f64::from(SR)).round() as usize].fill(0.);
+                }
+                TimedQuiet::AnotherJoin => {
+                    synth.samples[SR as usize * 1325 / 1000..SR as usize * 1550 / 1000].fill(0.);
+                }
+                TimedQuiet::Nowhere => {}
             }
             if mixed {
                 synth.samples[(SR as usize * 625 / 1000)..(SR as usize * 775 / 1000)].fill(0.);
@@ -1179,7 +1193,10 @@ fn reviewed_line_timing(
                             (i as f64 - 1.) * 0.35 + if shift { final_start } else { dry_start }
                                 + if mixed && shift && i >= 2 { 0.16 } else { 0. }
                         };
-                        let start = start + if shift { shift_final_by } else { 0. };
+                        // The no-op twins have two equally wide potential ASR gaps,
+                        // [.200,.425) and [1.325,1.550). Only the marked first is relevant.
+                        let last_gap = if !mixed && dry_start == 0.425 && i == 4 { 0.075 } else { 0. };
+                        let start = start + last_gap + if shift { shift_final_by } else { 0. };
                         (w.clone(), start, start + 0.2)
                     })
                     .collect(),
@@ -1209,6 +1226,8 @@ fn reviewed_line_timing(
         // The ASR gap is 225 ms; complete PCM windows cover only 220 ms.
         assert_eq!(measurements[0]["dry_ms"],220);
         assert_eq!(measurements[0]["final_ms"],220);
+        assert_eq!(measurements[0]["inserted_ms"],0);
+        assert!(measurements[0]["inserted_frames"].is_null());
     }
     assert!(block(&p, "b17").unwrap().active.is_none());
     alive.store(false, Ordering::Release);
