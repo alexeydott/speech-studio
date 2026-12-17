@@ -5,17 +5,21 @@ import { named } from "../../lib/a11y";
 import { useEscapeLayer } from "../../lib/escape";
 import { useEngines } from "../../lib/engines";
 import type { Block } from "../../lib/speech";
+import { useActing } from "../../lib/performance/editor";
+import StyleEditor from "../performance/StyleEditor";
 import BlockVoiceFx from "./BlockVoiceFx";
 import TagPalette from "./TagPalette";
 
 const field = "w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-2 text-sm focus:border-[var(--color-accent)]";
 const suggestions = ["calm", "tense", "warm", "low", "bright", "rough"] as const;
 
-export default function DeliveryDialog({ block, engine, voice, number, onApply, onClose }: {
+export default function DeliveryDialog({ pid, onCompare, block, engine, voice, number, onApply, onClose }: {
+  pid: string; onCompare: (take: number) => void;
   block?: Block; engine: string; voice: string | null; number: number;
   onApply: (change: Partial<Pick<Block, "text" | "direction" | "fx">>) => void; onClose: () => void;
 }) {
   const { t, i18n } = useTranslation();
+  const scope = useActing(pid, block?.id ?? "");
   const index = number.toLocaleString(i18n.language);
   const [start] = useState(() => ({ block, engine, voice }));
   const [text, setText] = useState(start.block?.text ?? "");
@@ -69,6 +73,8 @@ export default function DeliveryDialog({ block, engine, voice, number, onApply, 
             <h3 className="font-medium">{t("speech.tagsTitle")}</h3>
             <TagPalette engine={start.engine} input={input} onChange={setText} />
           </div>
+          {scope && block && !changed && !Object.keys(patch).length &&
+            <StyleEditor key={scope.key} pid={pid} scope={scope} block={block} input={input} onSaved={onClose} onCompare={onCompare} />}
           <BlockVoiceFx value={fx} onChange={setFx} />
           <p className="text-[var(--color-muted)]">{t("hint.voiceFx")}</p>
         </div>

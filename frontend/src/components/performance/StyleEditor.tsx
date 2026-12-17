@@ -1,0 +1,182 @@
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useTranslation } from "react-i18next";
+import type { ActingScope, StyleEdit, StylePreview } from "../../lib/performance/editor";
+import type { Source, StyleRevision } from "../../lib/performance/types";
+import { fromSelection } from "../../lib/performance/ranges";
+import { errorText } from "../../lib/voices";
+import type { Block } from "../../lib/speech";
+import SampleCapture from "./SampleCapture";
+
+const control = "rounded-md border border-[var(--color-border)] p-1.5 bg-[var(--color-surface)] disabled:opacity-50";
+const revision = (s: StyleRevision) => s.id + "@" + s.rev;
+
+export function ActingSource({ source, previous, masked, reason }: {
+  source: Source; previous?: { block: string; take: number }; masked?: boolean; reason?: string;
+}) {
+  const { t } = useTranslation();
+  return <div className="text-xs break-words">
+    <p>{t(`styleEditor.${source}`)} {previous && <bdi>{previous.block} #{previous.take}</bdi>}</p>
+    {masked && <p>{t("styleEditor.masked")}</p>}
+    {reason && <p className="text-[var(--color-warn)]">{reason}</p>}
+  </div>;
+}
+
+type Props = {
+  pid: string; block: Block; scope: ActingScope; input: RefObject<HTMLTextAreaElement | null>;
+  onSaved: () => void; onCompare: (take: number) => void;
+};
+
+export default function StyleEditor(props: Props) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  return <section className="space-y-2 rounded-lg bg-[var(--color-surface-2)] p-3">
+    <button type="button" aria-expanded={open} className={control} onClick={() => setOpen(!open)}>{t("styleEditor.title")}</button>
+    {open && <Workspace {...props} />}
+  </section>;
+}
+
+function Workspace({ pid, block, scope, input, onSaved, onCompare }: Props) {
+  const { t } = useTranslation();
+  const b = scope.binding;
+  const [edit, setEdit] = useState<StyleEdit>({ target: "block", mode: b?.mode ?? "inherit",
+    styleRev: b?.styleRev, intensity: b?.intensity ?? 1, intent: b?.intent, focus: b?.focus, pauses: b?.pauses, unlink: false });
+  const [capture, setCapture] = useState(false);
+  const [sample, setSample] = useState(false);
+  const [measured, setMeasured] = useState<StyleRevision>();
+  const [preview, setPreview] = useState<StylePreview>();
+  const [accepted, setAccepted] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [ms, setMs] = useState(300);
+  const active = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => { active.current?.abort(); active.current = null; }, []);
+  const styles = scope.styles.filter(s => s.purpose === "style" && (!measured || revision(s) !== revision(measured)));
+  if (measured) styles.push(measured);
+  const selected = styles.find(s => revision(s) === edit.styleRev);
+  const character = edit.target === "character";
+  const plan = preview?.plan;
+  const languages = plan?.snapshot.languagePlan;
+  const canProceed = (!plan?.losses.length || accepted) && !plan?.snapshot.transition.unavailable;
+  const change = (patch: Partial<StyleEdit>) => {
+    setPreview(undefined);
+    setAccepted(false);
+    setError("");
+    setEdit({ ...edit, ...patch });
+  };
+  const mark = (pause: boolean) => {
+    const el = input.current;
+    if (!el || el.value !== block.text) { setError(t("speech.deliveryChanged")); return; }
+    try {
+      const f = fromSelection(el.value, el.selectionStart, el.selectionEnd);
+      if (pause) change({ pauses: [...edit.pauses ?? [], { after: f.to, ms }] });
+      else change({ focus: [...edit.focus ?? [], f] });
+    } catch { setError(t("styleEditor.selection")); }
+  };
+  async function run(action: "analyze" | "preview" | "apply" | "audition") {
+    if (active.current) return;
+    const op = new AbortController();
+    active.current = op;
+    setBusy(true);
+    setError("");
+    try {
+      if (action === "analyze") {
+        const s = await scope.analyze(op.signal);
+        if (op.signal.aborted) return;
+        if (s.purpose !== "style" || !Object.values(s.features).some(f => f.origin === "measured")) {
+          throw new Error(t("styleEditor.noAnalysis"));
+        }
+        setSample(false);
+        setMeasured(s);
+        change({ mode: "explicit", styleRev: revision(s) });
+      } else if (action === "preview") {
+        setPreview(undefined);
+        setAccepted(false);
+        const result = await scope.preview(edit, op.signal);
+        if (op.signal.aborted) return;
+        const { snapshot, route } = result.plan;
+        if (route !== "tts_style" || snapshot.projectId !== pid || snapshot.blockId !== block.id ||
+          snapshot.revision !== scope.revision || result.plan.sample?.purpose === "line" || result.plan.conversion ||
+          (edit.unlink && snapshot.transition.source === "match_previous")) throw new Error(t("speech.deliveryChanged"));
+        setPreview(result);
+      } else if (plan && canProceed && !preview?.blocked.length) {
+        if (action === "apply" && preview?.canApply) {
+          await scope.apply(plan.id, plan.losses, op.signal);
+          if (!op.signal.aborted) onSaved();
+        } else if (action === "audition" && preview?.canAudition) {
+          const n = await scope.audition(plan.id, plan.losses, op.signal);
+          if (op.signal.aborted) return;
+          if (!Number.isSafeInteger(n) || n < 1 || n === block.active || n === block.approved_take) throw new Error(t("speech.deliveryChanged"));
+          onCompare(n);
+        }
+      }
+    } catch (e) {
+      if (!op.signal.aborted) { setPreview(undefined); setError(errorText(e)); }
+    } finally {
+      if (active.current === op) { active.current = null; setBusy(false); }
+    }
+  }
+
+  return <>
+    <p>{block.speaker} · {scope.effectiveStyle ?? t("styleEditor.off")}</p>
+    <ActingSource source={scope.source} previous={scope.previous} masked={!!block.match_previous && !!block.own_ref?.file} reason={scope.unavailable} />
+    {scope.capture && <button type="button" className={control} disabled={busy} onClick={() => {
+      change({}); setCapture(!capture);
+    }}>{capture ? t("common.cancel") : t("actingCapture.style")}</button>}
+    {capture && scope.capture && <SampleCapture driver={scope.capture} scopeKey={scope.key}
+      take={block.active ? { block: block.id, take: block.active } : undefined}
+      onConfirmed={() => { setSample(true); setCapture(false); }} />}
+    <fieldset disabled={busy || capture} className="grid gap-2">
+      {sample && <button type="button" className={control} onClick={() => void run("analyze")}>{t("styleEditor.analyze")}</button>}
+      <label><input type="checkbox" checked={character} onChange={e => {
+        if (e.target.checked) change({ target: "character", mode: "explicit", styleRev: selected ? edit.styleRev : scope.characterStyle ?? scope.effectiveStyle,
+          intensity: undefined, intent: undefined, focus: undefined, pauses: undefined, addressee: undefined, unlink: false });
+        else change({ target: "block", mood: undefined, intensity: b?.intensity ?? 1, intent: b?.intent, focus: b?.focus, pauses: b?.pauses });
+      }} /> {t("styleEditor.character")} · {block.speaker} ({scope.characterStyle ?? t("styleEditor.off")})</label>
+      {character ? <label>{t("styleEditor.mood")} <input className={control} value={edit.mood ?? ""} onChange={e => change({ mood: e.target.value || undefined })} /></label>
+        : <select aria-label={t("styleEditor.title")} className={control} value={edit.mode} onChange={e => {
+          const mode = e.target.value as StyleEdit["mode"];
+          change({ mode, styleRev: mode === "explicit" ? scope.effectiveStyle : undefined });
+        }}>
+          {(["inherit", "explicit", "off"] as const).map(m => <option key={m} value={m}>{t(`styleEditor.${m}`)}</option>)}
+        </select>}
+      {edit.mode === "explicit" && <select className={control} aria-label={t("styleEditor.explicit")} value={edit.styleRev ?? ""}
+        onChange={e => change({ styleRev: e.target.value || undefined })}>
+        <option value="">—</option>
+        {styles.map(s => <option key={revision(s)} value={revision(s)}>{s.name} · {revision(s)} · {s.sampleLang}</option>)}
+      </select>}
+      {selected && Object.entries(selected.features).map(([axis,f]) =>
+        <p key={axis}>{axis}: {f.low}…{f.high} · {t("styleEditor.confidence")} {Math.round(f.confidence * 100)}%</p>)}
+      {!character && <>
+        {edit.mode !== "off" && <label>{t("styleEditor.intensity")} {edit.intensity}
+          <input type="range" min="0" max="1" step="0.05" value={edit.intensity} onChange={e => change({ intensity: e.target.valueAsNumber })} /></label>}
+        <label>{t("styleEditor.intent")} <input className={control} value={edit.intent ?? ""} onChange={e => change({ intent: e.target.value || undefined })} /></label>
+        <label>{t("styleEditor.addressee")} <input className={control} value={edit.addressee ?? ""} onChange={e => change({ addressee: e.target.value || undefined })} /></label>
+        <div className="flex gap-2 flex-wrap">
+          <button type="button" className={control} onClick={() => mark(false)}>{t("styleEditor.focus")}</button>
+          <label>{t("styleEditor.pause")} <input type="number" className={control} min={1} max={10000} value={ms} onChange={e => setMs(Number(e.target.value))} /></label>
+          <button type="button" className={control} disabled={!Number.isInteger(ms) || ms < 1 || ms > 10000} onClick={() => mark(true)}>{t("styleEditor.after")}</button>
+        </div>
+        {edit.focus?.map((f,i) => <button type="button" key={i} className={control} onClick={() => change({ focus: edit.focus?.filter((_,j) => i !== j) })}>{f.expected} [{f.from}, {f.to}) ×</button>)}
+        {edit.pauses?.map((p,i) => <button type="button" key={i} className={control} onClick={() => change({ pauses: edit.pauses?.filter((_,j) => i !== j) })}>{p.after}: {p.ms} ×</button>)}
+        {block.match_previous && <label><input type="checkbox" checked={edit.unlink} onChange={e => change({ unlink: e.target.checked })} /> {t("styleEditor.unlink")}</label>}
+      </>}
+      <button type="button" className={control} disabled={edit.mode === "explicit" && !selected} onClick={() => void run("preview")}>{t("styleEditor.preview")}</button>
+      {preview && plan && languages && <>
+        <p>{plan.engine} · {plan.voiceId} · {plan.id}</p>
+        <p>{t("styleEditor.languages")}: {languages.sourceLang.effective} → {languages.textLang.effective} → {languages.speechLang.effective}</p>
+        {languages.sampleLang && <p>{t("actingCapture.language")}: {languages.sampleLang.effective}</p>}
+        {languages.segments.map(s => <p key={s.from}>{s.expected}: {s.textLang.effective} → {s.speechLang.effective}</p>)}
+        <ActingSource source={plan.snapshot.transition.source} previous={plan.snapshot.transition.previous}
+          masked={plan.snapshot.transition.source === "match_previous" && !!block.own_ref?.file} />
+        {plan.snapshot.transition.unavailable && <p role="alert">{plan.snapshot.transition.unavailable}</p>}
+        <p>{t("styleEditor.affected")}: {preview.affected.join(", ")}</p>
+        {[...preview.axes, ...plan.commands, ...plan.constraints, ...plan.losses, ...preview.blocked].map((item,i) => <p key={i}>{item}</p>)}
+        {plan.losses.length > 0 && <label><input type="checkbox" checked={accepted} onChange={e => setAccepted(e.target.checked)} /> {t("styleEditor.losses")}</label>}
+        <button type="button" className={control} disabled={!canProceed || !preview.canApply || !!preview.blocked.length} onClick={() => void run("apply")}>{t("styleEditor.apply")}</button>
+        <button type="button" className={control} disabled={!canProceed || !preview.canAudition || !!preview.blocked.length} onClick={() => void run("audition")}>{t("directorReview.newCandidate")}</button>
+      </>}
+    </fieldset>
+    {busy && <button type="button" className={control} onClick={() => { active.current?.abort(); active.current = null; setBusy(false); setPreview(undefined); }}>{t("audioTools.cancel")}</button>}
+    {error && <p role="alert">{error}</p>}
+  </>;
+}

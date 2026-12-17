@@ -180,7 +180,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
   const [projectSaved, setProjectSaved] = useState(0);
   const wasSaving = useRef(false);
   const [directorTempo, setDirectorTempo] = useState<string | null>(null);
-  const [directorCompare, setDirectorCompare] = useState<{ block: string; baselineChapter?: string } | null>(null);
+  const [directorCompare, setDirectorCompare] = useState<{ block: string; baselineChapter?: string; audition?: number } | null>(null);
   const directorPreview = useRef<HTMLAudioElement | null>(null);
   useEffect(() => {
     if (wasSaving.current && !saving) setProjectSaved((n) => n + 1);
@@ -1589,6 +1589,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     }),
     compare: () => void flush().then(() => setComparing(b.id)),
     directorReview: () => openDirectorCompare(b.id),
+    delivery: () => setDelivery(b.id),
     split: (pos) => edit((p) => {
       const at = locate(p, b.id);
       if (!at) return p;
@@ -2019,7 +2020,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
       )}
       {directorCompare && (() => {
         const block = blockList(project).find((b) => b.id === directorCompare.block);
-        return block && <DirectorCompare key={block.id} pid={pid} block={block} previous={previousForMatch(project, block.id)} voices={library?.voices ?? []} flush={flush}
+        return block && <DirectorCompare audition={directorCompare.audition} key={block.id} pid={pid} block={block} previous={previousForMatch(project, block.id)} voices={library?.voices ?? []} flush={flush}
           language={targetReferenceLanguage(reviewLanguage(project, block), project.settings.lang)} engine={engineOf(project, block)}
           baselineChapter={directorCompare.baselineChapter} onClose={() => setDirectorCompare(null)}
           onAccepted={(take: AcceptedTake) => edit((p) => { const at = locate(p, directorCompare.block); if (at) Object.assign(p.chapters[at[0]].blocks[at[1]], take); return p; })}
@@ -2028,7 +2029,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
       {quality && <QualityReport pid={pid} blocks={blocks} onClose={() => setQuality(false)} onChanged={reload} onJump={(id) => { setSelected([id]); revealBlock(id); }} />}
       {linting && <LintDialog pid={pid} blocks={blocks} onClose={() => setLinting(false)} onJump={(id) => { setSelected([id]); revealBlock(id); }} />}
       {exporting && <ExportDialog pid={pid} project={project} onChange={edit} flush={flush} onClose={() => setExporting(false)} onVoiceMissing={(ids) => { setExporting(false); void runSynth({ ids, force: true }); }} onDone={(file) => { setExported(true); pushActivity(t("speech.exported", { file }), "done"); }} />}
-      {delivery && <DeliveryDialog key={delivery} block={deliveryBlock} number={(blockIndex.get(delivery) ?? 0) + 1}
+      {delivery && <DeliveryDialog pid={pid} onCompare={audition => { setDelivery(null); setDirectorCompare({ block: delivery, audition }); }} key={delivery} block={deliveryBlock} number={(blockIndex.get(delivery) ?? 0) + 1}
         engine={deliveryBlock ? engineOf(project, deliveryBlock) : ""} voice={deliveryBlock ? voiceOf(project, deliveryBlock) : null}
         onClose={() => setDelivery(null)} onApply={(change) => {
           if (deliveryBlock && deliveryBlock.review !== "approved") actions(deliveryBlock).patch(change);

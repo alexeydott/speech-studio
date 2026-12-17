@@ -1,0 +1,45 @@
+# A11 · M1 editor integration boundary
+
+The opt-in provider is `ActingContext` in `frontend/src/lib/performance/editor.ts`.
+A12 wraps ProjectEditor with a value containing the current pid and a map of stable
+block IDs to ActingScope. A missing provider, wrong project or missing entry keeps
+the existing editor. Do not install a speculative route or construct a scope from browser
+locale. Use the server's actual resolution. Scope keys must change on editor instance,
+revision, recipe, text, reference, take or neighbor changes. Keep callbacks and capture
+driver stable within the scope. Invalidate it immediately on local edits, not only after PUT.
+The UI aborts pending work and drops late results on invalidation. Cancel outstanding
+server jobs on abort; reload the true project if a commit raced cancellation.
+
+- Resolve binding, character style, inherited effective style, source, linked take and
+  localized unavailability per block. Provide style revisions, never transcripts,
+  paths or private audio. A locked or unsupported action needs a visible reason.
+- Supply the A04 CaptureDriver only where enabled. Its saveSample confirms the trim,
+  purpose, permission and retention in an isolated draft. analyze reads only this
+  draft, returning an immutable measured style, not a replacement voice. Honor the
+  chosen lifetime; discard temporary PCM after analysis for parameters-only.
+- preview is read-only. Bind the exact edit to a fresh plan id, including affected IDs,
+  locks, protected takes, actual source after optional unlink, losses, axes and languages.
+  Reject stale scopes and unresolved selections. Character edits target the speaker's
+  stable character id, default or named mood, sharing an immutable style revision only.
+  Block edits target the current id and preserve unrelated settings. Addressing belongs
+  to scene data; do not silently ignore unsupported controls. Preview must explicitly
+  block an unrepresentable edit. Changes to role, cast, bindings and readings must be
+  atomic per [persistence](persistence.md). Do not clear own_ref, voice or approvals.
+- apply and audition are separate revision-checked actions with exact plan id and
+  accepted losses. Apply refreshes the saved document. Audition returns only the new
+  take number; route to DirectorCompare before publishing a replacement scope, then
+  expose the refreshed takes and capability map. No operation synthesizes acceptance.
+- Register **all** performance pairs in pairs, including historical/listen-only entries.
+  Use reason and omit approve when acceptance is blocked. K7 compare uses neighbors
+  initially for a new audition. approve must bind the fresh comparison and fingerprint,
+  plan_id, expected_revision, approved_take, selection=approve and confirmed=true.
+  Revalidate server-side and refresh the whole document instead of patching a stale copy.
+  For an unpaired candidate, only supply first when the server returned first=true and
+  both reference and approved are absent. first.use submits use_first with confirmed=true,
+  plan_id, candidate and expected_revision; no comparison, fingerprint or approval.
+  The server sets active only. No live microphone or human acceptance is tested here.
+
+Rollback: remove the provider to disable entry points. Keep project compatibility and
+server guards on historical takes. Never overwrite or downgrade saved projects in place.
+The mounted tests use mock adapters, not a project reopen, real analyzer, synthesis,
+or end-to-end P06/U01 certification.

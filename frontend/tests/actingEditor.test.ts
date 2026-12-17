@@ -1,0 +1,199 @@
+import { createElement as h } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, expect, it, vi } from "vitest";
+import { ActingContext, type ActingScope, type StylePreview } from "../src/lib/performance/editor";
+import { directorApi } from "../src/lib/directorReview";
+import DeliveryDialog from "../src/components/speech/DeliveryDialog";
+import DirectorCompare from "../src/components/speech/DirectorCompare";
+import { act_ } from "./support/mount";
+import { block, take } from "./support/factories";
+
+vi.mock("react-i18next", async original => ({
+  ...await original<typeof import("react-i18next")>(),
+  useTranslation: () => ({ t: (key: string) => key, i18n: { language: "en" } }),
+}));
+vi.mock("../src/lib/engines", async original => ({
+  ...await original<typeof import("../src/lib/engines")>(), useEngines: () => [],
+}));
+
+const source = block("b", { text: "😀 Привет!", voice: "Anna", active: 1, takes: [take(1), take(2)],
+  own_ref: { file: "private.wav", text: "secret", whole: true }, match_previous: true });
+const plan = () => ({
+  plan: { id: "p1", route: "tts_style", voiceId: "Anna", engine: "drama3", commands: ["calm"], constraints: [],
+    losses: ["ranking only"], snapshot: { blockId: "b", projectId: "book", revision: 10, transition: { source: "own_ref" },
+      languagePlan: { sourceLang: { effective: "zh" }, textLang: { effective: "ru" }, speechLang: { effective: "ru" }, segments: [] } } },
+  affected: ["b","c"], axes: ["tempo"], blocked: [], canApply: true, canAudition: true,
+} as unknown as StylePreview);
+function scope(): ActingScope {
+  return { key: "10", revision: 10, source: "match_previous", previous: { block: "a", take: 7 },
+    styles: [{ id: "calm", rev: 3, sampleLang: "de", name: "quiet", purpose: "style", analyzerVersion: "v1", features: {} }],
+    effectiveStyle: "calm@3", analyze: vi.fn(), preview: vi.fn(async () => plan()),
+    apply: vi.fn(async () => undefined), audition: vi.fn(async () => 2) };
+}
+
+const cleanup: (() => Promise<void>)[] = [];
+afterEach(async () => { for (const close of cleanup.splice(0)) await close(); vi.restoreAllMocks(); });
+
+async function mount(s?: ActingScope, mode?: "first" | "pair") {
+  const div = document.createElement("div");
+  const root = createRoot(div);
+  const onClose = vi.fn(), onApply = vi.fn(), onCompare = vi.fn();
+  const dialog = mode ? h(DirectorCompare, {
+    pid: "book", engine: "drama3", voices: [], language: "ru", audition: 2,
+    block: mode === "first" ? { ...source, active: null } : source, flush: async () => {}, onClose, onAccepted: onApply, onRefresh: vi.fn(),
+  }) : h(DeliveryDialog, { pid: "book", block: source, voice: "Anna", number: 2, engine: "drama3", onClose, onCompare, onApply });
+  const render = (next?: ActingScope) => act_(() => root.render(h(ActingContext.Provider, {
+    value: next ? { pid: "book", blocks: new Map([["b",next]]) } : null,
+  }, dialog)));
+  cleanup.push(() => act_(() => root.unmount()));
+  await render(s);
+  const button = (key: string) => [...div.querySelectorAll("button")].find(el => el.textContent === key)!;
+  const click = (key: string) => act_(() => button(key).click());
+  const check = (key: string) => act_(() => [...div.querySelectorAll("label")].find(el => el.textContent?.includes(key))!.querySelector("input")!.click());
+  if (s && !mode) await click("styleEditor.title");
+  return { div, render, click, check, button, onApply, onCompare, onClose };
+}
+
+it("keeps legacy delivery untouched without a scope", async () => {
+  const m = await mount();
+  expect(m.button("styleEditor.title")).toBeUndefined();
+  expect(m.button("speech.deliveryApply").disabled).toBe(true);
+});
+
+it("P06 previews unlink without changing the recording and requires explicit loss acceptance", async () => {
+  const s = scope(), original = structuredClone(source);
+  const m = await mount(s);
+  expect(m.div.textContent).toContain("styleEditor.masked");
+  expect(m.div.textContent).not.toContain("secret");
+  await m.check("styleEditor.unlink");
+  await m.click("styleEditor.preview");
+  expect(m.div.textContent).toContain("styleEditor.own_ref");
+  expect(m.div.textContent).toContain("zh → ru → ru");
+  expect(m.button("styleEditor.apply").disabled).toBe(true);
+  await m.click("styleEditor.title");
+  expect(s.apply).not.toHaveBeenCalled();
+  await m.click("styleEditor.title");
+  await m.check("styleEditor.unlink");
+  await m.click("styleEditor.preview");
+  await m.check("styleEditor.losses");
+  await m.click("styleEditor.apply");
+  expect(s.apply).toHaveBeenCalledWith("p1", ["ranking only"], expect.anything());
+  expect(m.onApply).not.toHaveBeenCalled();
+  expect(source).toEqual(original);
+});
+
+it("U01 submits a role-only immutable style assignment without copying a sample or take", async () => {
+  const s = scope();
+  const m = await mount(s);
+  await m.check("styleEditor.character");
+  await m.click("styleEditor.preview");
+  expect(s.preview).toHaveBeenCalledWith(expect.objectContaining({ target: "character", styleRev: "calm@3", unlink: false }), expect.anything());
+  expect(m.div.textContent).toContain("b, c");
+  await m.check("styleEditor.losses");
+  await m.click("styleEditor.apply");
+  expect(s.apply).toHaveBeenCalledOnce();
+  expect(m.onApply).not.toHaveBeenCalled();
+});
+
+it("invalidates a plan on selection edits and uses scalar offsets", async () => {
+  const s = scope(), m = await mount(s);
+  await m.click("styleEditor.preview");
+  m.div.querySelector("textarea")!.setSelectionRange(3,9);
+  await m.click("styleEditor.focus");
+  expect(m.button("styleEditor.apply")).toBeUndefined();
+  await m.click("styleEditor.preview");
+  expect(s.preview).toHaveBeenLastCalledWith(expect.objectContaining({ focus: [{ from: 2, to: 8, expected: "Привет" }] }), expect.anything());
+});
+
+it("aborts stale candidate completions on revision change", async () => {
+  const s = scope();
+  let done!: (n: number) => void;
+  let signal!: AbortSignal;
+  s.audition = (_id,_losses,op) => { signal = op; return new Promise(r => { done = r; }); };
+  const m = await mount(s);
+  await m.click("styleEditor.preview");
+  await m.check("styleEditor.losses");
+  await m.click("directorReview.newCandidate");
+  await m.render({ ...s, revision: 11, key: "11" });
+  expect(signal.aborted).toBe(true);
+  await act_(() => done(2));
+  expect(m.onCompare).not.toHaveBeenCalled();
+});
+
+it("first audition can only become active through the explicit first-use action", async () => {
+  const s = scope();
+  const use = vi.fn(async () => undefined);
+  s.first = { take: 2, use };
+  const m = await mount(s, "first");
+  expect(use).not.toHaveBeenCalled();
+  expect(m.button("directorReview.compareCandidates")).toBeUndefined();
+  expect(m.button("directorReview.acceptCandidate")).toBeUndefined();
+  await m.click("styleEditor.useFirst");
+  expect(use).toHaveBeenCalledOnce();
+  expect(m.onApply).not.toHaveBeenCalled();
+});
+
+it("opens paired auditions with neighbors without requesting acceptance", async () => {
+  const accept = vi.spyOn(directorApi,"accept");
+  const m = await mount(scope(), "pair");
+  expect(m.div.querySelector<HTMLSelectElement>('select[title="hint.directorCompareMode"]')?.value).toBe("neighbors");
+  expect(accept).not.toHaveBeenCalled();
+});
+
+vi.mock("../src/lib/followJob", () => ({ followJob: vi.fn() }));
+import { followJob } from "../src/lib/followJob";
+
+it.each([false,true])("requires can_accept=%s and a revealed comparison before approval", async allowed => {
+  const s = scope();
+  const approve = vi.fn(async () => undefined);
+  s.pairs = new Map([[2,{ planId: "p2", approve }]]);
+  vi.spyOn(directorApi, "compare").mockResolvedValue({job_id:"test"});
+  const accept = vi.spyOn(directorApi, "accept");
+  vi.mocked(followJob).mockResolvedValue({
+    candidate_take: 2, approved_take: 1, reference_take: 1, mode: "neighbors", can_accept: allowed,
+    comparison: "server-proof", fingerprint: "pair", duration_delta: 0, sides: [], text_changed: false,
+  });
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+  const m = await mount(s,"pair");
+  await m.click("directorReview.compareCandidates");
+  expect(m.button("directorReview.acceptCandidate")).toBeUndefined();
+  await m.click("directorReview.reveal");
+  expect(m.button("directorReview.acceptCandidate").disabled).toBe(!allowed);
+  await m.click("directorReview.acceptCandidate");
+  expect(approve).toHaveBeenCalledTimes(allowed ? 1 : 0);
+  expect(accept).not.toHaveBeenCalled();
+});
+
+it("only analyzes a confirmed style sample, without registering a voice or starting a mic", async () => {
+  vi.spyOn(URL,"createObjectURL").mockReturnValue("blob:test");
+  vi.spyOn(URL,"revokeObjectURL").mockImplementation(() => undefined);
+  const s = scope();
+  s.capture = {
+    devices: vi.fn(async () => ["test"]), start: vi.fn(), pulse: vi.fn(), stop: vi.fn(), cancel: vi.fn(),
+    stage: vi.fn(async () => ({ assetId: "sample", audio: { from: 0, to: 8000, sampleRate: 16000, format: "pcm_s16le_mono", hash: "0".repeat(64) },
+      peaks: [0.1], quality: [], expiresInSeconds: 120 })),
+    listen: vi.fn(async () => new Blob()), saveSample: vi.fn(async () => undefined),
+  };
+  s.analyze = async () => ({ ...s.styles[0], id: "analyzed", features: {
+    tempo: { low: 1, high: 2, origin: "measured", confidence: 0.8, observations: [] },
+  } });
+  const m = await mount(s);
+  expect(s.capture.devices).not.toHaveBeenCalled();
+  await m.click("actingCapture.style");
+  expect(m.div.textContent).not.toContain("actingCapture.line");
+  const el = m.div.querySelector<HTMLInputElement>("input[maxlength]")!;
+  await act_(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, "de");
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await m.check("actingCapture.consent");
+  await m.click("actingCapture.take");
+  await m.click("actingCapture.confirm");
+  expect(s.capture.saveSample).toHaveBeenCalledWith("sample",[0,8000],true);
+  await m.click("styleEditor.analyze");
+  expect(m.div.textContent).toContain("80%");
+  await m.click("styleEditor.preview");
+  expect(s.preview).toHaveBeenCalledWith(expect.objectContaining({ styleRev: "analyzed@3" }),expect.anything());
+  expect(s.capture.start).not.toHaveBeenCalled();
+  expect(m.onApply).not.toHaveBeenCalled();
+});

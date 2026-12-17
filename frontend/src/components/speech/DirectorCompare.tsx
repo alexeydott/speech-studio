@@ -5,8 +5,10 @@ import { comparisonPosition, comparisonStart, directorApi, type AcceptedTake, ty
 import { followJob } from "../../lib/followJob";
 import { errorText, groupReferences, referenceLanguage, referenceLanguageName, voiceLabel } from "../../lib/voices";
 import { useEngines } from "../../lib/engines";
-import type { Block } from "../../lib/speech";
+import { speechApi, type Block } from "../../lib/speech";
 import Hint from "../Hint";
+import { useActing } from "../../lib/performance/editor";
+import { ActingSource } from "../performance/StyleEditor";
 import DirectorPronunciation from "./DirectorPronunciation";
 import { reviewButton } from "./directorReviewUi";
 
@@ -22,11 +24,19 @@ function blindOrder(sides: Side[]): Side[] {
   return copy;
 }
 
-export default function DirectorCompare({ pid, block, previous, voices, language, engine, baselineChapter, flush, onClose, onAccepted, onRefresh }: {
-  pid: string; block: Block; previous?: { block: string; take: number; text: string }; voices: VoiceEntry[]; language: string; engine: string; baselineChapter?: string; onClose: () => void;
+type CompareProps = {
+  audition?: number; pid: string; block: Block; previous?: { block: string; take: number; text: string }; voices: VoiceEntry[]; language: string; engine: string; baselineChapter?: string; onClose: () => void;
   flush: () => Promise<void>; onAccepted: (take: AcceptedTake) => void; onRefresh: () => void;
-}) {
+};
+
+export default function DirectorCompare(props: CompareProps) {
+  const scope = useActing(props.pid, props.block.id);
+  return <Compare key={scope?.key ?? props.block.id} {...props} />;
+}
+
+function Compare({ audition, pid, block, previous, voices, language, engine, baselineChapter, flush, onClose, onAccepted, onRefresh }: CompareProps) {
   const { t, i18n } = useTranslation();
+  const acting = useActing(pid, block.id);
   const caps = useEngines()?.find(item => item.id === engine);
   const references = caps?.clone === "none" ? [] : voices.filter(item => item.card.kind !== "preset" &&
     (!caps?.ref_text_required || !!item.transcript?.trim()));
@@ -34,8 +44,8 @@ export default function DirectorCompare({ pid, block, previous, voices, language
   const option = (item: VoiceEntry) => <option key={item.name} value={item.name}>
     {voiceLabel(item)} · {referenceLanguage(item.card.lang).toUpperCase() || t("speech.referenceLanguageUnknown")}
   </option>;
-  const [mode, setMode] = useState<CompareMode>("line");
-  const [candidate, setCandidate] = useState<number | null>(baselineChapter ? block.active ?? null : null);
+  const [mode, setMode] = useState<CompareMode>(audition ? "neighbors" : "line");
+  const [candidate, setCandidate] = useState<number | null>(audition ?? (baselineChapter ? block.active ?? null : null));
   const [comparison, setComparison] = useState<Comparison | null>(null);
   const [sides, setSides] = useState<Side[]>([]);
   const [revealed, setRevealed] = useState(false);
@@ -52,7 +62,8 @@ export default function DirectorCompare({ pid, block, previous, voices, language
   const pendingSeek = useRef<number | null>(null);
   const operation = useRef(0);
 
-  useEffect(() => () => { operation.current++; audio.current?.pause(); }, []);
+  const acceptRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => { acceptRequest.current?.abort(); operation.current++; audio.current?.pause(); }, []);
 
   const runJob = async <T,>(start: () => Promise<{ job_id: string }>, kind: "synth" | "analyze"): Promise<T | null> => {
     const run = ++operation.current;
@@ -123,22 +134,51 @@ export default function DirectorCompare({ pid, block, previous, voices, language
     setPlaying(sideIndex);
     void player.play().catch((e: unknown) => { setPlaying(null); setError(errorText(e)); });
   };
+  const pair = candidate == null ? undefined : acting?.pairs?.get(candidate);
+  const needsPlan = !!pair || (candidate != null && candidate === audition);
+  const allowAccept = comparison?.can_accept === true && candidate === comparison.candidate_take &&
+    (!needsPlan || (!!pair?.approve && !pair.reason && comparison.mode === mode && !comparison.text_changed));
   const accept = async () => {
-    if (!comparison || !candidate || !revealed || comparison.can_accept === false) return;
+    if (!comparison || !candidate || !revealed || !allowAccept || acceptRequest.current) return;
     setBusy(true); setError("");
     try {
+      if (needsPlan) {
+        if (!pair?.approve) return;
+        const op = new AbortController();
+        acceptRequest.current = op;
+        await pair.approve(comparison, op.signal);
+        if (!op.signal.aborted) { onRefresh(); onClose(); }
+        return;
+      }
       const accepted = await directorApi.accept(pid, block.id, comparison);
       onAccepted(accepted); onRefresh(); onClose();
     } catch (e) {
+      if (acceptRequest.current?.signal.aborted) return;
       if (e instanceof ApiError && e.code === "director_review_changed") {
         setError(t("directorReview.conflict")); resetComparison(); setCandidate(null); onRefresh();
       } else setError(errorText(e));
-    } finally { setBusy(false); }
+    } finally { acceptRequest.current = null; setBusy(false); }
   };
   const number = (value: number) => new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 2 }).format(value);
-  const candidateReady = candidate != null && comparison?.candidate_take === candidate;
   const reference = block.approved_take ?? block.active;
   const hasReference = reference != null;
+  const first = !hasReference && !baselineChapter ? acting?.first : undefined;
+  const firstTake = block.takes.find(item => item.n === first?.take);
+  const activateFirst = async () => {
+    if (!first?.use || !firstTake || first.reason || acceptRequest.current) return;
+    const op = new AbortController();
+    acceptRequest.current = op;
+    setBusy(true); setError("");
+    try {
+      await first.use(op.signal);
+      if (!op.signal.aborted) { onRefresh(); onClose(); }
+    } catch (e) {
+      if (!op.signal.aborted) setError(errorText(e));
+    } finally {
+      acceptRequest.current = null;
+      if (!op.signal.aborted) setBusy(false);
+    }
+  };
   const savedCandidates = block.takes.filter((take) => baselineChapter || take.n !== reference);
   const seekStart = comparisonStart(sides);
   const alignment = block.takes.find(take => take.n === candidate)?.alignment;
@@ -151,10 +191,17 @@ export default function DirectorCompare({ pid, block, previous, voices, language
         <div className="min-w-0 flex-1"><h2 id="director-compare-title" className="font-semibold">{t("directorReview.compareTitle")}</h2><p className="text-xs text-[var(--color-muted)] truncate">{block.speaker} · {block.text}</p></div>
         <button title={t("a11y.close")} className={reviewButton} onClick={onClose} disabled={busy}>{t("a11y.close")}</button>
       </header>
+      {acting && <ActingSource source={acting.source} previous={acting.previous} masked={!!block.match_previous && !!block.own_ref?.file} reason={acting.unavailable} />}
       {previous && !baselineChapter && <section className="space-y-1 rounded border border-[var(--color-border)] p-2 text-xs">
         <p className="truncate" title={previous.text}>{previous.text}</p>
-        <button title={t("directorReview.matchHint")} className={reviewButton} disabled={busy || !block.text.trim()} onClick={() => void createCandidate(true)}>{t("directorReview.matchPrevious")}</button>
+        <button title={t("directorReview.matchHint")} className={reviewButton} disabled={busy || !block.text.trim() || !!acting?.unavailable} onClick={() => void createCandidate(true)}>{t("directorReview.matchPrevious")}</button>
         <p className="text-[var(--color-muted)]">{t("directorReview.matchHint")}</p>
+      </section>}
+      {first && firstTake && <section className="space-y-2">
+        <p>{t("directorReview.candidate")} #{firstTake.n}</p>
+        <audio controls preload="none" src={speechApi.takeUrl(pid, firstTake.file)} />
+        {first.reason && <p role="status">{first.reason}</p>}
+        <button type="button" disabled={busy || !first.use || !!first.reason} className={reviewButton} onClick={() => void activateFirst()}>{t("styleEditor.useFirst")}</button>
       </section>}
       {!block.approved_take && <p role="status" className="text-xs text-[var(--color-muted)]">{t(hasReference ? "directorReview.currentReference" : "directorReview.noApprovedTake")}</p>}
       <div className="flex flex-wrap items-center gap-2">
@@ -173,20 +220,21 @@ export default function DirectorCompare({ pid, block, previous, voices, language
             <option value="">—</option>{savedCandidates.map((take) => <option key={take.n} value={take.n}>#{take.n} · {number(take.duration)}{t("settings.sec")}</option>)}
           </select>
         </label>}
-        {candidate != null && <label className="text-xs">{t("directorReview.mode")}
+        {candidate != null && (hasReference || baselineChapter) && <label className="text-xs">{t("directorReview.mode")}
           <select title={t("hint.directorCompareMode")} className={`${reviewButton} ml-1`} value={mode} onChange={(e) => { setMode(e.target.value as CompareMode); resetComparison(); }} disabled={busy}>
             <option value="line">{t("directorReview.modeLine")}</option><option value="neighbors">{t("directorReview.modeNeighbors")}</option>
           </select>
         </label>}
-        {candidate != null && <button title={t("hint.directorCompareTakes")} className={reviewButton} onClick={() => void compare()} disabled={busy}>{t("directorReview.compareCandidates")}</button>}
+        {candidate != null && (hasReference || baselineChapter) && <button title={t("hint.directorCompareTakes")} className={reviewButton} onClick={() => void compare()} disabled={busy}>{t("directorReview.compareCandidates")}</button>}
         {job && <button title={t("hint.cancelWork")} className={reviewButton} onClick={cancel}>{t("audioTools.cancel")}</button>}
       </div>
       {error && <p role="alert" className="text-xs text-[var(--color-warn)]">{error}</p>}
       {qcError && <p role="status" className="text-xs text-[var(--color-muted)]">{t("directorReview.qcUnavailable")} {qcError}</p>}
+      {pair && <p className="text-xs">{pair.planId} {pair.reason}</p>}
       {alignment && <p className="text-xs">{t("directorReview.matchRate", { rate: number(alignment.rate) })}</p>}
       {comparison && <>
         {comparison.identical_audio && <p role="status" className="text-sm">{t("directorReview.identicalAudio")}</p>}
-        <p className="text-xs text-[var(--color-muted)]">{t("directorReview.durationDelta", { value: number(comparison.duration_delta) })}{comparison.text_changed ? ` · ${t("directorReview.textChanged")}` : ""}{comparison.can_accept === false ? ` · ${t("directorReview.listenOnly")}` : ""}</p>
+        <p className="text-xs text-[var(--color-muted)]">{t("directorReview.durationDelta", { value: number(comparison.duration_delta) })}{comparison.text_changed ? ` · ${t("directorReview.textChanged")}` : ""}{!allowAccept ? ` · ${t("directorReview.listenOnly")}` : ""}</p>
         <div className="grid gap-2 sm:grid-cols-2">
           {sides.map((side, index) => <section key={`${side.take}-${index}`} className="rounded border border-[var(--color-border)] p-2 space-y-2">
             <div className="flex items-center gap-2"><strong>{t(index === 0 ? "directorReview.sideA" : "directorReview.sideB")}</strong>
@@ -226,7 +274,7 @@ export default function DirectorCompare({ pid, block, previous, voices, language
           {!revealed ? <button title={t("hint.directorReveal")} className={reviewButton} onClick={() => { setRevealed(true); audio.current?.pause(); setPlaying(null); }}>{t("directorReview.reveal")}</button> : <>
             <button title={t("hint.directorKeep")} className={reviewButton} onClick={() => { audio.current?.pause(); setPlaying(null); onClose(); }}>{t(comparison.approved_take ? "directorReview.keepApproved" : "directorReview.keepCurrent")}</button>
             <button title={t("hint.directorTie")} className={reviewButton} onClick={() => { audio.current?.pause(); setPlaying(null); onClose(); }}>{t("directorReview.equivalent")}</button>
-            <button title={t("hint.directorAcceptTake")} className={`${reviewButton} border-[var(--color-accent)]`} onClick={() => void accept()} disabled={busy || !candidateReady || comparison.can_accept === false}>{t("directorReview.acceptCandidate")}</button>
+            <button title={t("hint.directorAcceptTake")} className={`${reviewButton} border-[var(--color-accent)]`} onClick={() => void accept()} disabled={busy || !allowAccept}>{t("directorReview.acceptCandidate")}</button>
           </>}
         </div>
       </>}

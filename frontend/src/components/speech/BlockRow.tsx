@@ -11,6 +11,8 @@ import { CSS } from "@dnd-kit/utilities";
 import VoicePicker from "./VoicePicker";
 import VoiceVariants, { type BlockVoiceVariants } from "./VoiceVariants";
 import { targetReferenceLanguage } from "../../lib/voices";
+import { useActing } from "../../lib/performance/editor";
+import { ActingSource } from "../performance/StyleEditor";
 import OwnParams from "./OwnParams";
 import { LANG_CHOICES } from "./langs";
 import EngineSelect from "./EngineSelect";
@@ -69,6 +71,7 @@ export type BlockActions = {
   compare: () => void;
   /** Opens the director's comparison with the last approved take. */
   directorReview: () => void;
+  delivery?: () => void;
   /** Opens this block's actions menu at the pointer. */
   menu: (x: number, y: number) => void;
   /** Voices again only the phrase selected in the block's text. */
@@ -255,6 +258,7 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
 }) {
   const { t } = useTranslation();
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: block.id });
+  const acting = useActing(pid, block.id);
   const [howRead, setHowRead] = useState(false);
   const text = useRef<HTMLTextAreaElement>(null);
   // The panel is portaled to `side` on a wide screen: its controls are still this row's, and its focus boundary is the
@@ -361,9 +365,16 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
         ))}
       </div>
       <WordNoteField block={block} a={a} text={text} />
+      {acting && <>
+        <button type="button" className="text-xs underline" onClick={a.delivery} disabled={!a.delivery || block.review === "approved"}>
+          {t("styleEditor.title")} · {acting.effectiveStyle ?? t("styleEditor.off")}
+        </button>
+        <ActingSource source={acting.source} previous={acting.previous} masked={!!block.match_previous && !!block.own_ref?.file} reason={acting.unavailable} />
+        {block.match_previous && <p className="text-xs">{t("styleEditor.unlinkHint")}</p>}
+      </>}
       {(engine === "drama3" || block.match_previous) && (
         <label className="flex items-center gap-1.5 text-xs">
-          <input type="checkbox" className="accent-[var(--color-accent)]" checked={!!block.match_previous}
+          <input type="checkbox" className="accent-[var(--color-accent)]" disabled={!!acting} checked={!!block.match_previous}
             onChange={(e) => a.patch({ match_previous: e.target.checked })} />
           {t("directorReview.followPrevious")} <Hint text={t("directorReview.followPreviousHint")} />
         </label>
