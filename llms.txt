@@ -44,6 +44,11 @@ For an agent given this repository: install the Windows fork from its download p
 - Use the `select_cloned_take_with_jev` MCP prompt or the `jev-clone-selection` guide for a [Jev-led clone selection](docs/mcp-skill.md#let-jev-select-a-cloned-take). It compares the full eligible takes for accent or clarity and applies a clear winner only when the user delegates activation for that run.
 - Before synthesizing candidates, use `voice_ref_select` to shortlist and optionally assess clips from the original recording with Jev Tiny. `voice_ref_keep` saves a chosen clip with its matching transcript as a new library voice variant. Repeat selection if the source audio, transcript or word timings change.
 
+## Experimental acting tools
+
+- [Local acting editor](docs/USER-GUIDE.md#experimental-acting-tools): opt-in style, chapter audition and separately gated line review. The user controls microphone, project retention, audition grants and approval.
+- `project_performance_status` is read-only. Do not use general project writes, browser actions or editor-only REST routes to bypass a person’s decision or a protected take. Legacy Director comparisons are separate.
+
 ## Take repair
 
 - Use `project_get` to read the current text and take before calling `project_block_fragment`. For a block reading "The cat sleeps.", pass the project ID, block ID, and `{"from":4,"to":7,"text":"dog"}`. Follow the job with `studio_wait` and check `adopted` and `passed` before using the new audio.

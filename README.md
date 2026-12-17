@@ -228,6 +228,14 @@ On an NVIDIA machine the only thing you install by hand is a recent **[NVIDIA dr
 [Windows preview](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.7) · [Windows update feed](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [Build from source](desktop/src-tauri/STAGING.md)
 <!-- fork-release:end -->
 
+## Experimental acting tools
+
+In builds that include the acting editor, start the local server with `SPEECH_STUDIO_ACTING=1`. It is off by default. **How to speak…** opens style trials; **Director review** opens scene and chapter audition tools. A style example is not a voice clone or replacement text. Session audio is temporary, and keeping a recording in the project requires a separate checked action.
+
+Chapter batches accept up to 32 selected blocks. Preview constraints and losses, then explicitly start the checked rows. Cancelling stops later candidates; saved trials remain available for listening. Neither batches nor blind comparisons approve a take automatically.
+
+Experimental **Perform this line** also requires `SPEECH_STUDIO_ACTING_LINE=1` in a build containing that pilot. Explicitly select a Russian or Chinese reading profile. Session samples are review-only; a project sample must be retained and reopened before a new audition. This is not voice conversion. See the [acting guide](docs/USER-GUIDE.md#experimental-acting-tools) for storage, approvals and model limits.
+
 > On Windows, the portable build keeps data next to the EXE and needs a writable folder. The installer also uses the app folder when writable; otherwise it uses `%LOCALAPPDATA%\Speech Studio`. On Linux the data folder is `~/.local/share/speech-studio`; on macOS it is `~/Library/Application Support/Speech Studio`.
 
 What changed and when is in [CHANGELOG.md](CHANGELOG.md), and the sparkles button at the top of the app shows it. Rules for contributors and coding agents: [AGENTS.md](AGENTS.md).

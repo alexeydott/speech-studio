@@ -13,3 +13,10 @@ Complete this in the release commit **before** pushing a version tag or running 
    Use the exact fork tag URL for Windows downloads, not `/releases/latest`: GitHub can omit prereleases there. Keep upstream macOS/Linux downloads separate. If the package inventory changed, also check the README download tables with `cargo run -p speech-server --example readme-downloads`.
 4. Review the translated prose and changed links; the script checks consistency, not translation quality. The Windows publisher runs it for version tags and for manual publishing. Commit the generated pages and documentation with the release changes. Run the [build-only Windows workflow](../desktop/src-tauri/STAGING.md#сборка-в-github-actions) on that commit before publishing.
 5. After publication, check that the tagged release contains the documented installer and portable ZIP, and that the [live Windows update feed](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) points to the signed installer for the same version.
+
+For releases that include acting components, verify the exact staged build against
+the [acting guide](USER-GUIDE.md#experimental-acting-tools) with flags off and on.
+Confirm local editor boundaries, storage paths, batch cancellation and separate
+take approval. Document the line pilot only if that build contains it, and keep
+unsupported capabilities and unverified engines out of release claims. Source
+code, mock HTTP tests and an installer version are not listening-quality evidence.

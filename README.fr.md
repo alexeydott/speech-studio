@@ -223,6 +223,14 @@ Sur une machine NVIDIA, la seule chose à installer à la main est un **[pilote 
 [Version Windows](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.7) · [Canal de mise à jour Windows](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [Compiler depuis les sources](desktop/src-tauri/STAGING.md)
 <!-- fork-release:end -->
 
+## Outils expérimentaux de jeu vocal
+
+Dans une version qui intègre cet éditeur, démarrez le serveur local avec `SPEECH_STUDIO_ACTING=1`. Il est désactivé par défaut. **Comment parler…** ouvre les essais de style ; la **revue de direction** donne accès aux scènes et aux essais par chapitre. Un exemple de style ne clone pas la voix et ne remplace pas le texte. Le son de session est temporaire ; le conserver dans le projet exige une action distincte et vérifiée.
+
+Un lot accepte jusqu’à 32 blocs sélectionnés. Vérifiez les limites et les pertes, puis lancez explicitement les lignes cochées. L’annulation interrompt les générations suivantes ; les essais déjà enregistrés restent écoutables. Ni le lot ni la comparaison à l’aveugle ne valident automatiquement une prise.
+
+L’option expérimentale **Jouer cette réplique** exige aussi `SPEECH_STUDIO_ACTING_LINE=1` et une version qui inclut ce pilote. Choisissez explicitement un profil de lecture russe ou chinois. Les échantillons de session servent uniquement à la revue ; un enregistrement de projet doit être conservé, puis rouvert avant un nouvel essai. Ce n’est pas une conversion de voix. Le [guide de jeu vocal](docs/USER-GUIDE.md#experimental-acting-tools) détaille la conservation, la validation et les limites des modèles.
+
 > Sous Windows, la version portable conserve les données à côté de l’EXE et nécessite un dossier accessible en écriture. La version installée utilise aussi le dossier de l’application s’il est accessible en écriture ; sinon, elle utilise `%LOCALAPPDATA%\Speech Studio`. Sous Linux, les données sont dans `~/.local/share/speech-studio` ; sous macOS, dans `~/Library/Application Support/Speech Studio`.
 
 Ce qui a changé et quand se trouve dans [CHANGELOG.md](CHANGELOG.md), et le bouton à étincelles en haut de l’application l’affiche. Règles pour les contributeurs et les agents de code : [AGENTS.md](AGENTS.md).

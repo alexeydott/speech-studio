@@ -136,6 +136,95 @@ a driver reset or a thermal limit show there.
 Projects live under the studio root (`SPEECH_STUDIO_ROOT`), takes beside the project, exports in the
 project's `exports/` folder. The server is local: `http://127.0.0.1:8797` with the window open.
 
+## Experimental acting tools
+
+These controls appear only in builds that include them and only when the local server
+starts with `SPEECH_STUDIO_ACTING=1`. Close the running app before changing its
+environment and restart it afterward. For example, set `$env:SPEECH_STUDIO_ACTING = '1'`
+in the PowerShell session that launches the app. Leave the variable unset for the
+normal editor. Disabling the feature does not erase previously saved acting data or
+bypass take protection. Back up a project before experimenting with it; do not open
+its only copy in an older build that cannot read the metadata.
+
+### Style, recordings and storage
+
+1. In a block's **How to speak…** dialog, open **Acting style**. Select the inherited
+   style, choose a style revision, or turn the style off. A style is a way of
+   speaking, not a voice. The book text and voice remain separate. Use **Director
+   review** to preview scene roles, transitions, and affected blocks.
+2. To demonstrate a style, import a WAV, choose a kept take, or explicitly start
+   the microphone. Declare the sample language and grant the intended storage
+   permission. Preview and trim before confirming. Imports and recordings are
+   limited to 120 seconds and 32 MiB. Recording or using a sample does not add a
+   voice to the voice library.
+3. **Parameters only** keeps measured settings rather than the recording.
+   **Session** keeps audio temporarily within the editor lease. **Project** allows
+   the recording to be kept by a later checked assignment; capture confirmation
+   alone does not add it to the project. Closing the editor or expiry can discard
+   temporary material. Where recording deletion is available, undoing a style
+   assignment does not restore deleted audio.
+4. Analyze the sound and preview the exact plan. Review which settings the engine
+   can use, which it can only assess, and which it cannot transfer. A settings-only
+   plan can save a direction but cannot produce an audio trial. Saving a direction
+   does not approve a take or regenerate the chapter. An approved or pinned take
+   is protected; an unavailable action should show its reason. The feature does
+   not download missing models or switch to another engine in the background.
+   Local component availability, supported controls and audible quality are
+   separate questions.
+
+### Listen before approving
+
+- A neutral/directed trial is optional and separate from the comparison against the
+  book. Matched controls, rank-only trials with different seeds, and a single
+  reused result are not the same evidence. A neutral control is for listening,
+  not approval. Record a blind preference before revealing the sides. A tie,
+  both bad or a choice to retain the original is not an approval.
+- For the book, compare the directed candidate with the current or approved take
+  and its neighbors in **Director review**. If the comparison is current and
+  approval is available, use a separate explicit action to approve. A failed
+  check, changed reference or stale comparison can leave it listen-only.
+  Optional acoustic measurements after the choice do not approve a take.
+- With no existing reference, the first usable candidate can be made active
+  explicitly **without approval**. That is not a second take for comparison
+  and does not mark the block approved.
+
+### Chapter trials
+
+Open **Chapter audition batch** in **Director review** when the build has this
+capability. Select at most 32 blocks and preview their state and per-block limits.
+Current, hidden, protected or unsupported rows are not render grants. Review
+each eligible row before selecting it for generation. Candidates are for listening
+only; batch completion never changes the active take or its approval. Cancellation
+stops subsequent candidates, without removing audio already published. If the
+project changes, review a fresh plan; preparing to resume from the next block does
+not carry over a previous grant. Local scene suggestions can help review an acting
+action, but they do not change a scene or generate sound.
+
+### Experimental line review
+
+Only a build containing this pilot can show **Perform this line**. In addition to
+the main flag, it requires `SPEECH_STUDIO_ACTING_LINE=1` at server startup. Start
+by explicitly choosing the Russian (`ru@1`) or Chinese (`zh@1`) reading profile.
+Check the original, selected and prepared readings separately. Record or import
+the selected line and review local recognition, word boundaries and the source
+audio. The word preview includes nearby context, and waits for you to press play.
+Recognition scores do not certify the words, pronunciation, stress, tone or language.
+
+Word timings come from local recognition. Focus and pause anchors are checked
+against the selected reading. If the review explicitly permits a transcript edit,
+only equivalent formatting is eligible for a new check: repeated spaces, Russian
+letter case or a final full stop. Those edits require fresh confirmation and
+clear earlier anchors. A word mismatch, ambiguous timing or changed meaning calls
+for a new recording, not a text override.
+
+A session recording is review-only. To prepare a synthesis trial, first consent
+to project storage and separately save the checked recording and transcript.
+That creates a new project revision. Reopen the line and review fresh evidence,
+including explicit language and pronunciation confirmation, before preview and
+generation. The result is a candidate, not approved audio. The pilot does not
+change the voice of a recording (voice conversion), offer arbitrary transcript
+or timing edits, or guarantee an audible match on any engine.
+
 ## Connecting an agent (MCP)
 
 The studio serves an MCP server at `http://127.0.0.1:8797/mcp`; it lives while the studio runs. Any

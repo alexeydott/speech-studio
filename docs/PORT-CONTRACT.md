@@ -636,6 +636,24 @@ weights/runtime. Missing components return HTTP 503 with `acting_asr_unavailable
 must install missing components separately. A later engine, QC, alignment or storage failure is a job
 error with a stage code, never a transcript or local path. A failed audition does not authorize a take.
 
+### Chapter audition batch
+
+GET P advertises `batchEnabled:true` for a compatible enabled editor. The batch
+routes are editor-only, not MCP operations. They use the same lease headers and
+common request fields.
+
+| POST relative to P | Fields and result |
+|---|---|
+| /batch/preview | `chapter`, `selected_ids` (1–32 stable block IDs), optional `resume` (visible block ID). Read-only project preview returns `batch_plan_id`, `revision`, and per-block `rows` with `staleHistory` and a `blocked`, `current` or `ready` outcome. A ready row carries exact ordered losses and its render cost. |
+| /batch/start | `batch_plan_id`, `accepted` rows `{block,losses}` from that exact preview, at its revision. The user explicitly grants a nonempty subset of ready rows. Returns `batch_id`. Use the same request ID and payload for a transport retry. |
+| /batch/status, /batch/cancel | `batch_id`; returns `running`, `cancel_requested`, and a nullable terminal `outcome`. Keep the same editor lease, issue a fresh request ID for each poll, and keep the preview revision across the job's own revision changes. |
+
+The terminal outcome contains the stop reason, revision, published take receipts,
+already current block IDs, and `nextBlock` (possibly null). Cancellation stops
+future candidates without deleting published audio. Results are listen-only.
+A next block is only a resume point: preview it against the new revision and
+obtain a fresh grant. No batch route changes active takes or approves them.
+
 ### Experimental line review (separately opt-in)
 
 Both `SPEECH_STUDIO_ACTING=1` and `SPEECH_STUDIO_ACTING_LINE=1` must be present at server

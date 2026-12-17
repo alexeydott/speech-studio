@@ -124,6 +124,18 @@ Call `settings_set` with `{"key":"higgs_model","value":"D:/voices/Demo"}`, subst
 
 ## Speech: voicing
 
+### Acting editor boundary
+
+When the opt-in local editor is available, `project_performance_status` reads saved
+summary information only: assignment modes, counts and take QC. This does not
+authorize a recording, style or scene change, line retention, batch start or
+performance take approval. Do not open editor leases from an agent, invoke their
+routes through a browser or HTTP request, or use generic project writes to bypass
+the editor. Existing Director tools retain their ordinary, separately checked
+behavior; do not use them as a substitute for a protected acting trial. For acting
+capture, blind preference, explicit first use and approval, guide the person to
+the [local editor](USER-GUIDE.md#experimental-acting-tools).
+
 ### Director review
 
 Use these tools after voicing when the listener wants to check the pace or an edit. Call `project_get` for chapter and block IDs. Give playback URLs to the user's Studio window or use them with a local player. Run queued operations to completion with `studio_wait`. Use `job_cancel` if the listener stops an analysis.

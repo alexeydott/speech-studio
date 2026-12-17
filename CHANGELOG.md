@@ -6,6 +6,11 @@ release notes on GitHub are taken from the release's section.
 
 ## Unreleased
 
+### Added
+
+- **Experimental acting editor** (off by default): analyze a style demonstration, review scene transitions and run opt-in chapter batches of up to 32 blocks. A trial, a batch or a blind preference never approves a take. The comparison against the book remains a separate action.
+- **Separately gated line-review pilot**, in builds that include it: choose a Russian or Chinese reading profile, review local timing evidence, and explicitly retain project recordings before preparing a synthesis candidate. Session recordings are review-only. The pilot does not do voice conversion.
+
 ## 0.6.1-preview.7 — 2026-12-16
 
 ### Fixed

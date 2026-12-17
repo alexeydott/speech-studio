@@ -223,6 +223,14 @@ Live——与 AI 智能体语音对话：你说了什么、它回答了什么，
 [Windows 预览版](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.7) · [Windows 更新源](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [从源代码构建](desktop/src-tauri/STAGING.md)
 <!-- fork-release:end -->
 
+## 实验性配音表演工具
+
+在包含表演编辑器的构建中，启动本地服务前设置 `SPEECH_STUDIO_ACTING=1`。此功能默认关闭。可从“如何朗读…”试用表演风格，也可在导演审阅中处理场景和章节批量试听。风格样本不会克隆声音或替换原文。会话音频仅临时保留；若要将录音留在项目中，需单独确认并通过检查。
+
+批量最多处理 32 个选中的段落。先查看限制和可能损失，再明确启动勾选的项目。取消会停止后续生成，已保存的试听仍可播放。批量操作和盲听均不会自动批准任何录音。
+
+实验性“表演这句台词”还需要 `SPEECH_STUDIO_ACTING_LINE=1` 和包含该试验功能的构建。请明确选择俄语或中文朗读配置。会话样本仅供审阅；要生成试听，需先将录音保存到项目，再重新打开。这不是声音转换。存储、批准与模型限制详见[表演工具指南](docs/USER-GUIDE.md#experimental-acting-tools)。
+
 > 在 Windows 上，便携版把数据保存在 EXE 旁，所在文件夹必须可写。安装版优先使用可写的程序文件夹，否则使用 `%LOCALAPPDATA%\Speech Studio`。Linux 的数据目录为 `~/.local/share/speech-studio`，macOS 的数据目录为 `~/Library/Application Support/Speech Studio`。
 
 变更记录见 [CHANGELOG.md](CHANGELOG.md)，程序顶部的星光按钮也会显示。贡献者和编程智能体的规则：[AGENTS.md](AGENTS.md)。
