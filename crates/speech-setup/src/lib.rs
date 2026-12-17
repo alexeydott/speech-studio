@@ -2414,6 +2414,8 @@ extern "system" {
     fn GetDiskFreeSpaceExW(dir: *const u16, free_to_caller: *mut u64, total: *mut u64, total_free: *mut u64,
     ) -> i32;
     fn GetSystemDirectoryW(buf: *mut u16, size: u32) -> u32;
+    fn GetVolumePathNameW(path: *const u16, mount: *mut u16, capacity: u32) -> i32;
+    fn GetVolumeNameForVolumeMountPointW(mount: *const u16, volume: *mut u16, capacity: u32) -> i32;
 }
 
 #[cfg(not(windows))]
@@ -2437,6 +2439,42 @@ fn ensure_space_at(path: &Path, need: u64) -> Result<(), DlError> {
     }
 }
 
+/// Identify the volume rather than comparing the two possible directory names.
+#[cfg(windows)]
+fn volume_identity(path: &Path) -> Option<String> {
+    use std::os::windows::ffi::OsStrExt;
+    let dir = path.ancestors().find(|p| p.is_dir())?.canonicalize().ok()?;
+    let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let mut mount = vec![0u16; 32_768];
+    let ok = unsafe { GetVolumePathNameW(wide.as_ptr(), mount.as_mut_ptr(), mount.len() as u32) };
+    if ok == 0 {
+        return None;
+    }
+    let mut guid = [0u16; 128];
+    let ok = unsafe { GetVolumeNameForVolumeMountPointW(mount.as_ptr(), guid.as_mut_ptr(), guid.len() as u32) };
+    // UNC roots may not have a locally addressable volume GUID. Their
+    // resolved mount names still let us combine needs for the same share.
+    let identity: &[u16] = if ok != 0 { &guid } else { &mount };
+    let end = identity.iter().position(|&x| x == 0)?;
+    (end > 0).then(|| String::from_utf16_lossy(&identity[..end]).to_lowercase())
+}
+
+#[cfg(not(windows))]
+fn volume_identity(path: &Path) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    let dir = path.ancestors().find(|p| p.is_dir())?;
+    Some(std::fs::metadata(dir).ok()?.dev())
+}
+
+fn download_space_checks<'a>(default: &'a Path, models: &'a Path, model_need: u64, native_need: u64) -> Vec<(&'a Path, u64)> {
+    if model_need > 0 && native_need > 0
+        && (models == default || volume_identity(models).zip(volume_identity(default)).is_some_and(|(a, b)| a == b))
+    {
+        return vec![(models, model_need.saturating_add(native_need))];
+    }
+    [(models, model_need), (default, native_need)].into_iter().filter(|(_, need)| *need > 0).collect()
+}
+
 fn ensure_download_space<'a>(repo_root: &Path, files: impl Iterator<Item = (&'a FileSpec, u64)>) -> Result<(), DlError> {
     let default = native_runtime_root(repo_root);
     let models = models_root(repo_root);
@@ -2448,14 +2486,8 @@ fn ensure_download_space<'a>(repo_root: &Path, files: impl Iterator<Item = (&'a 
             legacy_need = legacy_need.saturating_add(need);
         }
     }
-    if models == default {
-        return ensure_space_at(&models, model_need.saturating_add(legacy_need));
-    }
-    if model_need > 0 {
-        ensure_space_at(&models, model_need)?;
-    }
-    if legacy_need > 0 {
-        ensure_space_at(&default, legacy_need)?;
+    for (path, need) in download_space_checks(&default, &models, model_need, legacy_need) {
+        ensure_space_at(path, need)?;
     }
     Ok(())
 }
@@ -4046,6 +4078,21 @@ mod tests {
         remove_retired(root.path(), &models);
     }
     use super::*;
+
+    #[test]
+    fn download_budget_combines_different_directories_on_the_same_volume() {
+        let scratch = tempfile::tempdir().unwrap();
+        let local = scratch.path().join("repo/models");
+        let shared = scratch.path().join("shared/weights");
+        std::fs::create_dir_all(&local).unwrap();
+        std::fs::create_dir_all(&shared).unwrap();
+        assert_ne!(local, shared);
+        assert!(volume_identity(&local).is_some());
+        assert_eq!(volume_identity(&local), volume_identity(&shared));
+        assert_eq!(download_space_checks(&local, &shared, 5, 7), vec![(&*shared, 12)]);
+        assert_eq!(download_space_checks(&local, &shared, 0, 7), vec![(&*local, 7)]);
+        assert_eq!(download_space_checks(&local, &shared, u64::MAX, 1), vec![(&*shared, u64::MAX)]);
+    }
 
     fn direct_update_fixture() -> FileSpec {
         FileSpec {
