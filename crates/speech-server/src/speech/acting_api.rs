@@ -26,7 +26,13 @@ struct Runtime {
     sessions: Sessions,
     capture: Capture,
 }
+impl Drop for Editor {
+    fn drop(&mut self) {
+        self.capture.close_owner(self.nonce);
+    }
+}
 struct Editor {
+    capture: Capture,
     nonce: Uuid,
     replay: Replay,
     draft: Mutex<Option<Draft>>,
@@ -39,8 +45,9 @@ struct Draft {
     style: Option<StyleRevision>,
 }
 impl Editor {
-    fn new() -> Self {
+    fn new(capture: Capture) -> Self {
         Self {
+            capture,
             nonce: Uuid::new_v4(),
             replay: Replay::default(),
             draft: Mutex::new(None),
@@ -91,6 +98,7 @@ pub(crate) fn routes() -> Router<AppState> {
     enabled()
 }
 fn enabled() -> Router<AppState> {
+    let capture = Capture::new();
     Router::new()
         .route("/projects/{pid}/performance", get(open))
         .route(
@@ -104,8 +112,8 @@ fn enabled() -> Router<AppState> {
             post(command).layer(DefaultBodyLimit::max(128 * 1024)),
         )
         .layer(Extension(Arc::new(Runtime {
-            sessions: Sessions::new(),
-            capture: Capture::new(),
+            sessions: Sessions::new(capture.clone()),
+            capture,
         })))
         .layer(axum::middleware::map_response(
             |mut r: Response| async move {
@@ -135,11 +143,18 @@ async fn open(
         let (p,rev)=storage::load_with_revision(&st.workspace,&pid).map_err(|_|Error::Missing)?;
         let per=p.performance.as_ref();
         let mut rows=serde_json::Map::new();
+        use std::collections::HashMap;
+        let roles:HashMap<_,_>=per.into_iter().flat_map(|x|x.characters.iter().flatten()).map(|c|(c.speaker.as_str(),c)).collect();
+        let bindings:HashMap<_,_>=per.into_iter().flat_map(|x|x.bindings.iter().flatten()).map(|r|(r.block_id.as_str(),r)).collect();
+        let mut takes=HashMap::new();
+        for t in per.into_iter().flat_map(|x|x.takes.iter().flatten()){
+            takes.entry(t.block_id.as_str()).or_insert_with(Vec::new).push(t);
+        }
         let mut last=None;
         for b in p.blocks(){
             if b.hidden{continue}
-            let role=per.and_then(|x|x.characters.as_ref()).and_then(|xs|xs.iter().find(|c|c.speaker==b.speaker));
-            let binding=per.and_then(|x|x.bindings.as_ref()).and_then(|xs|xs.iter().find(|r|r.block_id==b.id));
+            let role=roles.get(b.speaker.as_str()).copied();
+            let binding=bindings.get(b.id.as_str()).copied();
             let source=if b.match_previous{Source::MatchPrevious}else if b.own_ref.is_some(){Source::OwnRef}else{Source::Library};
             let mut row=json!({"key":format!("{}:{rev}:{}",e.nonce,b.id),"source":source});
             if let Some(r)=binding {row["binding"]=json!(r)}
@@ -147,7 +162,7 @@ async fn open(
             if let Some(style)=binding.and_then(|r|r.style_rev.as_ref()).or_else(||role.and_then(|c|c.default_style_rev.as_ref())){row["effectiveStyle"]=json!(style)}
             if b.match_previous {if let Some(v)=last.take(){row["previous"]=v}}
             last=b.active.map(|n|json!({"block":b.id,"take":n}));
-            row["pairs"]=json!(per.into_iter().flat_map(|x|x.takes.iter().flatten()).filter(|r|r.block_id==b.id).map(|r|json!({"planId":r.plan_id,"take":r.take,"reason":"acting_conflict"})).collect::<Vec<_>>());
+            row["pairs"]=json!(takes.remove(b.id.as_str()).unwrap_or_default().into_iter().map(|r|json!({"planId":r.plan_id,"take":r.take,"reason":"acting_conflict"})).collect::<Vec<_>>());
             rows.insert(b.id.clone(),row);
         }
         Ok(Json(json!({"nonce":e.nonce.to_string(),"revision":rev,"styles":per.and_then(|x|x.styles.as_deref()).unwrap_or_default(),"blocks":rows})))
@@ -216,6 +231,7 @@ async fn upload(
     let v: Value = serde_json::from_slice(&raw).map_err(|_| Error::Invalid)?;
     let i = intent(&v)?;
     let (s, id) = scope(&e, pid, &v)?;
+    rt.sessions.claim(&s.pid, "upload", id, &e)?;
     let permit = rt.capture.admit(s.clone()).map_err(sample)?;
     let file = form
         .next_field()
@@ -256,6 +272,10 @@ async fn command(
 ) -> Result<Response, Error> {
     let e = rt.sessions.get(&h, &pid, false)?;
     let (s, id) = scope(&e, pid, &v)?;
+    if op == "close" {
+        rt.sessions.close(&e)?;
+        return Ok(Json(json!({})).into_response());
+    }
     if op == "listen" {
         let audio = blocking(move || {
             current(&st, &s)?;
@@ -270,6 +290,7 @@ async fn command(
         )
         .into_response());
     }
+    rt.sessions.claim(&s.pid, &op, id, &e)?;
     let digest = blake3::hash(&serde_json::to_vec(&v).map_err(|_| Error::Invalid)?);
     if let Some(r) = e.replay.begin(&op, id, digest)? {
         return Ok(Json(r).into_response());

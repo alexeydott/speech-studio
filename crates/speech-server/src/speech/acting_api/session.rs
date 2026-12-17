@@ -7,7 +7,7 @@ use std::{
 };
 use uuid::Uuid;
 
-const TTL: Duration = Duration::from_secs(1800);
+const TTL: Duration = Duration::from_secs(600);
 #[derive(Clone, Hash, Eq, PartialEq)]
 struct Owner(String, Uuid, Uuid);
 
@@ -57,10 +57,47 @@ fn owner(h: &HeaderMap, pid: &str, open: bool) -> Result<Owner, Error> {
         uuid(h, "x-acting-editor")?,
     ))
 }
-pub(super) struct Sessions(Mutex<HashMap<Owner, (Instant, Arc<Editor>)>>);
+type Table = Mutex<HashMap<Owner, (Instant, Arc<Editor>)>>;
+type Tombstones = Mutex<HashMap<(String, String, Uuid), (Instant, Uuid)>>;
+pub(super) struct Sessions(Arc<Table>, Tombstones, Capture);
 impl Sessions {
-    pub fn new() -> Self {
-        Self(Mutex::new(HashMap::new()))
+    pub fn new(capture: Capture) -> Self {
+        let leases = Arc::new(Table::default());
+        let weak = Arc::downgrade(&leases);
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(15));
+            let Some(table) = weak.upgrade() else { break };
+            let Ok(mut all) = table.lock() else { break };
+            all.retain(|_, (t, _)| t.elapsed() < TTL);
+        });
+        Self(leases, Tombstones::default(), capture)
+    }
+    pub fn close(&self, e: &Editor) -> Result<(), Error> {
+        self.0
+            .lock()
+            .map_err(|_| Error::Busy)?
+            .retain(|_, (_, v)| v.nonce != e.nonce);
+        Ok(())
+    }
+    // A fresh lease may neither replay another window's receipt nor repeat its side effect.
+    pub fn claim(&self, pid: &str, op: &str, id: Uuid, e: &Editor) -> Result<(), Error> {
+        let mut keys = self.1.lock().map_err(|_| Error::Busy)?;
+        let k = (pid.to_owned(), op.to_owned(), id);
+        if let Some((_, nonce)) = keys.get(&k) {
+            return if *nonce == e.nonce {
+                Ok(())
+            } else {
+                Err(Error::Conflict)
+            };
+        }
+        if keys.len() >= 8192 {
+            keys.retain(|_, (t, _)| t.elapsed() < Duration::from_secs(86400));
+            if keys.len() >= 8192 {
+                return Err(Error::Busy);
+            }
+        }
+        keys.insert(k, (Instant::now(), e.nonce));
+        Ok(())
     }
     pub fn get(&self, h: &HeaderMap, pid: &str, open: bool) -> Result<Arc<Editor>, Error> {
         let k = owner(h, pid, open)?;
@@ -70,7 +107,10 @@ impl Sessions {
             if all.len() >= 32 {
                 return Err(Error::Busy);
             }
-            all.insert(k.clone(), (Instant::now(), Arc::new(Editor::new())));
+            all.insert(
+                k.clone(),
+                (Instant::now(), Arc::new(Editor::new(self.2.clone()))),
+            );
         }
         let (t, e) = all.get_mut(&k).ok_or(Error::Conflict)?;
         if !open && uuid(h, "x-acting-nonce")? != e.nonce {
@@ -122,7 +162,7 @@ mod tests {
     #[test]
     fn nonce_is_project_and_editor_bound_and_not_an_agent_credential() {
         let mut h = headers();
-        let s = Sessions::new();
+        let s = Sessions::new(Capture::new());
         let pid = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         let e = s.get(&h, pid, true).unwrap();
         assert!(s.get(&h, pid, false).is_err());
@@ -140,6 +180,19 @@ mod tests {
             forged.insert(k, v.parse().unwrap());
             assert!(s.get(&forged, pid, false).is_err());
         }
+    }
+    #[test]
+    fn reopening_cannot_spend_another_lease_receipt() {
+        let h = headers();
+        let s = Sessions::new(Capture::new());
+        let a = s.get(&h, "project", true).unwrap();
+        let id = Uuid::new_v4();
+        s.claim("project", "candidate", id, &a).unwrap();
+        s.close(&a).unwrap();
+        let b = s.get(&h, "project", true).unwrap();
+        assert_ne!(a.nonce, b.nonce);
+        assert!(s.claim("project", "candidate", id, &b).is_err());
+        assert!(s.claim("project", "apply", id, &b).is_ok());
     }
     #[test]
     fn replay_does_not_execute_twice_or_let_other_payloads_claim_the_result() {

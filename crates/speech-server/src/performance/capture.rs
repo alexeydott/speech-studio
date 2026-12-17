@@ -282,6 +282,16 @@ impl Capture {
         Ok(preview)
     }
 
+    /// Expire only leases belonging to this server-issued editor token.
+    pub(crate) fn close_owner(&self, owner: Uuid) {
+        if let Ok(mut state) = self.state() {
+            if state.mic.as_ref().is_some_and(|mic| mic.scope.owner == owner) {
+                state.mic = None;
+            }
+            state.assets.retain(|_, a| a.scope.owner != owner);
+        }
+    }
+
     pub fn cancel(&self, scope: &Scope, token: &str) -> Result<(), String> {
         let mut state = self.state()?;
         if state.recording(scope, token).is_ok() {
