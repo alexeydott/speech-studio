@@ -53,6 +53,20 @@ it("declines with no navigation, ignores wake for another project", async () => 
   expect(m.open).not.toHaveBeenCalled();
   expect(m.el.textContent).toContain("actingProposal.declined");
 });
+it("removes a cancelled proposal on the matching editor wake without refocusing", async () => {
+  const actions: ProposalActions = {
+    list:vi.fn().mockResolvedValueOnce([row]).mockResolvedValue([]),
+    respond:vi.fn(async () => null),
+  };
+  const m = await mount(actions);
+  expect(m.button("actingProposal.open")).toBeDefined();
+  await act_(() => window.dispatchEvent(new CustomEvent(PERFORMANCE_REQUESTS_CHANGED,{detail:{pid:"p"}})));
+  expect(actions.list).toHaveBeenCalledTimes(2);
+  expect(m.button("actingProposal.open")).toBeUndefined();
+  expect(m.button("actingProposal.decline")).toBeUndefined();
+  expect(m.open).not.toHaveBeenCalled();
+  expect(actions.respond).not.toHaveBeenCalled();
+});
 it("discards a late response after scope changes without opening a panel", async () => {
   let finish!: (result: typeof row) => void;
   let signal!: AbortSignal;

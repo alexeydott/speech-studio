@@ -431,11 +431,17 @@ fn run_enabled(st: &AppState, op: &str, args: Value, line_flag: bool) -> Result<
                 .filter(|x| x.project == a.pid)
                 .ok_or(Error::Missing)?;
             x.refresh(Some(rev));
-            if op == "cancel" && x.phase == Phase::AwaitingUser {
+            let cancelled = op == "cancel" && x.phase == Phase::AwaitingUser;
+            if cancelled {
                 x.phase = Phase::Cancelled;
                 x.editor = None;
             }
-            Ok(x.status())
+            let status = x.status();
+            drop(all);
+            if cancelled {
+                proposal_update(&a.pid);
+            }
+            Ok(status)
         }
         _ => Err(Error::Missing),
     }
@@ -558,6 +564,44 @@ mod tests {
             "stale"
         );
         assert!(person(&st, &a, &scope, "agent/list", &json!({})).is_err());
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_pending_proposal_emits_one_scoped_editor_wake() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = AppState::new(dir.path());
+        let pid = Uuid::new_v4().simple().to_string();
+        let project = project::from_text("Synthetic", "Text.", "A");
+        storage::save(&st.workspace, &pid, &project).unwrap();
+        let revision = get(&st, &pid).unwrap().1;
+        let submitted = run_enabled(
+            &st,
+            "submit",
+            json!({"pid":pid,"expected_revision":revision,"request_id":Uuid::new_v4().to_string(),
+                "target":{"mode":"style","bid":project.chapters[0].blocks[0].id}}),
+            false,
+        )
+        .unwrap();
+        let mut notices = crate::app::events::subscribe();
+        let cancel = || {
+            run_enabled(
+                &st,
+                "cancel",
+                json!({"pid":pid,"proposal_id":submitted["proposal_id"]}),
+                false,
+            )
+            .unwrap()
+        };
+        assert_eq!(cancel()["status"], "cancelled");
+        assert_eq!(cancel()["status"], "cancelled");
+        let relevant = std::iter::from_fn(|| notices.try_recv().ok())
+            .map(|notice| serde_json::from_str::<Value>(&notice).unwrap())
+            .filter(|notice| notice["pid"] == pid)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            relevant,
+            vec![json!({"changed":"performance_requests","pid":pid})]
+        );
     }
 
     #[tokio::test]
