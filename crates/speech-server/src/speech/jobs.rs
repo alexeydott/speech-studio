@@ -3835,7 +3835,7 @@ pub fn check_ready(p: &SpeechPaths, pid: &str, ids: Option<&[String]>, progress:
         .blocks()
         .filter(|b| selected.as_ref().is_none_or(|ids| ids.contains(&b.id)))
         .filter_map(|b| {
-            let key = key_with_current_source(b, |b| sp::continuation_source(&project, b), &mut key_for);
+            let key = key_with_current_source(b, |b| sources.get(b.id.as_str()).copied(), &mut key_for);
             let take = voiced(b, sp::status(&project, b, &key), &key)?;
             (ids.is_some() || !take.qc.as_ref().is_some_and(|c| c.text_checked)).then(|| (b.id.clone(), vec![take.n]))
         })
