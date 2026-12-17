@@ -1467,8 +1467,11 @@ fn execute_session(
         return Err(unsupported());
     }
     if let Some((_,hash)) = line_evidence {
-        use sha2::{Digest,Sha256};
-        if format!("{:x}",Sha256::digest(&bytes))!=hash{return Err(stale());}
+        use sha2::{Digest, Sha256};
+        let actual: String = Sha256::digest(&bytes).iter().map(|byte| format!("{byte:02x}")).collect();
+        if actual != hash {
+            return Err(stale());
+        }
     }
     // Both authorization and physical evidence must still be live after readback.
     d.verify_session_audition(p, pid, bid)?;

@@ -1314,17 +1314,22 @@ fn reviewed_line_qc_allows_only_the_fresh_inserted_boundary() {
                     .iter()
                     .enumerate()
                     .map(|(i, w)| {
-                        let start = if i == 0 {
-                            0.
-                        } else {
-                            (i as f64 - 1.) * 0.35 + if wide{0.6}else{1./3.}
-                        } + if i > boundary { delta } else { 0. }
-                          + if case=="unrelated_wide_gap" && reviewed.is_some() && i>=3{1.6}else{0.};
-                        Word {
-                            word: w.clone(),
-                            start,
-                            end: start + 0.2,
-                        }
+                        let original_start = match (case, i) {
+                            // A real second 1.35 s quiet run ends at 2.35. These words
+                            // are actually spoken / timed after it, not in that silence.
+                            ("dry_long_pause", 3) => 2.35,
+                            ("dry_long_pause", 4) => 2.63,
+                            (_, 0) => 0.,
+                            _ => (i as f64 - 1.) * 0.35 + if wide { 0.6 } else { 1./3. },
+                        };
+                        let start = original_start + if i > boundary { delta } else { 0. }
+                            + if case == "unrelated_wide_gap" && reviewed.is_some() && i >= 3 { 1.6 } else { 0. };
+                        let length = match (case, i) {
+                            ("dry_long_pause", 3) => 0.22,
+                            ("dry_long_pause", 4) => 0.36,
+                            _ => 0.2,
+                        };
+                        Word { word: w.clone(), start, end: start + length }
                     })
                     .collect();
                 if case == "clause_punctuation" {
