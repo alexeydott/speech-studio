@@ -601,3 +601,133 @@ fn acting_line_archive_keeps_rendered_take_without_transfer_of_review_authority(
         (project, expected)
     );
 }
+
+#[test]
+fn a13_shared_style_edit_archive_reopens_without_private_source_or_take_drift() {
+    use crate::speech::acting::style;
+    let host = tempfile::tempdir().unwrap();
+    let p = paths(host.path());
+    let (mut project, private) = fixture();
+    let pid = "a13archive";
+    let project_dir = p.workspace.join(pid);
+    let old_id = project.chapters[0].blocks[0].id.clone();
+    let mut b = sp::from_text("scratch", "Я слушаю.", "B")
+        .chapters
+        .remove(0)
+        .blocks
+        .remove(0);
+    b.id = "b29".into();
+    project.chapters[0].blocks.push(b);
+    let second_id = "b29".to_string();
+
+    // The original authority comes from the synthetic archive fixture, not an
+    // API bypass or approval of an actual candidate. The source WAV and the
+    // separately retained approved take are deliberately distinguishable.
+    let approved_pcm = crate::audio::wavio::encode_wav(
+        &(0..2400)
+            .map(|i| (i as f32 * 0.03).sin() * 0.18)
+            .collect::<Vec<_>>(),
+        24_000,
+        1,
+    );
+    let old_name = "take.wav";
+    project.chapters[0].blocks[0].takes[0].file = old_name.into();
+    let old_hash = sha(&approved_pcm);
+    std::fs::create_dir_all(project_dir.join("takes")).unwrap();
+    std::fs::write(project_dir.join("takes").join(old_name), &approved_pcm).unwrap();
+
+    let section = project.performance.as_mut().unwrap();
+    let first = section.characters.as_ref().unwrap()[0].clone();
+    let shared = first.default_style_rev.clone().unwrap();
+    let mut second = first.clone();
+    second.id = "a13second".into();
+    second.speaker = "B".into();
+    section.characters.as_mut().unwrap().push(second.clone());
+    let mut later = section.styles.as_ref().unwrap()[0].clone();
+    later.id = "a13alternate".into();
+    later.rev = 1;
+    later.name = "Alternate synthetic style".into();
+    section.styles.as_mut().unwrap().push(later);
+    let private_path = r"C:\PRIVATE_A13_DO_NOT_EXPORT\demo.wav";
+    section.samples.as_mut().unwrap()[0]
+        .transcript
+        .as_mut()
+        .unwrap()
+        .text = format!("PRIVATE_SAMPLE_TEXT {private_path}");
+    storage::save_samples(&p.workspace, pid, &project, &[(sample(&project), &private)]).unwrap();
+    let (before, rev) = storage::load_with_revision(&p.workspace, pid).unwrap();
+    let before_first = before.blocks().find(|b| b.id == old_id).unwrap().clone();
+
+    let edit: style::StyleEdit = serde_json::from_value(serde_json::json!({
+        "target": "character", "mode": "explicit", "styleRev": "a13alternate@1", "unlink": false
+    }))
+    .unwrap();
+    let preview = style::preview(&p.workspace, pid, &second_id, rev, edit, None).unwrap();
+    assert!(preview.can_apply);
+    assert_eq!(preview.affected, [second_id.clone()]);
+    style::apply(&p.workspace, pid, rev, &preview, &[second_id.clone()], None).unwrap();
+    let (after, changed_rev) = storage::load_with_revision(&p.workspace, pid).unwrap();
+    assert_eq!(changed_rev, rev + 1);
+    assert_eq!(
+        after.blocks().find(|b| b.id == old_id).unwrap(),
+        &before_first
+    );
+    let after_section = after.performance.as_ref().unwrap();
+    let roles = after_section.characters.as_ref().unwrap();
+    assert_eq!(roles.iter().find(|r| r.id == first.id), Some(&first));
+    assert_eq!(
+        roles
+            .iter()
+            .find(|r| r.id == second.id)
+            .unwrap()
+            .default_style_rev
+            .as_deref(),
+        Some("a13alternate@1")
+    );
+    assert_eq!(
+        before
+            .performance
+            .as_ref()
+            .unwrap()
+            .characters
+            .as_ref()
+            .unwrap()[1]
+            .default_style_rev
+            .as_deref(),
+        Some(shared.as_str())
+    );
+    assert_eq!(
+        sha(&std::fs::read(project_dir.join("takes").join(old_name)).unwrap()),
+        old_hash
+    );
+
+    let (name, _) = pack_reviewed(&p, pid, true, &[], false, Some(changed_rev)).unwrap();
+    let bytes = std::fs::read(project_dir.join("exports").join(name)).unwrap();
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+    assert!(zip
+        .file_names()
+        .map(|n| n.unwrap())
+        .all(|n| !n.starts_with("performance/") && !n.contains(':') && !n.contains('\\')));
+    let mut json = String::new();
+    zip.by_name("project.json")
+        .unwrap()
+        .read_to_string(&mut json)
+        .unwrap();
+    assert!(!json.contains("PRIVATE_SAMPLE_TEXT") && !json.contains("PRIVATE_A13_DO_NOT_EXPORT"));
+    assert!(!json.contains("line-asset"));
+    let (reopened_id, _) = unpack(&p, &bytes).unwrap();
+    let reopened = storage::load(&p.workspace, &reopened_id).unwrap();
+    assert_eq!(reopened.chapters, after.chapters);
+    assert_eq!(
+        reopened.performance.as_ref().unwrap().characters,
+        after_section.characters
+    );
+    assert_eq!(sample(&reopened).availability, Availability::Detached);
+    assert!(sample(&reopened).transcript.is_none() && sample(&reopened).asset_id.is_none());
+    let reopened_dir = p.workspace.join(reopened_id);
+    assert!(!reopened_dir.join("performance").exists());
+    assert_eq!(
+        sha(&std::fs::read(reopened_dir.join("takes").join(old_name)).unwrap()),
+        old_hash
+    );
+}
