@@ -272,6 +272,41 @@ pub async fn create(State(st): State<AppState>, Json(body): Json<Value>) -> Resp
     }
 }
 
+enum ProjectOnDisk {
+    Speech,
+    Listening,
+    Other(Value),
+}
+
+fn project_on_disk(text: &str) -> serde_json::Result<ProjectOnDisk> {
+    #[derive(serde::Deserialize)]
+    struct KindProbe {
+        kind: Option<String>,
+    }
+    // The authoritative loaders validate and parse under their publication
+    // guards. This first read only chooses the loader, without building a second
+    // tree for the chapters and takes. A derived struct also accepts sequences,
+    // so probe only objects; unusual inputs retain Value's exact semantics.
+    fn known(kind: Option<&str>) -> Option<ProjectOnDisk> {
+        match kind {
+            Some(sp::KIND) => Some(ProjectOnDisk::Speech),
+            Some(crate::listening::KIND) => Some(ProjectOnDisk::Listening),
+            _ => None,
+        }
+    }
+    if text.trim_start().starts_with('{') {
+        if let Ok(probe) = serde_json::from_str::<KindProbe>(text) {
+            if let Some(found) = known(probe.kind.as_deref()) {
+                return Ok(found);
+            }
+        }
+    }
+    // Preserve legacy raw payloads and last-key-wins objects even when the
+    // probe rejects a duplicate or a non-string kind.
+    let body: Value = serde_json::from_str(text)?;
+    Ok(known(body.get("kind").and_then(Value::as_str)).unwrap_or(ProjectOnDisk::Other(body)))
+}
+
 /// GET /projects/{pid} — проект Speech со статусами блоков (Listening — как записан). A Speech answer names the revision
 /// its project and its side dictionary were read at, as one snapshot.
 pub async fn get(State(st): State<AppState>, AxPath(pid): AxPath<String>, agent: Option<axum::Extension<crate::app::McpCall>>) -> Response {
@@ -283,21 +318,23 @@ pub async fn get(State(st): State<AppState>, AxPath(pid): AxPath<String>, agent:
         }
         let file = crate::speech::project_path(&p.workspace, &pid);
         let text = std::fs::read_to_string(&file).map_err(|_| (StatusCode::NOT_FOUND, t!("speech-no-project", pid = pid.clone())))?;
-        let v: Value = serde_json::from_str(&text).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("{}: {e}", file.display())))?;
-        if v.get("kind").and_then(Value::as_str) == Some(sp::KIND) {
-            // the revision and both files are read under one publication guard: an answer cannot pair the rules and the
-            // revision of two different saves
-            let (project, rev) = crate::speech::load_with_revision(&p.workspace, &pid)
-                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-            return Ok((shown_to(&p, &project, agent), Some(rev)));
+        let kind = project_on_disk(&text)
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("{}: {e}", file.display())))?;
+        drop(text);
+        match kind {
+            ProjectOnDisk::Speech => {
+                // Read the body, dictionary and revision under one publication guard.
+                let (project, rev) = crate::speech::load_with_revision(&p.workspace, &pid)
+                    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+                Ok((shown_to(&p, &project, agent), Some(rev)))
+            }
+            ProjectOnDisk::Listening => {
+                let (body, rev) = crate::listening::load_value_with_revision(&p.workspace, &pid)
+                    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+                Ok((body, Some(rev)))
+            }
+            ProjectOnDisk::Other(body) => Ok((body, None)),
         }
-        if v.get("kind").and_then(Value::as_str) == Some(crate::listening::KIND) {
-            // a Listening project names the revision its body was read at too, under the listening publication guard
-            let (body, rev) = crate::listening::load_value_with_revision(&p.workspace, &pid)
-                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-            return Ok((body, Some(rev)));
-        }
-        Ok((v, None))
     })
     .await);
     match res {
@@ -310,6 +347,107 @@ pub async fn get(State(st): State<AppState>, AxPath(pid): AxPath<String>, agent:
         }
         Ok(Err((status, e))) => refuse(status, "no_project", e),
         Err(r) => r,
+    }
+}
+
+#[cfg(test)]
+mod get_kind_tests {
+    use super::*;
+
+    async fn read(st: &AppState, pid: &str, agent: bool) -> (StatusCode, Option<u64>, Value) {
+        let response = get(
+            State(st.clone()),
+            AxPath(pid.into()),
+            agent.then_some(axum::Extension(crate::app::McpCall)),
+        )
+        .await;
+        let status = response.status();
+        let revision = response
+            .headers()
+            .get(crate::app::REV_HEADER)
+            .and_then(|s| s.to_str().ok())
+            .and_then(|s| s.parse().ok());
+        let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        (status, revision, serde_json::from_slice(&bytes).unwrap())
+    }
+
+    #[tokio::test]
+    async fn fast_project_get_preserves_body_revision_dictionary_and_unknown_fallback() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut st = AppState::new(tmp.path());
+        st.workspace = tmp.path().join("workspace");
+        st.voices_dir = tmp.path().join("voices");
+        st.models_root = tmp.path().join("models");
+        let p = paths(&st);
+        let pid = sp::new_id();
+        let mut project = sp::from_text("Synthetic", "A harbour.", "Actor");
+        project.dictionary = vec![pron_dict::Entry {
+            id: "fixture".into(),
+            find: "harbour".into(),
+            say: "port".into(),
+            ..Default::default()
+        }];
+        crate::speech::save(&st.workspace, &pid, &project).unwrap();
+        let (saved, revision) = crate::speech::load_with_revision(&st.workspace, &pid).unwrap();
+        assert_eq!(saved.dictionary.len(), 1);
+        for agent in [false, true] {
+            let expected = shown_to(&p, &saved, agent);
+            assert_eq!(
+                read(&st, &pid, agent).await,
+                (StatusCode::OK, Some(revision), expected)
+            );
+        }
+        assert_eq!(read(&st, &pid, false).await.2["dictionary"], json!([]));
+
+        for (raw, expected) in [
+            (
+                r#"{"kind":"future","payload":[1,2],"kind":17}"#,
+                json!({"kind":17,"payload":[1,2]}),
+            ),
+            (r#"["speech"]"#, json!(["speech"])),
+            (r#"null"#, Value::Null),
+        ] {
+            let pid = sp::new_id();
+            let file = crate::speech::project_path(&st.workspace, &pid);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, raw).unwrap();
+            assert_eq!(
+                read(&st, &pid, false).await,
+                (StatusCode::OK, None, expected)
+            );
+        }
+
+        // Duplicate keys fall back to the original Value parser and keep the
+        // last discriminator; Listening keeps its raw body and revision header.
+        let pid = sp::new_id();
+        let file = crate::speech::project_path(&st.workspace, &pid);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, r#"{"kind":42,"kind":"listening","aux":true}"#).unwrap();
+        let (body, revision) =
+            crate::listening::load_value_with_revision(&st.workspace, &pid).unwrap();
+        assert_eq!(
+            read(&st, &pid, false).await,
+            (StatusCode::OK, Some(revision), body)
+        );
+
+        for raw in [
+            r#"{"kind":"speech","blocks":[}"#,
+            r#"{"kind":"speech","unrecognized":1e999}"#,
+            r#"{"kind":"listening","unrecognized":1e999}"#,
+        ] {
+            std::fs::write(&file, raw).unwrap();
+            let (status, revision, _) = read(&st, &pid, false).await;
+            assert_eq!(
+                (status, revision),
+                (StatusCode::INTERNAL_SERVER_ERROR, None)
+            );
+        }
+        let (status, revision, _) = read(&st, &sp::new_id(), false).await;
+        assert_eq!((status, revision), (StatusCode::NOT_FOUND, None));
+        let (status, revision, _) = read(&st, "../invalid", false).await;
+        assert_eq!((status, revision), (StatusCode::BAD_REQUEST, None));
     }
 }
 
