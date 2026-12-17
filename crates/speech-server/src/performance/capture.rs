@@ -427,7 +427,11 @@ fn decode(
     let preview = Preview {
         asset_id: token.clone(),
         audio: AudioSlice {
-            hash: format!("{:x}", sha.finalize()),
+            hash: sha
+                .finalize()
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect(),
             format: "pcm_s16le_mono".into(),
             from: 0,
             to: frames as u32,
