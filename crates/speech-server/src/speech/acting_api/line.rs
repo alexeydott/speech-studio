@@ -339,7 +339,7 @@ fn audio(
         Storage::Session => e
             .capture
             .listen(s, sample.asset_id.as_deref().ok_or(Error::Conflict)?)
-            .map_err(sample)?,
+            .map_err(super::sample)?,
         Storage::Parameters => return Err(Error::Invalid),
     };
     storage::check_wav(&sample, &wav).map_err(|_| Error::Conflict)?;
@@ -432,7 +432,7 @@ pub(super) async fn analyze(
         if text.trim().is_empty() || text.len() > 64 * 1024 || words.len() > 4096 {
             return Err("acting_asr_failed".into());
         }
-        let review = Review {
+        let mut review = Review {
             current: Arc::new(AtomicBool::new(true)),
             id: sid(),
             rev: s.expected_revision,
@@ -443,7 +443,21 @@ pub(super) async fn analyze(
             words,
             anchors: vec![],
         };
-        review.comparison().map_err(|_| "ambiguous_alignment")?;
+        let comparison = review.comparison().map_err(|_| "ambiguous_alignment")?;
+        if retained {
+            let stored = review
+                .sample
+                .transcript
+                .as_ref()
+                .filter(|t| t.confirmed)
+                .ok_or("transcription_requires_recheck")?;
+            if stored.text != review.text {
+                if !comparison.presentation_edit(&review.text, &stored.text) {
+                    return Err("transcription_requires_recheck".into());
+                }
+                review.text = stored.text.clone();
+            }
+        }
         let _guard = e.live().map_err(|_| "acting_conflict")?;
         current(&state, &s).map_err(|_| "acting_conflict")?;
         review
@@ -486,8 +500,8 @@ fn recheck(r: &mut Review, s: &Scope, v: &Value) -> Result<Value, Error> {
     let view = r.view(s)?;
     let required = view["timings"].as_array().ok_or(Error::Invalid)?;
     let proposed = v["timings"].as_array().ok_or(Error::Invalid)?;
-    if v["transcript"] != r.text
-        || required.len() != proposed.len()
+    let text = v["transcript"].as_str().ok_or(Error::Invalid)?;
+    if required.len() != proposed.len()
         || required
             .iter()
             .zip(proposed)
@@ -499,6 +513,10 @@ fn recheck(r: &mut Review, s: &Scope, v: &Value) -> Result<Value, Error> {
         serde_json::from_value(v["anchors"].clone()).map_err(|_| Error::Invalid)?;
     let mut last = None;
     let c = r.comparison()?;
+    if text != r.text && (r.retained || !anchors.is_empty() || !c.presentation_edit(&r.text, text))
+    {
+        return Err(Error::Sample("transcription_requires_recheck".into()));
+    }
     let a = &r.sample.audio;
     for anchor in &anchors {
         let f = &anchor.selection;
@@ -538,6 +556,7 @@ fn recheck(r: &mut Review, s: &Scope, v: &Value) -> Result<Value, Error> {
     }
     r.current.store(false, Ordering::Release);
     r.current = Arc::new(AtomicBool::new(true));
+    r.text = text.to_owned();
     r.anchors = anchors;
     r.id = sid();
     r.view(s)
@@ -930,6 +949,28 @@ mod tests {
         correction["timings"][0]["to"] = json!(6000);
         assert!(dispatch(&st, &editor, &s, "line/recheck", &correction).is_err());
         correction["timings"][0]["to"] = json!(4800);
+        let anchors = correction["anchors"].take();
+        correction["anchors"] = json!([]);
+        for hypothesis in [
+            format!("{FIRST} {THIRD}."),
+            format!("{FIRST} \u{43d}\u{435} {SECOND} {THIRD}."),
+            format!("+{FIRST} {SECOND} {THIRD}."),
+            format!("{FIRST} {SECOND} {THIRD}?"),
+        ] {
+            correction["transcript"] = json!(hypothesis);
+            assert!(
+                matches!(dispatch(&st, &editor, &s, "line/recheck", &correction),Err(Error::Sample(code)) if code=="transcription_requires_recheck")
+            );
+            assert!(authority.load(Ordering::Acquire));
+        }
+        let edited = format!("{}  {SECOND} {THIRD}", FIRST.to_lowercase());
+        correction["transcript"] = json!(edited);
+        let checked = dispatch(&st, &editor, &s, "line/recheck", &correction).unwrap();
+        assert_eq!(checked["transcript"], edited);
+        assert_eq!(checked["timings"], view["timings"]);
+        assert!(!authority.load(Ordering::Acquire));
+        correction["anchors"] = anchors;
+        correction["review"] = checked["id"].clone();
         let next = dispatch(&st, &editor, &s, "line/recheck", &correction).unwrap();
         assert!(!authority.load(Ordering::Acquire));
         assert!(dispatch(&st, &editor, &s, "line/retain", &body).is_err());
@@ -944,7 +985,9 @@ mod tests {
         let saved = dispatch(&st, &editor, &s, "line/retain", &body).unwrap();
         assert_eq!(saved["revision"], rev + 1);
         let persisted = retained::load_retained(&st.workspace, &pid, &bid, &id, rev + 1).unwrap();
-        assert!(persisted.sample.transcript.unwrap().confirmed);
+        let saved = persisted.sample.transcript.unwrap();
+        assert!(saved.confirmed);
+        assert_eq!(saved.text, edited);
         assert!(editor.line.lock().unwrap().review.is_none());
         assert!(editor.draft.lock().unwrap().is_none());
         assert!(storage::load(&st.workspace, &pid)

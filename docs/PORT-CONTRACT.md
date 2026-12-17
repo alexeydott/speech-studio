@@ -661,7 +661,12 @@ not implied; these trials do not enable automatic adoption.
 4. /line/recheck takes block, review, transcript, timings [{id,from,to}] and anchors
    [{kind,selection,audioFrame}], where kind is pause or focus and selection is a Focus.
    A successful recheck returns an updated review with a fresh ID. Client timing rows are not
-   ASR proof. A correction that cannot be verified needs another check, never a forced match.
+   ASR proof. Before retention only, a text change requires anchors:[] and identical timing
+   rows. Russian letter case, repeated spaces and a final full stop can be reviewed only if
+   both texts exactly align with every recognized unit without changing stress or tone.
+   Clear previous confirmations and review the replacement ID. Other edits require a new
+   recording or independent realignment (transcription_requires_recheck), not a checkbox.
+   Reopening never changes the stored transcript and always checks fresh ASR evidence.
 5. /line/retain takes block, review, language:true, pronunciation:true and confirmed:true.
    This is a separate project edit, only for a project-consented source. The returned revision
    invalidates the old review. Reopen the retained source and check it again before preview.

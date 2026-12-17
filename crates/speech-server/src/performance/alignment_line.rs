@@ -196,6 +196,46 @@ impl Comparison {
             && self.changes.iter().all(|c| c.edit == Edit::Match)
     }
 
+    /// This only licenses presentation edits to an already exact timed reading.
+    /// Unit normalization strips '+' for ASR, so we additionally compare actual
+    /// spelling, stress, tones, signs, punctuation and script without that loss.
+    pub(crate) fn presentation_edit(&self, old: &str, new: &str) -> bool {
+        fn shape(text: &str) -> String {
+            let text = text.trim_matches(' ');
+            let body = text
+                .strip_suffix(['.', '\u{3002}'])
+                .filter(|base| base.trim_end_matches(' ').ends_with(char::is_alphabetic))
+                .unwrap_or(text);
+            let mut out = String::new();
+            for c in body.trim_end_matches(' ').chars() {
+                if c == ' ' && out.ends_with(' ') {
+                    continue;
+                }
+                // Do not reinterpret Latin abbreviations or pinyin.
+                if matches!(c, '\u{410}'..='\u{42f}' | '\u{401}') {
+                    out.extend(c.to_lowercase());
+                } else {
+                    out.push(c)
+                }
+            }
+            out
+        }
+        if !self.exact()
+            || new.len() > 65536
+            || old.contains(['<', '['])
+            || new.contains(['<', '['])
+            || shape(old) != shape(new)
+        {
+            return false;
+        }
+        [old, new].into_iter().all(|text| {
+            units(text)
+                .iter()
+                .map(|(_, u)| u.as_str())
+                .eq(self.changes.iter().filter_map(|c| c.heard.as_deref()))
+        })
+    }
+
     /// A caller must obtain these confirmations from the reviewed recording,
     /// not from an ASR score. Languages are the confirmed runs, in spoken order.
     pub fn confirm(

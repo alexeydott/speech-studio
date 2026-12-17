@@ -469,6 +469,7 @@ async fn line_http_requires_explicit_scope_and_installed_asr_without_writing_the
         .await;
         assert_eq!(response, json!({"error":"acting_asr_unavailable"}));
         assert!(!st.models_root.exists());
+        assert!(st.jobs.list(None).await.is_empty());
         let invented = json!({"block":bid,"review":"invented","pronunciation":true,"language":true,
             "expected_revision":rev,"request_id":Uuid::new_v4().to_string()});
         call(
