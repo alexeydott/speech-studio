@@ -110,15 +110,15 @@ fn acting_upgrade_undo_and_failed_publication() {
     let mut old = project.clone();
     old.performance = None;
     old.reading_revisions.clear();
-    storage::save(ws, "migrate", &old).unwrap();
-    storage::save_samples(ws, "migrate", &project, &[(sample(&project), &wav)]).unwrap();
+    storage::save(ws, "actingmigration", &old).unwrap();
+    storage::save_samples(ws, "actingmigration", &project, &[(sample(&project), &wav)]).unwrap();
     let copy: SpeechProject = serde_json::from_slice(
-        &std::fs::read(ws.join("migrate/project.before-performance-v1.json")).unwrap(),
+        &std::fs::read(ws.join("actingmigration/project.before-performance-v1.json")).unwrap(),
     )
     .unwrap();
     assert_eq!(copy, old);
-    assert!(storage::save(ws, "migrate", &old).is_err());
-    let prior = storage::load_with_revision(ws, "migrate").unwrap();
+    assert!(storage::save(ws, "actingmigration", &old).is_err());
+    let prior = storage::load_with_revision(ws, "actingmigration").unwrap();
     assert_eq!(prior.0, project);
     let mut changed = project.clone();
     changed
@@ -129,7 +129,7 @@ fn acting_upgrade_undo_and_failed_publication() {
         .as_mut()
         .unwrap()[0]
         .name = "revision rewritten".into();
-    assert!(storage::save(ws, "migrate", &changed).is_err());
+    assert!(storage::save(ws, "actingmigration", &changed).is_err());
     let mut lang = project.clone();
     lang.performance
         .as_mut()
@@ -138,12 +138,12 @@ fn acting_upgrade_undo_and_failed_publication() {
         .as_mut()
         .unwrap()[0]
         .speech_lang = Some("zh".into());
-    storage::save(ws, "migrate", &lang).unwrap();
-    assert_eq!(storage::load(ws, "migrate").unwrap(), lang);
-    storage::save(ws, "migrate", &project).unwrap();
-    assert_eq!(storage::load(ws, "migrate").unwrap(), project);
-    let before = storage::load_with_revision(ws, "migrate").unwrap();
-    let file = storage::asset_path(&ws.join("migrate"), sample(&project)).unwrap();
+    storage::save(ws, "actingmigration", &lang).unwrap();
+    assert_eq!(storage::load(ws, "actingmigration").unwrap(), lang);
+    storage::save(ws, "actingmigration", &project).unwrap();
+    assert_eq!(storage::load(ws, "actingmigration").unwrap(), project);
+    let before = storage::load_with_revision(ws, "actingmigration").unwrap();
+    let file = storage::asset_path(&ws.join("actingmigration"), sample(&project)).unwrap();
     let mut one = sample(&project).clone();
     one.id = "second".into();
     one.asset_id = Some("second".into());
@@ -158,18 +158,27 @@ fn acting_upgrade_undo_and_failed_publication() {
         .as_mut()
         .unwrap()
         .extend([one.clone(), two.clone()]);
-    let next_file = storage::asset_path(&ws.join("migrate"), &one).unwrap();
-    let taken = storage::asset_path(&ws.join("migrate"), &two).unwrap();
+    let next_file = storage::asset_path(&ws.join("actingmigration"), &one).unwrap();
+    let taken = storage::asset_path(&ws.join("actingmigration"), &two).unwrap();
     std::fs::write(&taken, b"prior").unwrap();
-    assert!(storage::save_samples(ws, "migrate", &project, &[(&one, &wav), (&two, &wav)]).is_err());
+    assert!(storage::save_samples(
+        ws,
+        "actingmigration",
+        &project,
+        &[(&one, &wav), (&two, &wav)]
+    )
+    .is_err());
     assert!(!next_file.exists());
     assert_eq!(std::fs::read(taken).unwrap(), b"prior");
     assert_eq!(std::fs::read(&file).unwrap(), wav);
-    assert_eq!(storage::load_with_revision(ws, "migrate").unwrap(), before);
-    assert!(storage::delete_sample(ws, "migrate", "demo-17", prior.1).is_err());
+    assert_eq!(
+        storage::load_with_revision(ws, "actingmigration").unwrap(),
+        before
+    );
+    assert!(storage::delete_sample(ws, "actingmigration", "demo-17", prior.1).is_err());
     assert!(file.exists());
-    storage::delete_sample(ws, "migrate", "demo-17", before.1).unwrap();
-    let back = storage::load(ws, "migrate").unwrap();
+    storage::delete_sample(ws, "actingmigration", "demo-17", before.1).unwrap();
+    let back = storage::load(ws, "actingmigration").unwrap();
     assert!(!file.exists());
     assert_eq!(sample(&back).availability, Availability::Deleted);
     assert!(sample(&back).transcript.is_none());
@@ -203,6 +212,19 @@ fn acting_duplicate_ids_assets_sessions_and_damaged_packages_are_rejected() {
     let mut temp = project.clone();
     temp.performance.as_mut().unwrap().samples.as_mut().unwrap()[0].storage = Storage::Session;
     assert!(storage::save(root.path(), "scratch", &temp).is_err());
+    let missing = legacy_package(
+        &serde_json::to_vec(&project).unwrap(),
+        &[("performance/sample-line-asset.wav", &wav)],
+    );
+    assert!(unpack(&paths, &missing)
+        .unwrap_err()
+        .contains("missing take audio"));
+    let mut unsafe_cover = project.clone();
+    unsafe_cover.book = Some(sp::BookMeta {
+        cover: Some("PROJECT.before-performance-v1.json".into()),
+        ..Default::default()
+    });
+    assert!(check_project_asset_names(&project_assets(&unsafe_cover)).is_err());
     let wire = serde_json::to_value(&project).unwrap();
     for (path, value) in [
         ("/performance/schema", serde_json::json!(2)),
@@ -216,7 +238,10 @@ fn acting_duplicate_ids_assets_sessions_and_damaged_packages_are_rejected() {
         *broken.pointer_mut(path).unwrap() = value;
         let bytes = legacy_package(
             &serde_json::to_vec(&broken).unwrap(),
-            &[("performance/sample-line-asset.wav", &wav)],
+            &[
+                ("performance/sample-line-asset.wav", &wav),
+                ("audio/take.flac", b"approved"),
+            ],
         );
         assert!(unpack(&paths, &bytes).is_err());
         assert!(!paths.workspace.exists());
@@ -228,20 +253,40 @@ fn acting_package_default_detaches_opt_in_checks_and_legacy_rolls_back() {
     let root = tempfile::tempdir().unwrap();
     let paths = paths(root.path());
     let (project, wav) = fixture();
-    let dir = paths.workspace.join("book");
+    let dir = paths.workspace.join("actingpack");
     std::fs::create_dir_all(dir.join("takes")).unwrap();
     std::fs::write(dir.join("takes/take.flac"), b"approved").unwrap();
     storage::save_samples(
         &paths.workspace,
-        "book",
+        "actingpack",
         &project,
         &[(sample(&project), &wav)],
     )
     .unwrap();
     let selected = vec!["demo-17".to_string()];
+    let revision = storage::load_with_revision(&paths.workspace, "actingpack")
+        .unwrap()
+        .1;
+    assert!(pack_reviewed(&paths, "actingpack", true, &selected, false, None).is_err());
+    assert!(pack_reviewed(
+        &paths,
+        "actingpack",
+        true,
+        &selected,
+        false,
+        Some(revision + 1)
+    )
+    .is_err());
+    let mut public_name = None;
     for (include, legacy) in [(false, false), (true, false), (false, true)] {
         let ids: &[String] = if include { &selected } else { &[] };
-        let (name, _) = pack_reviewed(&paths, "book", true, ids, legacy).unwrap();
+        let (name, _) =
+            pack_reviewed(&paths, "actingpack", true, ids, legacy, Some(revision)).unwrap();
+        if include {
+            assert_ne!(public_name.as_ref(), Some(&name));
+        } else {
+            public_name = Some(name.clone());
+        }
         let bytes = std::fs::read(dir.join("exports").join(name)).unwrap();
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
         assert_eq!(
@@ -255,7 +300,11 @@ fn acting_package_default_detaches_opt_in_checks_and_legacy_rolls_back() {
             .read_to_string(&mut data)
             .unwrap();
         assert_eq!(data.contains("PRIVATE_SAMPLE_TEXT"), include);
-        let (id, _) = unpack_reviewed(&paths, &bytes, ids).unwrap();
+        if include {
+            assert!(unpack_reviewed(&paths, &bytes, ids, None).is_err());
+            assert!(unpack_reviewed(&paths, &bytes, ids, Some("stale")).is_err());
+        }
+        let (id, _) = unpack_reviewed(&paths, &bytes, ids, Some(&sha(&bytes))).unwrap();
         let back = storage::load(&paths.workspace, &id).unwrap();
         assert_eq!(back.chapters, project.chapters);
         assert_eq!(
@@ -313,11 +362,11 @@ fn acting_legacy_split_rename_conflict_and_detached_copy_preserve_approved_histo
         ..Default::default()
     });
     b.pinned = Some(2);
-    storage::save_samples(ws, "edit", &project, &[(sample(&project), &wav)]).unwrap();
-    let before = storage::load_with_revision(ws, "edit").unwrap();
+    storage::save_samples(ws, "actingedit", &project, &[(sample(&project), &wav)]).unwrap();
+    let before = storage::load_with_revision(ws, "actingedit").unwrap();
     let mut renamed = project.clone();
     renamed.chapters[0].blocks[0].speaker = "B".into();
-    assert!(storage::save(ws, "edit", &renamed)
+    assert!(storage::save(ws, "actingedit", &renamed)
         .unwrap_err()
         .contains("conflict"));
     let mut split = project.clone();
@@ -328,10 +377,13 @@ fn acting_legacy_split_rename_conflict_and_detached_copy_preserve_approved_histo
         speaker: "A".into(),
         ..Default::default()
     });
-    assert!(storage::save(ws, "edit", &split)
+    assert!(storage::save(ws, "actingedit", &split)
         .unwrap_err()
         .contains("conflict"));
-    assert_eq!(storage::load_with_revision(ws, "edit").unwrap(), before);
+    assert_eq!(
+        storage::load_with_revision(ws, "actingedit").unwrap(),
+        before
+    );
     renamed
         .performance
         .as_mut()
@@ -340,13 +392,13 @@ fn acting_legacy_split_rename_conflict_and_detached_copy_preserve_approved_histo
         .as_mut()
         .unwrap()[0]
         .speaker = "B".into();
-    storage::save(ws, "edit", &renamed).unwrap();
-    assert_eq!(storage::load(ws, "edit").unwrap(), renamed);
-    storage::save(ws, "edit", &project).unwrap();
+    storage::save(ws, "actingedit", &renamed).unwrap();
+    assert_eq!(storage::load(ws, "actingedit").unwrap(), renamed);
+    storage::save(ws, "actingedit", &project).unwrap();
     // Disable the old selection atomically; the second part gets no recording, take or live link.
     split.performance.as_mut().unwrap().bindings = None;
-    storage::save(ws, "edit", &split).unwrap();
-    let reopened = storage::load(ws, "edit").unwrap();
+    storage::save(ws, "actingedit", &split).unwrap();
+    let reopened = storage::load(ws, "actingedit").unwrap();
     assert_eq!(reopened, split);
     let next = &reopened.chapters[0].blocks[1];
     assert!(!next.match_previous && next.takes.is_empty() && next.approved_take.is_none());
@@ -354,10 +406,54 @@ fn acting_legacy_split_rename_conflict_and_detached_copy_preserve_approved_histo
         reopened.chapters[0].blocks[0].takes,
         project.chapters[0].blocks[0].takes
     );
-    storage::save(ws, "edit", &project).unwrap();
-    assert_eq!(storage::load(ws, "edit").unwrap(), project);
+    storage::save(ws, "actingedit", &project).unwrap();
+    assert_eq!(storage::load(ws, "actingedit").unwrap(), project);
     assert_eq!(
-        std::fs::read(storage::asset_path(&ws.join("edit"), sample(&project)).unwrap()).unwrap(),
+        std::fs::read(storage::asset_path(&ws.join("actingedit"), sample(&project)).unwrap())
+            .unwrap(),
         wav
+    );
+}
+
+#[test]
+fn acting_failed_upgrade_and_retry_keep_both_rollback_snapshots() {
+    let root = tempfile::tempdir().unwrap();
+    let ws = root.path();
+    let dir = ws.join("actingretry");
+    let (mut project, wav) = fixture();
+    let mut old = project.clone();
+    old.performance = None;
+    old.reading_revisions.clear();
+    storage::save(ws, "actingretry", &old).unwrap();
+    std::fs::create_dir(dir.join("project.json.tmp")).unwrap();
+    assert!(
+        storage::save_samples(ws, "actingretry", &project, &[(sample(&project), &wav)]).is_err()
+    );
+    assert_eq!(storage::load(ws, "actingretry").unwrap(), old);
+    assert!(!storage::asset_path(&dir, sample(&project))
+        .unwrap()
+        .exists());
+    std::fs::remove_dir(dir.join("project.json.tmp")).unwrap();
+    let original = std::fs::read(dir.join("project.before-performance-v1.json")).unwrap();
+    old.name = "renamed".into();
+    storage::save(ws, "actingretry", &old).unwrap();
+    project.name = old.name.clone();
+    storage::save_samples(ws, "actingretry", &project, &[(sample(&project), &wav)]).unwrap();
+    assert_eq!(
+        std::fs::read(dir.join("project.before-performance-v1.json")).unwrap(),
+        original
+    );
+    let backup = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .find(|f| {
+            f.file_name()
+                .to_string_lossy()
+                .starts_with("project.before-performance-v1-")
+        })
+        .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<SpeechProject>(&std::fs::read(backup.path()).unwrap()).unwrap(),
+        old
     );
 }

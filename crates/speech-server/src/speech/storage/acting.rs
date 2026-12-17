@@ -56,10 +56,21 @@ pub(super) fn prepare_upgrade(
         }
         // Embed the contemporaneous dictionary so a later dictionary edit cannot change the snapshot.
         let data = serde_json::to_vec_pretty(&old).map_err(|e| e.to_string())?;
-        let backup = dir.join("project.before-performance-v1.json");
+        let mut backup = dir.join("project.before-performance-v1.json");
+        // A rejected first upgrade can leave a valid older backup. Never overwrite
+        // it or block a later upgrade after additional ordinary edits.
+        if backup.try_exists().map_err(|e| e.to_string())?
+            && fs::read(&backup).map_err(|e| e.to_string())? != data
+        {
+            let key = Sha256::digest(&data)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>();
+            backup = dir.join(format!("project.before-performance-v1-{key}.json"));
+        }
         if backup.try_exists().map_err(|e| e.to_string())? {
             if fs::read(&backup).map_err(|e| e.to_string())? != data {
-                return Err("performance: rollback copy already exists and differs".into());
+                return Err("performance: rollback copy mismatch".into());
             }
         } else {
             let tmp = dir.join("project.before-performance-v1.json.tmp");

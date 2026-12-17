@@ -16,6 +16,7 @@ use crate::speech::project::SpeechProject;
 
 pub const FORMAT: &str = "speechproj";
 pub const VERSION: u32 = 1;
+const SAMPLE_BUDGET: u64 = 128 * 1024 * 1024;
 
 #[cfg(test)]
 mod boundary_tests;
@@ -167,7 +168,13 @@ fn project_assets(project: &SpeechProject) -> BTreeMap<String, String> {
 fn check_project_asset_names(assets: &BTreeMap<String, String>) -> Result<(), String> {
     for path in assets.keys() {
         let (_, name) = path.split_once('/').expect("asset prefix");
-        if !safe_asset_name(name) {
+        // A cover is resolved directly in the project root. It must never alias metadata
+        // or the unredacted migration snapshot, including on a case-insensitive filesystem.
+        let lower = name.trim_end_matches([' ', '.']).to_ascii_lowercase();
+        if !safe_asset_name(name) || (path.starts_with("cover/") &&
+            (lower.starts_with("project.before-performance-") || matches!(lower.as_str(),
+                "project.json" | "project.json.tmp" | "dictionary.json" | "dictionary.json.tmp" |
+                "dictionary.json.bak" | "save.pending" | "save.pending.tmp"))) {
             return Err(t!("speechproj-bad-path", path = path.clone()));
         }
     }
@@ -176,12 +183,19 @@ fn check_project_asset_names(assets: &BTreeMap<String, String>) -> Result<(), St
 
 /// Собрать `.speechproj` проекта в его папку экспорта; ответ — имя файла и размер.
 pub fn pack(p: &SpeechPaths, pid: &str, with_audio: bool) -> Result<(String, u64), String> {
-    pack_reviewed(p, pid, with_audio, &[], false)
+    pack_reviewed(p, pid, with_audio, &[], false, None)
 }
 
 /// Explicitly opt in to each recording by stable id; a legacy copy never includes recordings.
-pub fn pack_reviewed(p:&SpeechPaths,pid:&str,with_audio:bool,include:&[String],legacy:bool)->Result<(String,u64),String>{
-    let mut project = crate::speech::load(&p.workspace, pid)?;
+pub fn pack_reviewed(
+    p: &SpeechPaths, pid: &str, with_audio: bool, include: &[String], legacy: bool,
+    expected_revision: Option<u64>,
+) -> Result<(String, u64), String> {
+    let (mut project, revision) = crate::speech::load_with_revision(&p.workspace, pid)?;
+    if !include.is_empty() && (legacy || expected_revision != Some(revision)) {
+        return Err("performance: conflict: export needs current recording consent".into());
+    }
+    let mut remaining = SAMPLE_BUDGET;
     if legacy {
         project.performance = None;
         project.reading_revisions.clear();
@@ -193,8 +207,11 @@ pub fn pack_reviewed(p:&SpeechPaths,pid:&str,with_audio:bool,include:&[String],l
         let s = project.performance.iter().flat_map(|perf|perf.samples.iter().flatten()).find(|s|s.id==*id && s.consent)
             .ok_or("performance: sample not authorized for export")?;
         let file = super::storage::asset_path(&project_dir,s)?;
-        let bytes = std::fs::read(&file).map_err(|e|e.to_string())?;
-        super::storage::check_wav(s,&bytes)?;
+        let mut bytes = Vec::new();
+        std::fs::File::open(&file).map_err(|e| e.to_string())?.take(remaining + 1)
+            .read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        remaining = remaining.checked_sub(bytes.len() as u64).ok_or("performance: archive too large")?;
+        super::storage::check_wav(s, &bytes)?;
         let name = format!("performance/{}",file.file_name().unwrap().to_string_lossy());
         if files.iter().any(|(n,_)|n==&name){return Err("performance: duplicate export selection".into());}
         files.push((name,bytes));
@@ -274,19 +291,42 @@ pub fn pack_reviewed(p:&SpeechPaths,pid:&str,with_audio:bool,include:&[String],l
     let bytes = buf.into_inner();
     let dir = p.workspace.join(pid).join("exports");
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let name = format!("{}.speechproj", crate::speech::jobs::file_stem(&project.name, None));
+    let stem = crate::speech::jobs::file_stem(&project.name, None);
+    if !include.is_empty() {
+        // A private export must not overwrite an earlier sanitized download URL.
+        return super::storage::with_writer(&p.workspace, pid, || {
+            if crate::speech::load_with_revision(&p.workspace, pid)?.1 != revision {
+                return Err("performance: conflict: project changed during export".into());
+            }
+            let name = format!("recordings-{}.speechproj", sp::new_id());
+            let path = dir.join(&name);
+            let mut file = std::fs::File::create_new(&path).map_err(|e| e.to_string())?;
+            if let Err(e) = file.write_all(&bytes).and_then(|_| file.sync_all()) {
+                drop(file);
+                std::fs::remove_file(path).map_err(|cleanup| format!("{e}; cleanup: {cleanup}"))?;
+                return Err(e.to_string());
+            }
+            Ok((name, bytes.len() as u64))
+        });
+    }
+    let name = format!("{stem}.speechproj");
     std::fs::write(dir.join(&name), &bytes).map_err(|e| format!("{name}: {e}"))?;
     Ok((name, bytes.len() as u64))
 }
 
 /// Разобрать `.speechproj` в новый проект; ответ — его id и голоса, добавленные в библиотеку.
 pub fn unpack(p: &SpeechPaths, bytes: &[u8]) -> Result<(String, Vec<String>), String> {
-    unpack_reviewed(p,bytes,&[])
+    unpack_reviewed(p, bytes, &[], None)
 }
 
-pub fn unpack_reviewed(p:&SpeechPaths,bytes:&[u8],include:&[String])->Result<(String,Vec<String>),String>{
+pub fn unpack_reviewed(
+    p: &SpeechPaths, bytes: &[u8], include: &[String], reviewed_sha256: Option<&str>,
+) -> Result<(String, Vec<String>), String> {
+    if !include.is_empty() && reviewed_sha256 != Some(sha(bytes).as_str()) {
+        return Err("performance: conflict: archive not reviewed".into());
+    }
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|_| t!("speechproj-not-a-package"))?;
-    let mut sample_budget = 128 * 1024 * 1024_u64;
+    let mut sample_budget = SAMPLE_BUDGET;
     let mut entries: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     for i in 0..archive.len() {
         let f = archive.by_index(i).map_err(|e| e.to_string())?;
@@ -338,6 +378,16 @@ pub fn unpack_reviewed(p:&SpeechPaths,bytes:&[u8],include:&[String])->Result<(St
     super::validate(&project)?;
     let assets = project_assets(&project);
     check_project_asset_names(&assets)?;
+    if project.performance.is_some() {
+        // Old packages could name takes even in a text-only export. Acting exports clear
+        // those references, so surviving recipe, approval and pin references need real audio.
+        for take in project.blocks().flat_map(|b| &b.takes) {
+            let name = format!("audio/{}", take.file);
+            if !manifest.with_audio || !safe_asset_name(&take.file) || entries.get(&name).is_none_or(Vec::is_empty) {
+                return Err("performance: missing take audio".into());
+            }
+        }
+    }
     let mut recordings = BTreeMap::new();
     for s in project.performance.iter().flat_map(|p|p.samples.iter().flatten()).filter(|s|s.asset_id.is_some()){
         let path = format!("performance/sample-{}.wav",s.asset_id.as_ref().unwrap());
@@ -345,7 +395,7 @@ pub fn unpack_reviewed(p:&SpeechPaths,bytes:&[u8],include:&[String])->Result<(St
         super::storage::check_wav(s,wav)?;
         recordings.insert(s.id.clone(),wav.as_slice());
     }
-    if recordings.len()!=entries.keys().filter(|k|k.starts_with("performance/")).count() || include.iter().any(|id|!recordings.contains_key(id)){
+    if include.iter().collect::<BTreeSet<_>>().len()!=include.len() || recordings.len()!=entries.keys().filter(|k|k.starts_with("performance/")).count() || include.iter().any(|id|!recordings.contains_key(id)){
         return Err("performance: unexpected sample".into());
     }
     if let Some(perf)=project.performance.as_mut() {
