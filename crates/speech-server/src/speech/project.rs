@@ -1027,10 +1027,10 @@ pub(super) fn previous_visible<'a>(project: &'a SpeechProject, right: &Block) ->
 }
 
 pub(super) fn previous_match<'a>(project: &'a SpeechProject, right: &Block) -> Option<Source<'a>> {
-    match_pair(project, previous_visible(project, right)?, right)
+    match_pair(project, previous_visible(project, right)?, right, None)
 }
 
-fn match_pair<'a>(project: &'a SpeechProject, left: &'a Block, right: &Block) -> Option<Source<'a>> {
+fn match_pair<'a>(project: &'a SpeechProject, left: &'a Block, right: &Block, index:Option<&acting::KeyIndex<'a>>) -> Option<Source<'a>> {
     if right.hidden || right.cut_previous || project.settings.timeline
         || project.engine_of(right) != crate::engines::models::DRAMA_TTS {
         return None;
@@ -1042,7 +1042,7 @@ fn match_pair<'a>(project: &'a SpeechProject, left: &'a Block, right: &Block) ->
         && project.engine_of(left) == crate::engines::models::DRAMA_TTS
         && take.engine == crate::engines::models::DRAMA_TTS
         && take.voice == voice
-        && if acting::binding(project, right).is_some() { acting::compatible(project, (left, take), right, true) } else { same_review_language(project, left, right) }
+        && if index.map_or_else(||acting::binding(project,right), |i|i.binding(right)).is_some() { acting::compatible_indexed(project, (left, take), right, true, index) } else { same_review_language(project, left, right) }
         && left.pause_ms.unwrap_or(project.settings.pause_same_ms) >= 0
         && !take.spoken.trim().is_empty()
         && take.cut.is_none()
@@ -1090,29 +1090,43 @@ fn recorded_source<'a>(project: &SpeechProject, block: &'a Block) -> Option<(Opt
 
 /// Build from the complete snapshot, even when the caller only needs keys for a filtered listing.
 /// An approved take can be the reference of a later unapproved block, including across chapters.
+#[cfg(test)]
 pub(super) fn continuation_index(project: &SpeechProject) -> std::collections::HashMap<&str, Source<'_>> {
+    let index=acting::KeyIndex::new(project);
+    continuation_index_for(project,index.as_ref())
+}
+
+pub(super) fn continuation_index_for<'a>(project:&'a SpeechProject,index:Option<&acting::KeyIndex<'a>>)->std::collections::HashMap<&'a str,Source<'a>>{
     let mut sources = std::collections::HashMap::new();
     let mut last = std::collections::HashMap::new();
     for chapter in &project.chapters {
         let mut previous = None;
+        let mut roles=std::collections::HashMap::new();
         for block in &chapter.blocks {
             if block.match_previous {
-                if let Some(source) = previous.and_then(|left| match_pair(project, left, block)) {
+                if let Some(source) = previous.and_then(|left| match_pair(project, left, block,index)) {
                     sources.insert(block.id.as_str(), source);
                 }
-            } else if project.settings.continuation && acting::binding(project, block).is_some() {
-                if let Some(source) = acting::continuation(project, block) { sources.insert(block.id.as_str(), source); }
             } else if project.settings.continuation {
-                if let Some(&source) = last.get(&project.voice_of(block)) {
-                    sources.insert(block.id.as_str(), source);
-                }
+                let managed=index.map_or_else(||acting::binding(project,block),|i|i.binding(block)).is_some();
+                let source = if managed {
+                    roles.get(block.speaker.as_str()).copied().and_then(|left|acting::continuation_from(project,block,left,index))
+                } else {
+                    last.get(&project.voice_of(block)).copied()
+                };
+                if let Some(source)=source { sources.insert(block.id.as_str(),source); }
             }
             if project.settings.continuation {
                 if let Some((voice, source)) = recorded_source(project, block) {
                     last.insert(voice, source);
                 }
             }
-            if !block.hidden { previous = Some(block); }
+            if !block.hidden {
+                previous = Some(block);
+                if project.settings.continuation && index.is_some() {
+                    roles.insert(block.speaker.as_str(),block);
+                }
+            }
         }
     }
     sources
@@ -1120,7 +1134,7 @@ pub(super) fn continuation_index(project: &SpeechProject) -> std::collections::H
 
 /// Ключ синтеза блока: всё, от чего зависит звук. `engine` — движок и его модель с квантом.
 pub fn synth_key(project: &SpeechProject, b: &Block, voice_tag: &str, engine: &str, ref_limit: f64, prep: &str) -> String {
-    synth_key_with_version(project, b, voice_tag, engine, ref_limit, prep, KEY_VERSION, continuation_source(project, b), false)
+    synth_key_with_version(project, b, voice_tag, engine, ref_limit, prep, KEY_VERSION, continuation_source(project, b), false, None)
 }
 
 /// Whether automatic stress changes synthesis for this block's effective language.
@@ -1130,15 +1144,15 @@ pub fn stress_applies(project: &SpeechProject, b: &Block, text: &str) -> bool {
 
 #[cfg(test)]
 pub(crate) fn synth_key_v1(project: &SpeechProject, b: &Block, voice_tag: &str, engine: &str, ref_limit: f64, prep: &str) -> String {
-    synth_key_with_version(project, b, voice_tag, engine, ref_limit, prep, LEGACY_KEY_VERSION, continuation_source(project, b), false)
+    synth_key_with_version(project, b, voice_tag, engine, ref_limit, prep, LEGACY_KEY_VERSION, continuation_source(project, b), false, None)
 }
 
-pub(super) fn indexed_key(project: &SpeechProject, b: &Block, voice_tag: &str, engine: &str, ref_limit: f64, prep: &str, source: Option<Source<'_>>, legacy: bool, portable: bool) -> String {
+pub(super) fn indexed_key(project: &SpeechProject, b: &Block, voice_tag: &str, engine: &str, ref_limit: f64, prep: &str, source: Option<Source<'_>>, legacy: bool, portable: bool, index:Option<&acting::KeyIndex<'_>>) -> String {
     let version = if legacy { LEGACY_KEY_VERSION } else { KEY_VERSION };
-    synth_key_with_version(project, b, voice_tag, engine, ref_limit, prep, version, source, portable)
+    synth_key_with_version(project, b, voice_tag, engine, ref_limit, prep, version, source, portable, index)
 }
 
-fn synth_key_with_version(project: &SpeechProject, b: &Block, voice_tag: &str, engine: &str, ref_limit: f64, prep: &str, version: &str, source: Option<Source<'_>>, portable: bool) -> String {
+fn synth_key_with_version(project: &SpeechProject, b: &Block, voice_tag: &str, engine: &str, ref_limit: f64, prep: &str, version: &str, source: Option<Source<'_>>, portable: bool, index:Option<&acting::KeyIndex<'_>>) -> String {
     let p = project.params_of(b);
     let local = !crate::engines::is_cloud(project.engine_of(b));
     let seed = match p.seed_mode.as_str() {
@@ -1199,7 +1213,7 @@ fn synth_key_with_version(project: &SpeechProject, b: &Block, voice_tag: &str, e
     if let (true, Some(a), Some(z)) = (project.settings.timeline, b.start, b.end) {
         h.update(format!("cue:{a:.3}:{z:.3}:{:.2}:{}\x1f", project.settings.max_stretch, project.settings.lead_into_silence).as_bytes());
     }
-    acting::update_key(&mut h, project, b, source);
+    acting::update_key(&mut h, project, b, source,index);
     h.finalize().to_hex()[..20].to_string()
 }
 

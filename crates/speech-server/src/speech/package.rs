@@ -135,7 +135,8 @@ fn restore_take_keys(p: &SpeechPaths, project: &mut SpeechProject, archived: &BT
     }
     // Linked take keys include the predecessor's now-restored key.
     let current = super::jobs::keys(p, project);
-    let eligible: BTreeSet<_> = sp::continuation_index(project).into_iter()
+    let index=sp::acting::KeyIndex::new(project);
+    let eligible: BTreeSet<_> = sp::continuation_index_for(project,index.as_ref()).into_iter()
         .filter(|(_, (left, take))| take.key == current[&left.id])
         .map(|(id, _)| id.to_owned())
         .collect();

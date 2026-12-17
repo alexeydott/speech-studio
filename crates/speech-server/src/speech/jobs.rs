@@ -172,9 +172,10 @@ fn keys_for_blocks<'a>(
     voice_tag: impl Fn(&Path, Option<&str>) -> VoiceTags,
     check_links: bool,
 ) -> BTreeMap<String, String> {
-    let sources = sp::continuation_index(project);
+    let index = sp::acting::KeyIndex::new(project);
+    let sources = sp::continuation_index_for(project,index.as_ref());
     let source = |b: &Block| sources.get(b.id.as_str()).copied();
-    let mut key = key_calculator(p, project, compiled, voice_tag, None);
+    let mut key = key_calculator(p, project, compiled, voice_tag, None,index.as_ref());
     blocks.map(|b| {
         let value = if check_links { key_with_current_source(b, source, &mut key) } else { key(b, source(b)) };
         (b.id.clone(), value)
@@ -200,7 +201,7 @@ fn block_key_with(p: &SpeechPaths, project: &SpeechProject, b: &Block, compiled:
 }
 
 fn block_key_at(p: &SpeechPaths, project: &SpeechProject, b: &Block, compiled: &Compiled, models: Option<&RenderModels>) -> String {
-    let mut key = key_calculator(p, project, compiled, preparation::voice_tags, models);
+    let mut key = key_calculator(p, project, compiled, preparation::voice_tags, models,None);
     key_with_current_source(b, |b| sp::continuation_source(project, b), &mut key)
 }
 
@@ -215,6 +216,7 @@ fn key_calculator<'a>(
     compiled: &'a Compiled,
     voice_tag: impl Fn(&Path, Option<&str>) -> VoiceTags + 'a,
     models: Option<&'a RenderModels>,
+    index:Option<&'a sp::acting::KeyIndex<'a>>,
 ) -> impl FnMut(&Block, Option<(&Block, &Take)>) -> String + 'a {
     let limit = ref_limit(&p.models_root);
     let stress_model = crate::engines::stress::omograph_model(&p.models_root);
@@ -232,7 +234,7 @@ fn key_calculator<'a>(
         });
         let opts = prep_opts(p, project, project.lang_of(b), own, cloud_voice.as_deref().or(voice.as_deref()), &[], project.settings.auto_stress);
         let prep = preparation::batch_fingerprint(&b.text, &opts, compiled, &stress_model);
-        compatible_key(project, b, tag, engine, limit, &prep, &opts, source, compiled)
+        compatible_key(project, b, tag, engine, limit, &prep, &opts, source, compiled,index)
     }
 }
 
@@ -246,8 +248,9 @@ fn compatible_key(
     opts: &preparation::Opts<'_>,
     source: Option<(&Block, &Take)>,
     compiled: &crate::text::pron_dict::Compiled,
+    index:Option<&sp::acting::KeyIndex<'_>>,
 ) -> String {
-    let key = |tag: &str, v1| sp::indexed_key(project, block, tag, engine, limit, prep, source, v1, tags.portable);
+    let key = |tag: &str, v1| sp::indexed_key(project, block, tag, engine, limit, prep, source, v1, tags.portable,index);
     let current = key(&tags.current, false);
     let Some(take) = block.active.and_then(|n| block.takes.iter().find(|take| take.n == n)) else { return current };
     if take.key == current {
@@ -298,7 +301,7 @@ fn remember_keys(cache: &mut Vec<(String, KeyCache)>, id: String, entry: KeyCach
 /// change of the settings, the model choice or the dictionary changes the inputs; a project that continues each block
 /// from the previous take keeps no cache.
 pub fn keys_cached(p: &SpeechPaths, project: &SpeechProject) -> BTreeMap<String, String> {
-    if project.settings.continuation || project.blocks().any(|b| b.match_previous || sp::acting::binding(project,b).is_some()) {
+    if project.settings.continuation || (project.blocks().any(|b| b.match_previous) || project.performance.iter().flat_map(|x|x.bindings.iter().flatten()).any(|b|b.mode!=crate::performance::types::Mode::Off)) {
         return keys(p, project);
     }
     let limit = ref_limit(&p.models_root);
@@ -340,7 +343,7 @@ pub fn keys_cached(p: &SpeechPaths, project: &SpeechProject) -> BTreeMap<String,
             _ => {
                 let opts = prep_opts(p, project, project.lang_of(b), own, cloud_voice.as_deref().or(voice.as_deref()), &entries, project.settings.auto_stress);
                 let prep = preparation::batch_fingerprint(&b.text, &opts, &compiled, &stress_model);
-                compatible_key(project, b, tag, engine, limit, &prep, &opts, None, &compiled)
+                compatible_key(project, b, tag, engine, limit, &prep, &opts, None, &compiled,None)
             }
         };
         stored.insert(b.id.clone(), (inputs, key.clone()));
@@ -642,8 +645,9 @@ fn google_prefetch(p: &SpeechPaths, pid: &str, ids: &HashSet<&String>, scope: &S
 fn google_phrases(p: &SpeechPaths, project: &SpeechProject, ids: &HashSet<&String>, scope: &Scope, takes: u32, voice: &str) -> Result<Vec<crate::app::google::Want>, String> {
     pron_dict::validate(&project.dictionary)?;
     let compiled = pron_dict::compiled_with_global(&p.repo_root, &project.dictionary)?;
-    let sources = sp::continuation_index(project);
-    let mut key_for = key_calculator(p, project, &compiled, preparation::voice_tags, None);
+    let index = sp::acting::KeyIndex::new(project);
+    let sources = sp::continuation_index_for(project,index.as_ref());
+    let mut key_for = key_calculator(p, project, &compiled, preparation::voice_tags, None,index.as_ref());
     let mut phrases = Vec::new();
     for b in project.blocks().filter(|b| ids.contains(&b.id) && project.engine_of(b) == "google") {
         let key = key_for(b, sources.get(b.id.as_str()).copied());
@@ -2463,7 +2467,7 @@ fn synth_scope(p: &SpeechPaths, pid: &str, scope: &Scope, progress: &dyn Fn(Valu
         crate::jobs::check_cancelled()?;
         let project = crate::speech::load(&p.workspace, pid)?;
         let compiled = pron_dict::compiled_with_global(&p.repo_root, &project.dictionary)?;
-        let mut key_for = key_calculator(p, &project, &compiled, preparation::voice_tags, models);
+        let mut key_for = key_calculator(p, &project, &compiled, preparation::voice_tags, models, None);
         // Skipped blocks share a snapshot. A render may change the next continuation, even on retry.
         let mut blocks = project.blocks();
         let (i, id, b, key) = loop {
@@ -3824,13 +3828,14 @@ pub fn check_ready(p: &SpeechPaths, pid: &str, ids: Option<&[String]>, progress:
     let project = crate::speech::load(&p.workspace, pid)?;
     let selected = ids.map(|ids| ids.iter().collect::<HashSet<_>>());
     let compiled = pron_dict::compiled_with_global(&p.repo_root, &project.dictionary)?;
-    let mut key_for = key_calculator(p, &project, &compiled, preparation::voice_tags, None);
-    let sources = sp::continuation_index(&project);
+    let index = sp::acting::KeyIndex::new(&project);
+    let sources = sp::continuation_index_for(&project,index.as_ref());
+    let mut key_for = key_calculator(p, &project, &compiled, preparation::voice_tags, None,index.as_ref());
     let made: BTreeMap<String, Vec<u32>> = project
         .blocks()
         .filter(|b| selected.as_ref().is_none_or(|ids| ids.contains(&b.id)))
         .filter_map(|b| {
-            let key = key_with_current_source(b, |b| sources.get(b.id.as_str()).copied(), &mut key_for);
+            let key = key_with_current_source(b, |b| sp::continuation_source(&project, b), &mut key_for);
             let take = voiced(b, sp::status(&project, b, &key), &key)?;
             (ids.is_some() || !take.qc.as_ref().is_some_and(|c| c.text_checked)).then(|| (b.id.clone(), vec![take.n]))
         })
