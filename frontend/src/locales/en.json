@@ -317,7 +317,7 @@
     "rankOnly": "Used to rank takes only.",
     "unknownAxis": "Other style measurement",
     "unknownDetail": "Another limitation applies to this plan.",
-    "axisLimitation": "{{axis}}: {{reason}}",
+    "axisLimitation": "Limitation for {{axis}}: {{reason}}",
     "instructionDetail": "Delivery instruction: {{value}}",
     "speedDetail": "Engine speed: {{value}}%",
     "engineCue": "Uses an engine-specific cue.",

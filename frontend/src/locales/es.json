@@ -317,7 +317,7 @@
     "rankOnly": "Se usa solo para ordenar las tomas.",
     "unknownAxis": "Otra medida de estilo",
     "unknownDetail": "El plan tiene otra limitación.",
-    "axisLimitation": "{{axis}}: {{reason}}",
+    "axisLimitation": "Límite para {{axis}}: {{reason}}",
     "instructionDetail": "Indicación de interpretación: {{value}}",
     "speedDetail": "Velocidad del motor: {{value}} %",
     "engineCue": "Usa una indicación específica del motor.",

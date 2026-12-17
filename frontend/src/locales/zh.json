@@ -317,7 +317,7 @@
     "rankOnly": "仅用于给录音版本排序。",
     "unknownAxis": "其他风格指标",
     "unknownDetail": "此方案还有一项限制。",
-    "axisLimitation": "{{axis}}：{{reason}}",
+    "axisLimitation": "{{axis}}的限制：{{reason}}",
     "instructionDetail": "演绎指示：{{value}}",
     "speedDetail": "引擎语速：{{value}}%",
     "engineCue": "使用此引擎专用的提示。",

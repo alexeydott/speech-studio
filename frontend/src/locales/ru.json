@@ -317,7 +317,7 @@
     "rankOnly": "Используется только для ранжирования дублей.",
     "unknownAxis": "Другой параметр манеры",
     "unknownDetail": "У плана есть дополнительное ограничение.",
-    "axisLimitation": "{{axis}}: {{reason}}",
+    "axisLimitation": "Ограничение для «{{axis}}»: {{reason}}",
     "instructionDetail": "Указание по подаче: {{value}}",
     "speedDetail": "Скорость движка: {{value}}%",
     "engineCue": "Используется команда, специфичная для движка.",

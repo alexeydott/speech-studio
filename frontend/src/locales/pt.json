@@ -317,7 +317,7 @@
     "rankOnly": "Usado apenas para classificar as tomadas.",
     "unknownAxis": "Outra medida de estilo",
     "unknownDetail": "Este plano tem outra limitação.",
-    "axisLimitation": "{{axis}}: {{reason}}",
+    "axisLimitation": "Limite para {{axis}}: {{reason}}",
     "instructionDetail": "Instrução de interpretação: {{value}}",
     "speedDetail": "Velocidade do mecanismo: {{value}}%",
     "engineCue": "Usa uma indicação própria do mecanismo.",
