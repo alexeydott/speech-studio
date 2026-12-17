@@ -398,7 +398,11 @@ mod tests {
             let mut p = storage::load(&st.workspace, &pid).unwrap();
             let chapter = p.chapters[0].id.clone();
             let bid = prepared.plan.snapshot.block_id.clone();
-            p.performance.as_mut().unwrap().bindings = Some(vec![prepared.binding().clone()]);
+            let mut binding = prepared.binding().clone();
+            binding.mode = Mode::Inherit;
+            binding.style_rev = None;
+            binding.locks = None;
+            p.performance.as_mut().unwrap().bindings = Some(vec![binding]);
             p.performance.as_mut().unwrap().scenes = Some(vec![serde_json::from_value(json!({
                 "id":"scene","chapter":chapter,"firstBlock":bid,"lastBlock":bid,
                 "participants":["a"],"addressees":[],
