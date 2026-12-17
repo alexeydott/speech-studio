@@ -373,7 +373,7 @@ fn editor_view(st: &AppState, pid: &str, e: &Editor) -> Result<Json<Value>, Erro
                 }) {
                     pair["reattested"] = json!(true);
                 } else if !neutral.contains(r.plan_id.as_str())
-                    && (b.active.or(b.approved_take)).is_some_and(|n| n != r.take)
+                    && (b.approved_take.or(b.active)).is_some_and(|n| n != r.take)
                     && super::jobs::acting::reattest_available(&paths, pid, &p, b, r, rev)
                 {
                     pair["canReattest"] = json!(true);

@@ -114,6 +114,7 @@ pub(super) async fn compare(
             .map_err(|_|"acting_conflict")?;
         director_review::verify_performance_pair(&paths, &s.pid, &p, block, t, &check)
             .map_err(render::job_error)?;
+        jobs::check_cancelled()?;
         compared["restored_proof"] = json!(proof.id);
         e.check().map_err(fail)?;
         *e.restored_proof.lock().map_err(|_| "acting_busy")? = Some(proof);
