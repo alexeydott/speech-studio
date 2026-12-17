@@ -897,6 +897,9 @@ fn accept_candidate(
     storage::edit_checked(&p.workspace, pid, |project| {
         let (block, approved, candidate) =
             compared(project, bid, request.candidate_take).map_err(|_| changed())?;
+        if super::acting::managed(project, bid, candidate) {
+            return Err(changed());
+        }
         if approved.n != request.approved_take
             || !speech_jobs::alignment::can_accept(p, pid, project, block, candidate)?
             || fingerprint(p, pid, project, &[approved, candidate])? != request.fingerprint

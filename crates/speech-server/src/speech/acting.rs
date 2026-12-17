@@ -4,6 +4,9 @@ use super::project::SpeechProject;
 use crate::performance::types::*;
 use std::collections::{HashMap, HashSet};
 
+mod provenance;
+pub(super) use provenance::{guard_put, managed};
+
 fn require(ok: bool, what: &str) -> Result<(), String> {
     if ok {
         Ok(())

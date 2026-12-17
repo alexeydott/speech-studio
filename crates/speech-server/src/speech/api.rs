@@ -321,6 +321,7 @@ pub async fn put(State(st): State<AppState>, AxPath(pid): AxPath<String>, Json(b
                     b.approved_take_inferred = false;
                 }
             }
+            super::acting::guard_put(was, &project)?;
             if project.dictionary.is_empty() {
                 project.dictionary = std::mem::take(&mut was.dictionary);
             }
@@ -334,6 +335,7 @@ pub async fn put(State(st): State<AppState>, AxPath(pid): AxPath<String>, Json(b
     .await);
     match res {
         Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Err(e)) if e.starts_with("performance:") => refuse(StatusCode::CONFLICT, "performance_conflict", e),
         Ok(Err(e)) if e.starts_with(crate::app::PROJECT_CHANGED) => refuse(StatusCode::CONFLICT, crate::app::PROJECT_CHANGED, e),
         Ok(Err(e)) => refuse(StatusCode::BAD_REQUEST, "bad_project", e),
         Err(r) => r,
