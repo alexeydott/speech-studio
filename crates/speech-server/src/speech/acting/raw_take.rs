@@ -1,0 +1,492 @@
+//! Read only a take's kept source frames; never run the export/montage chain.
+use crate::performance::capture::MAX_BYTES;
+use crate::speech::{
+    jobs::{self, SpeechPaths},
+    project::Take,
+    review_montage,
+};
+use std::{
+    fs::{self, File},
+    io::{BufReader, Read, Seek, SeekFrom},
+    ops::Range,
+    path::Path,
+    process::Stdio,
+    time::{Duration, Instant},
+};
+
+const MAX_SOURCE_SECS: f64 = 600.;
+const MAX_SAMPLE_SECS: f64 = 120.;
+const LIMIT: &str = "sample_limit";
+const FORMAT: &str = "sample_format";
+const DECODE: &str = "sample_decode";
+
+fn metadata(path: &Path) -> Result<fs::Metadata, String> {
+    let m = fs::symlink_metadata(path).map_err(|_| DECODE)?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if m.file_attributes() & 0x400 != 0 {
+            return Err(FORMAT.into());
+        }
+    }
+    if m.is_symlink() {
+        return Err(FORMAT.into());
+    }
+    Ok(m)
+}
+
+fn declared(take: &Take) -> Result<(), String> {
+    if !take.duration.is_finite() || take.duration <= 0. {
+        return Err(FORMAT.into());
+    }
+    if take.duration > MAX_SOURCE_SECS || take.bytes > MAX_BYTES as u64 {
+        return Err(LIMIT.into());
+    }
+    if let Some([a, z]) = take.cut {
+        if !a.is_finite() || !z.is_finite() || a < 0. || z <= a || z > take.duration + 0.05 {
+            return Err(FORMAT.into());
+        }
+        if z - a > MAX_SAMPLE_SECS {
+            return Err(LIMIT.into());
+        }
+    } else if take.duration > MAX_SAMPLE_SECS {
+        return Err(LIMIT.into());
+    }
+    Ok(())
+}
+
+fn window(take: &Take, rate: u32, channels: u16, total: u64) -> Result<Range<u32>, String> {
+    if !(8000..=96000).contains(&rate) || !(1..=2).contains(&channels) || total == 0 {
+        return Err(FORMAT.into());
+    }
+    if total as f64 > MAX_SOURCE_SECS * f64::from(rate) {
+        return Err(LIMIT.into());
+    }
+    let total = total as u32;
+    let measured = f64::from(total) / f64::from(rate);
+    if (measured - take.duration).abs() > 0.05 {
+        return Err(FORMAT.into());
+    }
+    // The pair encodes boundaries on the source's original timeline, not on an
+    // intermediate resampled/trimmed track.
+    let kept = if let Some([a, z]) = take.cut {
+        (a * f64::from(rate)).round() as u32..(z * f64::from(rate)).round() as u32
+    } else {
+        0..total
+    };
+    if kept.end > total || kept.is_empty() {
+        return Err(FORMAT.into());
+    }
+    if kept.len() as f64 > MAX_SAMPLE_SECS * f64::from(rate)
+        || kept.len().saturating_mul(2).saturating_add(64) > MAX_BYTES
+    {
+        return Err(LIMIT.into());
+    }
+    Ok(kept)
+}
+
+pub(crate) fn decode_kept_take(
+    paths: &SpeechPaths,
+    pid: &str,
+    take: &Take,
+) -> Result<(Vec<f32>, u32), String> {
+    declared(take)?;
+    if !crate::platform::workspace::is_pid(pid) {
+        return Err(FORMAT.into());
+    }
+    let path = review_montage::take_path(paths, pid, take).map_err(|_| FORMAT)?;
+    let dir = jobs::takes_dir(paths, pid);
+    if !metadata(&paths.workspace.join(pid))?.is_dir() || !metadata(&dir)?.is_dir() {
+        return Err(FORMAT.into());
+    }
+    if !metadata(&path)?.is_file() {
+        return Err(FORMAT.into());
+    }
+    let format = path
+        .extension()
+        .and_then(|x| x.to_str())
+        .map(str::to_ascii_lowercase);
+    if !matches!(format.as_deref(), Some("wav" | "flac")) {
+        return Err(FORMAT.into());
+    }
+    let mut open = fs::OpenOptions::new();
+    open.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Open without following an eventual reparse point and disallow write/delete
+        // while reading the original source.
+        open.custom_flags(0x00200000).share_mode(1);
+    }
+    let file = open.open(&path).map_err(|_| DECODE)?;
+    let m = file.metadata().map_err(|_| DECODE)?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if m.file_attributes() & 0x400 != 0 {
+            return Err(FORMAT.into());
+        }
+    }
+    let bytes = m.len();
+    if !m.is_file() || bytes == 0 || (take.bytes != 0 && take.bytes != bytes) {
+        return Err(FORMAT.into());
+    }
+    if bytes > MAX_BYTES as u64 {
+        return Err(LIMIT.into());
+    }
+    if format.as_deref() == Some("wav") {
+        return wav(BufReader::new(file), bytes, take);
+    }
+    flac(file, bytes, take)
+}
+
+fn wav<T: Read + Seek>(reader: T, bytes: u64, take: &Take) -> Result<(Vec<f32>, u32), String> {
+    let mut reader = hound::WavReader::new(reader).map_err(|_| FORMAT)?;
+    let spec = reader.spec();
+    let rate = spec.sample_rate;
+    let channels = spec.channels;
+    let total = u64::from(reader.duration());
+    if !matches!(spec.bits_per_sample, 8 | 16 | 24 | 32)
+        || total * u64::from(channels) * u64::from(spec.bits_per_sample / 8) > bytes
+    {
+        return Err(FORMAT.into());
+    }
+    let kept = window(take, rate, channels, total)?;
+    reader.seek(kept.start).map_err(|_| DECODE)?;
+    let mut out = Vec::with_capacity(kept.len());
+    let scale = (1u64 << (spec.bits_per_sample - 1)) as f64;
+    fn mono<T>(
+        out: &mut Vec<f32>,
+        mut input: impl Iterator<Item = Result<T, hound::Error>>,
+        frames: usize,
+        channels: u16,
+        to_f64: impl Fn(T) -> f64,
+    ) -> Result<(), String> {
+        for _ in 0..frames {
+            let mut frame = 0.;
+            for _ in 0..channels {
+                let v = to_f64(input.next().ok_or(DECODE)?.map_err(|_| DECODE)?);
+                if !v.is_finite() {
+                    return Err(DECODE.into());
+                }
+                frame += v;
+            }
+            out.push((frame / f64::from(channels)) as f32);
+        }
+        Ok(())
+    }
+    match spec.sample_format {
+        hound::SampleFormat::Float => mono(
+            &mut out,
+            reader.samples::<f32>(),
+            kept.len(),
+            channels,
+            f64::from,
+        )?,
+        hound::SampleFormat::Int => mono(
+            &mut out,
+            reader.samples::<i32>(),
+            kept.len(),
+            channels,
+            |x| f64::from(x) / scale,
+        )?,
+    }
+    Ok((out, rate))
+}
+
+fn flac(mut file: File, bytes: u64, take: &Take) -> Result<(Vec<f32>, u32), String> {
+    let mut header = [0u8; 42];
+    file.read_exact(&mut header).map_err(|_| FORMAT)?;
+    // First FLAC metadata block must be STREAMINFO (type 0, 34 bytes).
+    if &header[..4] != b"fLaC" || header[4] & 0x7f != 0 || header[5..8] != [0, 0, 34] {
+        return Err(FORMAT.into());
+    }
+    let info = u64::from_be_bytes(header[18..26].try_into().map_err(|_| FORMAT)?);
+    let rate = (info >> 44) as u32;
+    let channels = (((info >> 41) & 7) + 1) as u16;
+    let total = info & ((1u64 << 36) - 1);
+    let kept = window(take, rate, channels, total)?;
+    let work = tempfile::tempdir().map_err(|_| DECODE)?;
+    let input = work.path().join("input.flac");
+    let output = work.path().join("out.f32");
+    // Isolate the external decoder from replacement/path races. Copy at most the
+    // admitted compressed byte count, never decode a whole take to an intermediate WAV.
+    file.seek(SeekFrom::Start(0)).map_err(|_| DECODE)?;
+    let mut snapshot = File::create_new(&input).map_err(|_| DECODE)?;
+    if std::io::copy(&mut file.take(bytes + 1), &mut snapshot).map_err(|_| DECODE)? != bytes {
+        return Err(FORMAT.into());
+    }
+    drop(snapshot);
+    let seeks = format!("{:.9}", f64::from(kept.start) / f64::from(rate));
+    let duration = format!("{:.9}", kept.len() as f64 / f64::from(rate));
+    let want = (kept.len() * 4) as u64;
+    let mut command = dub_core::proc::host_command(dub_core::proc::ffmpeg());
+    command
+        .args([
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-xerror",
+            "-protocol_whitelist",
+            "file",
+            "-f",
+            "flac",
+            "-ss",
+            &seeks,
+            "-i",
+        ])
+        .arg(&input)
+        .args([
+            "-t",
+            &duration,
+            "-map",
+            "0:a:0",
+            "-c:a",
+            "pcm_f32le",
+            "-f",
+            "f32le",
+            "-fs",
+            &(want + 4096).to_string(),
+        ]);
+    if channels == 2 {
+        command.args(["-af", "pan=mono|c0=0.5*c0+0.5*c1"]);
+    }
+    let mut child = dub_core::proc::dies_with_parent(&mut command)
+        .arg(&output)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| DECODE)?;
+    let _guard = dub_core::proc::track(child.id());
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(Some(_)) => return Err(DECODE.into()),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(DECODE.into());
+            }
+        }
+    }
+    let mut raw = Vec::with_capacity(want as usize);
+    File::open(output)
+        .map_err(|_| DECODE)?
+        .take(want + 1)
+        .read_to_end(&mut raw)
+        .map_err(|_| DECODE)?;
+    if raw.len() as u64 != want {
+        return Err(DECODE.into());
+    }
+    let mut result = Vec::with_capacity(kept.len());
+    for frame in raw.chunks_exact(4) {
+        let value = f32::from_le_bytes(frame.try_into().map_err(|_| DECODE)?);
+        if !value.is_finite() {
+            return Err(DECODE.into());
+        }
+        result.push(value);
+    }
+    Ok((result, rate))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{cell::Cell, io::Cursor};
+    fn fixture() -> (tempfile::TempDir, SpeechPaths) {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = SpeechPaths {
+            repo_root: tmp.path().into(),
+            workspace: tmp.path().join("ws"),
+            voices_dir: tmp.path().join("voices"),
+            models_root: tmp.path().join("models"),
+        };
+        fs::create_dir_all(jobs::takes_dir(&paths, "a03raw")).unwrap();
+        (tmp, paths)
+    }
+    fn signal(n: usize) -> Vec<f32> {
+        (0..n)
+            .map(|i| {
+                if i % 30 < 10 {
+                    0.
+                } else {
+                    ((i % 73) as f32 - 36.) / 128.
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn acting_raw_take_keeps_exact_wav_silence_amplitude_and_boundaries() {
+        let (_tmp, paths) = fixture();
+        let rate = 24000;
+        let file = "raw.wav";
+        let src = jobs::takes_dir(&paths, "a03raw").join(file);
+        let samples = signal(rate as usize);
+        crate::audio::wavio::write_mono_f32(&src, &samples, rate).unwrap();
+        let take = Take {
+            file: file.into(),
+            duration: 1.,
+            cut: Some([49. / 24000., 175. / 24000.]),
+            ..Default::default()
+        };
+        assert_eq!(
+            decode_kept_take(&paths, "a03raw", &take).unwrap(),
+            (samples[49..175].to_vec(), rate)
+        );
+        // Refuse metadata claiming more than what the source can contain, even
+        // if the requested cut itself could have been decoded.
+        assert!(decode_kept_take(
+            &paths,
+            "a03raw",
+            &Take {
+                duration: 2.,
+                ..take.clone()
+            }
+        )
+        .is_err());
+        assert!(decode_kept_take(
+            &paths,
+            "a03raw",
+            &Take {
+                cut: Some([0., 1.01]),
+                ..take
+            }
+        )
+        .is_err());
+    }
+
+    struct Counted<'a> {
+        cursor: Cursor<Vec<u8>>,
+        reads: &'a Cell<usize>,
+    }
+    impl Read for Counted<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.cursor.read(buf)?;
+            self.reads.set(self.reads.get() + n);
+            Ok(n)
+        }
+    }
+    impl Seek for Counted<'_> {
+        fn seek(&mut self, s: SeekFrom) -> std::io::Result<u64> {
+            self.cursor.seek(s)
+        }
+    }
+    #[test]
+    fn acting_raw_take_wav_reads_header_and_kept_frames_not_whole_source() {
+        let mut cursor = Cursor::new(Vec::new());
+        let mut w = hound::WavWriter::new(
+            &mut cursor,
+            hound::WavSpec {
+                channels: 1,
+                sample_rate: 24000,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            },
+        )
+        .unwrap();
+        for _ in 0..240000 {
+            w.write_sample(1234i16).unwrap();
+        }
+        w.finalize().unwrap();
+        cursor.set_position(0);
+        let bytes = cursor.get_ref().len() as u64;
+        let count = Cell::new(0);
+        let (samples, _) = wav(
+            Counted {
+                cursor,
+                reads: &count,
+            },
+            bytes,
+            &Take {
+                duration: 10.,
+                cut: Some([8., 8.001]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(samples, vec![1234. / 32768.; 24]);
+        assert!(count.get() < 256);
+    }
+
+    #[test]
+    fn acting_raw_take_refuses_limits_paths_and_malformed_source() {
+        let (_tmp, paths) = fixture();
+        let base = Take {
+            file: "raw.wav".into(),
+            duration: 1.,
+            ..Default::default()
+        };
+        assert_eq!(
+            decode_kept_take(
+                &paths,
+                "a03raw",
+                &Take {
+                    duration: 600.1,
+                    ..base.clone()
+                }
+            )
+            .unwrap_err(),
+            LIMIT
+        );
+        assert_eq!(
+            decode_kept_take(
+                &paths,
+                "a03raw",
+                &Take {
+                    duration: 200.,
+                    cut: Some([0., 130.]),
+                    ..base.clone()
+                }
+            )
+            .unwrap_err(),
+            LIMIT
+        );
+        assert_eq!(
+            decode_kept_take(
+                &paths,
+                "a03raw",
+                &Take {
+                    file: "../raw.wav".into(),
+                    ..base.clone()
+                }
+            )
+            .unwrap_err(),
+            FORMAT
+        );
+        assert_eq!(
+            decode_kept_take(&paths, "../a03raw", &base).unwrap_err(),
+            FORMAT
+        );
+        let file = File::create(jobs::takes_dir(&paths, "a03raw").join("raw.wav")).unwrap();
+        file.set_len(MAX_BYTES as u64 + 1).unwrap();
+        assert_eq!(
+            decode_kept_take(&paths, "a03raw", &base).unwrap_err(),
+            LIMIT
+        );
+    }
+
+    #[test]
+    fn acting_raw_take_flac_seeks_native_samples_and_stops_at_end() {
+        let (_tmp, paths) = fixture();
+        let sr = jobs::SR;
+        let src = jobs::takes_dir(&paths, "a03raw").join("raw.flac");
+        let samples = signal(sr as usize * 5);
+        jobs::write_flac(&samples, &src).unwrap();
+        // Beyond one FLAC block, and on a non-millisecond-aligned boundary.
+        let (from, to) = (73685usize, 75398usize);
+        let take = Take {
+            file: "raw.flac".into(),
+            duration: 5.,
+            cut: Some([from as f64 / f64::from(sr), to as f64 / f64::from(sr)]),
+            ..Default::default()
+        };
+        let (out, rate) = decode_kept_take(&paths, "a03raw", &take).unwrap();
+        assert_eq!(rate, sr);
+        assert_eq!(out, samples[from..to]);
+    }
+}
