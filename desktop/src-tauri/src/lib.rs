@@ -451,7 +451,47 @@ fn prepare_windows_layout(
     Ok((layout::Layout {server_root: root.clone(), state_root: root, redirect_temp: true}, Some(ui)))
 }
 
+/// This explicit check never enters the shell or normal layout resolution. In
+/// particular, no inherited app root, LOCALAPPDATA fallback or logging is used.
+#[cfg(windows)]
+fn check_standalone(assets: &dyn tauri::Assets<tauri::Wry>) -> Result<serde_json::Value, &'static str> {
+    if !standalone::available() {
+        return Err("not_standalone");
+    }
+    let exe = std::env::current_exe().map_err(|_| "executable_path_unavailable")?;
+    let root = standalone::fresh_exe_root(&exe).map_err(|_| "fresh_executable_folder_required")?;
+    let webview = tauri::webview_version().map_err(|_| "webview2_unavailable")?;
+    standalone::prepare(root, assets).map_err(|_| "staging_failed")?;
+    let crt_files = standalone::verify_staged_crt(root).map_err(|_| "crt_verification_failed")?;
+    Ok(serde_json::json!({
+        "status": "ok",
+        "check": "standalone-v1",
+        "embedded_ui_verified": true,
+        "embedded_crt_verified": crt_files,
+        "webview2_version": webview,
+    }))
+}
+
 pub fn run() {
+    let context = tauri::generate_context!();
+    if std::env::args_os().any(|arg| arg == "--check-standalone") {
+        #[cfg(windows)]
+        let result = check_standalone(context.assets());
+        #[cfg(not(windows))]
+        let result: Result<serde_json::Value, &str> = Err("unsupported_platform");
+        match result {
+            Ok(receipt) => {
+                println!("{receipt}");
+                std::process::exit(0);
+            }
+            Err(reason) => {
+                println!("{}", serde_json::json!({
+                    "status": "failed", "check": "standalone-v1", "reason": reason
+                }));
+                std::process::exit(1);
+            }
+        }
+    }
     // Что бы ни завершило процесс — окно, диспетчер задач, taskkill, падение, — llama-server,
     // bs_roformer-cli, whisper и ffmpeg уходят вместе с ним.
     if !speech_server::process_group::bind_children_to_this_process() {
@@ -460,7 +500,6 @@ pub fn run() {
     #[cfg(windows)]
     hide_console_window();
     speech_server::diagnostics::init_logging();
-    let context = tauri::generate_context!();
     let placed = layout::resolve().unwrap_or_else(|e| layout::fatal(&e));
     #[cfg(windows)]
     let (placed, web_root) = prepare_windows_layout(placed, context.assets())
@@ -476,6 +515,7 @@ pub fn run() {
     speech_server::init_proxy_route(&repo_root);
     // the exit handler re-syncs launch-on-login, so a setting changed during a session is in force by the next login
     let repo_for_exit = repo_root.clone();
+    let manage_autostart = web_root.is_none();
 
     service::set_app_version(context.package_info().version.to_string());
 
@@ -493,7 +533,7 @@ pub fn run() {
             }
         }));
     }
-    builder
+    builder = builder
         // a plugin's link script answers a click through IPC, which a page on http://127.0.0.1 is not given;
         // left to the webview, a click reaches on_new_window
         .plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build())
@@ -508,13 +548,16 @@ pub fn run() {
                 })
                 .build(),
         )
-        .plugin(tauri_plugin_updater::Builder::new().build())
-        // launch-on-login for the voice gate; `--autostarted` lets the app tell it was started that way. Off until the
-        // gate's setting turns it on (synced from Rust in setup and at exit).
-        .plugin(tauri_plugin_autostart::init(
+        .plugin(tauri_plugin_updater::Builder::new().build());
+    // Launch-on-login is tied to the installed application entry, not to a
+    // standalone copy that might be alongside a separate installation.
+    if manage_autostart {
+        builder = builder.plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec!["--autostarted"]),
-        ))
+        ));
+    }
+    builder
         .setup(move |app| {
             // axum-бэкенд поднимается В ЭТОМ ЖЕ процессе на фоновом потоке — ОДИН exe, без speech-server.exe-сайдкара.
             // Окно открывается только после ответа /health, чтобы не встать на пустую страницу.
@@ -546,8 +589,11 @@ pub fn run() {
             app.state::<Shell>().port.store(port, std::sync::atomic::Ordering::SeqCst);
             // launch-on-login in force per the voice gate's setting; on an autostart launch with the gate on and a
             // voice enrolled, open Live now so the owner can just start talking
-            sync_autostart(&app.handle(), &repo_root);
-            if std::env::args().any(|a| a == "--autostarted") && gate_config(&repo_root).1 {
+            // A loose standalone EXE has no installed-app launch-on-login entry of its own.
+            if manage_autostart {
+                sync_autostart(&app.handle(), &repo_root);
+            }
+            if manage_autostart && std::env::args().any(|a| a == "--autostarted") && gate_config(&repo_root).1 {
                 if let Err(e) = local_call(port, "POST", "/speech/listen", "{}") {
                     eprintln!("[ERROR] автозапуск: Live не открылся: {e}");
                 }
@@ -606,7 +652,9 @@ pub fn run() {
                 std::thread::spawn(move || confirm_close(&app));
             }
             tauri::RunEvent::Exit => {
-                sync_autostart(app, &repo_for_exit);
+                if manage_autostart {
+                    sync_autostart(app, &repo_for_exit);
+                }
                 speech_server::flush_hub_on_exit();
                 // the servers and engines the studio started end with it, also where no job object ends them (macOS)
                 speech_server::process_group::terminate_group_members();

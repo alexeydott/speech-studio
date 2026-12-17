@@ -363,6 +363,39 @@ pub fn prepare(root: &Path, assets: &dyn tauri::Assets<tauri::Wry>) -> Result<Pa
 pub fn available() -> bool {
     !EMBEDDED_CRT.is_empty()
 }
+/// Opt-in check is safe even if pointed at an installed app: it can only write
+/// beside a single copied executable, in a real directory tree.
+pub fn fresh_exe_root(exe: &Path) -> io::Result<&Path> {
+    let root = exe
+        .parent()
+        .filter(|p| p.is_absolute())
+        .ok_or_else(|| fail("missing executable folder"))?;
+    check_ancestors(root)?;
+    if !regular(exe)? {
+        return Err(fail("missing copied executable"));
+    }
+    let mut entries = fs::read_dir(root)?;
+    if !matches!(entries.next(), Some(Ok(entry)) if entry.path() == exe) || entries.next().is_some()
+    {
+        return Err(fail("use a new folder with only the copied EXE"));
+    }
+    Ok(root)
+}
+
+pub fn verify_staged_crt(root: &Path) -> io::Result<usize> {
+    let dir = root.join("models/higgs-engine");
+    check_ancestors(&dir)?;
+    if !available() {
+        return Err(fail("no embedded CRT"));
+    }
+    for &(name, bytes) in EMBEDDED_CRT {
+        if !same(&dir.join(name), bytes)? {
+            return Err(fail("staged CRT differs from embedded CRT"));
+        }
+    }
+    Ok(EMBEDDED_CRT.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -375,6 +408,22 @@ mod tests {
         fs::create_dir(&root).unwrap();
         root
     }
+    #[test]
+    fn check_executable_folder_accepts_only_a_fresh_copy() {
+        let dir = scratch("check");
+        let exe = dir.join("speech-studio.exe");
+        assert!(fresh_exe_root(&exe).is_err());
+        fs::write(&exe, b"fixture executable").unwrap();
+        assert_eq!(fresh_exe_root(&exe).unwrap(), dir);
+        let user = dir.join("workspace");
+        fs::create_dir(&user).unwrap();
+        assert!(fresh_exe_root(&exe).is_err());
+        assert_eq!(fs::read(&exe).unwrap(), b"fixture executable");
+        fs::remove_dir(&user).unwrap();
+        fs::remove_file(&exe).unwrap();
+        fs::remove_dir(&dir).unwrap();
+    }
+
     fn assets(text: &str) -> BTreeMap<String, Vec<u8>> {
         BTreeMap::from([
             ("index.html".into(), text.as_bytes().to_vec()),
