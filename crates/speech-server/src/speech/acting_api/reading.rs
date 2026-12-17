@@ -693,8 +693,8 @@ mod tests {
         assert!(accepted.next.reading.unwrap().requires_translation);
     }
 
-    #[test]
-    fn a_saved_author_direction_still_protects_the_reading() {
+    #[tokio::test]
+    async fn a_saved_author_direction_still_protects_the_reading() {
         let (_dir, _st, _pid, _, mut p) = setup();
         assert!(eligible(&p, &p.chapters[0].blocks[0]).is_ok());
         p.chapters[0].blocks[0].direction = "Keep the pause".into();
