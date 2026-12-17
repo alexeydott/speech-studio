@@ -172,6 +172,26 @@ its only copy in an older build that cannot read the metadata.
    Local component availability, supported controls and audible quality are
    separate questions.
 
+### Install and update local Acting components
+
+In **Settings → Models → Models by task**, open **Acting checks (local)** to
+download or redownload WeSpeaker for optional voice-similarity checks. It is
+not the target voice, a voice-conversion engine or proof that a take is fit for
+approval. Install the appropriate ONNX Runtime for the computer under **Engines**.
+
+For text/timing checks, install a compatible local recognizer and Silero VAD
+in **Speech · ASR**. For example, choose a local model that lists Russian for
+`ru@1`, or CrisperWhisper Turbo with its local audio.cpp engine for `zh@1`.
+Silero VAD also needs the selected local transcribe.cpp engine. The TTS route
+uses its own model and engine; Jev is optional under **Audio tools**. In the
+**Engines** tab, FFmpeg is the separate FFmpeg/FFprobe component. On official
+Windows standalone builds, the required Microsoft VC++ DLLs ship with the EXE.
+
+Check the signed catalogue for updates, then explicitly download the wanted
+component or redownload one already installed. No Acting operation installs
+models or changes the engine selection. The availability of a setup component
+does not certify acting or language quality.
+
 ### A small style and scene exercise
 
 Try this in a copy. Give a narrator and a character the same library voice, then

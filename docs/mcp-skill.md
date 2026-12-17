@@ -135,6 +135,14 @@ is absent, disabled, stale or missing prerequisites, explain why and offer the
 [local editor path](USER-GUIDE.md#experimental-acting-tools). Do not invent an
 endpoint or use a generic tool to simulate an acting capability.
 
+Missing local assets are a user setup step, not agent approval to download.
+Point the operator to **Settings → Models → Models by task → Acting checks
+(local)** for WeSpeaker, **Speech · ASR** for a compatible local recognizer and
+Silero VAD, **Audio tools** for optional Jev, and the **Engines** tab for their
+local engines and runtimes. The operator can check the signed catalogue and
+explicitly download or redownload components. A proposed Acting hand-off does
+not install them, switch the engine or make a failed QC result eligible.
+
 **Call sequence (only for tools present in the live listing):**
 
 1. Read `project_performance_status {"pid":"book17"}` for the saved `revision`

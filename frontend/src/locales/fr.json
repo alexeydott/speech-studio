@@ -298,6 +298,8 @@
     "expired": "L’aperçu a expiré. Ajoutez à nouveau l’extrait."
   },
   "audioTools": {
+    "actingChecks": "Vérifications du jeu vocal (locales)",
+    "actingChecksHint": "WeSpeaker vérifie la similarité des voix sans synthétiser ni convertir la voix. Installez ONNX Runtime local dans Moteurs. Pour vérifier le texte et les repères temporels, installez un moteur de reconnaissance local compatible et Silero VAD dans Reconnaissance.",
     "title": "Outils audio",
     "fish": "Synthèse par lots Fish Audio",
     "jev": "Analyser un enregistrement avec Jev",

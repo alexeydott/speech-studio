@@ -575,6 +575,10 @@ export default function ModelsSection({ part = "models", focus }: { part?: "mode
           </div>}
         </details>}
       </>)}
+      {get("wespeaker") && group(t("audioTools.actingChecks"), <>
+        <p className="text-[11px] leading-relaxed text-[var(--color-muted)]">{t("audioTools.actingChecksHint")}</p>
+        {rowOf("wespeaker")}
+      </>)}
       {group(t("settings.roleText"), <>{rowOf("ruaccent")}{rowOf("ruaccent-omograph-big")}</>)}
       {group(t("settings.roleAsr"), <>
         {/* Модель ASR — одна кнопка на модель: Parakeet-TDT и Nemotron 3.5 на transcribe.cpp, CrisperWhisper в audiocpp_server, OpenRouter (облако). */}

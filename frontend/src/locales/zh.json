@@ -298,6 +298,8 @@
     "expired": "预览已过期，请重新添加示范。"
   },
   "audioTools": {
+    "actingChecks": "表演检查（本地）",
+    "actingChecksHint": "WeSpeaker 用于检查声音相似度，不进行语音合成或声音转换。请在“引擎”中安装本地 ONNX Runtime。如需检查表演文本和时间点，请在“识别”中安装兼容的本地识别模型和 Silero VAD。",
     "title": "音频工具",
     "fish": "Fish Audio 批量合成",
     "jev": "使用 Jev 分析录音",

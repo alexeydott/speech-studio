@@ -298,6 +298,8 @@
     "expired": "Preview expired. Add the sample again."
   },
   "audioTools": {
+    "actingChecks": "Acting checks (local)",
+    "actingChecksHint": "WeSpeaker checks voice similarity; it is not a synthesis or voice conversion engine. Install the local ONNX Runtime under Engines. For Acting text and timing checks, install a compatible local recognizer and Silero VAD under Speech · ASR.",
     "title": "Audio tools",
     "fish": "Fish Audio batch synthesis",
     "jev": "Analyze a recording with Jev",

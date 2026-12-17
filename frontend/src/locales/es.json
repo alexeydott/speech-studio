@@ -298,6 +298,8 @@
     "expired": "La vista previa caducó. Vuelve a añadir la muestra."
   },
   "audioTools": {
+    "actingChecks": "Comprobaciones de interpretación (locales)",
+    "actingChecksHint": "WeSpeaker comprueba la similitud de voces, pero no sintetiza ni convierte la voz. Instala ONNX Runtime local en Motores. Para comprobar el texto y los tiempos, instala un reconocedor local compatible y Silero VAD en Reconocimiento.",
     "title": "Herramientas de audio",
     "fish": "Síntesis por lotes de Fish Audio",
     "jev": "Analizar una grabación con Jev",
