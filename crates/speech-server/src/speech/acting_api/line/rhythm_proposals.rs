@@ -386,7 +386,10 @@ async fn scoped_request_refuses_missing_style_without_any_write() {
     };
     use tower::ServiceExt;
     let dir = tempfile::tempdir().unwrap();
-    let st = AppState::new(dir.path());
+    let mut st = AppState::new(dir.path());
+    // Isolate the test even when the launcher inherits an external voice or model library.
+    st.voices_dir = dir.path().join("fixture-voices");
+    st.models_root = dir.path().join("no-models");
     let pid = sid();
     let mut project = project::from_text("test", "Да, сейчас потом.", "A");
     project.settings.auto_stress = false;
