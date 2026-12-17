@@ -132,6 +132,7 @@ pub(super) fn plan(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<Va
     let mut plans = e.plans.lock().map_err(|_| Error::Busy)?;
     e.check()?;
     *e.ticket.lock().map_err(|_| Error::Busy)? = prepared;
+    e.clear_audition();
     plans.pending = Some((id, pending));
     Ok(reply)
 }

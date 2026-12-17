@@ -1,6 +1,6 @@
 use super::*;
 use axum::{
-    body::{to_bytes, Body},
+    body::{Body, to_bytes},
     http::Request,
 };
 use tower::ServiceExt;
@@ -235,10 +235,12 @@ async fn project_capture_real_router_replay_consent_and_analysis() {
     )
     .await;
     let after = storage::load(&st.workspace, &pid).unwrap();
-    assert!(after
-        .performance
-        .as_ref()
-        .is_none_or(|v| v.bindings.as_ref().is_none_or(Vec::is_empty)));
+    assert!(
+        after
+            .performance
+            .as_ref()
+            .is_none_or(|v| v.bindings.as_ref().is_none_or(Vec::is_empty))
+    );
     let mut body = json!(after);
     body["name"] = json!("New title");
     let put = || req("PUT", &format!("/projects/{pid}")).header("content-type", "application/json");
@@ -422,6 +424,19 @@ async fn line_http_requires_explicit_scope_and_installed_asr_without_writing_the
             },
         )
         .await;
+        let private_listen = json!({"block":bid,"audition_id":Uuid::new_v4().to_string(),
+            "expected_revision":rev,"request_id":Uuid::new_v4().to_string()});
+        call(
+            &app,
+            json_post("/line/audition/listen"),
+            Body::from(private_listen.to_string()),
+            if on {
+                StatusCode::CONFLICT
+            } else {
+                StatusCode::NOT_FOUND
+            },
+        )
+        .await;
         if !on {
             continue;
         }
@@ -479,6 +494,23 @@ async fn line_http_requires_explicit_scope_and_installed_asr_without_writing_the
             StatusCode::CONFLICT,
         )
         .await;
+        call(
+            &app,
+            json_post("/line/audition/plan"),
+            Body::from(invented.to_string()),
+            StatusCode::CONFLICT,
+        )
+        .await;
+        let private_start = json!({"block":bid,"plan_id":"invented","accepted_losses":[],
+            "variant":"line","budget":1,"expected_revision":rev,"request_id":Uuid::new_v4().to_string()});
+        call(
+            &app,
+            json_post("/line/audition/start"),
+            Body::from(private_start.to_string()),
+            StatusCode::CONFLICT,
+        )
+        .await;
+        assert!(st.jobs.list(None).await.is_empty());
         let (after, revision) = storage::load_with_revision(&st.workspace, &pid).unwrap();
         assert_eq!(revision, rev);
         assert!(after.performance.is_none());
