@@ -442,8 +442,12 @@ pub(super) fn present(
     pair
 }
 
-/// A verified listening choice grants inspection only, never selection or approval.
-pub(super) fn evidence(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<Value, Error> {
+fn verified_evidence<'a>(
+    e: &Editor,
+    s: &Scope,
+    v: &'a Value,
+    assisted: bool,
+) -> Result<(&'a str, Ticket, Accept), Error> {
     let bid = field(v, "block")?;
     let ticket = checked(e, bid, v)?;
     if ticket.is_private_session() {
@@ -454,14 +458,97 @@ pub(super) fn evidence(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Resul
     body.as_object_mut()
         .ok_or(Error::Invalid)?
         .remove("restored_proof");
+    body.as_object_mut()
+        .ok_or(Error::Invalid)?
+        .remove("advisory");
+    if assisted {
+        if v["view"] != "assisted"
+            || body.get("selection").is_some()
+            || body.get("confirmed").is_some()
+        {
+            return Err(Error::Forbidden);
+        }
+        let body = body.as_object_mut().ok_or(Error::Invalid)?;
+        body.remove("view");
+        // A comparison identity only. This receipt cannot pass K7 adoption.
+        body.insert("selection".into(), json!("listen_only"));
+        body.insert("confirmed".into(), json!(false));
+    }
     let proof: Accept = serde_json::from_value(body).map_err(|_| Error::Invalid)?;
     super::reattest::check(e, &ticket, &proof, v.get("restored_proof"))?;
-    if !proof.confirmed || proof.selection != Selection::Approve {
+    if !assisted && (!proof.confirmed || proof.selection != Selection::Approve) {
         return Err(Error::Forbidden);
     }
     if ticket.plan.snapshot.revision.checked_add(1) != Some(s.expected_revision) {
         return Err(Error::Conflict);
     }
+    Ok((bid, ticket, proof))
+}
+
+/// Only the authenticated editor schedules this. It shares the existing
+/// comparison proof, but does not run standard analysis or write anything.
+pub(super) async fn jev_advisory(
+    st: AppState,
+    e: Arc<Editor>,
+    s: Scope,
+    v: Value,
+) -> Result<Value, Error> {
+    let (bid, ticket, proof) = verified_evidence(&e, &s, &v, true)?;
+    let bid = bid.to_owned();
+    let paths = api::paths(&st);
+    let pid = s.pid.clone();
+    let rev = s.expected_revision;
+    let automatic = v["advisory"] == "jev_auto";
+    let comparison = proof.comparison.clone().ok_or(Error::Invalid)?;
+    {
+        let mut runs = e.advisory_runs.lock().map_err(|_| Error::Busy)?;
+        if runs.len() >= 64 || !runs.insert(comparison.clone()) {
+            return Err(Error::Conflict);
+        }
+    }
+    let editor = e.clone();
+    let work: jobs::JobFn = Box::new(move |_| {
+        let run = || -> Result<Value, Error> {
+            e.check()?;
+            super::reattest::check(&e, &ticket, &proof, v.get("restored_proof"))?;
+            let report =
+                director_review::acting_jev_advisory(&paths, &pid, &bid, rev, &proof, automatic)
+                    .map_err(plans::failure)?;
+            e.check()?;
+            super::reattest::check(&e, &ticket, &proof, v.get("restored_proof"))?;
+            Ok(json!({"advisory":report}))
+        };
+        jobs::check_cancelled()?;
+        run().map_err(|e| {
+            match e {
+                Error::Conflict | Error::Forbidden | Error::Missing => "acting_conflict",
+                _ => "acting_jev_unavailable",
+            }
+            .into()
+        })
+    });
+    match st
+        .jobs
+        .enqueue(
+            jobs::JobMeta::new(jobs::JobKind::Analyze, Some(&s.pid)),
+            work,
+        )
+        .await
+    {
+        Ok(id) => Ok(json!({"job_id":id})),
+        Err(_) => {
+            editor
+                .advisory_runs
+                .lock()
+                .map_err(|_| Error::Busy)?
+                .remove(&comparison);
+            Err(Error::Busy)
+        }
+    }
+}
+/// A verified listening choice grants inspection only, never selection or approval.
+pub(super) fn evidence(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<Value, Error> {
+    let (bid, ticket, proof) = verified_evidence(e, s, v, false)?;
     let paths = api::paths(st);
     let verify = |p: &project::SpeechProject, measure: bool| -> Result<Value, Error> {
         super::reattest::check(e, &ticket, &proof, v.get("restored_proof"))?;

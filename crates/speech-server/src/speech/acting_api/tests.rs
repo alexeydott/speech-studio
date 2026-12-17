@@ -697,7 +697,7 @@ async fn restored_routes_never_authorize_copied_identity_or_closed_editor() {
 }
 
 #[tokio::test]
-async fn reattested_history_requires_fresh_private_neighbors_for_evidence_then_use() {
+async fn reattested_history_jev_requires_assisted_fresh_comparison_and_never_adopts() {
     let (_dir, st, pid, n, plan, rev) = super::super::jobs::acting::tests::history_router_fixture();
     let app = configured(false).with_state(st.clone());
     let win = Uuid::new_v4().to_string();
@@ -781,6 +781,65 @@ async fn reattested_history_requires_fresh_private_neighbors_for_evidence_then_u
         post("/evidence"),
         Body::from(checked.to_string()),
         StatusCode::OK,
+    )
+    .await;
+    let mut advisory = checked.clone();
+    advisory["request_id"] = json!(Uuid::new_v4().to_string());
+    advisory["advisory"] = json!("jev");
+    advisory["view"] = json!("assisted");
+    // The assisted route refuses a fake approval/choice field.
+    call(
+        &app,
+        post("/evidence"),
+        Body::from(advisory.to_string()),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    advisory.as_object_mut().unwrap().remove("selection");
+    advisory.as_object_mut().unwrap().remove("confirmed");
+    let mut blind = advisory.clone();
+    blind["view"] = json!("blind");
+    call(
+        &app,
+        post("/evidence"),
+        Body::from(blind.to_string()),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    let admitted = call(
+        &app,
+        post("/evidence"),
+        Body::from(advisory.to_string()),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        admitted,
+        call(
+            &app,
+            post("/evidence"),
+            Body::from(advisory.to_string()),
+            StatusCode::OK
+        )
+        .await
+    );
+    let report = st
+        .jobs
+        .wait(admitted["job_id"].as_str().unwrap(), 15)
+        .await
+        .unwrap();
+    assert_eq!(
+        report["result"]["advisory"]["status"], "unavailable",
+        "{report}"
+    );
+    assert_eq!(report["result"]["advisory"]["mode"], "manual");
+    let same_id = Uuid::new_v4().to_string();
+    advisory["request_id"] = json!(same_id);
+    call(
+        &app,
+        post("/evidence"),
+        Body::from(advisory.to_string()),
+        StatusCode::CONFLICT,
     )
     .await;
     assert_eq!(

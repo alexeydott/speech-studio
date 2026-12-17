@@ -169,6 +169,20 @@ impl Montage<'_> {
             .is_some_and(|span| span.start < range.end)
     }
 
+    // An isolated transition must not include a third recorded voice or
+    // interleaved breath. Reuse the same extents the renderer actually mixes.
+    pub(super) fn pair_only(&self, left: usize, range: &Range<usize>) -> bool {
+        let Some(a) = self.clips.get(left) else { return false };
+        let Some(b) = self.clips.get(left + 1) else { return false };
+        if range.start >= a.end() || b.start >= range.end { return false; }
+        !self.clips.iter().enumerate().any(|(i, clip)| {
+            i != left && i != left + 1 && (
+                (clip.start < range.end && clip.audible_end() > range.start) ||
+                clip.breath.as_ref().is_some_and(|(at, samples)|
+                    *at < range.end && at.saturating_add(samples.len()) > range.start)
+            )
+        })
+    }
     pub fn render(
         &self,
         p: &SpeechPaths,
