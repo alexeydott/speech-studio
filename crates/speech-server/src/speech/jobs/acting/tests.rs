@@ -890,12 +890,16 @@ fn tampered_control_bytes_block_style_use() {
     assert!(block(&s.load(), "b17").unwrap().active.is_none());
 }
 
-#[test]
-fn reviewed_line_uses_character_voice_and_publishes_measured_timing() {
-    use std::sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    };
+fn line_fixture(
+    mode: Storage,
+) -> (
+    Setup,
+    Options,
+    PerformanceSample,
+    Vec<u8>,
+    LineReviewReceipt,
+    Projection,
+) {
     let s = setup("qwen3-tts");
     let mut o = s.options();
     o.variant = "line".into();
@@ -945,7 +949,7 @@ fn reviewed_line_uses_character_voice_and_publishes_measured_timing() {
             confirmed: true,
         }),
         quality: vec![],
-        storage: Storage::Project,
+        storage: mode,
         consent: true,
         availability: Availability::Available,
         reading: Some(revision.clone()),
@@ -954,16 +958,18 @@ fn reviewed_line_uses_character_voice_and_publishes_measured_timing() {
         id: sample.id.clone(),
         purpose: Purpose::Line,
     });
-    let mut proj = s.load();
-    proj.performance.as_mut().unwrap().samples = Some(vec![sample.clone()]);
-    storage::save_samples_checked_revision(
-        &s.p.workspace,
-        &s.pid,
-        &proj,
-        &[(&sample, bytes.get_ref())],
-        crate::app::revision(&s.pid),
-    )
-    .unwrap();
+    if mode == Storage::Project {
+        let mut proj = s.load();
+        proj.performance.as_mut().unwrap().samples = Some(vec![sample.clone()]);
+        storage::save_samples_checked_revision(
+            &s.p.workspace,
+            &s.pid,
+            &proj,
+            &[(&sample, bytes.get_ref())],
+            crate::app::revision(&s.pid),
+        )
+        .unwrap();
+    }
     let rev = crate::app::revision(&s.pid);
     let (reading, language, mapping) = prepare_line_reading(&s.p, &s.pid, "b17", rev, &o).unwrap();
     let first_word = TEXT.split_whitespace().next().unwrap();
@@ -1006,6 +1012,18 @@ fn reviewed_line_uses_character_voice_and_publishes_measured_timing() {
             frame: SR / 4,
         }],
     };
+
+    (s, o, sample, bytes.into_inner(), receipt, mapping)
+}
+
+#[test]
+fn reviewed_line_uses_character_voice_and_publishes_measured_timing() {
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+    let (s, o, _, _, receipt, mapping) = line_fixture(Storage::Project);
+    let rev = crate::app::revision(&s.pid);
     let alive = Arc::new(AtomicBool::new(true));
     let flag = alive.clone();
     let proof = LineProof {
@@ -1081,4 +1099,201 @@ fn reviewed_line_uses_character_voice_and_publishes_measured_timing() {
     alive.store(false, Ordering::Release);
     assert!(s.use_first(&d).is_err());
     assert!(block(&s.load(), "b17").unwrap().active.is_none());
+}
+
+fn session_fixture() -> (
+    Setup,
+    Prepared,
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
+) {
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+    let (s, o, sample, bytes, receipt, _) = line_fixture(Storage::Session);
+    let alive = Arc::new(AtomicBool::new(true));
+    let a = alive.clone();
+    let proof = SessionLineProof {
+        evidence: Arc::new(LineReviewEvidence::from_server_review(receipt).unwrap()),
+        sample,
+        audio: Arc::new(move |_, _, sample| {
+            if !a.load(Ordering::Acquire) {
+                return Err(stale());
+            }
+            storage::check_wav(sample, &bytes)?;
+            Ok(sample.audio.clone())
+        }),
+    };
+    let mut d =
+        preview_session_line(&s.p, &s.pid, "b17", crate::app::revision(&s.pid), o, proof).unwrap();
+    d.lease = Some(Default::default());
+    (s, d, alive)
+}
+
+fn session_job(
+    s: &Setup,
+    d: &Prepared,
+    mut synth: impl FnMut(&tts_host::Request) -> Result<tts_host::Synth, String>,
+    mut after: impl FnMut(usize),
+) -> Result<SessionAudition, String> {
+    let mut req = request(d);
+    req.performance.route = Route::TtsLine;
+    let utterance = TEXT
+        .split_whitespace()
+        .map(|w| w.trim_end_matches(',').to_owned())
+        .collect::<Vec<_>>();
+    let mut checks = 0;
+    execute_session(
+        &s.p,
+        &s.pid,
+        "b17",
+        d,
+        &req,
+        &d.plan.losses,
+        &mut synth,
+        |_, _, _, _| {
+            after(checks);
+            let shift = checks > 0;
+            checks += 1;
+            Ok(crate::audio::qc::Check {
+                passed: true,
+                text_checked: true,
+                timed: utterance
+                    .iter()
+                    .enumerate()
+                    .map(|(i, w)| {
+                        let start = if i == 0 {
+                            0.
+                        } else {
+                            (i as f64 - 1.) * 0.35 + if shift { 0.5 } else { 1. / 3. }
+                        };
+                        (w.clone(), start, start + 0.2)
+                    })
+                    .collect(),
+                ..Default::default()
+            })
+        },
+    )
+}
+
+fn session_synth(req: &tts_host::Request) -> Result<tts_host::Synth, String> {
+    assert_eq!(req.ref_text, Some("Original words"));
+    let mut s = backend(req)?;
+    s.samples = vec![0.2; 3 * SR as usize];
+    s.samples[SR as usize / 5..SR as usize / 3].fill(0.);
+    Ok(s)
+}
+
+fn project_files(s: &Setup) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    fn read(root: &Path, dir: &Path, out: &mut std::collections::BTreeMap<PathBuf, Vec<u8>>) {
+        for e in fs::read_dir(dir).unwrap() {
+            let e = e.unwrap();
+            let path = e.path();
+            if path.is_dir() {
+                read(root, &path, out)
+            } else {
+                out.insert(
+                    path.strip_prefix(root).unwrap().into(),
+                    fs::read(path).unwrap(),
+                );
+            }
+        }
+    }
+    let dir = s.p.workspace.join(&s.pid);
+    let mut out = Default::default();
+    read(&dir, &dir, &mut out);
+    out
+}
+
+#[test]
+fn private_line_auditions_only_in_memory_without_project_or_k7_artifacts() {
+    use std::sync::atomic::Ordering;
+    let (s, d, capture) = session_fixture();
+    let before = project_files(&s);
+    let rev = crate::app::revision(&s.pid);
+    let req = request(&d);
+    assert!(candidate(&s.p, &s.pid, "b17", &d, &req, &d.plan.losses).is_err());
+    assert!(s.use_first(&d).is_err());
+    let mut renders = 0;
+    let out = session_job(
+        &s,
+        &d,
+        |r| {
+            renders += 1;
+            session_synth(r)
+        },
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(renders, 1);
+    assert!(out.bytes.starts_with(b"fLaC") && out.duration > 3.);
+    assert_eq!(project_files(&s), before);
+    assert_eq!(crate::app::revision(&s.pid), rev);
+    assert!(s.load().performance.unwrap().samples.is_none());
+    assert!(block(&s.load(), "b17").unwrap().takes.is_empty());
+    assert!(d.verify_session_audition(&s.p, &s.pid, "b17").is_ok());
+    capture.store(false, Ordering::Release);
+    assert!(d.verify_session_audition(&s.p, &s.pid, "b17").is_err());
+}
+
+#[test]
+fn private_line_revocation_before_or_after_synthesis_yields_no_result_or_file() {
+    use std::sync::atomic::Ordering;
+    for reason in [
+        "missing_lease",
+        "close_before",
+        "capture_during",
+        "close_final",
+        "edit_during",
+    ] {
+        let (s, mut d, capture) = session_fixture();
+        let before = project_files(&s);
+        if reason == "missing_lease" {
+            d.lease = None
+        }
+        if reason == "close_before" {
+            d.lease.as_ref().unwrap().store(true, Ordering::Release)
+        }
+        let mut n = 0;
+        let outcome = session_job(
+            &s,
+            &d,
+            |r| {
+                n += 1;
+                if reason == "capture_during" {
+                    capture.store(false, Ordering::Release)
+                }
+                if reason == "edit_during" {
+                    storage::edit(&s.p.workspace, &s.pid, |p| {
+                        p.name = "edited elsewhere".into()
+                    })
+                    .unwrap()
+                }
+                session_synth(r)
+            },
+            |check| {
+                if reason == "close_final" && check == 1 {
+                    d.lease.as_ref().unwrap().store(true, Ordering::Release)
+                }
+            },
+        );
+        assert!(outcome.is_err(), "{reason}");
+        let wanted = if matches!(reason, "missing_lease" | "close_before") {
+            0
+        } else {
+            1
+        };
+        assert_eq!(n, wanted, "{reason}");
+        if reason != "edit_during" {
+            assert_eq!(project_files(&s), before)
+        }
+        assert!(block(&s.load(), "b17").unwrap().takes.is_empty());
+    }
+}
+
+#[test]
+fn private_line_ticket_is_one_shot_including_host_failure() {
+    let (s, d, _) = session_fixture();
+    assert!(session_job(&s, &d, |_| Err("synthetic fault".into()), |_| {}).is_err());
+    assert!(session_job(&s, &d, |_| panic!("must never retry"), |_| {}).is_err());
 }

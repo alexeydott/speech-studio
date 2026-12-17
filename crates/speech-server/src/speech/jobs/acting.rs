@@ -5,7 +5,7 @@ use crate::performance::{alignment::Projection, compile, types::*};
 use crate::speech::storage;
 use sp::acting as ctx;
 mod line;
-pub(in crate::speech) use line::LineProof;
+pub(in crate::speech) use line::{LineProof, SessionLineProof};
 mod pair;
 mod render;
 mod source;
@@ -394,7 +394,7 @@ pub(in crate::speech) fn preview(
     if o.variant == "line" {
         return Err(unsupported());
     }
-    preview_impl(p, pid, bid, expected_revision, o, None)
+    preview_impl(p, pid, bid, expected_revision, o, None, None)
 }
 
 pub(in crate::speech) fn preview_line(
@@ -414,7 +414,47 @@ pub(in crate::speech) fn preview_line(
     {
         return Err(unsupported());
     }
-    preview_impl(p, pid, bid, expected_revision, o, Some(review))
+    preview_impl(p, pid, bid, expected_revision, o, Some(review), None)
+}
+
+/// Private line preview keeps the reviewed sample outside the project graph.
+pub(in crate::speech) fn preview_session_line(
+    p: &SpeechPaths,
+    pid: &str,
+    bid: &str,
+    expected_revision: u64,
+    o: Options,
+    proof: SessionLineProof,
+) -> Result<Prepared, String> {
+    let sample = proof.sample;
+    if o.variant != "line"
+        || o.previous.is_some()
+        || sample.storage != Storage::Session
+        || sample.purpose != Purpose::Line
+        || !sample.consent
+        || sample.availability != Availability::Available
+        || o.binding
+            .sample
+            .as_ref()
+            .is_none_or(|s| s.id != sample.id || s.purpose != Purpose::Line)
+    {
+        return Err(unsupported());
+    }
+    sample
+        .check()
+        .map_err(|s| fail(s, Reason::IncompatibleRecipe))?;
+    preview_impl(
+        p,
+        pid,
+        bid,
+        expected_revision,
+        o,
+        Some(LineProof {
+            audio: proof.audio,
+            evidence: proof.evidence,
+        }),
+        Some(std::sync::Arc::new(sample)),
+    )
 }
 
 /// Prepare the same pinned S→N→U→E path used by synthesis, without looking
@@ -515,6 +555,7 @@ fn preview_impl(
     expected_revision: u64,
     mut o: Options,
     review: Option<LineProof>,
+    session: Option<std::sync::Arc<PerformanceSample>>,
 ) -> Result<Prepared, String> {
     let (mut project, revision) = storage::load_with_revision(&p.workspace, pid)?;
     if revision != expected_revision || bid != o.binding.block_id {
@@ -555,7 +596,11 @@ fn preview_impl(
     let entries = dictionary(p, &project);
     let projection = project_reading(p, &project, reading, code, &engine, &voice, &entries)?;
     let reading = reading.clone();
-    bind(&mut project, &o.binding, o.previous.is_some())?;
+    let mut effective = o.binding.clone();
+    if session.is_some() {
+        effective.sample = None;
+    }
+    bind(&mut project, &effective, o.previous.is_some())?;
     crate::speech::acting::validate(&project)
         .map_err(|_| fail(Status::Invalid, Reason::IncompatibleRecipe))?;
     let b = block(&project, bid)?;
@@ -618,11 +663,12 @@ fn preview_impl(
         .iter()
         .map(String::as_str)
         .collect::<Vec<_>>();
-    let sample = o
-        .binding
-        .sample
-        .as_ref()
-        .and_then(|r| perf.samples.iter().flatten().find(|s| s.id == r.id));
+    let sample = session.as_deref().or_else(|| {
+        o.binding
+            .sample
+            .as_ref()
+            .and_then(|r| perf.samples.iter().flatten().find(|s| s.id == r.id))
+    });
     let clip = clip.map(std::sync::Arc::new);
     let c = clip.as_ref();
     let previous = c.and_then(|x| {
@@ -793,6 +839,7 @@ fn preview_impl(
             sample.ok_or_else(stale)?,
             projection,
             &mut frozen,
+            session.clone(),
         )?;
     }
     let (current, now) = storage::load_with_revision(&p.workspace, pid)?;
@@ -801,7 +848,29 @@ fn preview_impl(
 }
 
 impl Prepared {
-    pub(in crate::speech) fn binding(&self) -> &BlockBinding { &self.binding }
+    pub(in crate::speech) fn is_private_session(&self) -> bool {
+        self.line
+            .as_ref()
+            .is_some_and(|line| line.session.is_some())
+    }
+    pub(in crate::speech) fn binding(&self) -> &BlockBinding {
+        &self.binding
+    }
+    /// Revalidate capture, project, bound sources and lease before releasing
+    /// bytes already held by this editor. Never returns the project or audio.
+    pub(in crate::speech) fn verify_session_audition(
+        &self,
+        p: &SpeechPaths,
+        pid: &str,
+        bid: &str,
+    ) -> Result<(), String> {
+        if !self.is_private_session() || self.lease.is_none() {
+            return Err(unsupported());
+        }
+        let (current, rev) = storage::load_with_revision(&p.workspace, pid)?;
+        self.verify(p, pid, bid, &current, rev)?;
+        self.live()
+    }
     fn live(&self) -> Result<(), String> {
         if self
             .lease
@@ -835,9 +904,13 @@ impl Prepared {
         let mut proposed = project.clone();
         register(&mut proposed, &self.binding)?;
         overlay(&mut proposed, &self.binding, self.draft.as_ref())?;
+        let mut effective = self.binding.clone();
+        if self.is_private_session() {
+            effective.sample = None;
+        }
         bind(
             &mut proposed,
-            &self.binding,
+            &effective,
             snap.transition.mode == LinkMode::Explicit,
         )?;
         let b = block(&proposed, bid)?;
@@ -886,6 +959,9 @@ pub(in crate::speech) fn candidate(
     request: &Candidate,
     accepted_losses: &[String],
 ) -> Result<Value, String> {
+    if d.is_private_session() {
+        return Err(unsupported());
+    }
     if d.line.is_some() {
         let lang = d
             .plan
@@ -920,6 +996,203 @@ pub(in crate::speech) fn candidate(
     )
 }
 
+/// Memory-only output: authority lives in the owner registry, not these bytes.
+pub(in crate::speech) struct SessionAudition {
+    pub bytes: Vec<u8>,
+    pub duration: f64,
+}
+const SESSION_MAX_SECONDS: usize = 90;
+const SESSION_MAX_BYTES: u64 = 8 * 1024 * 1024;
+
+pub(in crate::speech) fn session_candidate(
+    p: &SpeechPaths,
+    pid: &str,
+    bid: &str,
+    d: &Prepared,
+    request: &Candidate,
+    accepted_losses: &[String],
+) -> Result<SessionAudition, String> {
+    if !d.is_private_session() || d.lease.is_none() {
+        return Err(unsupported());
+    }
+    let lang = d
+        .plan
+        .snapshot
+        .language_plan
+        .speech_lang
+        .engine_code
+        .as_deref()
+        .ok_or_else(unsupported)?;
+    crate::app::recognition::choice_of(&p.repo_root, &p.models_root, lang, "performance", "")
+        .map_err(|_| fail(Status::Inapplicable, Reason::MissingModel))?;
+    execute_session(
+        p,
+        pid,
+        bid,
+        d,
+        request,
+        accepted_losses,
+        |req| render::native(p, d, req),
+        |project, b, t, path| render::check(p, d, project, b, t, path, true),
+    )
+}
+
+fn execute_session(
+    p: &SpeechPaths,
+    pid: &str,
+    bid: &str,
+    d: &Prepared,
+    request: &Candidate,
+    accepted_losses: &[String],
+    mut run: impl FnMut(&tts_host::Request) -> Result<tts_host::Synth, String>,
+    mut check: impl FnMut(
+        &SpeechProject,
+        &Block,
+        &Take,
+        &Path,
+    ) -> Result<crate::audio::qc::Check, String>,
+) -> Result<SessionAudition, String> {
+    use std::io::Read;
+    if !d.is_private_session() || d.lease.is_none() || d.neutral.is_some() {
+        return Err(unsupported());
+    }
+    admission(d, request, accepted_losses)?;
+    let (current, rev) = storage::load_with_revision(&p.workspace, pid)?;
+    let project = d.verify(p, pid, bid, &current, rev)?;
+    if d.consumed.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        return Err(stale());
+    }
+    // Outside the project tree. Only generated sound is staged; the private
+    // demonstration is never opened by the host or copied into scratch.
+    let work = tempfile::Builder::new()
+        .prefix("acting-session-")
+        .tempdir()
+        .map_err(|_| "acting_store_failed")?;
+    let b = block(&project, bid)?;
+    let (take, _, path, _) = render_arm(
+        p,
+        pid,
+        bid,
+        d,
+        d,
+        &project,
+        b,
+        work.path(),
+        &mut run,
+        &mut check,
+    )?;
+    let safe = !take.fit_over
+        && take.flawed.is_empty()
+        && take.qc.as_ref().is_some_and(|q| q.ok() && q.text_checked);
+    if !safe {
+        return Err(fail(Status::Inapplicable, Reason::FailedQc));
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .map_err(|_| "acting_store_failed")?
+        .take(SESSION_MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "acting_store_failed")?;
+    if bytes.len() as u64 > SESSION_MAX_BYTES
+        || !bytes.starts_with(b"fLaC")
+        || !take.duration.is_finite()
+        || take.duration <= 0.
+        || take.duration > SESSION_MAX_SECONDS as f64
+    {
+        return Err(unsupported());
+    }
+    // Both authorization and physical evidence must still be live after readback.
+    d.verify_session_audition(p, pid, bid)?;
+    Ok(SessionAudition {
+        bytes,
+        duration: take.duration,
+    })
+}
+
+fn admission(d: &Prepared, request: &Candidate, accepted_losses: &[String]) -> Result<(), String> {
+    request
+        .check(&d.plan)
+        .map_err(|s| fail(s, Reason::IncompatibleRecipe))?;
+    let c = &request.performance;
+    if c.budget != (if d.variant == "pair" { 2 } else { 1 })
+        || c.variant != d.variant
+        || request.rate.is_some()
+        || c.seed
+            .as_ref()
+            .is_some_and(|s| s != &d.params.seed.to_string())
+        || d.plan.losses != accepted_losses
+    {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+fn render_arm(
+    p: &SpeechPaths,
+    pid: &str,
+    bid: &str,
+    d: &Prepared,
+    arm: &Prepared,
+    project: &SpeechProject,
+    b: &Block,
+    work: &Path,
+    run: impl FnMut(&tts_host::Request) -> Result<tts_host::Synth, String>,
+    mut check: impl FnMut(
+        &SpeechProject,
+        &Block,
+        &Take,
+        &Path,
+    ) -> Result<crate::audio::qc::Check, String>,
+) -> Result<(Take, Fit, PathBuf, Option<String>), String> {
+    d.live()?;
+    let (mut take, mut samples, mut fit) = render::synth(arm, project, b, run)?;
+    if d.is_private_session() && samples.len() > SESSION_MAX_SECONDS * SR as usize {
+        return Err(unsupported());
+    }
+    let tmp = work.join(format!("candidate-{}.flac", arm.number));
+    write_flac(&samples, &tmp).map_err(|e| render::stage(e, "acting_store_failed"))?;
+    take.bytes = std::fs::metadata(&tmp).map_err(|e| e.to_string())?.len();
+    let (now, rev) = storage::load_with_revision(&p.workspace, pid)?;
+    d.verify(p, pid, bid, &now, rev)?;
+    let mut checked = check(project, b, &take, &tmp)?;
+    let mut timing = None;
+    if let Some(line) = &arm.line {
+        let original = samples.len();
+        let mut measurements = line.render(&mut samples, &checked)?;
+        if samples.len() != original {
+            let (now, rev) = storage::load_with_revision(&p.workspace, pid)?;
+            d.verify(p, pid, bid, &now, rev)?;
+            let final_wav = work.join("checked-line.flac");
+            write_flac(&samples, &final_wav)
+                .map_err(|e| render::stage(e, "acting_store_failed"))?;
+            take.duration = samples.len() as f64 / f64::from(SR);
+            let added = (samples.len() - original) as f64 / f64::from(SR);
+            take.inserted_silence = Some(added);
+            take.inserted_silence_inner = Some(added);
+            fit.after_ms = (take.duration * 1000.).round() as u32;
+            take.bytes = std::fs::metadata(&final_wav)
+                .map_err(|e| e.to_string())?
+                .len();
+            checked = check(project, b, &take, &final_wav)?;
+            std::fs::remove_file(&tmp)
+                .map_err(|e| render::stage(e.to_string(), "acting_store_failed"))?;
+            std::fs::rename(&final_wav, &tmp)
+                .map_err(|e| render::stage(e.to_string(), "acting_store_failed"))?;
+        }
+        let kept = crate::audio::trim::tidy_keeping_pauses(&samples, SR)
+            .samples
+            .len() as f64
+            / f64::from(SR);
+        take.tidy = Some(kept);
+        take.tidy_pauses = Some(kept);
+        line.final_check(take.duration, &checked, &mut measurements)?;
+        timing = Some(serde_json::to_string(&measurements).map_err(|_| unsupported())?);
+    }
+
+    take.qc = marked(Some(checked), &take.flawed);
+    Ok((take, fit, tmp, timing))
+}
+
 fn execute(
     p: &SpeechPaths,
     pid: &str,
@@ -935,20 +1208,10 @@ fn execute(
         &Path,
     ) -> Result<crate::audio::qc::Check, String>,
 ) -> Result<Value, String> {
-    request
-        .check(&d.plan)
-        .map_err(|s| fail(s, Reason::IncompatibleRecipe))?;
-    let c = &request.performance;
-    if c.budget != (if d.variant == "pair" { 2 } else { 1 })
-        || c.variant != d.variant
-        || request.rate.is_some()
-        || c.seed
-            .as_ref()
-            .is_some_and(|s| s != &d.params.seed.to_string())
-        || d.plan.losses != accepted_losses
-    {
+    if d.is_private_session() {
         return Err(unsupported());
     }
+    admission(d, request, accepted_losses)?;
     let (current, revision) = storage::load_with_revision(&p.workspace, pid)?;
     let project = d.verify(p, pid, bid, &current, revision)?;
     let b = block(&project, bid)?;
@@ -961,46 +1224,19 @@ fn execute(
     let work = tempfile::tempdir_in(p.workspace.join(pid)).map_err(|e| e.to_string())?;
     let mut staged = Vec::new();
     for arm in std::iter::once(d).chain(d.neutral.as_deref()) {
-        d.live()?;
-        let (mut take, mut samples, mut fit) = render::synth(arm, &project, b, &mut run)?;
-        let tmp = work.path().join(format!("candidate-{}.flac", arm.number));
-        write_flac(&samples, &tmp).map_err(|e| render::stage(e, "acting_store_failed"))?;
-        take.bytes = std::fs::metadata(&tmp).map_err(|e| e.to_string())?.len();
-        let (now, rev) = storage::load_with_revision(&p.workspace, pid)?;
-        d.verify(p, pid, bid, &now, rev)?;
-        let mut checked = check(&project, b, &take, &tmp)?;
-        let mut timing = None;
-        if let Some(line) = &arm.line {
-            let original = samples.len();
-            let mut measurements = line.render(&mut samples, &checked)?;
-            if samples.len() != original {
-                let (now, rev) = storage::load_with_revision(&p.workspace, pid)?;
-                d.verify(p, pid, bid, &now, rev)?;
-                let final_wav = work.path().join("checked-line.flac");
-                write_flac(&samples, &final_wav).map_err(|e| render::stage(e, "acting_store_failed"))?;
-                take.duration = samples.len() as f64 / f64::from(SR);
-                let added = (samples.len() - original) as f64 / f64::from(SR);
-                take.inserted_silence = Some(added);
-                take.inserted_silence_inner = Some(added);
-                fit.after_ms = (take.duration * 1000.).round() as u32;
-                take.bytes = std::fs::metadata(&final_wav)
-                    .map_err(|e| e.to_string())?
-                    .len();
-                checked = check(&project, b, &take, &final_wav)?;
-                std::fs::remove_file(&tmp).map_err(|e| render::stage(e.to_string(), "acting_store_failed"))?;
-                std::fs::rename(&final_wav, &tmp).map_err(|e| render::stage(e.to_string(), "acting_store_failed"))?;
-            }
-            let kept = crate::audio::trim::tidy_keeping_pauses(&samples, SR)
-                .samples
-                .len() as f64
-                / f64::from(SR);
-            take.tidy = Some(kept);
-            take.tidy_pauses = Some(kept);
-            line.final_check(take.duration, &checked, &mut measurements)?;
-            timing = Some(serde_json::to_string(&measurements).map_err(|_| unsupported())?);
-        }
+        let (take, fit, tmp, timing) = render_arm(
+            p,
+            pid,
+            bid,
+            d,
+            arm,
+            &project,
+            b,
+            work.path(),
+            &mut run,
+            &mut check,
+        )?;
         let output = source::hash(&tmp)?;
-        take.qc = marked(Some(checked), &take.flawed);
         let qc = match &take.qc {
             Some(q) if !q.ok() || take.fit_over || !take.flawed.is_empty() => Qc::Failed,
             Some(q) if q.text_checked => Qc::Passed,
@@ -1118,6 +1354,9 @@ pub(in crate::speech) fn accept(
     request: &Accept,
     verify_pair: impl FnOnce(&SpeechProject, &Block, &Take, &Accept) -> Result<(), String>,
 ) -> Result<Value, String> {
+    if d.is_private_session() {
+        return Err(unsupported());
+    }
     commit(d, p, pid, request.expected_revision, |project| {
         let rev = crate::app::revision(pid);
         if rev != request.expected_revision

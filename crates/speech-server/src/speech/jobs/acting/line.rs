@@ -89,8 +89,17 @@ pub(in crate::speech) struct LineProof {
     pub audio: std::sync::Arc<LineAudioCheck>,
 }
 
+/// Sealed live recording. The callback must recheck capture generation and
+/// decoded bytes; this type is never deserialized or eligible for a take.
+pub(in crate::speech) struct SessionLineProof {
+    pub evidence: std::sync::Arc<LineReviewEvidence>,
+    pub sample: PerformanceSample,
+    pub audio: std::sync::Arc<LineAudioCheck>,
+}
+
 #[derive(Clone)]
 pub(super) struct Line {
+    pub(super) session: Option<std::sync::Arc<PerformanceSample>>,
     proof: LineProof,
     projection: std::sync::Arc<Projection>,
     goals: Vec<PauseGoal>,
@@ -102,8 +111,9 @@ impl LineProof {
         p: &SpeechPaths,
         snap: &JobSnapshot,
         sample: &PerformanceSample,
+        storage: Storage,
     ) -> Result<&'a LineReviewReceipt, String> {
-        if sample.storage != Storage::Project {
+        if sample.storage != storage {
             return Err(fail(Status::Inapplicable, Reason::UnavailableHandler));
         }
         if sample.purpose != Purpose::Line
@@ -148,8 +158,14 @@ impl LineProof {
         sample: &PerformanceSample,
         projection: Projection,
         d: &mut Prepared,
+        session: Option<std::sync::Arc<PerformanceSample>>,
     ) -> Result<(), String> {
-        let receipt = self.check(p, &d.plan.snapshot, sample)?;
+        let storage = if session.is_some() {
+            Storage::Session
+        } else {
+            Storage::Project
+        };
+        let receipt = self.check(p, &d.plan.snapshot, sample, storage)?;
         if project.settings.timeline || d.plan.snapshot.transition.mode != LinkMode::Off {
             return Err(fail(Status::Inapplicable, Reason::ManualConflict));
         }
@@ -247,6 +263,7 @@ impl LineProof {
             .provenance
             .insert("target_key".into(), d.target_key.clone());
         d.line = Some(Line {
+            session,
             proof: self,
             projection: std::sync::Arc::new(projection),
             goals,
@@ -263,14 +280,20 @@ impl Line {
         project: &SpeechProject,
     ) -> Result<(), String> {
         let id = &plan.sample.as_ref().ok_or_else(stale)?.id;
-        let sample = project
-            .performance
-            .iter()
-            .filter_map(|x| x.samples.as_ref())
-            .flatten()
-            .find(|s| s.id == *id)
-            .ok_or_else(stale)?;
-        let current = self.proof.check(p, &plan.snapshot, sample)?;
+        let (sample, storage) = match &self.session {
+            Some(sample) => (sample.as_ref(), Storage::Session),
+            None => (
+                project
+                    .performance
+                    .iter()
+                    .filter_map(|x| x.samples.as_ref())
+                    .flatten()
+                    .find(|s| s.id == *id)
+                    .ok_or_else(stale)?,
+                Storage::Project,
+            ),
+        };
+        let current = self.proof.check(p, &plan.snapshot, sample, storage)?;
         if plan.provenance.get("line_review") != Some(&key(current)?) {
             return Err(stale());
         }
