@@ -56,6 +56,12 @@ line plus the exact TextRevision. Do not switch it to style or register a voice.
   the retained sample at the new revision. After reanalysis and a successful
   preview, variant=line/budget=1 creates an audition, not an accepted take.
   Adoption still requires the separate K7 route and no line UI can change active audio.
+- Retrying a stored-sample line plan with the same request ID rechecks the current
+  recording, voice and dictionary contents; a timestamp or matching file size is
+  not evidence. If its verified dictionary rules have left memory, the old request
+  returns a conflict. Make a fresh plan instead. No rules are rebuilt for that
+  retry, and it neither edits the recording/project nor revokes a separate valid
+  render. This guarantee concerns a retry, not every external edit to project files.
 
 Rollback is to leave SPEECH_STUDIO_ACTING_LINE unset and omit ActingScope.openLine. Existing M1 style, paired auditions and
 project formats remain unchanged. Use only synthetic test fixtures.
