@@ -75,8 +75,10 @@ writes a project, offers Keep, or enters K7 for this sound. Project-intent draft
 still use retention and reopen. The FLAC player never autoplays; it discards its
 local URL after two minutes or immediately on review/edit/scope changes or close.
 
-A Chinese recognizer may return one ASCII comma for one full-width comma, or
-vice versa, between the same two exact words. The saved and prepared texts must
+A Chinese recognizer may return one separately timed ASCII comma for one
+full-width comma, or vice versa, between the same two exact words. This rule
+is only for a separate punctuation token; it does not invent a token or a
+timestamp when the recognizer omits the mark or attaches it to a word. The saved and prepared texts must
 agree with each other. This does not change the text or treat an enumeration
 comma, repeated mark or hyphen as the same boundary; the pause still needs
 independent evidence in the recording.
