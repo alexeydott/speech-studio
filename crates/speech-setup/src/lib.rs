@@ -3161,17 +3161,28 @@ fn verify_progress(progress: &ProgressCb, f: &FileSpec, done: u64, total: u64) {
 /// A same-size previous revision may still be useful until its replacement is
 /// verified. The direct-file installation test is size-based, so check the pin
 /// once here; do not remove a previous revision during planning.
-fn direct_download_needed(f: &FileSpec, dest: &Path, cancel: &dyn Fn() -> bool, progress: &ProgressCb) -> Result<bool, DlError> {
-    if !file_ok(dest, f.size) {
+fn direct_download_needed(repo_root: &Path, f: &FileSpec, cancel: &dyn Fn() -> bool, progress: &ProgressCb) -> Result<bool, DlError> {
+    let dest = repo_root.join(f.dest_rel);
+    if !file_ok(&dest, f.size) {
         return Ok(true);
     }
     let hashed = |n: u64| verify_progress(progress, f, n, f.size);
-    match sha256_file_with(dest, cancel, &hashed).map_err(|e| {
+    match sha256_file_with(&dest, cancel, &hashed).map_err(|e| {
         DlError::new("io", t!("common-read", path = dest.display().to_string(), error = e.to_string()))
     })? {
         None => Err(cancelled()),
         Some(_) if cancel() => Err(cancelled()),
-        Some(h) if h == f.sha256 => Ok(false),
+        Some(h) if h == f.sha256 => {
+            // A previous verified rename can succeed even if saving its install
+            // record failed. Repair the record before reporting completion.
+            if installed::is_program(f) && read_record(repo_root, f).is_none_or(|record| record.sha256 != f.sha256) {
+                if cancel() {
+                    return Err(cancelled());
+                }
+                write_record(repo_root, f, &[dest])?;
+            }
+            Ok(false)
+        }
         Some(_) => {
             tracing::info!("{}: installed file differs from the active pin; retaining it until replacement", dest.display());
             Ok(true)
@@ -3315,7 +3326,7 @@ pub fn fetch_components<T>(
             }
             if f.extract == Extract::None {
                 let dest = repo_root.join(f.dest_rel);
-                if !direct_download_needed(f, &dest, cancel, progress)? {
+                if !direct_download_needed(repo_root, f, cancel, progress)? {
                     continue;
                 }
                 // Neighbor reuse is a fresh-install optimization: its helper
@@ -4011,13 +4022,13 @@ mod tests {
         std::fs::write(&dest, old).unwrap();
 
         // Planning may need extra temporary disk even when the file is installed by size.
-        assert!(direct_download_needed(&spec, &dest, &live, &ignore).unwrap());
+        assert!(direct_download_needed(root, &spec, &live, &ignore).unwrap());
         assert_eq!(std::fs::read(&dest).unwrap(), old);
         assert_eq!(pending_file_space(&spec, &part), spec.size);
         std::fs::write(&part, b"ne").unwrap();
         assert_eq!(pending_file_space(&spec, &part), 2);
         // The probe never mutates incomplete downloads; the range/sidecar code still owns resume.
-        assert!(direct_download_needed(&spec, &dest, &live, &ignore).unwrap());
+        assert!(direct_download_needed(root, &spec, &live, &ignore).unwrap());
         assert_eq!(std::fs::read(&part).unwrap(), b"ne");
 
         std::fs::write(&part, b"oops").unwrap();
@@ -4038,7 +4049,61 @@ mod tests {
         assert!(!part.exists());
         assert!(!done.exists());
         // A matched pin is excluded entirely instead of requiring a second copy.
-        assert!(!direct_download_needed(&spec, &dest, &live, &ignore).unwrap());
+        assert!(!direct_download_needed(root, &spec, &live, &ignore).unwrap());
+    }
+
+    #[test]
+    fn verified_direct_program_retry_repairs_receipt_without_downloading_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let spec = FileSpec { dest_rel: "tools/synthetic.exe", ..direct_update_fixture() };
+        let dest = root.join(spec.dest_rel);
+        let part = part_path(root, &spec);
+        let record = record_path(root, &spec);
+        let blocked_tmp = with_suffix(&record, ".tmp");
+        let ignore = |_: Value| {};
+        let live = || false;
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        std::fs::write(&dest, b"prev").unwrap();
+        let previous_sha = sha256_file(&dest, &live).unwrap().unwrap();
+        write_record_of(root, &spec, &previous_sha, std::slice::from_ref(&dest)).unwrap();
+
+        // Simulate real update interruption after rename, but before storing
+        // the program's new receipt. All paths are under this test's TempDir.
+        std::fs::create_dir(&blocked_tmp).unwrap();
+        std::fs::write(&part, b"next").unwrap();
+        assert_eq!(publish(root, &spec, &part, &live, &ignore, 0, spec.size).unwrap_err().code, "io");
+        assert_eq!(std::fs::read(&dest).unwrap(), b"next");
+        assert_eq!(read_record(root, &spec).unwrap().sha256, previous_sha);
+        assert!(!file_installed(root, &spec));
+        assert_eq!(direct_download_needed(root, &spec, &live, &ignore).unwrap_err().code, "io");
+        std::fs::remove_dir(&blocked_tmp).unwrap();
+
+        // Cancellation after a complete hash still must not bless its receipt.
+        let stop = AtomicBool::new(false);
+        let cancel = || stop.load(Ordering::Relaxed);
+        let cancel_after_hash = |_: Value| stop.store(true, Ordering::Relaxed);
+        assert_eq!(direct_download_needed(root, &spec, &cancel, &cancel_after_hash).unwrap_err().code, CANCELLED);
+        assert_eq!(read_record(root, &spec).unwrap().sha256, previous_sha);
+
+        assert!(!direct_download_needed(root, &spec, &live, &ignore).unwrap());
+        assert!(file_installed(root, &spec));
+        assert_eq!(std::fs::read(&dest).unwrap(), b"next");
+        let pinned_record = std::fs::read(&record).unwrap();
+
+        // Writing would fail again if a matching receipt were not a true no-op.
+        std::fs::create_dir(&blocked_tmp).unwrap();
+        assert!(!direct_download_needed(root, &spec, &live, &ignore).unwrap());
+        assert_eq!(std::fs::read(&record).unwrap(), pinned_record);
+        std::fs::remove_dir(&blocked_tmp).unwrap();
+
+        std::fs::remove_file(&record).unwrap();
+        std::fs::write(&dest, b"prev").unwrap();
+        assert!(direct_download_needed(root, &spec, &live, &ignore).unwrap());
+        assert!(!record.exists()); // The old body was not at the current pin.
+        std::fs::write(&dest, b"next").unwrap();
+        assert!(!direct_download_needed(root, &spec, &live, &ignore).unwrap());
+        assert!(file_installed(root, &spec)); // The missing receipt was recreated.
     }
 
     #[cfg(windows)]
