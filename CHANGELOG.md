@@ -22,6 +22,9 @@ release notes on GitHub are taken from the release's section.
 - **Recent projects** list names and summary information without hashing pronunciation dictionaries or recalculating Speech take readiness before a project opens.
 - **Project archive import** does not leave a visible orphan voice when the project cannot be saved. If the app closes after committing the import, it can recover the same import without overwriting later edits.
 
+- **Large project uploads** write the incoming archive to temporary disk storage and stream book audio during import instead of holding the whole archive in memory.
+- **Acting sessions** keep batch status and cancellation available during long jobs without spending action receipts on polling. When an editor session expires, saved work stays in place and the editor offers an explicit restart.
+
 ## 0.6.1-preview.7 — 2026-12-16
 
 ### Fixed

@@ -178,6 +178,16 @@ audition it. Changing the editor inputs clears the confirmation. The generated
 candidate does not replace the active or approved take. Other languages and
 unsupported cues remain manual rather than being rendered with a silent fallback.
 
+You can also open **Character styles** from a role's voice picker or from
+**Recast** when that role has an eligible block. This opens the same checked
+style editor; it does not select a different voice or apply a pending recast.
+Preview which blocks would change before saving. To clear a role's default
+or one mood, select that role action and preview it before saving.
+
+After ten minutes of inactivity, an expired Acting session can be reopened
+from the project or the dialog. Unsaved private samples and previews cannot
+be recovered. Reopening does not retry the last action or approve a take.
+
 ### Choose how Qwen uses a voice reference
 
 A compatible local Qwen Base block can audition a whole, permitted WAV from
