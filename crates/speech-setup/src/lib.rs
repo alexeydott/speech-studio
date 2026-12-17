@@ -2223,7 +2223,12 @@ fn file_space_needed(repo_root: &Path, f: &FileSpec) -> u64 {
     if file_installed(repo_root, f) {
         return 0;
     }
-    let rest = f.size - file_len(&part_path(repo_root, f)).min(f.size);
+    pending_file_space(f, &part_path(repo_root, f))
+}
+
+/// The selected file still needs staging even if an old installed file has the same length.
+fn pending_file_space(f: &FileSpec, part: &Path) -> u64 {
+    let rest = f.size - file_len(part).min(f.size);
     if f.extract == Extract::None { rest } else { rest + 2 * f.size }
 }
 
@@ -3153,6 +3158,27 @@ fn verify_progress(progress: &ProgressCb, f: &FileSpec, done: u64, total: u64) {
     }));
 }
 
+/// A same-size previous revision may still be useful until its replacement is
+/// verified. The direct-file installation test is size-based, so check the pin
+/// once here; do not remove a previous revision during planning.
+fn direct_download_needed(f: &FileSpec, dest: &Path, cancel: &dyn Fn() -> bool, progress: &ProgressCb) -> Result<bool, DlError> {
+    if !file_ok(dest, f.size) {
+        return Ok(true);
+    }
+    let hashed = |n: u64| verify_progress(progress, f, n, f.size);
+    match sha256_file_with(dest, cancel, &hashed).map_err(|e| {
+        DlError::new("io", t!("common-read", path = dest.display().to_string(), error = e.to_string()))
+    })? {
+        None => Err(cancelled()),
+        Some(_) if cancel() => Err(cancelled()),
+        Some(h) if h == f.sha256 => Ok(false),
+        Some(_) => {
+            tracing::info!("{}: installed file differs from the active pin; retaining it until replacement", dest.display());
+            Ok(true)
+        }
+    }
+}
+
 /// Проверить скачанный .part (размер и SHA-256 против закреплённых) и опубликовать: прямой файл — rename в
 /// финал, архив — распаковка + запись об установке. Несовпадение — .part удаляется, следующая попытка с нуля.
 /// `checked` — сколько байт из `check_total` уже проверено до этого файла: полоса идёт по проверке, а не стоит на 100 %.
@@ -3186,6 +3212,11 @@ fn publish(repo_root: &Path, f: &FileSpec, part: &Path, cancel: &dyn Fn() -> boo
     let before = read_record(repo_root, f);
     let written = match f.extract {
         Extract::None => {
+            if cancel() {
+                return Err(cancelled());
+            }
+            // The direct .part lives beside dest. Rename replaces the old file
+            // in one operation; never delete it first (including on Windows).
             std::fs::rename(part, &dest).map_err(|e| {
                 DlError::new("io", t!("setup-rename", path = dest.display().to_string(), error = e.to_string()))
             })?;
@@ -3284,23 +3315,17 @@ pub fn fetch_components<T>(
             }
             if f.extract == Extract::None {
                 let dest = repo_root.join(f.dest_rel);
-                if file_ok(&dest, f.size) {
-                    let hashed = |n: u64| verify_progress(progress, f, n, f.size);
-                    let hash = sha256_file_with(&dest, cancel, &hashed).map_err(|e| {
-                        DlError::new("io", t!("common-read", path = dest.display().to_string(), error = e.to_string()))
-                    })?;
-                    match hash {
-                        None => return Err(cancelled()),
-                        Some(h) if h == f.sha256 => continue,
-                        Some(h) => {
-                            tracing::warn!("{}: SHA-256 {h} does not match the pinned one; downloading again", dest.display());
-                            std::fs::remove_file(&dest).map_err(|e| {
-                                DlError::new("io", t!("setup-delete", path = dest.display().to_string(), error = e.to_string()))
-                            })?;
-                        }
-                    }
+                if !direct_download_needed(f, &dest, cancel, progress)? {
+                    continue;
                 }
-                if let Some(app) = take_from_neighbor(&dest, f, cancel) {
+                // Neighbor reuse is a fresh-install optimization: its helper
+                // can report success when the destination already exists.
+                let neighbor = if matches!(std::fs::symlink_metadata(&dest), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+                    take_from_neighbor(&dest, f, cancel)
+                } else {
+                    None
+                };
+                if let Some(app) = neighbor {
                     // the program taken passed the pinned sha256; the record of the build it replaced would keep it uninstalled
                     if installed::is_program(f) {
                         write_record_of(repo_root, f, f.sha256, std::slice::from_ref(&dest))?;
@@ -3325,7 +3350,7 @@ pub fn fetch_components<T>(
         make_programs_executable(repo_root, &selected);
         return Ok(completed(&selected));
     }
-    let need: u64 = planned.iter().map(|p| file_space_needed(repo_root, p.f)).sum();
+    let need: u64 = planned.iter().map(|p| pending_file_space(p.f, &p.part)).sum();
     ensure_space(repo_root, need)?;
     std::fs::create_dir_all(download_dir(repo_root))
         .map_err(|e| {
@@ -3959,6 +3984,83 @@ mod tests {
         remove_retired(root.path(), &models);
     }
     use super::*;
+
+    fn direct_update_fixture() -> FileSpec {
+        FileSpec {
+            url: "",
+            dest_rel: "model.gguf",
+            size: 4,
+            sha256: "c6c1c9a9c8543f1e4cd980064cf1625eeb61a90703b2464fff039f21682508b3",
+            extract: Extract::None,
+        }
+    }
+
+    #[test]
+    fn direct_update_keeps_same_size_installed_bytes_until_verified() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let spec = direct_update_fixture();
+        let dest = root.join(spec.dest_rel);
+        let part = part_path(root, &spec);
+        let stop = AtomicBool::new(false);
+        let check_progress = |_: Value| stop.store(true, Ordering::Relaxed);
+        let cancelled = || stop.load(Ordering::Relaxed);
+        let ignore = |_: Value| {};
+        let live = || false;
+        let old = b"prev";
+        std::fs::write(&dest, old).unwrap();
+
+        // Planning may need extra temporary disk even when the file is installed by size.
+        assert!(direct_download_needed(&spec, &dest, &live, &ignore).unwrap());
+        assert_eq!(std::fs::read(&dest).unwrap(), old);
+        assert_eq!(pending_file_space(&spec, &part), spec.size);
+        std::fs::write(&part, b"ne").unwrap();
+        assert_eq!(pending_file_space(&spec, &part), 2);
+        // The probe never mutates incomplete downloads; the range/sidecar code still owns resume.
+        assert!(direct_download_needed(&spec, &dest, &live, &ignore).unwrap());
+        assert_eq!(std::fs::read(&part).unwrap(), b"ne");
+
+        std::fs::write(&part, b"oops").unwrap();
+        assert_eq!(publish(root, &spec, &part, &live, &ignore, 0, spec.size).unwrap_err().code, "hash_mismatch");
+        assert_eq!(std::fs::read(&dest).unwrap(), old);
+        assert!(!part.exists());
+
+        std::fs::write(&part, b"next").unwrap();
+        let done = done_manifest_path(&part);
+        std::fs::write(&done, 0u64.to_le_bytes()).unwrap();
+        assert_eq!(publish(root, &spec, &part, &cancelled, &check_progress, 0, spec.size).unwrap_err().code, CANCELLED);
+        assert_eq!(std::fs::read(&dest).unwrap(), old);
+        assert_eq!(std::fs::read(&part).unwrap(), b"next");
+        assert_eq!(resumed_bytes(&part, spec.size), spec.size);
+
+        publish(root, &spec, &part, &live, &ignore, 0, spec.size).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"next");
+        assert!(!part.exists());
+        assert!(!done.exists());
+        // A matched pin is excluded entirely instead of requiring a second copy.
+        assert!(!direct_download_needed(&spec, &dest, &live, &ignore).unwrap());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn direct_update_retains_old_file_when_windows_denies_replacement() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let spec = direct_update_fixture();
+        let dest = root.join(spec.dest_rel);
+        let part = part_path(root, &spec);
+        std::fs::write(&dest, b"prev").unwrap();
+        std::fs::write(&part, b"next").unwrap();
+        let lock = std::fs::OpenOptions::new().read(true).share_mode(1).open(&dest).unwrap();
+        let ignore = |_: Value| {};
+        assert_eq!(publish(root, &spec, &part, &|| false, &ignore, 0, spec.size).unwrap_err().code, "io");
+        assert_eq!(std::fs::read(&dest).unwrap(), b"prev");
+        assert_eq!(std::fs::read(&part).unwrap(), b"next");
+        drop(lock);
+        publish(root, &spec, &part, &|| false, &ignore, 0, spec.size).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"next");
+    }
     use super::installed::status_with_system_dir;
 
     /// A file a neighbouring program has is taken (copied here) only when its SHA-256 is the pinned one.
