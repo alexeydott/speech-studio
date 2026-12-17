@@ -231,11 +231,11 @@ En un equipo con NVIDIA solo instalas a mano un **[controlador NVIDIA](https://w
 
 ## Herramientas experimentales de interpretación
 
-En una compilación que incluya el editor de interpretación, inicia el servidor local con `SPEECH_STUDIO_ACTING=1`. Está desactivado por defecto. **Cómo hablar…** permite probar estilos; **Revisión de dirección** reúne escenas y pruebas por capítulo. Una muestra de estilo no clona la voz ni sustituye el texto. El audio de sesión es temporal; conservarlo en el proyecto requiere una acción independiente y verificada.
+El modo de interpretación está desactivado por defecto. Consulta [cómo activarlo en tu versión](docs/USER-GUIDE.md#experimental-acting-tools). **Cómo leer…** permite probar estilos. **Revisión de dirección** reúne escenas y pruebas por capítulo. Una muestra de estilo no clona la voz ni sustituye el texto. El audio de sesión es temporal; conservarlo en el proyecto requiere una acción independiente y verificada.
 
 El lote admite hasta 32 bloques seleccionados. Revisa los límites y las pérdidas, y después inicia expresamente las filas marcadas. Cancelar detiene las pruebas siguientes; el audio ya guardado se puede escuchar. Ni el lote ni la comparación ciega aprueban una toma automáticamente.
 
-La opción experimental **Interpretar esta réplica** requiere además `SPEECH_STUDIO_ACTING_LINE=1` y una compilación con esta función piloto. Selecciona de forma explícita un perfil de lectura ruso o chino. Las muestras de sesión se pueden revisar y, cuando esté disponible, escuchar en privado sin guardar la toma. Para generar una toma candidata guardada, conserva y vuelve a abrir la grabación del proyecto. Esto no convierte la voz. Consulta la [guía de interpretación](docs/USER-GUIDE.md#experimental-acting-tools) para el almacenamiento, la aprobación y los límites de los modelos.
+**Interpretar esta réplica** está disponible en las versiones con las herramientas experimentales de frase. Selecciona de forma explícita un perfil de lectura ruso o chino. Las muestras de sesión se pueden revisar y, cuando esté disponible, escuchar en privado sin guardar la toma. Para generar una toma candidata guardada, conserva y vuelve a abrir la grabación del proyecto. Esto no convierte la voz. Consulta la [guía de interpretación](docs/USER-GUIDE.md#experimental-acting-tools) para el almacenamiento, la aprobación y los límites de los modelos.
 
 > En Windows, la versión portátil guarda los datos junto al EXE y necesita una carpeta con permiso de escritura. La versión instalada también usa la carpeta de la aplicación si se puede escribir en ella; si no, usa `%LOCALAPPDATA%\Speech Studio`. En Linux los datos están en `~/.local/share/speech-studio`; en macOS, en `~/Library/Application Support/Speech Studio`.
 
