@@ -1751,25 +1751,30 @@ async fn prosody_guessed_ids_and_frontend_flags_cannot_unlock_a_scoped_receipt()
 
 #[tokio::test]
 async fn prosody_http_checks_revealed_take_from_real_comparison_without_publishing_a_result() {
-    routed_prosody_trajectory(false, false, false).await;
+    routed_prosody_trajectory(false, false, false, false).await;
 }
 
 #[tokio::test]
 async fn prosody_http_observes_the_exact_plain_director_candidate_before_adoption() {
-    routed_prosody_trajectory(true, false, false).await;
+    routed_prosody_trajectory(true, false, false, false).await;
 }
 
 #[tokio::test]
 async fn prosody_http_accepts_listen_only_observation_but_not_adoption() {
-    routed_prosody_trajectory(false, true, false).await;
+    routed_prosody_trajectory(false, true, false, false).await;
 }
 
 #[tokio::test]
 async fn prosody_http_preview_is_read_only_native_bound_to_exact_timing_and_current_audio() {
-    routed_prosody_trajectory(true, false, true).await;
+    routed_prosody_trajectory(true, false, true, false).await;
 }
 
-async fn routed_prosody_trajectory(director: bool, listen_only: bool, compound_preview: bool) {
+#[tokio::test]
+async fn prosody_http_preview_preserves_native_decoded_director_flac_frames() {
+    routed_prosody_trajectory(true, false, true, true).await;
+}
+
+async fn routed_prosody_trajectory(director: bool, listen_only: bool, compound_preview: bool, flac: bool) {
     let temp = tempfile::tempdir().unwrap();
     let mut st = AppState::new(temp.path());
     st.workspace = temp.path().join("prosody-workspace");
@@ -1810,20 +1815,30 @@ async fn routed_prosody_trajectory(director: bool, listen_only: bool, compound_p
     let key = crate::speech::jobs::block_key(&p, &project, block).unwrap();
     let takes = st.workspace.join(&pid).join("takes");
     std::fs::create_dir_all(&takes).unwrap();
-    let sample = |name: &str, hz: f32| {
-        let wave: Vec<_> = (0..if compound_preview { 38400 } else { 24000 })
+    let fixture_pcm = |hz: f32| -> Vec<f32> {
+        (0..if compound_preview { 38400 } else { 24000 })
             .map(|i| {
                 let ms = i / 24;
                 if compound_preview && ((520..830).contains(&ms) || (1050..1350).contains(&ms)) {
                     0.
                 } else {
-                    0.2 * (std::f32::consts::TAU * (hz * i as f32 / 24_000.)).sin()
+                    // Dyadic PCM control: exactly representable as 16/24-bit
+                    // integers and f32. Expected frames do not use our decoder.
+                    (0.2 * (std::f32::consts::TAU * (hz * i as f32 / 24_000.)).sin()
+                        * 32768.).round() / 32768.
                 }
             })
-            .collect();
-        crate::audio::wavio::write_mono_f32(&takes.join(name), &wave, 24_000).unwrap();
+            .collect()
     };
-    let names = ["one.wav", "two.wav"];
+    let sample = |name: &str, hz: f32| {
+        let wave = fixture_pcm(hz);
+        if flac {
+            crate::speech::jobs::write_flac(&wave, &takes.join(name)).unwrap();
+        } else {
+            crate::audio::wavio::write_mono_f32(&takes.join(name), &wave, 24_000).unwrap();
+        }
+    };
+    let names = if flac { ["one.flac", "two.flac"] } else { ["one.wav", "two.wav"] };
     sample(names[0], 200.);
     sample(names[1], 240.);
     let synthetic_timing = if compound_preview {
@@ -2051,15 +2066,9 @@ async fn routed_prosody_trajectory(director: bool, listen_only: bool, compound_p
         assert_eq!(response.headers()["content-type"],"audio/wav");
         let wav = to_bytes(response.into_body(),8*1024*1024).await.unwrap();
         let mut preview = hound::WavReader::new(std::io::Cursor::new(wav)).unwrap();
-        let mut original = hound::WavReader::new(std::io::Cursor::new(&before)).unwrap();
         assert_eq!(preview.spec().sample_rate, 24_000);
-        let before_pcm: Vec<f32> = match original.spec().sample_format {
-            hound::SampleFormat::Float => original.samples::<f32>().map(Result::unwrap).collect(),
-            hound::SampleFormat::Int => {
-                let scale = (1u64 << (original.spec().bits_per_sample - 1)) as f32;
-                original.samples::<i32>().map(|value| value.unwrap() as f32 / scale).collect()
-            }
-        };
+        assert_eq!(preview.spec().channels, 1);
+        let before_pcm = fixture_pcm(240.);
         let shortened: Vec<f32> = preview.samples::<f32>().map(Result::unwrap).collect();
         let frame = |name: &str| (descriptor[name].as_f64().unwrap() * 24.).round() as usize;
         let cut = frame("fromMs")..frame("toMs");
@@ -2068,7 +2077,9 @@ async fn routed_prosody_trajectory(director: bool, listen_only: bool, compound_p
         assert_eq!(&shortened[cut.start..],&before_pcm[cut.end..]); // Includes entire comma pause.
         assert_eq!(std::fs::read(&selected_path).unwrap(), before);
         sample(names[1],265.);
-        assert_eq!(std::fs::metadata(&selected_path).unwrap().len(),before.len() as u64);
+        if !flac {
+            assert_eq!(std::fs::metadata(&selected_path).unwrap().len(), before.len() as u64);
+        }
         call(&app, preview_post(), preview_body(Uuid::new_v4(),key), StatusCode::CONFLICT).await;
         std::fs::write(&selected_path, before).unwrap();
     } else {

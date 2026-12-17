@@ -5,6 +5,11 @@ use uuid::Uuid;
 
 pub(super) const UNAVAILABLE: &str = "prosody_preview_unavailable";
 const MAX_WAV: usize = 8 * 1024 * 1024;
+// Audition deletion safety, in linear normalized *native* full scale.
+// Not speech/prosody classification, gain normalization, or a pause target.
+const MAX_NATIVE_PEAK: f32 = 0.008;
+const MAX_NATIVE_LOCAL_RMS: f64 = 0.003;
+const MAX_SPLICE_JUMP: f32 = 0.0015;
 
 #[derive(Clone, Copy)]
 pub(super) enum Access<'a> {
@@ -41,7 +46,12 @@ pub(super) fn supported(pcm: &[f32], rate: u32) -> bool {
 /// Convert only inward-rounded measured bounds back to the original sample clock.
 /// Keep at least both outside thirds; seek a low-discontinuity splice within
 /// a tiny inner search window rather than rewriting a crossfade into flanks.
-pub(super) fn cut(pcm: &[f32], rate: u32, [from_ms, to_ms]: [u32; 2]) -> Option<Range<usize>> {
+pub(super) fn cut(
+    pcm: &[f32],
+    rate: u32,
+    [from_ms, to_ms]: [u32; 2],
+    cancelled: &impl Fn() -> bool,
+) -> Option<Range<usize>> {
     if !supported(pcm, rate) || from_ms >= to_ms {
         return None;
     }
@@ -64,7 +74,48 @@ pub(super) fn cut(pcm: &[f32], rate: u32, [from_ms, to_ms]: [u32; 2]) -> Option<
             .abs()
             .total_cmp(&(pcm[b] - pcm[start - 1]).abs())
     })?;
-    (start < end).then_some(start..end)
+    if start >= end || (pcm[end] - pcm[start - 1]).abs() > MAX_SPLICE_JUMP {
+        return None;
+    }
+    // Cover every deleted sample and both retained join neighborhoods; do not
+    // extrapolate outside the inward-rounded independently measured span.
+    let guard = (rate as usize).div_ceil(200).max(1); // 5 ms
+    let native_from = start.checked_sub(guard)?;
+    let native_to = end.checked_add(guard)?;
+    if native_from < from
+        || native_to > to
+        || !native_quiet(&pcm[native_from..native_to], guard, cancelled)
+    {
+        return None;
+    }
+    Some(start..end)
+}
+
+// Full-band peak covers individual transients, short-window energy catches
+// sustained weaker content, and two overlapped grids cover straddling energy.
+fn native_quiet(pcm: &[f32], window: usize, cancelled: &impl Fn() -> bool) -> bool {
+    if pcm.is_empty() || window == 0 {
+        return false;
+    }
+    for phase in [0, window / 2] {
+        for chunk in pcm[phase.min(pcm.len())..].chunks(window) {
+            if cancelled() {
+                return false;
+            }
+            let mut sum = 0.;
+            for &sample in chunk {
+                if !sample.is_finite() || sample.abs() > MAX_NATIVE_PEAK {
+                    return false;
+                }
+                let sample = f64::from(sample);
+                sum += sample * sample;
+            }
+            if sum > MAX_NATIVE_LOCAL_RMS * MAX_NATIVE_LOCAL_RMS * chunk.len() as f64 {
+                return false;
+            }
+        }
+    }
+    !cancelled()
 }
 
 pub(super) fn pcm_hash(pcm: &[f32], cancelled: &impl Fn() -> bool) -> Option<blake3::Hash> {
@@ -168,11 +219,42 @@ mod tests {
     }
 
     #[test]
+    fn native_cut_abstains_on_ultrawide_band_burst_energy_transient_or_jump() {
+        let rate = 48000;
+        let mut pcm = vec![0.; rate as usize];
+        let bounds = [200, 500];
+        let eligible = cut(&pcm, rate, bounds, &|| false).unwrap();
+        let middle = (eligible.start + eligible.end) / 2;
+        // 12 kHz can disappear at a 16 kHz analysis rate. Hand the gate the
+        // same exact low-rate quiet bounds to test the independent veto.
+        for (index, sample) in pcm[middle..middle + 96].iter_mut().enumerate() {
+            *sample = [0., 0.060, 0., -0.060][index % 4];
+        }
+        assert!(cut(&pcm, rate, bounds, &|| false).is_none());
+        pcm.fill(0.);
+        pcm[middle..middle + 480].fill(0.004);
+        assert!(cut(&pcm, rate, bounds, &|| false).is_none());
+        pcm.fill(0.);
+        // Native sample retained at the left join, not itself deleted.
+        pcm[eligible.start - 1] = 0.020;
+        assert!(cut(&pcm, rate, bounds, &|| false).is_none());
+        pcm.fill(0.);
+        pcm[middle] = 1.0;
+        assert!(cut(&pcm, rate, bounds, &|| false).is_none());
+        for n in 0..pcm.len() {
+            pcm[n] = if n < middle { -0.0012 } else { 0.0012 };
+        }
+        assert!(native_quiet(&pcm[eligible], 240, &|| false));
+        assert!(cut(&pcm, rate, bounds, &|| false).is_none());
+        assert!(cut(&vec![0.; rate as usize], rate, bounds, &|| true).is_none());
+    }
+
+    #[test]
     fn preview_subtracts_inner_quiet_only_and_preserves_every_other_sample_including_comma() {
         let pcm: Vec<f32> = (0..24000)
             .map(|n| {
                 if (4600..12200).contains(&n) {
-                    0.001 * (n % 9) as f32
+                    0.0001 * (n % 9) as f32
                 } else {
                     0.3 + (n % 17) as f32 / 100.
                 }
@@ -181,7 +263,7 @@ mod tests {
         // A later following-comma pause is outside the eligible interval.
         let mut pcm = pcm;
         pcm[16000..18000].fill(0.);
-        let cut = cut(&pcm, 24000, [200, 500]).unwrap();
+        let cut = cut(&pcm, 24000, [200, 500], &|| false).unwrap();
         assert!(cut.start > 4800 && cut.end < 12000);
         let bytes = wav(&pcm, 24000, cut.clone(), &|| false).unwrap();
         let mut reader = hound::WavReader::new(Cursor::new(bytes)).unwrap();

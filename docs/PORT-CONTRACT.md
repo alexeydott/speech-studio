@@ -872,7 +872,14 @@ The millisecond coordinates are the cut endpoints in the original untrimmed
 take, not positions in a stitched A/B montage. Samples before the cut keep
 that clock in the temporary copy; later samples move earlier. The surrounding
 punctuation pause is not a seam candidate. A missing descriptor means a preview
-is unavailable, including protected, clipped, non-native-mono or ambiguous takes.
+is unavailable, including protected, clipped or ambiguous takes, stereo, or source
+precision beyond exact mono f32 WAV / <=24-bit integer WAV or FLAC. Native-band
+peak and short-window energy must both stay safely below their audition-deletion
+limits across the cut and its guard windows; the native splice jump is capped.
+Activity hidden by resampling vetoes the copy. These are conservative abstention
+checks, not pause/stress grading, loudness gain, or automatic editing. Outside the
+exclusive cut, the preview preserves the native decoded f32 mono frames (not the
+original container encoding); the source file stays unchanged.
 
 The editor can explicitly request `POST /projects/{pid}/performance/prosody/preview`
 with the same live editor headers, `request_id`, `expected_revision`,

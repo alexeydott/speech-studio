@@ -471,7 +471,7 @@ fn run_core(
         if let (Some(owner), Some(report), Some(pair)) = (access.owner(), &compound, &comparison) {
             if matches!(pair.receipt.mode, ComparisonMode::Line) {
                 let ranges: Vec<_> = report.preview_ranges().filter_map(|(index, after, bounds)|
-                    preview::cut(&pcm, rate, bounds).map(|cut| (index, after, cut))).collect();
+                    preview::cut(&pcm, rate, bounds, &cancelled_for_analysis).map(|cut| (index, after, cut))).collect();
                 if !ranges.is_empty() {
                     let pcm_hash = preview::pcm_hash(&pcm, &cancelled_for_analysis).ok_or_else(changed)?;
                     let identity = serde_json::to_vec(&json!([pid,bid,req.expected_revision,req.take,pair.id,digest,rate]))
