@@ -1,12 +1,14 @@
 //! One active editor preview plus one in-flight/retained adoption ticket.
 //! Authorization is ephemeral, never reconstructed from client-posted plan data.
 use super::*;
+use crate::engines::{acpp, models, qwen_tts};
 use crate::performance::compile::Evidence;
 use crate::speech::{
     acting::{language, style},
     director_review,
     jobs::acting as engine,
 };
+use std::path::Path;
 pub(super) type Ticket = Arc<engine::Prepared>;
 
 /// Bound all plans for the same editor and block, not just each HTTP retry.
@@ -101,6 +103,39 @@ fn checked(e: &Editor, bid: &str, v: &Value) -> Result<Ticket, Error> {
         .cloned()
         .ok_or(Error::Conflict)
 }
+fn server_present(repo: &Path, choice: &str) -> bool {
+    acpp::build_for(choice).is_ok_and(|build| {
+        acpp::exe(repo, build).is_file()
+            && (std::env::var_os("SPEECH_STUDIO_AUDIOCPP_SERVER").is_some()
+                || acpp::missing_libraries(repo, build).is_empty())
+    })
+}
+
+// Mirror the selected host, not just the model name. Qwen preset voices use
+// the native library; the base talker and stress adapter require audio.cpp.
+fn tts_present(repo: &Path, root: &Path, engine: &str, voice_kind: VoiceKind) -> bool {
+    let weights = match engine {
+        "drama3" => return models::drama_installed(root),
+        "higgs" => acpp::higgs_gguf(root).is_ok_and(|f| f.is_file()),
+        "supertonic" => crate::engines::supertonic::installed(root),
+        "audio8" => crate::engines::audio8::installed(root),
+        "voxcpm2" => {
+            crate::engines::voxcpm::installed(root) && models::voxcpm_lora_source(root).is_ok()
+        }
+        "qwen3-tts" | "qwen3-tts-ru" => {
+            let stress = engine == qwen_tts::ENGINE_STRESS;
+            let base = voice_kind != VoiceKind::Preset || stress;
+            let ok = qwen_tts::installed(root, &models::qwen_quant(root), base, stress);
+            if !base {
+                return ok;
+            }
+            ok
+        }
+        _ => false,
+    };
+    weights && server_present(repo, models::server_choice(root, "tts_backend"))
+}
+
 // This is an installed-only path, never the legacy synthesis/setup path.
 // Require ASR and VAD before spending an audition or starting a model.
 fn check_components(
@@ -108,8 +143,15 @@ fn check_components(
     models: &std::path::Path,
     lang: &str,
 ) -> Result<(), Error> {
-    crate::app::recognition::choice_of(repo, models, lang, "performance", "")
+    let asr = crate::app::recognition::choice_of(repo, models, lang, "performance", "")
         .map_err(|_| Error::Unavailable("acting_asr_unavailable"))?;
+    if let models::AsrChoice::Server { choice, .. }
+    | models::AsrChoice::CrisperWhisper { choice, .. } = &asr
+    {
+        if !server_present(repo, choice) {
+            return Err(Error::Unavailable("acting_asr_unavailable"));
+        }
+    }
     if !crate::engines::vad::installed(models) {
         return Err(Error::Unavailable("acting_vad_unavailable"));
     }
@@ -180,10 +222,19 @@ pub(super) async fn candidate(
         .clone()
         .ok_or(Error::Invalid)?;
     let expected = s.clone();
+    let selected = ticket.clone();
     let checked_state = st.clone();
     let paths = blocking(move || {
         current(&checked_state, &expected)?;
         check_components(&paths.repo_root, &paths.models_root, &lang)?;
+        if !tts_present(
+            &paths.repo_root,
+            &paths.models_root,
+            &selected.plan.engine,
+            selected.plan.voice_kind,
+        ) {
+            return Err(Error::Unavailable("missing_model"));
+        }
         Ok(paths)
     })
     .await?;
@@ -342,6 +393,21 @@ mod tests {
         let e = check_components(root.path(), &models, "en").unwrap_err();
         assert!(matches!(e, Error::Unavailable("acting_asr_unavailable")));
         assert_eq!(e.into_response().status(), StatusCode::SERVICE_UNAVAILABLE);
+        for engine in [
+            "qwen3-tts",
+            "qwen3-tts-ru",
+            "higgs",
+            "voxcpm2",
+            "audio8",
+            "drama3",
+            "supertonic",
+            "remote",
+        ] {
+            assert!(
+                !tts_present(root.path(), &models, engine, VoiceKind::Clone),
+                "{engine}"
+            );
+        }
         assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
     }
     #[test]

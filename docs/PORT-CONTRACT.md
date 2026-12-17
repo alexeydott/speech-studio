@@ -629,3 +629,9 @@ temporary data even after a revision change. No automatic approval, retry or mod
   request, including selection:approve and confirmed:true, **to /evidence**, not /accept. The response
   describes retained audio only after rechecking the live pair against its fingerprint. It does not
   authorize adoption. Only a separate explicit /accept can change project state.
+
+Before a candidate enters the queue, the editor checks the selected local ASR engine, VAD and TTS
+weights/runtime. Missing components return HTTP 503 with `acting_asr_unavailable`,
+`acting_vad_unavailable` or `missing_model`; the editor does not run the legacy installer. The user
+must install missing components separately. A later engine, QC, alignment or storage failure is a job
+error with a stage code, never a transcript or local path. A failed audition does not authorize a take.
