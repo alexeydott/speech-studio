@@ -1,4 +1,26 @@
 {
+  "actingCapture": {
+    "style": "Demonstrar um estilo",
+    "line": "Interpretar esta fala",
+    "limits": "Até 2 minutos e 32 MiB. A prévia expira em 10 minutos. Nenhuma voz será adicionada à biblioteca.",
+    "language": "Idioma da amostra (ex.: pt-BR)",
+    "storage": "O que guardar",
+    "parameters": "Só parâmetros, apagar o áudio após a análise",
+    "session": "Áudio em memória por até 10 minutos",
+    "project": "Áudio no projeto até ser apagado",
+    "consent": "Tenho permissão para usar e guardar a gravação da forma escolhida.",
+    "upload": "Importar WAV",
+    "take": "Usar esta tomada",
+    "from": "Amostra inicial",
+    "to": "Amostra final (excluída)",
+    "listen": "Ouvir seleção",
+    "discard": "Descartar gravação",
+    "confirm": "Usar amostra",
+    "silence": "Nenhum sinal audível detectado.",
+    "clipping": "Possível saturação. Verifique o volume.",
+    "check_edges": "Verifique se o início e o fim foram cortados.",
+    "expired": "A prévia expirou. Adicione a amostra outra vez."
+  },
   "audioTools": {
     "title": "Ferramentas de áudio",
     "fish": "Síntese em lote com Fish Audio",

@@ -1,4 +1,26 @@
 {
+  "actingCapture": {
+    "style": "展示表演风格",
+    "line": "演绎这句台词",
+    "limits": "最多 2 分钟、32 MiB。预览保留 10 分钟。不会向音色库添加声音。",
+    "language": "示范语言（例如 zh-CN）",
+    "storage": "保留内容",
+    "parameters": "仅保留参数，分析后删除音频",
+    "session": "音频在内存中最多保留 10 分钟",
+    "project": "将音频存入项目，直到删除",
+    "consent": "我有权按所选方式使用和保存此录音。",
+    "upload": "导入 WAV",
+    "take": "使用此录音版本",
+    "from": "起始采样点",
+    "to": "结束采样点（不含）",
+    "listen": "播放选区",
+    "discard": "丢弃录音",
+    "confirm": "使用示范",
+    "silence": "未检测到可听信号。",
+    "clipping": "可能有削波，请检查音量。",
+    "check_edges": "请检查开头和结尾是否被截断。",
+    "expired": "预览已过期，请重新添加示范。"
+  },
   "audioTools": {
     "title": "音频工具",
     "fish": "Fish Audio 批量合成",

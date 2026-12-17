@@ -1,4 +1,26 @@
 {
+  "actingCapture": {
+    "style": "Demonstrate a style",
+    "line": "Perform this line",
+    "limits": "Up to 2 minutes, 32 MiB. Preview expires after 10 minutes. No voice is added to the library.",
+    "language": "Sample language (e.g. de-DE)",
+    "storage": "What to keep",
+    "parameters": "Parameters only, discard audio after analysis",
+    "session": "Audio in memory for up to 10 minutes",
+    "project": "Audio in project until deleted",
+    "consent": "I have permission to use and store this recording as selected.",
+    "upload": "Import WAV",
+    "take": "Use this take",
+    "from": "Start frame",
+    "to": "End frame (excluded)",
+    "listen": "Play selection",
+    "discard": "Discard recording",
+    "confirm": "Use sample",
+    "silence": "No audible signal detected.",
+    "clipping": "Possible clipping. Check the volume.",
+    "check_edges": "Check the beginning and end for cuts.",
+    "expired": "Preview expired. Add the sample again."
+  },
   "audioTools": {
     "title": "Audio tools",
     "fish": "Fish Audio batch synthesis",

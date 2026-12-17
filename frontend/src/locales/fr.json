@@ -1,4 +1,26 @@
 {
+  "actingCapture": {
+    "style": "Montrer un style",
+    "line": "Jouer cette réplique",
+    "limits": "2 minutes et 32 Mio au maximum. L’aperçu expire au bout de 10 minutes. Aucune voix n’est ajoutée à la bibliothèque.",
+    "language": "Langue de l’extrait (ex. fr-FR)",
+    "storage": "Éléments à conserver",
+    "parameters": "Paramètres seuls, supprimer le son après analyse",
+    "session": "Audio en mémoire pendant 10 minutes au maximum",
+    "project": "Audio dans le projet jusqu’à suppression",
+    "consent": "J’ai l’autorisation d’utiliser et de conserver cet enregistrement selon ce choix.",
+    "upload": "Importer un WAV",
+    "take": "Utiliser cette prise",
+    "from": "Échantillon de début",
+    "to": "Échantillon de fin (exclu)",
+    "listen": "Écouter la sélection",
+    "discard": "Supprimer l’enregistrement",
+    "confirm": "Utiliser cet extrait",
+    "silence": "Aucun signal audible détecté.",
+    "clipping": "Écrêtage possible. Vérifiez le volume.",
+    "check_edges": "Vérifiez que le début et la fin ne sont pas coupés.",
+    "expired": "L’aperçu a expiré. Ajoutez à nouveau l’extrait."
+  },
   "audioTools": {
     "title": "Outils audio",
     "fish": "Synthèse par lots Fish Audio",

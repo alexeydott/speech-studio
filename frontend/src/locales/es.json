@@ -1,4 +1,26 @@
 {
+  "actingCapture": {
+    "style": "Mostrar un estilo",
+    "line": "Interpretar esta frase",
+    "limits": "Hasta 2 minutos y 32 MiB. La vista previa caduca a los 10 minutos. No se añade ninguna voz a la biblioteca.",
+    "language": "Idioma de la muestra (p. ej., es-ES)",
+    "storage": "Qué guardar",
+    "parameters": "Solo parámetros, borrar el audio tras el análisis",
+    "session": "Audio en memoria hasta 10 minutos",
+    "project": "Audio en el proyecto hasta su eliminación",
+    "consent": "Tengo permiso para usar y guardar la grabación de la forma elegida.",
+    "upload": "Importar WAV",
+    "take": "Usar esta toma",
+    "from": "Muestra inicial",
+    "to": "Muestra final (excluida)",
+    "listen": "Escuchar selección",
+    "discard": "Descartar grabación",
+    "confirm": "Usar muestra",
+    "silence": "No se detectó señal audible.",
+    "clipping": "Posible saturación. Comprueba el volumen.",
+    "check_edges": "Comprueba si se han cortado los extremos.",
+    "expired": "La vista previa caducó. Vuelve a añadir la muestra."
+  },
   "audioTools": {
     "title": "Herramientas de audio",
     "fish": "Síntesis por lotes de Fish Audio",
