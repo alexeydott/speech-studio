@@ -299,3 +299,144 @@ pub(crate) fn load_retained(
         })
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::speech::project::{from_text, Take};
+    use sha2::{Digest, Sha256};
+
+    fn fixture() -> (SpeechProject, String, LineSeed, PerformanceSample, Vec<u8>) {
+        let source = "Я же сказал, что вернусь";
+        let mut p = from_text("Line", source, "A");
+        let b = &mut p.chapters[0].blocks[0];
+        b.id = "b17".into();
+        b.takes.push(Take {
+            n: 1,
+            file: "kept.flac".into(),
+            duration: 1.,
+            ..Default::default()
+        });
+        b.active = Some(1);
+        let example: Performance = serde_json::from_str(include_str!(
+            "../../../../../contracts/performance-v1/example.json"
+        ))
+        .unwrap();
+        let plan = &example.plans.as_ref().unwrap()[0];
+        let mut sample = example.samples.unwrap().remove(0);
+        let seed = LineSeed {
+            reading: plan.snapshot.reading.clone(),
+            selected_text: source.into(),
+            language_plan: plan.snapshot.language_plan.clone(),
+        };
+        assert_eq!(seed.reading.original.digest, digest(source));
+        sample.audio.from = 0;
+        sample.audio.to = 4;
+        let mut out = std::io::Cursor::new(Vec::new());
+        let mut w = hound::WavWriter::new(
+            &mut out,
+            hound::WavSpec {
+                channels: 1,
+                sample_rate: 24000,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            },
+        )
+        .unwrap();
+        let mut h = Sha256::new();
+        h.update(b"pcm_s16le_mono\0");
+        h.update(24000u32.to_le_bytes());
+        for x in [1i16, -2, 3, 4] {
+            w.write_sample(x).unwrap();
+            h.update(x.to_le_bytes());
+        }
+        w.finalize().unwrap();
+        sample.audio.hash = h
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        (p, "b17".into(), seed, sample, out.into_inner())
+    }
+
+    fn proof(c: LineReviewContext) -> LineReviewEvidence {
+        LineReviewEvidence::from_server_review(LineReviewReceipt {
+            schema: Version,
+            context: c,
+            units: vec![LineLexicalUnit {
+                source: [0, 1],
+                transcript: [0, 1],
+                frames: [0, 2],
+                speech_lang: "ru".into(),
+            }],
+            anchors: vec![LineAnchor { after: 1, frame: 2 }],
+            pronunciation_confirmed: true,
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn acting_line_storage_seeds_legacy_then_reopens_only_raw_source() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path();
+        let pid = "a03linepersist";
+        let (p, bid, seed, sample, wav) = fixture();
+        storage::save(ws, pid, &p).unwrap();
+        let rev = storage::load_with_revision(ws, pid).unwrap().1;
+        let review = proof(review_context(&p, pid, &bid, rev, &sample, Some(&seed)).unwrap());
+        let next =
+            persist_reviewed(ws, pid, &bid, rev, &sample, &wav, &review, Some(&seed)).unwrap();
+        assert_eq!(next, rev + 1);
+        let (reopened, current) = storage::load_with_revision(ws, pid).unwrap();
+        assert_eq!(current, next);
+        assert_eq!(reopened.chapters, p.chapters);
+        assert_eq!(
+            reopened.reading_text(&seed.reading.selected).unwrap(),
+            seed.selected_text
+        );
+        let retained = load_retained(ws, pid, &bid, &sample.id, next).unwrap();
+        assert_eq!(retained.sample, sample);
+        assert_eq!(retained.wav, wav);
+        assert!(load_retained(ws, pid, &bid, &sample.id, rev).is_err());
+        assert!(load_retained(ws, pid, "unrelated", &sample.id, next).is_err());
+        assert!(review
+            .revalidate(&review_context(&reopened, pid, &bid, next, &sample, None).unwrap())
+            .is_err());
+        let json = std::fs::read_to_string(ws.join(pid).join("project.json")).unwrap();
+        assert!(!json.contains("pronunciationConfirmed") && !json.contains("languagePlanDigest"));
+    }
+
+    #[test]
+    fn acting_line_storage_rejects_changed_cut_transcript_profile_and_unretained_sources_before_write(
+    ) {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path();
+        let pid = "a03lineguards";
+        let (p, bid, mut seed, sample, wav) = fixture();
+        storage::save(ws, pid, &p).unwrap();
+        let rev = storage::load_with_revision(ws, pid).unwrap().1;
+        let review = proof(review_context(&p, pid, &bid, rev, &sample, Some(&seed)).unwrap());
+        for candidate in [Storage::Session, Storage::Parameters] {
+            let mut other = sample.clone();
+            other.storage = candidate;
+            assert!(
+                persist_reviewed(ws, pid, &bid, rev, &other, &wav, &review, Some(&seed)).is_err()
+            );
+        }
+        let mut other = sample.clone();
+        other.transcript.as_mut().unwrap().text.push('!');
+        assert!(persist_reviewed(ws, pid, &bid, rev, &other, &wav, &review, Some(&seed)).is_err());
+        let mut other = sample.clone();
+        other.audio.to = 3;
+        assert!(persist_reviewed(ws, pid, &bid, rev, &other, &wav, &review, Some(&seed)).is_err());
+        let mut broken = wav.clone();
+        *broken.last_mut().unwrap() ^= 1;
+        assert!(
+            persist_reviewed(ws, pid, &bid, rev, &sample, &broken, &review, Some(&seed)).is_err()
+        );
+        seed.language_plan.profile.version.push_str("-changed");
+        assert!(persist_reviewed(ws, pid, &bid, rev, &sample, &wav, &review, Some(&seed)).is_err());
+        assert_eq!(storage::load_with_revision(ws, pid).unwrap(), (p, rev));
+        assert!(!ws.join(pid).join("performance").exists());
+    }
+}

@@ -535,3 +535,69 @@ fn acting_rejected_deletion_keeps_the_referenced_recording() {
     assert_eq!(std::fs::read(file).unwrap(), wav);
     assert!(!dir.join("performance/sample-cleanup.json").exists());
 }
+
+#[test]
+fn acting_line_archive_keeps_rendered_take_without_transfer_of_review_authority() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = paths(tmp.path());
+    let pid = "a03linearchive";
+    let (mut project, wav) = fixture();
+    let dir = p.workspace.join(pid);
+    std::fs::create_dir_all(dir.join("takes")).unwrap();
+    std::fs::write(dir.join("takes/take.flac"), b"approved").unwrap();
+    let perf = project.performance.as_mut().unwrap();
+    let plan = &mut perf.plans.as_mut().unwrap()[0];
+    let b = &mut perf.bindings.as_mut().unwrap()[0];
+    let s = &mut perf.samples.as_mut().unwrap()[0];
+    s.purpose = Purpose::Line;
+    s.reading = Some(plan.snapshot.reading.selected.clone());
+    plan.route = Route::TtsLine;
+    plan.sample.as_mut().unwrap().purpose = Purpose::Line;
+    b.sample.as_mut().unwrap().purpose = Purpose::Line;
+    storage::save_samples(&p.workspace, pid, &project, &[(sample(&project), &wav)]).unwrap();
+    let expected = storage::load_with_revision(&p.workspace, pid).unwrap().1;
+    for retain in [false, true] {
+        let include = if retain {
+            vec![sample(&project).id.clone()]
+        } else {
+            vec![]
+        };
+        let (name, _) = pack_reviewed(&p, pid, true, &include, false, Some(expected)).unwrap();
+        let zip = std::fs::read(dir.join("exports").join(name)).unwrap();
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&zip)).unwrap();
+        assert_eq!(
+            archive
+                .file_names()
+                .any(|n| n.unwrap().starts_with("performance/")),
+            retain
+        );
+        let mut json = String::new();
+        archive
+            .by_name("project.json")
+            .unwrap()
+            .read_to_string(&mut json)
+            .unwrap();
+        assert!(!json.contains("PRIVATE_SAMPLE_TEXT") && !json.contains("pronunciationConfirmed"));
+        let (id, _) = unpack_reviewed(&p, &zip, &include, Some(&sha(&zip))).unwrap();
+        let reopened = storage::load(&p.workspace, &id).unwrap();
+        assert_eq!(reopened.chapters, project.chapters);
+        assert_eq!(
+            std::fs::read(p.workspace.join(&id).join("takes/take.flac")).unwrap(),
+            b"approved"
+        );
+        assert_eq!(
+            sample(&reopened).availability,
+            if retain {
+                Availability::Available
+            } else {
+                Availability::Detached
+            }
+        );
+        assert!(sample(&reopened).transcript.is_none());
+        assert!(!reopened.performance.unwrap().takes.unwrap()[0].reproducible);
+    }
+    assert_eq!(
+        storage::load_with_revision(&p.workspace, pid).unwrap(),
+        (project, expected)
+    );
+}
