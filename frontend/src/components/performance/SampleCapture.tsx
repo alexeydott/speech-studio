@@ -50,7 +50,7 @@ function Editor({ driver, reading, take, personOnly, onConfirmed }: Props) {
   const [device, setDevice] = useState("");
   const [sampleLang, setSampleLang] = useState("");
   const [storage, setStorage] = useState<Storage>("parameters");
-  const [line, setLine] = useState(false);
+  const line = reading !== undefined;
   const [consent, setConsent] = useState(false);
   const [mic, setMic] = useState("");
   const [level, setLevel] = useState(0);
@@ -179,7 +179,6 @@ function Editor({ driver, reading, take, personOnly, onConfirmed }: Props) {
     <h3 className="font-semibold">{t(line ? "actingCapture.line" : "actingCapture.style")}</h3>
     <p>{t("actingCapture.limits")}</p>
     <fieldset className="grid gap-2" disabled={busy || !!mic || !!preview}>
-      {reading && <label><input type="checkbox" checked={line} onChange={(e) => { setLine(e.target.checked); setConsent(false); }} />{t("actingCapture.line")}</label>}
       <label>{t("actingCapture.language")} <input maxLength={63} value={sampleLang} onChange={(e) => setSampleLang(e.target.value)} /></label>
       <label>{t("actingCapture.storage")} <select value={storage} onChange={(e) => { setStorage(e.target.value as Storage); setConsent(false); }}>
         <option value="parameters">{t("actingCapture.parameters")}</option>

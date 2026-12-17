@@ -1,0 +1,132 @@
+import { createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, expect, it, vi } from "vitest";
+import { act_ } from "./support/mount";
+import { block, take } from "./support/factories";
+import LineReviewEditor from "../src/components/performance/LineReviewEditor";
+import { canPlanLine, checkLineReview, type LineReview, type LineScope } from "../src/lib/performance/lineEditor";
+import type { ActingScope } from "../src/lib/performance/editor";
+import type { LanguagePlan } from "../src/lib/performance/types";
+
+vi.mock("react-i18next", async original => ({
+  ...await original<typeof import("react-i18next")>(),
+  useTranslation: () => ({ t: (key: string) => key }),
+}));
+
+const reading = { id:"b",rev:2,digest:"a".repeat(64) };
+const lang = { selected:"ru",effective:"ru",source:"block" as const };
+const languages: LanguagePlan = { sourceLang:lang,textLang:lang,speechLang:lang,
+  profile:{ id:"ru",version:"1",rules:[],segmenter:"word",alignmentUnit:"word",metricUnit:"word",pronunciation:[] },segments:[] };
+const audio = {hash:"b".repeat(64),format:"pcm_s16le_mono",from:0,to:8000,sampleRate:16000};
+const result: LineReview = { id:"draft",projectId:"p",blockId:"b",revision:10,reading,audio,
+  transcript:"Не один.",timings:[{id:"u1",expected:{from:0,to:2,expected:"Не"},from:0,to:900,required:true,status:"matched"},
+    {id:"u2",expected:{from:3,to:7,expected:"один"},from:950,to:2000,required:true,status:"matched"}],issues:[],wer:0 };
+const lineReading = {reading,original:"Не 1.",selected:"Не один.",prepared:"Не один.",languages};
+const cleanup: (() => Promise<void>)[] = [];
+afterEach(async () => { for (const close of cleanup.splice(0)) await close(); vi.restoreAllMocks(); });
+
+function scope(): ActingScope & { line: LineScope } {
+  return {key:"key",revision:10,source:"library",styles:[],analyze:vi.fn(),preview:vi.fn(),apply:vi.fn(),audition:vi.fn(), line:{
+    voiceFingerprint:"voice", reading:lineReading, capture:{
+      devices:vi.fn(async () => ["mock"]), start:vi.fn(), stop:vi.fn(), pulse:vi.fn(), cancel:vi.fn(),
+      stage:vi.fn(async () => ({assetId:"x",audio,expiresInSeconds:20,peaks:[0.2],quality:[]})),
+      listen:vi.fn(async () => new Blob()), saveSample:vi.fn(async () => {}),
+    }, analyze:vi.fn(async () => result), recheck:vi.fn(), listen:vi.fn(async () => new Blob()), preview:vi.fn(),
+  }};
+}
+async function mount(s: ReturnType<typeof scope>) {
+  const el = document.createElement("div"), root = createRoot(el);
+  const render = (next: ReturnType<typeof scope>) => act_(() => root.render(createElement(LineReviewEditor,{
+    pid:"p",block:block("b",{text:"Не 1.",voice:"author",active:1,takes:[take(1)]}),scope: next,
+  })));
+  cleanup.push(() => act_(async () => root.unmount()));
+  vi.spyOn(URL,"createObjectURL").mockReturnValue("blob:audition");
+  vi.spyOn(URL,"revokeObjectURL").mockImplementation(() => {});
+  await render(s);
+  const button = (label: string) => [...el.querySelectorAll("button")].find(b => b.textContent === label)!;
+  const click = (label: string) => act_(() => button(label).click());
+  const check = (label: string) => act_(() => [...el.querySelectorAll("label")].find(b => b.textContent === label)!.querySelector("input")!.click());
+  async function capture() {
+    await click("actingLine.title");
+    await click("actingCapture.line");
+    const language = el.querySelector<HTMLInputElement>("input[maxlength]")!;
+    await act_(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(language,"ru");
+      language.dispatchEvent(new Event("input",{bubbles:true}));
+    });
+    await check(" actingCapture.consent");
+    await click("actingCapture.take");
+    await click("actingCapture.confirm");
+  }
+  return {el,button,click,check,capture,render};
+}
+
+it("locks capture to an exact line reading and requires two human confirmations even with zero WER", async () => {
+  const s = scope(), m = await mount(s);
+  await m.capture();
+  expect(s.line.capture.stage).toHaveBeenCalledWith(expect.objectContaining({purpose:"line",reading}),{block:"b",take:1});
+  await m.click("actingLine.align");
+  expect(m.button("styleEditor.preview").disabled).toBe(true);
+  await m.check(" actingLine.confirmLanguages");
+  expect(m.button("styleEditor.preview").disabled).toBe(true);
+  await m.check(" actingLine.confirmPronunciation");
+  expect(m.button("styleEditor.preview").disabled).toBe(false);
+  expect(s.line.capture.start).not.toHaveBeenCalled();
+  expect(s.apply).not.toHaveBeenCalled();
+});
+
+it("reports different speech even with zero WER and permits listening without autoplay", async () => {
+  const s = scope();
+  s.line.analyze = async () => ({ ...result, issues:["differentLine"] });
+  const m = await mount(s);
+  await m.capture();
+  await m.click("actingLine.align");
+  expect(m.el.textContent).toContain("actingLine.differentLine");
+  expect(m.button("styleEditor.preview")).toBeUndefined();
+  await m.click("actingLine.word");
+  expect(s.line.listen).toHaveBeenCalledWith("draft",0,4900,expect.anything());
+  expect(m.el.querySelector("audio")?.hasAttribute("autoplay")).toBe(false);
+});
+
+it("rejects mismatched revisions and ambiguous overlap independently of recognition rates", () => {
+  expect(checkLineReview(result,lineReading,"p","b",11)).toBe("staleReading");
+  expect(checkLineReview({ ...result, timings:[result.timings[0],{ ...result.timings[1],from:500 }] },lineReading,"p","b",10)).toBe("ambiguousAnchor");
+  expect(canPlanLine({ ...result, timings:[{ ...result.timings[0],status:"missing" }] })).toBe(false);
+  expect(canPlanLine({ ...result, issues:["wrongLanguage"] })).toBe(false);
+});
+
+it("drops pending analysis on close and rejects late results from another line", async () => {
+  const s = scope();
+  let done!: (review: LineReview) => void;
+  let signal!: AbortSignal;
+  s.line.analyze = input => {
+    signal = input;
+    return new Promise(resolve => { done = resolve; });
+  };
+  const m = await mount(s);
+  await m.capture();
+  await m.click("actingLine.align");
+  await m.click("actingLine.title");
+  expect(signal.aborted).toBe(true);
+  await act_(() => done({ ...result, blockId:"other" }));
+  expect(m.el.textContent).not.toContain("actingLine.transcript");
+  expect(s.line.preview).not.toHaveBeenCalled();
+});
+
+it("requires fresh review of transcript and manually projected scalar anchors", async () => {
+  const s = scope();
+  s.line.recheck = vi.fn(async () => ({...result, id:"review2"}));
+  const m = await mount(s);
+  await m.capture();
+  await m.click("actingLine.align");
+  const prepared = [...m.el.querySelectorAll("textarea")].find(el => el.readOnly && el.value === "Не один." && el.parentElement?.textContent?.startsWith("actingLine.prepared"))!;
+  prepared.setSelectionRange(3,7);
+  await m.click("styleEditor.focus");
+  expect(m.button("styleEditor.preview")).toBeUndefined();
+  await m.click("actingLine.recheck");
+  expect(s.line.recheck).toHaveBeenCalledWith(expect.objectContaining({review:"draft",anchors:[
+    {kind:"focus",selection:{from:3,to:7,expected:"один"},audioFrame:0},
+  ]}),expect.anything());
+  expect(m.button("styleEditor.preview").disabled).toBe(true);
+  expect(s.line.preview).not.toHaveBeenCalled();
+});

@@ -1,3 +1,4 @@
+import type { LineScope } from "./lineEditor";
 import type { Comparison } from "../directorReview";
 import { createContext, useContext } from "react";
 import type { CaptureDriver } from "../../components/performance/SampleCapture";
@@ -50,6 +51,7 @@ export interface ActingScope {
   pairs?: ReadonlyMap<number, { planId: string; reason?: string; evidence?: (comparison: Comparison, signal: AbortSignal) => Promise<TakeEvidence>; approve?: (comparison: Comparison, signal: AbortSignal) => Promise<void> }>;
   first?: { take: number; reason?: string; use?: (signal: AbortSignal) => Promise<void> };
   capture?: CaptureDriver;
+  line?: LineScope;
   analyze(signal: AbortSignal): Promise<StyleRevision>;
   preview(edit: StyleEdit, signal: AbortSignal, pair?: true): Promise<StylePreview>;
   apply(planId: string, acceptedLosses: string[], signal: AbortSignal): Promise<void>;

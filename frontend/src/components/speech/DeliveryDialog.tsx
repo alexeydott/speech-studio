@@ -6,6 +6,7 @@ import { useEscapeLayer } from "../../lib/escape";
 import { useEngines } from "../../lib/engines";
 import type { Block } from "../../lib/speech";
 import { useActing, type AuditionPair } from "../../lib/performance/editor";
+import LineReviewEditor from "../performance/LineReviewEditor";
 import StyleEditor from "../performance/StyleEditor";
 import BlockVoiceFx from "./BlockVoiceFx";
 import TagPalette from "./TagPalette";
@@ -79,6 +80,8 @@ export default function DeliveryDialog({ pid, onCompare, block, engine, voice, n
           </fieldset>
           {scope && block && !changed && !Object.keys(patch).length &&
             <StyleEditor key={scope.key} pid={pid} scope={scope} block={block} input={input} onSaved={onClose} onCompare={onCompare} />}
+          {scope?.line && block && !changed && !Object.keys(patch).length &&
+            <LineReviewEditor key={scope.key + ":line-review"} pid={pid} block={block} scope={{ ...scope, line: scope.line }} />}
         </div>
         <div className="flex items-center gap-3 px-5 py-3 border-t border-[var(--color-border)]">
           {changed ? <p role="alert" className="text-xs text-[var(--color-warn)]">{t("speech.deliveryChanged")}</p>
