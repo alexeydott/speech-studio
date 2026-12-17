@@ -2101,7 +2101,14 @@
     "voiceFx_phone": "téléphone",
     "voiceFx_loudspeaker": "haut-parleur",
     "corpus": "Tester le moteur sur des phrases difficiles",
-    "corpusHint": "Phrases russes : homographes, « ё », accents, nombres et dates. Doublez-les avec le moteur choisi ; le rapport de qualité montre ce qu’il a mal lu.",
+    "corpusSet": "Jeu de phrases",
+    "corpusSets": {
+      "ru_hard": "Phrases difficiles (russe)",
+      "ru_acting": "Exercice d’interprétation (russe)",
+      "zh_acting": "Exercice d’interprétation (mandarin)"
+    },
+    "corpusHint": "Le jeu fixe la langue du texte. Choisissez un moteur et une voix compatibles dans l’onglet Texte ; votre choix est conservé.",
+    "corpusCheckHint": "Générez l’audio du projet et ouvrez le rapport de qualité. La reconnaissance vérifie les mots, pas les tons, l’accent ni le jeu.",
     "ways": "Pour commencer",
     "way_text": "Texte",
     "way_files": "Fichiers",

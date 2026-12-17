@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AudioLines, Captions, Files, FlaskConical, FolderDown, FolderOpen, Library, Loader2, Mic2, MoreHorizontal, Plus, Sparkles, Trash2, Type } from "lucide-react";
 import BookImport from "./BookImport";
@@ -33,6 +33,8 @@ const WAYS: { id: Way; icon: typeof Type }[] = [
   { id: "more", icon: MoreHorizontal },
 ];
 const WAY = "speech.start.way";
+const CORPORA = ["ru_hard", "ru_acting", "zh_acting"] as const;
+type Corpus = NonNullable<Parameters<typeof speechApi.create>[0]["corpus"]>;
 
 function savedWay(): Way {
   try {
@@ -65,6 +67,10 @@ export default function ProjectsHome({ onOpen }: { onOpen: (pid: string) => void
   const engines = useEngines();
   const [lang, setLang] = useState("auto");
   const [busy, setBusy] = useState(false);
+  const [corpus, setCorpus] = useState<Corpus>("ru_hard");
+  const corpusRequest = useRef<symbol | null>(null);
+  const corpusHintId = useId();
+  useEffect(() => () => { corpusRequest.current = null; }, []);
   const [error, setError] = useState<string | null>(null);
   const { projects, loadError, load, removed: forget } = useRecentProjects(readProjects);
   const [find, setFind] = useState("");
@@ -186,12 +192,25 @@ export default function ProjectsHome({ onOpen }: { onOpen: (pid: string) => void
     } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   };
   const createCorpus = async () => {
+    if (busy || corpusRequest.current) return;
+    const request = Symbol();
+    corpusRequest.current = request;
     setBusy(true);
     setError(null);
     try {
-      const r = await speechApi.create({ text: "", corpus: "ru_hard", voice, engine });
-      onOpen(r.project_id);
-    } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+      const r = await speechApi.create({
+        text: "", corpus, voice, engine,
+        ...(corpus === "ru_hard" ? {} : { name: t(`speech.corpusSets.${corpus}`) }),
+      });
+      if (corpusRequest.current === request) onOpen(r.project_id);
+    } catch (e) {
+      if (corpusRequest.current === request) setError(errorText(e));
+    } finally {
+      if (corpusRequest.current === request) {
+        corpusRequest.current = null;
+        setBusy(false);
+      }
+    }
   };
   const when = (s: number) => new Date(s * 1000).toLocaleString(i18n.language, { dateStyle: "medium", timeStyle: "short" });
 
@@ -276,7 +295,22 @@ export default function ProjectsHome({ onOpen }: { onOpen: (pid: string) => void
               <div className="grid gap-2 sm:grid-cols-2">
                 <button onClick={() => setQuick(true)} disabled={busy} className={start}><Sparkles size={15} className="mt-0.5 shrink-0 text-[var(--color-accent)]" /><span><span className="block text-[13px] font-medium">{t("quick.title")}</span><span className="block text-[11px] text-[var(--color-muted)]">{t("quick.hint")}</span></span></button>
                 <button onClick={() => packFile.current?.click()} disabled={busy} className={start}><FolderOpen size={15} className="mt-0.5 shrink-0 text-[var(--color-accent)]" /><span><span className="block text-[13px] font-medium">{t("speech.openPack")}</span><span className="block text-[11px] text-[var(--color-muted)]">{t("speech.openPackHint")}</span></span></button>
-                <button onClick={() => void createCorpus()} disabled={busy} className={start}><FlaskConical size={15} className="mt-0.5 shrink-0 text-[var(--color-accent)]" /><span><span className="block text-[13px] font-medium">{t("speech.corpus")}</span><span className="block text-[11px] text-[var(--color-muted)]">{t("speech.corpusHint")}</span></span></button>
+                <div className="space-y-2">
+                  <label className="block space-y-1 text-[11px] text-[var(--color-muted)]">
+                    <span>{t("speech.corpusSet")}</span>
+                    <select value={corpus} disabled={busy} aria-describedby={corpusHintId} className={pick} onChange={(e) => {
+                      const choice = CORPORA.find((id) => id === e.target.value);
+                      if (choice) setCorpus(choice);
+                    }}>
+                      {CORPORA.map((id) => <option key={id} value={id}>{t(`speech.corpusSets.${id}`)}</option>)}
+                    </select>
+                  </label>
+                  <p id={corpusHintId} className="text-[11px] text-[var(--color-muted)]">{t("speech.corpusHint")} {t("speech.corpusCheckHint")}</p>
+                  <button type="button" onClick={() => void createCorpus()} disabled={busy} aria-describedby={corpusHintId} className={`${start} w-full`}>
+                    <FlaskConical aria-hidden="true" size={15} className="mt-0.5 shrink-0 text-[var(--color-accent)]" />
+                    <span className="text-[13px] font-medium">{t("speech.corpus")}</span>
+                  </button>
+                </div>
               </div>
             )}
           </div>

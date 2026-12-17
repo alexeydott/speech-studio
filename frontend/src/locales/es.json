@@ -2101,7 +2101,14 @@
     "voiceFx_phone": "teléfono",
     "voiceFx_loudspeaker": "altavoz",
     "corpus": "Probar el motor con frases difíciles",
-    "corpusHint": "Frases en ruso: homógrafos, «ё», acentos, números y fechas. Locútelas con el motor elegido; el informe de calidad muestra lo que leyó mal.",
+    "corpusSet": "Conjunto de frases",
+    "corpusSets": {
+      "ru_hard": "Frases difíciles (ruso)",
+      "ru_acting": "Práctica de interpretación (ruso)",
+      "zh_acting": "Práctica de interpretación (chino mandarín)"
+    },
+    "corpusHint": "El conjunto fija el idioma del texto. Elige un motor y una voz compatibles en la pestaña Texto; se conservará tu selección.",
+    "corpusCheckHint": "Genera el audio del proyecto y abre el informe de calidad. El reconocimiento comprueba las palabras, no los tonos, el acento ni la interpretación.",
     "ways": "Cómo empezar",
     "way_text": "Texto",
     "way_files": "Archivos",

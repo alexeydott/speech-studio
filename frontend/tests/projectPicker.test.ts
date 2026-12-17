@@ -7,6 +7,7 @@ import * as appApi from "../src/lib/api";
 import { PROJECTS_CHANGED } from "../src/lib/mcpBridge";
 import { speechApi, type ProjectCard } from "../src/lib/speech";
 import { act_ } from "./support/mount";
+import { speechProject } from "./support/factories";
 
 vi.mock("react-i18next", async original => ({
   ...await original<typeof import("react-i18next")>(),
@@ -14,10 +15,18 @@ vi.mock("react-i18next", async original => ({
     key === "speech.readyOf" ? `${args?.ready} of ${args?.total}` : key, i18n:{language:"en"}}),
 }));
 vi.mock("../src/lib/engines", async original => ({
-  ...await original<typeof import("../src/lib/engines")>(), useEngines: () => [],
+  ...await original<typeof import("../src/lib/engines")>(), useEngines: () => [
+    {id:"higgs",name:"Higgs"}, {id:"qwen3-tts",name:"Qwen3"},
+  ],
 }));
-vi.mock("../src/components/speech/VoicePicker", () => ({default: () => null}));
-afterEach(() => vi.restoreAllMocks());
+vi.mock("../src/components/speech/VoicePicker", () => ({
+  default: ({onChange}: {onChange: (voice: string) => void}) =>
+    h("button", {onClick: () => onChange("Explicit reference")}, "Pick reference"),
+}));
+afterEach(() => {
+  vi.restoreAllMocks();
+  localStorage.removeItem("speech.start.way");
+});
 
 const cards: ProjectCard[] = [
   {pid:"one",name:"One",kind:"speech",mtime:3},
@@ -49,6 +58,57 @@ it("opens a shallow card without requesting detailed readiness before or after c
     expect(m.onOpen).toHaveBeenCalledExactlyOnceWith("one");
     expect(detail).not.toHaveBeenCalled();
   } finally { await m.close(); }
+});
+
+it("keeps the existing hard-phrases action as the default without creating on selection", async () => {
+  vi.spyOn(speechApi, "picker").mockResolvedValue({view:"picker",projects:cards});
+  const create = vi.spyOn(speechApi, "create").mockResolvedValue({project_id:"test",project:speechProject()});
+  const m = await mount();
+  try {
+    expect(m.card("speech.create")).toBeDefined();
+    expect(m.card("speech.corpus")).toBeUndefined();
+    await act_(() => m.card("speech.way_more")!.click());
+    const set = [...m.box.querySelectorAll("select")].find((el) => el.labels?.[0]?.textContent?.includes("speech.corpusSet"))!;
+    expect(set.value).toBe("ru_hard");
+    expect([...set.options].map(({value}) => value)).toEqual(["ru_hard", "ru_acting", "zh_acting"]);
+    expect(document.getElementById(set.getAttribute("aria-describedby")!)?.textContent).toContain("speech.corpusCheckHint");
+    expect(m.card("speech.openPack")).toBeDefined();
+    expect(create).not.toHaveBeenCalled();
+    await act_(() => m.card("speech.corpus")!.click());
+    expect(create).toHaveBeenCalledExactlyOnceWith({text:"",corpus:"ru_hard",voice:null,engine:"higgs"});
+    expect(m.onOpen).toHaveBeenCalledExactlyOnceWith("test");
+  } finally { await m.close(); }
+});
+
+it.each(["ru_acting", "zh_acting"] as const)("only submits %s on click and suppresses duplicate and stale opens", async (corpus) => {
+  vi.spyOn(speechApi, "picker").mockResolvedValue({view:"picker",projects:cards});
+  let resolve!: (value: Awaited<ReturnType<typeof speechApi.create>>) => void;
+  const create = vi.spyOn(speechApi, "create").mockImplementation(() => new Promise((done) => { resolve = done; }));
+  const m = await mount();
+  try {
+    const engine = [...m.box.querySelectorAll("select")].find((el) =>
+      [...el.options].some((option) => option.value === "qwen3-tts"))!;
+    await act_(() => {
+      engine.value = "qwen3-tts";
+      engine.dispatchEvent(new Event("change", {bubbles:true}));
+    });
+    await act_(() => m.card("Pick reference")!.click());
+    await act_(() => m.card("speech.way_more")!.click());
+    const set = m.box.querySelector("select")!;
+    await act_(() => {
+      set.value = corpus;
+      set.dispatchEvent(new Event("change", {bubbles:true}));
+    });
+    expect(create).not.toHaveBeenCalled();
+    const button = m.card("speech.corpus")!;
+    await act_(() => { button.click(); button.click(); });
+    expect(create).toHaveBeenCalledExactlyOnceWith({
+      text:"", corpus, name:`speech.corpusSets.${corpus}`, voice:"Explicit reference", engine:"qwen3-tts",
+    });
+    expect(set.disabled).toBe(true);
+  } finally { await m.close(); }
+  await act_(() => resolve({project_id:"stale",project:speechProject()}));
+  expect(m.onOpen).not.toHaveBeenCalled();
 });
 
 it("offers retry after initial failure without falling back to detailed cards, and cancels on unmount", async () => {

@@ -2101,7 +2101,14 @@
     "voiceFx_phone": "电话",
     "voiceFx_loudspeaker": "扩音器",
     "corpus": "用难句测试引擎",
-    "corpusHint": "俄语句子：同形异义词、«ё»、重音、数字和日期。用所选引擎为其配音，质量报告会显示读错的地方。",
+    "corpusSet": "句子集",
+    "corpusSets": {
+      "ru_hard": "难句（俄语）",
+      "ru_acting": "演绎练习（俄语）",
+      "zh_acting": "演绎练习（普通话）"
+    },
+    "corpusHint": "句子集决定文本语言。请在“文本”选项卡中选择支持该语言的引擎和声音；你的选择会保留。",
+    "corpusCheckHint": "为项目生成语音后打开质量报告。语音识别只核对词语，不评估声调、口音或表演。",
     "ways": "从哪里开始",
     "way_text": "文本",
     "way_files": "文件",

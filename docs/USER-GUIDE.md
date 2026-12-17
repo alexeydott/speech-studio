@@ -16,6 +16,20 @@ and degrees using the block or project language. Undo restores the original text
 dictionary reports a conflict, choose whether to keep your draft or load the saved rules.
 Russian stress (RUAccent) and voice similarity (WeSpeaker) can be enabled together.
 
+## Test an engine on hard phrases
+
+On the Speech project home, open **More**, choose a **Phrase set**, then select
+**Test the engine on hard phrases**. The default is **Hard phrases (Russian)**.
+The two optional **Delivery practice** sets contain Russian or Mandarin Chinese
+lines. Choose an engine and voice that support the set’s language in **Text**
+first: creating the test keeps those selections and does not pick a library voice
+for you. The phrase set, not the ordinary project-language setting, determines
+the language of the test text.
+
+Generate audio in the test project and open its quality report. Speech recognition
+checks which words were spoken; it does not judge tones, accent, or acting.
+Listen to the clips yourself for those qualities.
+
 ## Custom Higgs voice from a LoRA
 
 In **Settings → Models → Voice · TTS → Merge a Higgs voice LoRA**, choose an adapter file or folder and an installed Higgs Audio v3 base (Q8_0, Q6_K or Q4_K_M). Enter a new name and choose **Start merge**. Allow 6 GB of free disk space. You can cancel before the new folder is published. See [supported adapters and modes](CUSTOM-VOICE-LORA.md) for details.
