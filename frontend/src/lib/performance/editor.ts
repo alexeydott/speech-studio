@@ -54,7 +54,7 @@ export interface ScenePreview {
   rows: {
     blockId: string; sceneId: string; characterId: string; intent: string; manual: boolean; protected: boolean;
     link: string; previousVisible: string | null;
-    state: { style: string | null; fromStyle: string | null; mood: string | null; source: string | null; reset: boolean };
+    state: { style: string | null; fromStyle: string | null; mood: string | null; source: string | null; reset: boolean; fraction: number };
   }[];
 }
 export interface SceneActions {

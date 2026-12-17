@@ -5,6 +5,7 @@ import { errorText } from "../../lib/voices";
 import type { SpeechProject } from "../../lib/speech";
 import type { SceneActions, ScenePreview } from "../../lib/performance/editor";
 import type { ScenePlan } from "../../lib/performance/types";
+import SceneTransitionEditor from "./SceneTransitionEditor";
 import { reviewButton } from "../speech/directorReviewUi";
 
 export default function SceneReview({ project, actions, onJump }: {
@@ -38,7 +39,9 @@ export default function SceneReview({ project, actions, onJump }: {
     setPreview(undefined);
     setSelected([]);
     setError("");
-    setDraft(value && actions ? { value, revision: actions.revision } : undefined);
+    const order = new Map(lines.map((line, index) => [line.id, index]));
+    setDraft(value && actions ? { value: { ...value, changes: [...value.changes].sort((a,b) =>
+      (order.get(a.blockId) ?? Infinity) - (order.get(b.blockId) ?? Infinity)) }, revision: actions.revision } : undefined);
   }
 
   function newDraft() {
@@ -120,8 +123,10 @@ export default function SceneReview({ project, actions, onJump }: {
           })}>{t("actingScenes.cue")}</button>
         </div>
         {draft.changes.map((c,i) => <button type="button" className={reviewButton} key={i}
+          disabled={draft.transitionDetails?.some(detail => detail.blockId === c.blockId)}
           onClick={() => update({ ...draft, changes: draft.changes.filter((_,j) => i !== j) })}>
           {c.blockId} · {c.moodId || t("actingScenes.reset")} ×</button>)}
+        {!!draft.changes.length && <SceneTransitionEditor key={draft.id} scene={draft} lines={lines} profiles={profiles} onEdit={update} />}
         <label><input type="checkbox" checked={draft.reset} onChange={e => update({ ...draft, reset: e.target.checked })} /> {t("actingScenes.reset")}</label>
         <button type="button" className={reviewButton} disabled={!draft.intent.trim() || !draft.participants.length} onClick={() => void previewDraft()}>{t("styleEditor.preview")}</button>
         <button type="button" className={reviewButton} onClick={() => update()}>{t("common.cancel")}</button>
@@ -136,6 +141,7 @@ export default function SceneReview({ project, actions, onJump }: {
             {" · "}{profiles.find(p => p.id === row.characterId)?.speaker ?? row.characterId}
             {" · "}{row.state.fromStyle ?? "—"} → {row.state.style ?? "—"}
             {row.state.mood && ` · ${row.state.mood}`}
+            {Number.isFinite(row.state.fraction) && row.state.fraction < 1 && ` · ${Math.round(row.state.fraction * 100)}%`}
             {row.state.source && ` · ${row.state.source}`}
             {row.protected && ` · ${t("actingScenes.protected")}`}
             {row.manual && ` · ${t("actingScenes.manual")}`}
