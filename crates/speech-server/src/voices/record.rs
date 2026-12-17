@@ -11,6 +11,8 @@ struct RecState {
     path: std::path::PathBuf,
     /// A microphone test: a recording that starts takes the microphone from it.
     test: bool,
+    private: bool,
+    worker: std::thread::JoinHandle<Result<(), String>>,
     since: std::time::Instant,
 }
 
@@ -79,63 +81,78 @@ pub fn input_devices() -> Vec<String> {
 
 /// Начать запись в WAV по пути `path`. `device` — имя микрофона (None = системный).
 pub fn start(path: &std::path::Path, device: Option<String>) -> Result<(), String> {
-    begin(path, device, false)
+    begin(path, device, false, None)
 }
 
 /// A microphone test (`start` for a recording that gives way): it holds the microphone until a real recording starts.
 pub fn start_test(path: &std::path::Path, device: Option<String>) -> Result<(), String> {
-    begin(path, device, true)
+    begin(path, device, true, None)
 }
 
-fn begin(path: &std::path::Path, device: Option<String>, test: bool) -> Result<(), String> {
+/// A private capture uses an anonymous handle, never an addressable voice file or a live tap.
+pub(crate) fn start_private(owner: &std::path::Path, device: Option<String>, file: std::fs::File) -> Result<(), String> {
+    begin(owner, device, false, Some(file))
+}
+
+fn begin(path: &std::path::Path, device: Option<String>, test: bool, output: Option<std::fs::File>) -> Result<(), String> {
     let mut guard = recorder().lock().map_err(|_| "recorder poisoned".to_string())?;
     if let Some(running) = guard.as_ref() {
         // A real recording (a voice recording, or Live listening) is never interrupted. A test recording only holds the
         // microphone until a real recording starts, so any new recording — a real one, or another test — reclaims it:
         // this lets a fresh check take over a check left running by a page reload instead of dead-ending on "busy".
-        if !running.test {
+        if !running.test || output.is_some() {
             return Err(t!("record-busy"));
         }
-        let _ = running.stop_tx.send(());
-        *guard = None;
-        std::thread::sleep(std::time::Duration::from_millis(200));
+        if let Some(state) = guard.take() {
+            finish(state)?;
+        }
     }
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+    let private = output.is_some();
+    if !private {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
     }
     let path_buf = path.to_path_buf();
     let thread_path = path_buf.clone();
+    let create = move |spec| {
+        let file = match output {
+            Some(file) => file,
+            None => std::fs::File::create(thread_path).map_err(|e| t!("record-create-wav", error = e.to_string()))?,
+        };
+        hound::WavWriter::new(std::io::BufWriter::new(file), spec).map_err(|e| t!("record-create-wav", error = e.to_string()))
+    };
     let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
     if let Ok(file) = std::env::var("SPEECH_STUDIO_MIC_FILE") {
         let (samples, sr) = crate::audio::wavio::read_mono_f32(std::path::Path::new(&file))?;
         tracing::warn!("the microphone is the file {file} (SPEECH_STUDIO_MIC_FILE)");
         let spec = hound::WavSpec { channels: 1, sample_rate: sr, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
-        let mut writer = hound::WavWriter::create(&thread_path, spec).map_err(|e| t!("record-create-wav", error = e.to_string()))?;
+        let mut writer = create(spec)?;
         rate_cell().store(sr, Ordering::Relaxed);
-        std::thread::spawn(move || {
+        let worker = std::thread::spawn(move || {
             let step = (sr / 10).max(1) as usize;
             let silence = vec![0.0f32; step];
             let mut at = 0;
-            while stop_rx.try_recv().is_err() {
+            while matches!(stop_rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)) {
                 let chunk = if at < samples.len() { &samples[at..(at + step).min(samples.len())] } else { &silence[..] };
                 at += step;
                 for &v in chunk {
-                    let _ = writer.write_sample((v.clamp(-1.0, 1.0) * i16::MAX as f32) as i16);
+                    writer.write_sample((v.clamp(-1.0, 1.0) * i16::MAX as f32) as i16).map_err(|e| e.to_string())?;
                 }
                 peak_cell().store(chunk.iter().fold(0f32, |m, v| m.max(v.abs())).min(1.0).to_bits(), Ordering::Relaxed);
-                if let Some(to) = tap_cell().lock().ok().as_deref().and_then(Option::as_ref) {
+                if let Some(to) = tap_cell().lock().ok().as_deref().and_then(Option::as_ref).filter(|_| !private) {
                     let _ = to.send(chunk.to_vec());
                 }
                 std::thread::sleep(std::time::Duration::from_millis(100));
             }
-            let _ = writer.finalize();
+            writer.finalize().map_err(|e| e.to_string())
         });
-        *guard = Some(RecState { stop_tx, path: path_buf, test, since: std::time::Instant::now() });
+        *guard = Some(RecState { stop_tx, path: path_buf, test, private, worker, since: std::time::Instant::now() });
         return Ok(());
     }
 
-    std::thread::spawn(move || {
+    let worker = std::thread::spawn(move || {
         use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
         let host = cpal::default_host();
         let wanted = device;
@@ -149,27 +166,29 @@ fn begin(path: &std::path::Path, device: Option<String>, test: bool) -> Result<(
                 None => t!("record-no-mic"),
             };
             let _ = ready_tx.send(Err(missing));
-            return;
+            return Ok(());
         };
         let supported = match device.default_input_config() {
             Ok(c) => c,
-            Err(e) => { let _ = ready_tx.send(Err(t!("record-mic-config", error = e.to_string()))); return; }
+            Err(e) => { let _ = ready_tx.send(Err(t!("record-mic-config", error = e.to_string()))); return Ok(()); }
         };
         let fmt = supported.sample_format();
         let ch = (supported.channels() as usize).max(1);
         let sr = supported.sample_rate();
         let config: cpal::StreamConfig = supported.into();
         let spec = hound::WavSpec { channels: 1, sample_rate: sr, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
-        let writer = match hound::WavWriter::create(&thread_path, spec) {
+        let writer = match create(spec) {
             Ok(w) => Arc::new(Mutex::new(Some(w))),
-            Err(e) => { let _ = ready_tx.send(Err(t!("record-create-wav", error = e.to_string()))); return; }
+            Err(e) => { let _ = ready_tx.send(Err(e)); return Ok(()); }
         };
         let emit_every = (sr / 20).max(1) as usize;
         rate_cell().store(sr, Ordering::Relaxed);
 
+        let (fault_tx, fault_rx) = std::sync::mpsc::sync_channel(1);
         macro_rules! cb {
             ($ty:ty, $to_f:expr) => {{
                 let w = writer.clone();
+                let write_fault = fault_tx.clone();
                 let mut peak = 0f32;
                 let mut frames = 0usize;
                 move |data: &[$ty], _: &cpal::InputCallbackInfo| {
@@ -179,12 +198,15 @@ fn begin(path: &std::path::Path, device: Option<String>, test: bool) -> Result<(
                             for frame in data.chunks(ch) {
                                 let mono = frame.iter().map(|&s| $to_f(s)).sum::<f32>() / ch as f32;
                                 peak = peak.max(mono.abs());
-                                let _ = wr.write_sample((mono.clamp(-1.0, 1.0) * i16::MAX as f32) as i16);
+                                if let Err(e) = wr.write_sample((mono.clamp(-1.0, 1.0) * i16::MAX as f32) as i16) {
+                                    let _ = write_fault.try_send(e.to_string());
+                                    return;
+                                }
                                 heard.push(mono);
                             }
                         }
                     }
-                    if let Some(to) = tap_cell().lock().ok().as_deref().and_then(Option::as_ref) {
+                    if let Some(to) = tap_cell().lock().ok().as_deref().and_then(Option::as_ref).filter(|_| !private) {
                         let _ = to.send(heard);
                     }
                     frames += data.len() / ch;
@@ -196,31 +218,50 @@ fn begin(path: &std::path::Path, device: Option<String>, test: bool) -> Result<(
                 }
             }};
         }
-        let err_fn = |e| eprintln!("microphone stream error: {e}");
+        let err_fn = move |e| {
+            if private {
+                let _ = fault_tx.try_send(format!("{e}"));
+            } else {
+                eprintln!("microphone stream error: {e}");
+            }
+        };
         let built = match fmt {
             cpal::SampleFormat::F32 => device.build_input_stream(config, cb!(f32, |s: f32| s), err_fn, None),
             cpal::SampleFormat::I16 => device.build_input_stream(config, cb!(i16, |s: i16| s as f32 / i16::MAX as f32), err_fn, None),
             cpal::SampleFormat::U16 => device.build_input_stream(config, cb!(u16, |s: u16| (s as f32 - 32768.0) / 32768.0), err_fn, None),
-            other => { let _ = ready_tx.send(Err(t!("record-format-unsupported", format = format!("{other:?}")))); return; }
+            other => { let _ = ready_tx.send(Err(t!("record-format-unsupported", format = format!("{other:?}")))); return Ok(()); }
         };
         let stream = match built {
             Ok(s) => s,
-            Err(e) => { let _ = ready_tx.send(Err(t!("record-mic-open", error = e.to_string()))); return; }
+            Err(e) => { let _ = ready_tx.send(Err(t!("record-mic-open", error = e.to_string()))); return Ok(()); }
         };
+        if private && !matches!(stop_rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)) {
+            return Ok(());
+        }
         if let Err(e) = stream.play() {
             let _ = ready_tx.send(Err(t!("record-mic-start", error = e.to_string())));
-            return;
+            return Ok(());
         }
         let _ = ready_tx.send(Ok(()));
-        let _ = stop_rx.recv();
+        while matches!(stop_rx.recv_timeout(std::time::Duration::from_millis(100)), Err(std::sync::mpsc::RecvTimeoutError::Timeout)) {
+            if let Ok(e) = fault_rx.try_recv() {
+                return Err(e);
+            }
+        }
         drop(stream);
         if let Some(w) = writer.lock().ok().and_then(|mut g| g.take()) {
-            let _ = w.finalize();
+            w.finalize().map_err(|e| e.to_string())?;
         }
+        match fault_rx.try_recv() { Ok(e) => Err(e), Err(_) => Ok(()) }
     });
 
-    match ready_rx.recv().map_err(|e| e.to_string())? {
-        Ok(()) => { *guard = Some(RecState { stop_tx, path: path_buf, test, since: std::time::Instant::now() }); Ok(()) }
+    let ready = if private {
+        ready_rx.recv_timeout(std::time::Duration::from_secs(5)).map_err(|_| t!("record-not-recording"))?
+    } else {
+        ready_rx.recv().map_err(|e| e.to_string())?
+    };
+    match ready {
+        Ok(()) => { *guard = Some(RecState { stop_tx, path: path_buf, test, private, worker, since: std::time::Instant::now() }); Ok(()) }
         Err(e) => Err(e),
     }
 }
@@ -232,22 +273,37 @@ pub fn in_use() -> Option<(bool, std::time::Duration)> {
 
 /// Остановить запись → путь к готовому WAV.
 pub fn stop() -> Result<std::path::PathBuf, String> {
-    let mut guard = recorder().lock().map_err(|_| "recorder poisoned".to_string())?;
-    let st = guard.take().ok_or_else(|| t!("record-not-recording"))?;
-    let _ = st.stop_tx.send(());
-    std::thread::sleep(std::time::Duration::from_millis(200));
-    peak_cell().store(0, Ordering::Relaxed);
-    Ok(st.path)
+    stop_checked(None, false)
 }
 
 /// Остановить запись, только если пишется именно `path`: чужая запись (проект Listening, разговор Live) идёт дальше.
 pub fn stop_only(path: &std::path::Path) -> Result<std::path::PathBuf, String> {
-    let other = recorder().lock().map_err(|_| "recorder poisoned".to_string())?.as_ref().map(|st| st.path != path);
-    match other {
-        None => Err(t!("record-not-recording")),
-        Some(true) => Err(t!("record-test-other")),
-        Some(false) => stop(),
+    stop_checked(Some(path), false)
+}
+
+pub(crate) fn stop_private(owner: &std::path::Path) -> Result<(), String> {
+    stop_checked(Some(owner), true).map(drop)
+}
+
+pub(crate) fn private_running(owner: &std::path::Path) -> bool {
+    recorder().lock().ok().is_some_and(|state| state.as_ref().is_some_and(|st| st.private && st.path == owner && !st.worker.is_finished()))
+}
+
+fn stop_checked(path: Option<&std::path::Path>, private: bool) -> Result<std::path::PathBuf, String> {
+    let mut guard = recorder().lock().map_err(|_| "recorder poisoned".to_string())?;
+    if guard.as_ref().is_some_and(|st| st.private != private || path.is_some_and(|p| p != st.path)) {
+        return Err(t!("record-test-other"));
     }
+    finish(guard.take().ok_or_else(|| t!("record-not-recording"))?)
+}
+
+// Finalization, ownership check and slot release are serialized. A fixed sleep is not a WAV flush barrier.
+fn finish(st: RecState) -> Result<std::path::PathBuf, String> {
+    let _ = st.stop_tx.send(());
+    let result = st.worker.join();
+    peak_cell().store(0, Ordering::Relaxed);
+    result.map_err(|_| "recorder worker failed".to_owned())??;
+    Ok(st.path)
 }
 
 /// Below −60 dBFS over the whole take: a microphone the system keeps closed or a muted one writes zeros, not an error.
