@@ -51,6 +51,7 @@ import LazyBlock from "./LazyBlock";
 const NOT_READY_SETTINGS: Record<string, string> = { no_key: "cloud:key", model_missing: "models", no_device: "models" };
 import { LAZY_FROM, showBlockRow } from "./blockRows";
 import { createDragNeighborhood, dragNeighborhood } from "./dragNeighborhood";
+import { applyBlockDrop, currentPointerDrop } from "./blockDrop";
 import { playableOrder, timelineOf, pauseAfter, pausePosition, seekProject } from "../../lib/transportTimeline";
 import { runCovers } from "../../lib/synthRun";
 import { playbackModel, stepTarget } from "../../lib/playbackSession";
@@ -1464,32 +1465,26 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     else setSelected([id]);
     setAnchor(id);
   };
-  /** Move blocks (in their order) next to `target`: after it when dragged down, before it when dragged up; across chapters too. */
-  const moveTo = useCallback((ids: string[], target: string, after: boolean) => {
-    if (ids.includes(target)) return;
-    edit((p) => {
-      const moving: Block[] = [];
-      for (const c of p.chapters) {
-        c.blocks = c.blocks.filter((b) => { if (ids.includes(b.id)) { moving.push(b); return false; } return true; });
-      }
-      moving.sort((x, y) => ids.indexOf(x.id) - ids.indexOf(y.id));
-      const at = locate(p, target);
-      if (!at) return p;
-      p.chapters[at[0]].blocks.splice(at[1] + (after ? 1 : 0), 0, ...moving);
-      return p;
-    });
-  }, [edit]);
+  const pointerRelease = useRef<PointerEvent | null>(null);
+  useEffect(() => {
+    const remember = (event: PointerEvent) => { pointerRelease.current = event; };
+    document.addEventListener("pointerup", remember, true);
+    return () => document.removeEventListener("pointerup", remember, true);
+  }, []);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
-  const onDragEnd = ({ active, over }: DragEndEvent) => {
+  const onDragEnd = ({ active, over, activatorEvent }: DragEndEvent) => {
     if (!over || active.id === over.id) return;
-    const order = blocks.map((x) => x.id);
-    const from = order.indexOf(String(active.id));
-    const to = order.indexOf(String(over.id));
-    const ids = selected.includes(String(active.id)) ? order.filter((id) => selected.includes(id)) : [String(active.id)];
-    moveTo(ids, String(over.id), from < to);
+    const from = String(active.id), to = String(over.id);
+    if (!shownIds.has(from) || !shownIds.has(to)) return;
+    if (blocks.length >= LAZY_FROM && activatorEvent instanceof PointerEvent) {
+      const event = pointerRelease.current;
+      if (!event || event.pointerId !== activatorEvent.pointerId
+        || !currentPointerDrop(document, from, to, { x: event.clientX, y: event.clientY })) return;
+    }
+    edit((p) => applyBlockDrop(p, from, to, selected));
   };
   const blockLabel = (id: UniqueIdentifier) => {
     const i = blocks.findIndex((x) => x.id === id);
@@ -1980,10 +1975,10 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
           )}
           <datalist id="speech-speakers">{speakers.map((s) => <option key={s} value={s} />)}</datalist>
           <DndContext sensors={sensors} collisionDetection={closestCenter}
-            onDragStart={({ active }) => keepDragRows(active.id)}
+            onDragStart={({ active }) => { pointerRelease.current = null; keepDragRows(active.id); }}
             onDragOver={({ active, over }) => keepDragRows(active.id, over?.id)}
-            onDragCancel={releaseDragRows}
-            onDragEnd={(event) => { try { onDragEnd(event); } finally { releaseDragRows(); } }}
+            onDragCancel={() => { pointerRelease.current = null; releaseDragRows(); }}
+            onDragEnd={(event) => { try { onDragEnd(event); } finally { pointerRelease.current = null; releaseDragRows(); } }}
             accessibility={{ announcements, screenReaderInstructions: { draggable: t("speech.dragInstructions") } }}>
           {project.chapters.map((c) => {
             const shown = c.blocks.filter((b) => shownIds.has(b.id));

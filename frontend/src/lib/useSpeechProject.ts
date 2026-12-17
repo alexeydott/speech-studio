@@ -503,12 +503,14 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
     if (latest.current) void save();
   }, [save]);
 
-  const edit = useCallback((change: (p: T) => T) => {
+  const edit = useCallback((change: (p: T) => T | null) => {
     const cur = latest.current;
     if (!cur) return;
     // `baseRev` stays at the revision of the project actually installed here: a read this edit did not take must not
     // hand the save the revision of a state the edit has not seen
     const next = change(doc.clone ? doc.clone(cur) : structuredClone(cur));
+    // Conditional edits can decline after checking the latest installed snapshot.
+    if (next === null) return;
     past.current = [...past.current, cur].slice(-HISTORY);
     future.current = [];
     latest.current = next;
@@ -517,7 +519,7 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
     counted();
     schedule();
     // the replacement's answer has not been made yet: this edit is not in it, so it is applied to the answer too
-    if (replacing.current && !replaying.current) deferred.current.push(change);
+    if (replacing.current && !replaying.current) deferred.current.push((p) => change(p) ?? p);
   }, [schedule, doc, onLocalChange]);
 
   const step = useCallback((from: React.MutableRefObject<T[]>, to: React.MutableRefObject<T[]>) => {

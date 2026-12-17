@@ -62,5 +62,5 @@ export default function LazyBlock({ id, chars, keep, label, children, drag }: {
  * A real row registers with dnd-kit when near or pinned by the active drag.
  */
 const Place = memo(function Place({ id, label, height }: { id: string; label: string; height: number }) {
-  return <li id={rowId(id)} aria-label={label} style={{ height }} />;
+  return <li id={rowId(id)} data-cold-block aria-label={label} style={{ height }} />;
 });
