@@ -97,6 +97,7 @@ it("cues the native original and short copy separately without autoplay or modif
   const original = m.div.querySelector("audio")!;
   expect(original.getAttribute("src")).toBe(a.nativeUrl);
   expect(original.autoplay).toBe(false);
+  expect(original.hasAttribute("disableremoteplayback")).toBe(true);
   Object.defineProperty(original,"duration",{value:2});
   await act_(() => original.dispatchEvent(new Event("loadedmetadata")));
   expect(original.currentTime).toBeCloseTo(0.2);
@@ -106,6 +107,7 @@ it("cues the native original and short copy separately without autoplay or modif
   expect(a.created).toHaveBeenCalledExactlyOnceWith(a.blob);
   const copy = m.div.querySelector("audio")!;
   expect(copy.getAttribute("src")).toBe("blob:one");
+  expect(copy.hasAttribute("disableremoteplayback")).toBe(true);
   Object.defineProperty(copy,"duration",{value:1.9,configurable:true});
   await act_(() => copy.dispatchEvent(new Event("loadedmetadata")));
   expect(copy.currentTime).toBeCloseTo(originalCue);

@@ -30,6 +30,8 @@ export default function ShorterGapAudition({gap, observed, after, audition}: {
   const detach = useCallback((node: HTMLAudioElement | null) => {
     if (player.current !== node) player.current?.pause();
     player.current = node;
+    // React audio typings omit this reflected boolean attribute.
+    node?.setAttribute("disableremoteplayback", "");
   }, []);
   const dispose = useCallback(() => {
     running.current?.abort(); running.current = null;
@@ -97,7 +99,7 @@ export default function ShorterGapAudition({gap, observed, after, audition}: {
     {busy && <p role="status">{t("directorProsody.gapPreparing")}</p>}
     {error && <p role="alert">{error}</p>}
     {media && <audio key={media.kind} ref={detach} {...PERSON_ONLY} controls controlsList="nodownload noremoteplayback"
-      disableRemotePlayback preload="metadata" src={media.src}
+      preload="metadata" src={media.src}
       aria-label={t(media.kind === "copy" ? "directorProsody.gapCopyPlayer" : "directorProsody.gapOriginalPlayer")}
       onLoadedMetadata={event => {
         const target = event.currentTarget;
