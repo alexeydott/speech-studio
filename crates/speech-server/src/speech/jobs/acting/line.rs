@@ -367,9 +367,7 @@ impl LineProof {
             projection
                 .focus(focus)
                 .map_err(|s| fail(s, Reason::AmbiguousRange))?;
-            if !receipt.units.iter().any(|u| u.source[0] == focus.from)
-                || !receipt.units.iter().any(|u| u.source[1] == focus.to)
-            {
+            if !self.evidence.contains_focus(focus) {
                 return Err(ambiguous());
             }
         }

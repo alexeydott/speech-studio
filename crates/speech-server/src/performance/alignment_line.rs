@@ -265,6 +265,20 @@ impl Comparison {
             && self.changes.iter().all(|c| c.edit == Edit::Match)
     }
 
+    /// Source spans and clicked samples have different coordinate systems.
+    /// Freeze the same native-frame groups here as in the sealed receipt.
+    pub(crate) fn contains_focus(&self, f: &Focus, rate: u32, clicked: u32) -> bool {
+        self.exact() && rate != 0 && super::super::focus_range::covers(
+            self.changes.iter().filter_map(|c| {
+                let word = c.word?;
+                let frames = self.times.get(word)?.map(|s| (s * f64::from(rate)).round() as u32);
+                Some((c.source?, frames, word))
+            }),
+            f,
+            Some(clicked),
+        )
+    }
+
     /// This only licenses presentation edits to an already exact timed reading.
     /// Unit normalization strips '+' for ASR, so we additionally compare actual
     /// spelling, stress, tones, signs, punctuation and script without that loss.
@@ -728,6 +742,8 @@ pub(super) fn witness_checked(
         }
         Ok(n as u32)
     };
+    let word_groups = comparison.changes.iter().map(|c| c.word.ok_or_else(|| unavailable(Invalid)))
+        .collect::<Result<Vec<_>, _>>()?;
     let units = comparison
         .changes
         .into_iter()
@@ -760,6 +776,7 @@ pub(super) fn witness_checked(
         pronunciation_confirmed: true,
         anchors,
     };
-    let evidence = LineReviewEvidence::from_server_review(receipt.clone()).map_err(unavailable)?;
+    let evidence = LineReviewEvidence::from_recognized_review(receipt.clone(), word_groups)
+        .map_err(unavailable)?;
     Ok((evidence, receipt))
 }

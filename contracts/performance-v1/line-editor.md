@@ -18,7 +18,13 @@ line plus the exact TextRevision. Do not switch it to style or register a voice.
   prepares a word plus short context, and the operator separately presses play.
 - recheck validates transcript corrections and manually chosen focus/pause anchors
   against the canonical selected-to-prepared range map and actual recorded speech. Live
-  per-word timings stay read-only. A review may explicitly advertise
+  per-word timings stay read-only. A focus can span consecutive whole, exactly
+  matched timing groups within one phrase. The chosen frame must lie in spoken
+  material in one of those groups, not at its exclusive end or in an intervening
+  gap. Do not split a multi-character ASR word, bridge a clause mark, or use the
+  time of a different occurrence of the same word. An accepted anchor records
+  where the operator pointed, not whether a listener heard the intended emphasis.
+  A review may explicitly advertise
   canEditTranscript:true for lexical-equivalent formatting corrections before
   retention only. Submit original timing rows and an empty anchor list.
   Only a newly checked review clears the old anchors and makes the corrected

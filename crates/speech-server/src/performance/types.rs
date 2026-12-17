@@ -643,7 +643,7 @@ impl ScenePlan {
 
 /// Internal witness created only from a completed server review, not an HTTP DTO or
 /// a project/archive field. A decoded receipt is never a witness on its own.
-pub(crate) struct LineReviewEvidence(LineReviewReceipt);
+pub(crate) struct LineReviewEvidence(LineReviewReceipt, Vec<usize>);
 
 impl std::fmt::Debug for LineReviewEvidence {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -654,8 +654,10 @@ impl std::fmt::Debug for LineReviewEvidence {
 impl LineReviewEvidence {
     /// Trusted caller: verify audio bytes and invoke M2 line preflight against the
     /// reviewed transcript, exact timing spans, pronunciations and anchors first.
-    pub(crate) fn from_server_review(receipt: LineReviewReceipt) -> Result<Self, Status> {
-        if receipt.units.is_empty() || !receipt.pronunciation_confirmed {
+    pub(crate) fn from_recognized_review(receipt: LineReviewReceipt, word_groups: Vec<usize>) -> Result<Self, Status> {
+        if receipt.units.is_empty() || !receipt.pronunciation_confirmed
+            || receipt.units.len() != word_groups.len()
+        {
             return Err(Inapplicable);
         }
         let audio = &receipt.context.audio;
@@ -702,7 +704,32 @@ impl LineReviewEvidence {
             }
             previous = (anchor.after, anchor.frame);
         }
-        Ok(Self(receipt))
+        // Keep raw ASR token positions private and ephemeral. A separately
+        // timed punctuation token has no lexical unit but breaks adjacency.
+        if receipt.units.windows(2).zip(word_groups.windows(2)).any(|(u, g)| {
+            g[0] > g[1] || (g[0] == g[1]) != (u[0].frames == u[1].frames)
+        }) {
+            return Err(Invalid);
+        }
+        Ok(Self(receipt, word_groups))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn from_server_review(receipt: LineReviewReceipt) -> Result<Self, Status> {
+        // These pre-existing test receipts do not simulate non-lexical ASR tokens.
+        let mut group = 0;
+        let mut previous = None;
+        let word_groups = receipt.units.iter().map(|u| {
+            if previous.is_some_and(|f| f != u.frames) { group += 1; }
+            previous = Some(u.frames);
+            group
+        }).collect();
+        Self::from_recognized_review(receipt, word_groups)
+    }
+
+    pub(crate) fn contains_focus(&self, f: &Focus) -> bool {
+        super::focus_range::covers(self.0.units.iter().zip(&self.1)
+            .map(|(unit, &word)| (unit.source, unit.frames, word)), f, None)
     }
 
     /// The caller builds the current context from authoritative state, verifies

@@ -18,6 +18,41 @@ const PLAIN: Adapter = Adapter::Plain {
     own: &[],
 };
 
+#[test]
+fn phrase_focus_requires_whole_exact_groups_and_a_lexical_audio_frame() {
+    let check = |lang: &str, text: &str, words: &[(&str, f64, f64)],
+                 range: Span, clicked: u32| {
+        let p = prepare(text, &opts(lang, &[]), PLAIN, |s| Ok(s.into())).unwrap();
+        let expected = scalar_slice(text, range).unwrap().into();
+        let f = Focus { from: range[0], to: range[1], expected };
+        let heard = words.iter().map(|&(s,a,b)| (s.into(),a,b)).collect::<Vec<_>>();
+        let cut = Some([0., 4.]);
+        let cmp = line::compare(&p, &heard, cut, cut).unwrap();
+        cmp.contains_focus(&f, 1000, clicked)
+    };
+    let ru = [("да",0.,0.2),("какая",0.2,0.6),("разница",0.8,1.2)];
+    assert!(check("ru", "Да какая разница?", &ru, [3,16], 800));
+    assert!(check("ru", "Да какая разница?", &ru, [3,16], 200));
+    for f in [199,600,799,1200] {
+        assert!(!check("ru", "Да какая разница?", &ru, [3,16], f));
+    }
+    let repeated = [("не",0.,0.2),("надо",0.2,0.6),("не",0.8,1.),("надо",1.,1.2)];
+    assert!(check("ru","Не надо, не надо.",&repeated,[9,16],850));
+    assert!(!check("ru","Не надо, не надо.",&repeated,[9,16],50));
+    assert!(!check("ru","Не надо, не надо.",&repeated,[0,16],850));
+    assert!(!check("ru","Не надо, не надо.",&repeated[1..],[9,16],850));
+    assert!(!check("ru","Да, какая разница?",&ru,[0,9],300));
+    let punct = [("да",0.,0.15),(",",0.15,0.2),("какая",0.2,0.6),("разница",0.8,1.2)];
+    assert!(!check("ru","Да какая разница?",&punct,[0,8],300));
+    // Exact wording, two joined Han words and one separate word.
+    let zh = [("把信",0.,0.3),("放在",0.4,0.7),("桌上",0.75,1.)];
+    assert!(check("zh","把信放在桌上。",&zh,[0,4],450));
+    assert!(!check("zh","把信放在桌上。",&zh,[1,4],450));
+    assert!(!check("zh","把信放在桌上。",&zh,[0,3],450));
+    assert!(!check("zh","把信放在桌上。",&zh,[0,4],300));
+    assert!(!check("zh","把心放在桌上。",&zh,[0,4],450));
+}
+
 fn entry(from: &str, to: &str) -> Entry {
     Entry {
         id: from.into(),

@@ -589,16 +589,7 @@ fn recheck(r: &mut Review, s: &Scope, v: &Value) -> Result<Value, Error> {
             last = Some((f.to, anchor.audio_frame));
         } else {
             r.src.projection.focus(f).map_err(invalid)?;
-            let clicked = required.iter().any(|t| {
-                t["expected"] == json!(f)
-                    && t["from"]
-                        .as_u64()
-                        .is_some_and(|x| x <= u64::from(anchor.audio_frame))
-                    && t["to"]
-                        .as_u64()
-                        .is_some_and(|x| x >= u64::from(anchor.audio_frame))
-            });
-            if !clicked {
+            if !c.contains_focus(f, a.sample_rate, anchor.audio_frame) {
                 return Err(Error::Sample("ambiguous_alignment".into()));
             }
         }

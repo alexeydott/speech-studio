@@ -1649,7 +1649,22 @@ async fn inherited_apply_opens_private_and_retained_line_in_both_pilot_languages
             let sid = sample["sample_id"].as_str().unwrap();
             let raw = line::fixture_review(&st,&editor,&scope,&bid,&profile,sid,false,text,words.clone()).unwrap();
             assert_eq!(raw["issues"],json!([]),"{lang}: {raw}");
-            let rechecked = call(&app,post("line/recheck"),Body::from(check(&raw,rev).to_string()),StatusCode::OK).await;
+            let mut selected = check(&raw,rev);
+            let phrase = if lang == "ru" { "Мама мыла" } else { "把信放在" };
+            let focus = json!({"kind":"focus",
+                "selection":{"from":0,"to":phrase.chars().count(),"expected":phrase},
+                "audioFrame":9600});
+            selected["anchors"].as_array_mut().unwrap().push(focus);
+            // Neither the right edge of the first word nor a frame in the
+            // intervening silence cites audible evidence for this phrase.
+            for rejected in [4800,7000,13200] {
+                let mut outside = selected.clone();
+                outside["request_id"] = json!(Uuid::new_v4().to_string());
+                outside["anchors"][1]["audioFrame"] = json!(rejected);
+                call(&app,post("line/recheck"),Body::from(outside.to_string()),StatusCode::UNPROCESSABLE_ENTITY).await;
+            }
+            let rechecked = call(&app,post("line/recheck"),Body::from(selected.to_string()),StatusCode::OK).await;
+            assert_eq!(rechecked["timings"], raw["timings"]);
             let mut consent=meta(rev);
             consent["review"]=rechecked["id"].clone();
             consent["language"]=json!(true);
