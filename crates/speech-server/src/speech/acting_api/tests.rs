@@ -2104,15 +2104,17 @@ async fn routed_prosody_trajectory(director: bool, listen_only: bool, compound_p
         "the check never edits the project"
     );
 
-    // Replacing the other side with same-length synthetic audio invalidates
-    // the pair even though the observed take and project revision are intact.
+    // Replacing the other side invalidates the pair even though the observed
+    // take and revision are intact. Fixed-width WAV also keeps the byte count;
+    // FLAC's lossless compression does not promise equal sizes for two tones.
     let other = names[if director { 0 } else { 1 }];
     let original_other = std::fs::read(takes.join(other)).unwrap();
     sample(other, 260.);
-    assert_eq!(
-        std::fs::metadata(takes.join(other)).unwrap().len(),
-        original_other.len() as u64
-    );
+    let replaced_other = std::fs::read(takes.join(other)).unwrap();
+    assert_ne!(replaced_other, original_other);
+    if !flac {
+        assert_eq!(replaced_other.len(), original_other.len());
+    }
     assert_eq!(
         call(&app, post(nonce), payload(rev, comparison), StatusCode::CONFLICT).await["error"],
         "acting_conflict"
