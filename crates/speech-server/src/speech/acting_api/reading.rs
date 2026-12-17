@@ -286,14 +286,16 @@ fn proposal(
     } else {
         revision(&b.id, text)
     };
-    let projection = if !review {
+    // Validate the pure normalization map even for manual ranges that
+    // cannot be rendered, so a grouped number cannot be split at whitespace.
+    let projection = if !review || !segments.is_empty() {
         Some(
             super::super::jobs::acting::author_projection(
                 &api::paths(st),
                 p,
                 b,
                 text,
-                engine_code.ok_or(Error::Invalid)?,
+                engine_code.unwrap_or(profile.id.as_str()),
             )
             .map_err(|_| reason("reading_range_invalid"))?,
         )
@@ -305,7 +307,15 @@ fn proposal(
         selected,
         approved: true,
         requires_translation: text != b.text,
-        prepared_digest: digest(projection.as_ref().map_or(text, |p| p.pronounced.as_str())),
+        prepared_digest: digest(if review {
+            text
+        } else {
+            projection
+                .as_ref()
+                .ok_or(Error::Invalid)?
+                .pronounced
+                .as_str()
+        }),
     };
     let mut speech_lang = speech.clone();
     speech_lang.engine_code = if review {
@@ -529,8 +539,8 @@ mod tests {
         (dir, st, pid, bid, p)
     }
 
-    #[test]
-    fn exact_reading_anchors_do_not_split_graphemes_numbers_markup_or_words() {
+    #[tokio::test]
+    async fn exact_reading_anchors_do_not_split_graphemes_numbers_markup_or_words() {
         let (_dir, st, pid, _, p) = setup();
         let b = p.blocks().next().unwrap();
         let old = eligible(&p, b).unwrap();
@@ -551,6 +561,19 @@ mod tests {
                 matches!(proposal(&st,&p,b,old,&scope,&v),Err(Error::Sample(code)) if code=="reading_range_invalid")
             );
         }
+        let mut single = json!({"text":"Привет.","profile":"ru@1","translation_confirmed":false});
+        assert!(matches!(
+            proposal(&st,&p,b,old,&scope,&single),
+            Err(Error::Sample(code)) if code=="translation_confirmation_required"
+        ));
+        single["translation_confirmed"] = json!(true);
+        let (accepted, output) = proposal(&st, &p, b, old, &scope, &single)
+            .unwrap_or_else(|error| panic!("checked Russian reading: {error:?}"));
+        assert_eq!(output["sourceLanguage"], "en");
+        assert_eq!(output["effectiveLanguage"], "ru");
+        assert_eq!(output["engineCode"], "ru");
+        assert_eq!(output["annotationOnly"], false);
+        assert!(accepted.next.reading.unwrap().requires_translation);
     }
 
     #[tokio::test]
