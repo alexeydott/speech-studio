@@ -104,8 +104,12 @@ pub(super) fn plan(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<Va
         drop(draft);
         let mut blocked = preview.blocked.clone();
         let character = v["edit"]["target"] == "character";
-        if character && sample.is_some() {
-            blocked.push("project_sample_requires_block".into())
+        if sample.is_some() {
+            if character {
+                blocked.push("project_sample_requires_block".into())
+            } else if preview.has_retained_line() {
+                blocked.push("manual_conflict".into())
+            }
         }
         let mut losses = preview.losses.clone();
         let axes = preview

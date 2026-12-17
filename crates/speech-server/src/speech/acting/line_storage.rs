@@ -430,6 +430,50 @@ mod tests {
             .is_err());
         let json = std::fs::read_to_string(ws.join(pid).join("project.json")).unwrap();
         assert!(!json.contains("pronunciationConfirmed") && !json.contains("languagePlanDigest"));
+
+        // Independent style edits must not detach a consented Line source.
+        use crate::speech::acting::style;
+        use serde_json::json;
+        let original = binding(&reopened, &bid).unwrap().1.clone();
+        let style: StyleRevision = serde_json::from_value(json!({
+            "id":"retained-independence","rev":1,"name":"Fixture","sampleLang":"ru",
+            "purpose":"style","features":{},"analyzerVersion":"test"
+        })).unwrap();
+        let mut latest = next;
+        for mode in ["inherit", "off", "explicit", "inherit"] {
+            let edit = serde_json::from_value(if mode == "explicit" {
+                json!({"target":"block","mode":mode,"styleRev":"retained-independence@1","unlink":false})
+            } else {
+                json!({"target":"block","mode":mode,"intensity":0.75,"unlink":false})
+            }).unwrap();
+            let plan = style::preview(ws, pid, &bid, latest, edit, Some(&style)).unwrap();
+            assert!(plan.can_apply && plan.losses.is_empty());
+            assert!(plan.has_retained_line());
+            assert_eq!(plan.binding.sample, original.sample);
+            assert_eq!(plan.binding.reading, original.reading);
+            assert_eq!(plan.binding.language_plan, original.language_plan);
+            if mode == "explicit" {
+                let mut replacement = sample.clone();
+                replacement.id = "other-style".into();
+                replacement.asset_id = Some("other-style".into());
+                replacement.purpose = Purpose::Style;
+                replacement.reading = None;
+                assert!(style::apply(ws, pid, latest, &plan, &plan.affected, Some((&replacement, &wav))).is_err());
+                assert_eq!(storage::load_with_revision(ws, pid).unwrap().1, latest);
+            }
+            style::apply(ws, pid, latest, &plan, &plan.affected, None).unwrap();
+            latest += 1;
+            assert!(load_retained(ws, pid, "unrelated", &sample.id, latest).is_err());
+            assert!(load_retained(ws, pid, &bid, &sample.id, latest - 1).is_err());
+            let result = load_retained(ws, pid, &bid, &sample.id, latest);
+            if mode == "off" {
+                assert!(result.is_err(), "disabled Line cannot be reopened");
+            } else {
+                let actual = result.unwrap();
+                assert_eq!(actual.sample, sample);
+                assert_eq!(actual.wav, wav);
+            }
+        }
     }
 
     #[test]

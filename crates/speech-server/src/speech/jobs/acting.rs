@@ -778,6 +778,12 @@ fn preview_impl(
         proposed_key,
     };
     let mut inherited = o.binding.clone();
+    // Keep the retained reference in the binding that Accept will write, but
+    // it is not a sample for an ordinary style render. In particular, it must
+    // not enter the compiled style plan or its voice conditioning.
+    if review.is_none() && inherited.sample.as_ref().is_some_and(|r| r.purpose == Purpose::Line) {
+        inherited.sample = None;
+    }
     if reference_review.is_some() {
         inherited.reference_mode = Some(mode);
         inherited.language_plan = Some(lang.clone());
@@ -793,8 +799,7 @@ fn preview_impl(
         .map(String::as_str)
         .collect::<Vec<_>>();
     let sample = session.as_deref().or_else(|| {
-        o.binding
-            .sample
+        inherited.sample
             .as_ref()
             .and_then(|r| perf.samples.iter().flatten().find(|s| s.id == r.id))
     });

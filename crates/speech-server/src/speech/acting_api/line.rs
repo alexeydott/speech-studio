@@ -1255,5 +1255,21 @@ mod tests {
                 .blocks()
                 .all(|b| b.takes.is_empty())
         );
+
+        // A style render is separate from the retained Line input. Its
+        // prepared binding must still preserve the reference for Accept.
+        let edit = serde_json::from_value(json!({
+            "target":"block","mode":"inherit","intensity":0.75,"unlink":false
+        })).unwrap();
+        let style = crate::speech::acting::style::preview(
+            &st.workspace, &pid, &bid, s.expected_revision, edit, None,
+        ).unwrap();
+        let prepared = render::prepare(&st, &editor, &s, &style, "style", None, None, None).unwrap();
+        assert_eq!(prepared.plan.route, Route::TtsStyle);
+        assert!(prepared.plan.sample.is_none());
+        assert_eq!(prepared.binding().sample.as_ref().unwrap().id, id);
+        assert!(!prepared.plan.snapshot.references.iter().any(|hash| {
+            hash == &editor.line.lock().unwrap().review.as_ref().unwrap().sample.audio.hash
+        }));
     }
 }
