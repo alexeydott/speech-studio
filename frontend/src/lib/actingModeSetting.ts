@@ -47,7 +47,7 @@ export const actingModeSetting = {
     // This desktop credential must never follow a config override or redirect.
     const response = await apiFetch("/settings/acting", {
       method:"PUT", redirect:"error", credentials:"same-origin",
-      headers:{"content-type":"application/json","X-Speech-Settings-Token":token},
+      headers:{"content-type":"application/json","x-speech-settings-token":token},
       body:JSON.stringify({enabled}),
     });
     if (!response.ok) throw new Error("acting mode save");

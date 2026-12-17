@@ -4,7 +4,11 @@ import { useTranslation } from "react-i18next";
 import { actingModeSetting, type ActingModeStatus } from "../../lib/actingModeSetting";
 import SettingSwitch from "./SettingSwitch";
 
-type Failure = "unavailable" | "saveFailed";
+const failureKey = {
+  unavailable: "actingModeSetting.unavailable",
+  save: "actingModeSetting.saveFailed",
+} as const;
+type Failure = typeof failureKey[keyof typeof failureKey];
 
 export default function ActingModeSetting() {
   const { t } = useTranslation();
@@ -20,7 +24,7 @@ export default function ActingModeSetting() {
     void actingModeSetting.get(controller.signal).then(result => {
       if (!controller.signal.aborted) setValue(result);
     }, () => {
-      if (!controller.signal.aborted) setError("unavailable");
+      if (!controller.signal.aborted) setError(failureKey.unavailable);
     }).finally(() => {
       if (!controller.signal.aborted) setPending(false);
     });
@@ -37,7 +41,7 @@ export default function ActingModeSetting() {
       const result = await actingModeSetting.set(!value.enabled);
       if (!stillHere.aborted) setValue(result);
     } catch {
-      if (!stillHere.aborted) setError("saveFailed");
+      if (!stillHere.aborted) setError(failureKey.save);
     } finally {
       writing.current = false;
       if (!stillHere.aborted) setPending(false);
@@ -52,6 +56,6 @@ export default function ActingModeSetting() {
     {value && !value.canWrite && <p className="px-3 pb-2 text-xs text-[var(--color-muted)]">{t("actingModeSetting.desktopOnly")}</p>}
     {value?.partial && <p className="px-3 pb-2 text-xs text-[var(--color-muted)]">{t("actingModeSetting.partial")}</p>}
     {value?.restartRequired && <p role="status" className="px-3 pb-2 text-xs text-[var(--color-warn)]">{t("actingModeSetting.restart")}</p>}
-    {error && <p role="alert" className="px-3 pb-2 text-xs text-[var(--color-warn)]">{t(`actingModeSetting.${error}`)}</p>}
+    {error && <p role="alert" className="px-3 pb-2 text-xs text-[var(--color-warn)]">{t(error)}</p>}
   </div>;
 }

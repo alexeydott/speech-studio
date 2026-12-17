@@ -3492,7 +3492,7 @@
     "unverified": "Non vérifié.",
     "noCompounds": "Aucune frontière de mot composé ne peut être vérifiée dans cette lecture.",
     "punctuation": "Ponctuation juste après les mots composés (, : ;)",
-    "interval": "{{from}}–{{to}} s",
+    "interval": "de {{from}} à {{to}} s",
     "rhythm": "Rythme",
     "activeSpan": "Intervalle sonore :",
     "stableQuiet": "Intervalles de silence stables : {{count}}",
