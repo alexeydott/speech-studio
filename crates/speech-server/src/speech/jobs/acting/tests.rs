@@ -945,7 +945,10 @@ fn line_fixture_with_similarity(
     hash.update(b"pcm_s16le_mono\0");
     hash.update(SR.to_le_bytes());
     for n in 0..(3 * SR) {
-        let v = (n as f32 * 0.042).sin().mul_add(2500., 0.) as i16;
+        // Physical quiet in the two synthetic source intervals. The mock
+        // ASR clock alone does not establish these source targets.
+        let v = if (SR/5..SR/2).contains(&n) || (7*SR/10..SR).contains(&n) { 0 }
+            else { (n as f32 * 0.042).sin().mul_add(2500., 0.) as i16 };
         writer.write_sample(v).unwrap();
         hash.update(v.to_le_bytes());
     }
@@ -1038,6 +1041,18 @@ fn line_fixture_with_similarity(
     (s, o, sample, bytes.into_inner(), receipt, mapping)
 }
 
+fn source_witness_fixture(receipt: LineReviewReceipt, bytes: &[u8]) -> LineReviewEvidence {
+    let a=&receipt.context.audio;
+    let waveform=crate::performance::prosody_qc::source_pause::SourcePause::read(
+        bytes, a.sample_rate, a.from, a.to, || false).unwrap();
+    let cores = receipt.anchors.iter().map(|anchor| {
+        let i=receipt.units.iter().rposition(|u|u.source[1]==anchor.after).unwrap();
+        let (l,r)=(receipt.units[i].frames,receipt.units[i+1].frames);
+        waveform.core(l,r,[l[1],r[0]],anchor.frame).unwrap()
+    }).collect::<Vec<_>>();
+    LineReviewEvidence::from_server_review(receipt).unwrap().with_source_pauses(&cores).unwrap()
+}
+
 #[test]
 fn reviewed_line_uses_character_voice_and_publishes_measured_timing() {
     reviewed_line_timing(1. / 3., 0.5, 0., true, false, true);
@@ -1087,7 +1102,7 @@ fn reviewed_line_timing(
         atomic::{AtomicBool, Ordering},
         Arc,
     };
-    let (s, o, _, _, mut receipt, mapping) = line_fixture(Storage::Project);
+    let (s, o, _, bytes, mut receipt, mapping) = line_fixture(Storage::Project);
     if mixed {
         receipt.anchors.push(LineAnchor {
             after: receipt.units[1].source[1],
@@ -1098,7 +1113,7 @@ fn reviewed_line_timing(
     let alive = Arc::new(AtomicBool::new(true));
     let flag = alive.clone();
     let proof = LineProof {
-        evidence: Arc::new(LineReviewEvidence::from_server_review(receipt).unwrap()),
+        evidence: Arc::new(source_witness_fixture(receipt, &bytes)),
         audio: Arc::new(move |paths, pid, s| {
             if !flag.load(Ordering::Acquire) {
                 return Err(stale());
@@ -1215,7 +1230,7 @@ fn reviewed_line_qc_allows_only_the_fresh_inserted_boundary() {
         let alive = Arc::new(AtomicBool::new(true));
         let witness = alive.clone();
         let proof = LineProof {
-            evidence: Arc::new(LineReviewEvidence::from_server_review(receipt).unwrap()),
+            evidence: Arc::new(source_witness_fixture(receipt, &sample_bytes)),
             audio: Arc::new(move |_, _, sample| {
                 if !witness.load(Ordering::Acquire) {
                     return Err(stale());
@@ -1625,7 +1640,7 @@ fn session_fixture_with_similarity(similarity: bool) -> (
     let alive = Arc::new(AtomicBool::new(true));
     let a = alive.clone();
     let proof = SessionLineProof {
-        evidence: Arc::new(LineReviewEvidence::from_server_review(receipt).unwrap()),
+        evidence: Arc::new(source_witness_fixture(receipt, &bytes)),
         sample,
         audio: Arc::new(move |_, _, sample| {
             if !a.load(Ordering::Acquire) {

@@ -27,6 +27,18 @@ line plus the exact TextRevision. Do not switch it to style or register a voice.
   where the operator pointed, not speech activity on each frame or whether a listener
   heard the intended emphasis. Reopening a retained recording does not reapprove its
   old focus: explicitly select the phrase on the new review.
+  For a recorded pause, first establish two distinct adjacent observed words.
+  The marked native frame must lie inside a single quiet core shared by the
+  three existing relative loudness masks, wholly inside that exact word gap.
+  Both neighboring words need measured activity. A loud gap, competing quiet
+  intervals, clipping, an exclusive right edge, or absent evidence does not
+  establish a pause. `source_pause_unverified` means listen, choose another
+  point or remove it; the audio and saved decisions have not changed. The
+  previous provisional render ticket no longer applies. The naturally
+  measured target comes from the quiet core, not the length between ASR
+  timestamps. Explicit authored durations remain distinct; a marked comma
+  or compound never authorizes shortening the source. This check does not
+  verify the rendered take, stress, tone or the listener's judgment.
   A review may explicitly advertise
   canEditTranscript:true for lexical-equivalent formatting corrections before
   retention only. Submit original timing rows and an empty anchor list.

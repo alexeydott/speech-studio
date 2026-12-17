@@ -372,7 +372,7 @@ impl LineProof {
             }
         }
         let mut goals = Vec::new();
-        for a in &receipt.anchors {
+        for (index, a) in receipt.anchors.iter().enumerate() {
             projection
                 .pause(a.after)
                 .map_err(|s| fail(s, Reason::AmbiguousRange))?;
@@ -386,9 +386,10 @@ impl LineProof {
             if !(left.frames[1]..=right.frames[0]).contains(&a.frame) {
                 return Err(ambiguous());
             }
-            let ms = (f64::from(right.frames[0] - left.frames[1]) * 1000.
-                / f64::from(sample.audio.sample_rate))
-            .round() as u32;
+            let [from, to] = self.evidence.source_pause(index).ok_or_else(ambiguous)?;
+            // This natural target is the observed common quiet, not the ASR
+            // word gap. An explicit user duration below remains a separate goal.
+            let ms = (u64::from(to - from) * 1000 / u64::from(sample.audio.sample_rate)) as u32;
             let ms = d
                 .binding
                 .pauses

@@ -1621,10 +1621,15 @@ async fn inherited_apply_opens_private_and_retained_line_in_both_pilot_languages
         assert!(view["reading"]["languages"]["sampleLang"].is_null());
         let reading = view["reading"]["reading"].clone();
         assert_eq!(reading, json!(old_reading.selected));
-        let words = vec![(units[0].into(),0.05,0.2),(units[1].into(),0.4,0.55),(units[2].into(),0.7,0.9)];
+        let words = vec![(units[0].into(),0.05,0.2),(units[1].into(),0.4,0.55),(units[2].into(),0.63,0.9)];
         let phrase = if lang == "ru" { "Мама мыла" } else { "把信放在" };
         let focus_key = format!("focus:0:{}", phrase.chars().count());
-        let wav = crate::audio::wavio::encode_wav(&pcm,24000,1);
+        // Real quiet only inside the first word boundary; the second
+        // reported interval is deliberately loud. The independent character
+        // fixture above is not used as the source recording.
+        let mut recorded = pcm.clone();
+        recorded[5280..9120].fill(0.); // 220..380 ms, original frames
+        let wav = crate::audio::wavio::encode_wav(&recorded,24000,1);
         let scope = Scope {pid:pid.clone(),owner:editor.nonce,expected_revision:rev};
         let check = |view: &Value, re: u64| {
             let mut v = meta(re);
@@ -1675,10 +1680,37 @@ async fn inherited_apply_opens_private_and_retained_line_in_both_pilot_languages
                     let ticket = editor.ticket.lock().unwrap();
                     let p = &ticket.as_ref().unwrap().plan;
                     assert_eq!(p.targets.get(&focus_key),Some(&1.));
+                    // Natural quiet 160 ms, not the 200 ms ASR word gap.
+                    assert!(p.targets.iter().any(|(k,v)|k.starts_with("pause:") && *v==160.));
                     assert_eq!(p.provenance["axis:focus"],"manual");
                     assert!(p.losses.iter().any(|s|s=="focus:manual_review_required"));
                     assert!(plan["plan"].get("targets").is_none(),"private plan remains redacted");
                 }
+                // All words still match, but the asserted 80 ms from 0.55
+                // to 0.63 is loud. Real/source analogue is explicitly in
+                // the acceptance notes; no private WAV is embedded here.
+                let mut loud=check(&rechecked,rev);
+                let last_of_middle = rechecked["timings"].as_array().unwrap().iter()
+                    .rfind(|t|t["to"]==13200).unwrap()["expected"].clone();
+                loud["anchors"]=json!([{"kind":"pause","selection":last_of_middle,"audioFrame":14160}]);
+                let failed=call(&app,post("line/recheck"),Body::from(loud.to_string()),StatusCode::UNPROCESSABLE_ENTITY).await;
+                assert_eq!(failed["error"],"source_pause_unverified");
+                assert!(editor.ticket.lock().unwrap().is_none());
+                consent["request_id"]=json!(Uuid::new_v4().to_string());
+                let denied=call(&app,post("line/audition/plan"),Body::from(consent.to_string()),StatusCode::UNPROCESSABLE_ENTITY).await;
+                assert_eq!(denied["error"],"source_pause_unverified");
+                assert_eq!(std::fs::read(&project_file).unwrap(),before);
+                // Omitting the disputed pause lets the person review the
+                // separate focus. No previous recording or decision changed.
+                let mut only_focus = check(&rechecked,rev);
+                only_focus["anchors"]=json!([only_focus["anchors"][1].clone()]);
+                let new_read=call(&app,post("line/recheck"),Body::from(only_focus.to_string()),StatusCode::OK).await;
+                consent["review"]=new_read["id"].clone();
+                consent["request_id"]=json!(Uuid::new_v4().to_string());
+                let again=call(&app,post("line/recheck"),Body::from(check(&new_read,rev).to_string()),StatusCode::OK).await;
+                consent["review"]=again["id"].clone();
+                let listen_only=call(&app,post("line/audition/plan"),Body::from(consent.to_string()),StatusCode::OK).await;
+                assert_eq!(listen_only["listenOnly"], true);
                 consent["request_id"]=json!(Uuid::new_v4().to_string());
                 consent["confirmed"]=json!(true);
                 call(&app,post("line/retain"),Body::from(consent.to_string()),StatusCode::FORBIDDEN).await;

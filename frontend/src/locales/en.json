@@ -125,6 +125,7 @@
     "sessionOnly": "This session recording is review-only and cannot produce a take.",
     "reopened": "Saved project recording. Analyze and confirm it again before generating a take.",
     "recheckRequired": "The recording must be checked again. Editing words or timings cannot confirm a mismatch.",
+    "sourcePauseUnverified": "The recording does not confirm a quiet pause at this mark. Listen to the two words, then choose another point or remove the mark. The audio has not changed.",
     "pronunciationRequired": "Confirm the spoken language and pronunciation first.",
     "wer": "Word error rate: {{percent}}%",
     "cer": "Character error rate: {{percent}}%",

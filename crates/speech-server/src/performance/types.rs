@@ -643,7 +643,7 @@ impl ScenePlan {
 
 /// Internal witness created only from a completed server review, not an HTTP DTO or
 /// a project/archive field. A decoded receipt is never a witness on its own.
-pub(crate) struct LineReviewEvidence(LineReviewReceipt, Vec<usize>);
+pub(crate) struct LineReviewEvidence(LineReviewReceipt, Vec<usize>, Vec<[u32; 2]>);
 
 impl std::fmt::Debug for LineReviewEvidence {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -711,7 +711,7 @@ impl LineReviewEvidence {
         }) {
             return Err(Invalid);
         }
-        Ok(Self(receipt, word_groups))
+        Ok(Self(receipt, word_groups, Vec::new()))
     }
 
     #[cfg(test)]
@@ -726,6 +726,22 @@ impl LineReviewEvidence {
         }).collect();
         Self::from_recognized_review(receipt, word_groups)
     }
+
+    /// Server-only acoustic observations on the very WAV bound by the receipt.
+    /// No persisted or wire value can manufacture a source-pause duration.
+    pub(crate) fn with_source_pauses(mut self, cores: &[[u32; 2]]) -> Result<Self, Status> {
+        if self.0.anchors.len() != cores.len() { return Err(Inapplicable); }
+        for (anchor, &[a, b]) in self.0.anchors.iter().zip(cores) {
+            let units = &self.0.units;
+            let i = units.iter().rposition(|u| u.source[1] == anchor.after).ok_or(Inapplicable)?;
+            let right = units.get(i + 1).ok_or(Inapplicable)?;
+            if self.1[i].checked_add(1) != Some(self.1[i + 1]) || a < units[i].frames[1]
+                || b > right.frames[0] || !(a..b).contains(&anchor.frame) { return Err(Inapplicable); }
+        }
+        self.2 = cores.to_vec();
+        Ok(self)
+    }
+    pub(crate) fn source_pause(&self, index: usize) -> Option<[u32; 2]> { self.2.get(index).copied() }
 
     pub(crate) fn contains_focus(&self, f: &Focus) -> bool {
         super::focus_range::covers(self.0.units.iter().zip(&self.1)
