@@ -56,6 +56,19 @@ fn seed_binding(p: &mut SpeechProject, bid: &str, seed: &LineSeed) -> Result<(),
     {
         return Err(STALE.into());
     }
+    let old = p.performance.iter().flat_map(|x| x.bindings.iter().flatten())
+        .find(|b| b.block_id == bid);
+    let line_bootstrap = old.is_some_and(|b| {
+        if !super::language::line_bootstrap_allowed(p, block, b) {
+            return false;
+        }
+        let profile = format!("{}@{}", seed.language_plan.profile.id, seed.language_plan.profile.version);
+        let sample_lang = seed.language_plan.sample_lang.as_ref().map(|l| l.effective.as_str());
+        // The API and the writer share the same derivation. An arbitrary LineSeed
+        // cannot change the prior reading or pick a conflicting language/profile.
+        super::language::resolve_line(p, block, b, sample_lang, &profile)
+            .ok().as_ref() == Some(&seed.language_plan)
+    });
     let perf = p.performance.get_or_insert_with(|| Performance {
         schema: Version,
         characters: None,
@@ -90,10 +103,10 @@ fn seed_binding(p: &mut SpeechProject, bid: &str, seed: &LineSeed) -> Result<(),
     };
     if binding.mode == Mode::Off
         || binding.reading.as_ref().is_some_and(|r| r != &seed.reading)
-        || binding
+        || (!line_bootstrap && binding
             .language_plan
             .as_ref()
-            .is_some_and(|l| l != &seed.language_plan)
+            .is_some_and(|l| l != &seed.language_plan))
     {
         return Err(STALE.into());
     }

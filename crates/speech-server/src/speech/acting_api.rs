@@ -192,6 +192,13 @@ fn enabled() -> Router<AppState> {
 }
 fn configured(line_enabled: bool) -> Router<AppState> {
     let capture = Capture::new();
+    configured_runtime(Arc::new(Runtime {
+        sessions: Sessions::new(capture.clone(), line_enabled),
+        capture,
+    }))
+}
+
+fn configured_runtime(runtime: Arc<Runtime>) -> Router<AppState> {
     Router::new()
         .route("/projects/{pid}/performance", get(open))
         .route("/projects/{pid}/performance/status", get(status))
@@ -207,10 +214,7 @@ fn configured(line_enabled: bool) -> Router<AppState> {
                 .delete(remove)
                 .layer(DefaultBodyLimit::max(128 * 1024)),
         )
-        .layer(Extension(Arc::new(Runtime {
-            sessions: Sessions::new(capture.clone(), line_enabled),
-            capture,
-        })))
+        .layer(Extension(runtime))
         .layer(axum::middleware::map_response(
             |mut r: Response| async move {
                 r.headers_mut().insert(

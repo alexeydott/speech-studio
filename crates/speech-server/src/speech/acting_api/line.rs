@@ -928,6 +928,31 @@ pub(super) fn check_target(e: &Editor, token: &str, v: &Value) -> Result<Option<
 }
 
 #[cfg(test)]
+pub(super) fn fixture_review(
+    st: &AppState,
+    e: &Editor,
+    s: &Scope,
+    bid: &str,
+    profile: &str,
+    sample_id: &str,
+    retained: bool,
+    text: &str,
+    words: Vec<(String, f64, f64)>,
+) -> Result<Value, Error> {
+    let (sample, _) = audio(st, e, s, bid, sample_id, retained)?;
+    let src = source(st, s, bid, profile, Some(&sample.sample_lang))?;
+    let review = Review {
+        current: Arc::new(AtomicBool::new(true)),
+        id: sid(),
+        rev: s.expected_revision,
+        src, sample, retained, text: text.into(), words, anchors: vec![],
+    };
+    let view = review.view(s)?;
+    e.line.lock().map_err(|_| Error::Busy)?.review = Some(review);
+    Ok(view)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     const FIRST: &str = "\u{41c}\u{430}\u{43c}\u{430}";

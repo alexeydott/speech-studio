@@ -2,7 +2,7 @@
 use crate::{
     engines,
     performance::types::{
-        BlockBinding, Language, LanguagePlan, LanguageSource, ReadingProfile, digest,
+        BlockBinding, Language, LanguagePlan, LanguageSource, Mode, ReadingProfile, digest,
     },
     speech::project::{Block, SpeechProject},
 };
@@ -404,6 +404,35 @@ fn checked_line_script(id: &str, text: &str) -> bool {
         }
 }
 
+// A managed Inherit Apply may store the default reading and the same ordinary
+// language resolution as a new block. Reconstruct rather than trusting a
+// "legacy-reading" label to authorize replacing a previously checked plan.
+pub(super) fn line_bootstrap_allowed(
+    project: &SpeechProject,
+    block: &Block,
+    binding: &BlockBinding,
+) -> bool {
+    let (Some(prior), Some(reading)) = (&binding.language_plan, &binding.reading) else {
+        return false;
+    };
+    if binding.mode != Mode::Inherit
+        || binding.sample.is_some()
+        || binding.intent.is_some()
+        || binding.reference_mode.is_some()
+        || block.match_previous
+        || !block.direction.trim().is_empty()
+        || !reading.approved
+        || reading.requires_translation
+        || reading.original != reading.selected
+        || project.reading_text(&reading.original).ok() != Some(block.text.as_str())
+    {
+        return false;
+    }
+    let mut plain = binding.clone();
+    plain.language_plan = None;
+    resolve(project, block, &plain, None).ok().as_ref() == Some(prior)
+}
+
 /// Bootstrap only after explicit user selection of a registered pilot profile.
 /// This neither confirms pronunciation nor admits a model to line rendering.
 pub(crate) fn resolve_line(
@@ -414,7 +443,14 @@ pub(crate) fn resolve_line(
     profile_id: &str,
 ) -> Result<LanguagePlan, String> {
     let profile = line_profile(profile_id).ok_or("missing_profile")?;
-    let mut plan = resolve(project, block, binding, sample_lang)?;
+    let bootstrap = line_bootstrap_allowed(project, block, binding);
+    let mut plan = if bootstrap {
+        let mut plain = binding.clone();
+        plain.language_plan = None;
+        resolve(project, block, &plain, sample_lang)?
+    } else {
+        resolve(project, block, binding, sample_lang)?
+    };
     let selected = match &binding.reading {
         Some(reading) => {
             let original = project
@@ -435,7 +471,7 @@ pub(crate) fn resolve_line(
         }
         None => block.text.as_str(),
     };
-    if binding.language_plan.is_some()
+    if binding.language_plan.is_some() && !bootstrap
         && (plan.profile.id != profile.id
             || plan.profile.version != profile.version
             || plan.profile.alignment_unit != profile.alignment_unit
@@ -476,7 +512,7 @@ pub(crate) fn resolve_line(
     if code != profile.id || (!engine.languages.is_empty() && !engine.languages.contains(&code)) {
         return Err("wrong_language".into());
     }
-    if binding.language_plan.is_none() {
+    if binding.language_plan.is_none() || bootstrap {
         plan.profile = profile;
     }
     Ok(plan)
@@ -559,6 +595,44 @@ mod line_tests {
             resolve_line(&project, &block, &binding, None, "zh@1").unwrap_err(),
             "wrong_language"
         );
+    }
+
+    #[test]
+    fn only_a_current_unmodified_ordinary_seed_can_bootstrap_line() {
+        let (mut project, mut block, mut binding) = fixture("ru", "Мама мыла раму.");
+        let hash = digest(&block.text);
+        project.reading_revisions.insert("b1@1".into(), block.text.clone());
+        binding.reading = Some(from_value(json!({
+            "original":{"id":"b1","rev":1,"digest":hash},
+            "selected":{"id":"b1","rev":1,"digest":hash},
+            "preparedDigest":hash, "requiresTranslation":false,"approved":true
+        })).unwrap());
+        let ordinary = resolve(&project,&block,&binding,None).unwrap();
+        binding.language_plan = Some(ordinary.clone());
+        assert!(line_bootstrap_allowed(&project,&block,&binding));
+        assert_eq!(resolve_line(&project,&block,&binding,Some("ru"),"ru@1").unwrap()
+            .sample_lang.unwrap().effective,"ru");
+        assert_eq!(binding.language_plan.as_ref(),Some(&ordinary));
+        assert!(resolve_line(&project,&block,&binding,Some("zh"),"ru@1").is_err());
+
+        let mut bad = binding.clone();
+        bad.language_plan.as_mut().unwrap().profile.rules.push("custom".into());
+        assert!(!line_bootstrap_allowed(&project,&block,&bad));
+        assert_eq!(resolve_line(&project,&block,&bad,None,"ru@1").unwrap_err(),"missing_profile");
+        bad = binding.clone();
+        let prior = bad.language_plan.as_mut().unwrap();
+        prior.segments.push(crate::performance::types::Segment {
+            from:0,to:4,expected:"Мама".into(),
+            text_lang:prior.text_lang.clone(), speech_lang:prior.speech_lang.clone(),profile:prior.profile.clone(),
+        });
+        assert!(!line_bootstrap_allowed(&project,&block,&bad));
+        assert!(resolve_line(&project,&block,&bad,None,"ru@1").is_err());
+        project.settings.lang = "zh".into();
+        assert!(!line_bootstrap_allowed(&project,&block,&binding));
+        assert!(resolve_line(&project,&block,&binding,None,"ru@1").is_err());
+        project.settings.lang = "ru".into();
+        block.text.push('!');
+        assert_eq!(resolve_line(&project,&block,&binding,None,"ru@1").unwrap_err(),"stale_source");
     }
 
     #[test]

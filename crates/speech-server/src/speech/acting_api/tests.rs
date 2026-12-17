@@ -1419,3 +1419,164 @@ async fn applied_inherit_retains_checked_original_for_batch_preview_but_not_afte
     );
     assert!(st.jobs.list(Some(&pid)).await.is_empty());
 }
+
+#[tokio::test]
+async fn inherited_apply_opens_private_and_retained_line_in_both_pilot_languages() {
+    // All operations use the real router and storage. Only the recognizer
+    // output is supplied synthetically; no binary marker is ever loaded.
+    for (lang, text, units) in [
+        ("ru", "Мама мыла раму.", ["Мама", "мыла", "раму"]),
+        ("zh", "把信放在桌上。", ["把信", "放在", "桌上"]),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let mut st = AppState::new(temp.path());
+        st.models_root = temp.path().join("models");
+        st.voices_dir = temp.path().join("voices");
+        let marker = |path: std::path::PathBuf| {
+            assert!(path.starts_with(temp.path()));
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"fixture only").unwrap();
+        };
+        use crate::engines::{acpp, models};
+        use dub_asr::tcpp as tcpp_asr;
+        marker(st.models_root.join("drama3/layer39.safetensors"));
+        marker(models::drama_dll(&st.models_root));
+        marker(tcpp_asr::helper_path(&st.models_root, &tcpp_asr::VAD));
+        marker(tcpp_asr::engine_dir(&st.models_root, tcpp_asr::Build::Cpu).join(tcpp_asr::LIBRARY));
+        marker(acpp::exe(temp.path(), acpp::build_for("cpu").unwrap()));
+        marker(st.models_root.join("crisperwhisper2-turbo/model.safetensors"));
+        std::fs::write(st.models_root.join("active.json"),
+            r#"{"asr_engine":"whisper","asr_backend":"cpu","local_backend":"cpu"}"#).unwrap();
+        std::fs::create_dir_all(&st.voices_dir).unwrap();
+        let pcm: Vec<_> = (0..24_000).map(|i| (i as f32 * 0.1).sin() * 0.2).collect();
+        crate::audio::wavio::write_mono_f32(&st.voices_dir.join("Synthetic.wav"), &pcm, 24_000)
+            .unwrap();
+        crate::voices::write_transcript(&st.voices_dir, "Synthetic", text).unwrap();
+        let pid = Uuid::new_v4().simple().to_string();
+        let mut project = project::from_text("Test", text, "A");
+        project.settings.lang = lang.into();
+        project.settings.engine = "drama3".into();
+        project.settings.voice = Some("Synthetic".into());
+        project.settings.auto_stress = false;
+        let bid = project.blocks().next().unwrap().id.clone();
+        storage::save(&st.workspace, &pid, &project).unwrap();
+
+        let capture = Capture::new();
+        let rt = Arc::new(Runtime { sessions: Sessions::new(capture.clone(), true), capture });
+        let app = configured_runtime(rt.clone()).with_state(st.clone());
+        let path = format!("/projects/{pid}/performance");
+        let win = Uuid::new_v4().to_string();
+        let editor_id = Uuid::new_v4().to_string();
+        let req = |method: &str, uri: &str| Request::builder().method(method).uri(uri)
+            .header("host","localhost:8797").header("origin","http://localhost:8797")
+            .header("x-speech-window",&win).header("x-acting-editor",&editor_id);
+        let opened = call(&app, req("GET",&path), Body::empty(), StatusCode::OK).await;
+        let nonce = opened["nonce"].as_str().unwrap();
+        let rev = opened["revision"].as_u64().unwrap();
+        let post = |op: &str| req("POST", &format!("{path}/{op}"))
+            .header("x-acting-nonce",nonce).header("content-type","application/json");
+        let editor_request = post("line/result").body(()).unwrap();
+        let editor = rt.sessions.get(editor_request.headers(), &pid, false).unwrap();
+        let meta = |rev| json!({"request_id":Uuid::new_v4().to_string(),"expected_revision":rev,"block":bid});
+        let mut draft = meta(rev);
+        draft["edit"] = json!({"target":"block","mode":"inherit","unlink":false});
+        let draft = call(&app,post("plan"),Body::from(draft.to_string()),StatusCode::OK).await;
+        assert_eq!(draft["canAudition"],true,"{lang}: {draft}");
+        let mut apply = meta(rev);
+        apply.as_object_mut().unwrap().remove("block");
+        apply["selected_ids"] = json!([bid]);
+        apply["plan_id"] = draft["plan"]["id"].clone();
+        apply["accepted_losses"] = draft["plan"]["losses"].clone();
+        let applied = call(&app,post("apply"),Body::from(apply.to_string()),StatusCode::OK).await;
+        let rev = applied["revision"].as_u64().unwrap();
+        let project_file = st.workspace.join(&pid).join("project.json");
+        let before = std::fs::read(&project_file).unwrap();
+        let applied = storage::load(&st.workspace,&pid).unwrap();
+        let b = applied.blocks().next().unwrap();
+        let accepted = project::acting::binding(&applied,b).unwrap();
+        let old_reading = accepted.reading.clone().unwrap();
+        assert_eq!(accepted.language_plan.as_ref().unwrap().profile.id,"legacy-reading");
+        let profile = format!("{lang}@1");
+        let mut open_line = meta(rev);
+        open_line["profile"] = json!(profile);
+        let view = call(&app,post("line/reading"),Body::from(open_line.to_string()),StatusCode::OK).await;
+        assert_eq!(view["reading"]["languages"]["profile"]["id"],lang);
+        assert!(view["reading"]["languages"]["sampleLang"].is_null());
+        let reading = view["reading"]["reading"].clone();
+        assert_eq!(reading, json!(old_reading.selected));
+        let words = vec![(units[0].into(),0.05,0.2),(units[1].into(),0.4,0.55),(units[2].into(),0.7,0.9)];
+        let wav = crate::audio::wavio::encode_wav(&pcm,24000,1);
+        let scope = Scope {pid:pid.clone(),owner:editor.nonce,expected_revision:rev};
+        let check = |view: &Value, re: u64| {
+            let mut v = meta(re);
+            v["review"] = view["id"].clone();
+            v["transcript"] = view["transcript"].clone();
+            v["timings"] = json!(view["timings"].as_array().unwrap().iter().map(|t|
+                json!({"id":t["id"],"from":t["from"],"to":t["to"]})).collect::<Vec<_>>());
+            v["anchors"] = json!([{"kind":"pause","selection":view["timings"][0]["expected"],"audioFrame":7200}]);
+            v
+        };
+        let latest;
+        let mut retained_id = String::new();
+        for kind in ["session","project"] {
+            let upload=json!({"request_id":Uuid::new_v4().to_string(),"expected_revision":rev,
+                "target_block":bid,"intent":{"purpose":"line","sampleLang":lang,"storage":kind,"reading":reading,"consent":true}});
+            let mut data=format!("--test\r\nContent-Disposition: form-data; name=\"meta\"\r\n\r\n{upload}\r\n--test\r\nContent-Disposition: form-data; name=\"file\"; filename=\"sample.wav\"\r\nContent-Type: audio/wav\r\n\r\n").into_bytes();
+            data.extend(&wav);
+            data.extend(b"\r\n--test--\r\n");
+            let staged = call(&app, req("POST",&format!("{path}/upload")).header("x-acting-nonce",nonce)
+                .header("content-type","multipart/form-data; boundary=test"), Body::from(data), StatusCode::OK).await;
+            let sample = json!({"request_id":Uuid::new_v4().to_string(),"expected_revision":rev,
+                "target_block":bid,"asset":staged["assetId"],"trim":[0,24000],"consent":true});
+            let sample = call(&app,post("samples"),Body::from(sample.to_string()),StatusCode::OK).await;
+            let sid = sample["sample_id"].as_str().unwrap();
+            let raw = line::fixture_review(&st,&editor,&scope,&bid,&profile,sid,false,text,words.clone()).unwrap();
+            assert_eq!(raw["issues"],json!([]),"{lang}: {raw}");
+            let rechecked = call(&app,post("line/recheck"),Body::from(check(&raw,rev).to_string()),StatusCode::OK).await;
+            let mut consent=meta(rev);
+            consent["review"]=rechecked["id"].clone();
+            consent["language"]=json!(true);
+            consent["pronunciation"]=json!(true);
+            assert_eq!(std::fs::read(&project_file).unwrap(),before);
+            if kind=="session" {
+                let plan=call(&app,post("line/audition/plan"),Body::from(consent.to_string()),StatusCode::OK).await;
+                assert_eq!(plan["listenOnly"],true);
+                consent["request_id"]=json!(Uuid::new_v4().to_string());
+                consent["confirmed"]=json!(true);
+                call(&app,post("line/retain"),Body::from(consent.to_string()),StatusCode::FORBIDDEN).await;
+                assert_eq!(std::fs::read(&project_file).unwrap(),before);
+            } else {
+                consent["confirmed"]=json!(false);
+                call(&app,post("line/retain"),Body::from(consent.to_string()),StatusCode::FORBIDDEN).await;
+                assert_eq!(std::fs::read(&project_file).unwrap(),before);
+                consent["request_id"]=json!(Uuid::new_v4().to_string());
+                consent["confirmed"]=json!(true);
+                let result = call(&app,post("line/retain"),Body::from(consent.to_string()),StatusCode::OK).await;
+                assert_eq!(result["revision"],rev+1);
+                retained_id = sid.into();
+            }
+        }
+        latest = storage::load_with_revision(&st.workspace,&pid).unwrap();
+        assert_eq!(latest.1,rev+1);
+        let b=latest.0.blocks().next().unwrap();
+        assert!(b.takes.is_empty());
+        let binding=project::acting::binding(&latest.0,b).unwrap();
+        assert_eq!(*binding.reading.as_ref().unwrap(),old_reading);
+        let kept=binding.language_plan.as_ref().unwrap();
+        assert_eq!(kept.profile.id,lang);
+        assert_eq!(kept.sample_lang.as_ref().unwrap().effective,lang);
+        // Reopening never trusts the earlier transient review, and doesn't upgrade
+        // or rewrite the already verified retained plan.
+        let prior = std::fs::read(&project_file).unwrap();
+        let scope=Scope{expected_revision:latest.1,..scope};
+        let fresh=line::fixture_review(&st,&editor,&scope,&bid,&profile,&retained_id,true,text,words).unwrap();
+        let rechecked=call(&app,post("line/recheck"),Body::from(check(&fresh,scope.expected_revision).to_string()),StatusCode::OK).await;
+        let mut req=meta(scope.expected_revision);
+        req["review"]=rechecked["id"].clone();
+        req["language"]=json!(true); req["pronunciation"]=json!(true);
+        let plan=call(&app,post("line/plan"),Body::from(req.to_string()),StatusCode::OK).await;
+        assert_eq!(plan["canAudition"],true);
+        assert_eq!(plan["plan"]["snapshot"]["languagePlan"],json!(kept));
+        assert_eq!(std::fs::read(&project_file).unwrap(),prior);
+    }
+}
