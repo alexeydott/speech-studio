@@ -119,8 +119,8 @@ it("requires fresh review of transcript and manually projected scalar anchors", 
   const m = await mount(s);
   await m.capture();
   await m.click("actingLine.align");
-  const prepared = [...m.el.querySelectorAll("textarea")].find(el => el.readOnly && el.value === "Не один." && el.parentElement?.textContent?.startsWith("actingLine.prepared"))!;
-  prepared.setSelectionRange(3,7);
+  const selected = [...m.el.querySelectorAll("textarea")].find(el => el.readOnly && el.value === "Не один." && el.parentElement?.textContent?.startsWith("actingLine.selected"))!;
+  selected.setSelectionRange(3,7);
   await m.click("styleEditor.focus");
   expect(m.button("styleEditor.preview")).toBeUndefined();
   await m.click("actingLine.recheck");

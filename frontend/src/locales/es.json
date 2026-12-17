@@ -11,6 +11,15 @@
     "noApproval": "Las mediciones no aprueban la toma."
   },
   "actingLine": {
+    "profile": "Perfil de lectura explícito",
+    "openReading": "Comprobar la lectura elegida",
+    "asrTranscript": "Transcripción del reconocimiento local",
+    "retain": "Guardar la grabación y la transcripción confirmada en el proyecto",
+    "retainHint": "Guardar crea una revisión nueva. Reabre la réplica y compruébala antes de sintetizar.",
+    "sessionOnly": "La grabación de sesión solo sirve para revisar, no para generar tomas.",
+    "reopened": "Grabación del proyecto. Analízala y confírmala de nuevo antes de generar una toma.",
+    "recheckRequired": "Vuelve a comprobar la grabación. Editar palabras o tiempos no confirma una discrepancia.",
+    "pronunciationRequired": "Confirma primero el idioma hablado y la pronunciación.",
     "wer": "Tasa de error por palabra: {{percent}}%",
     "cer": "Tasa de error por carácter: {{percent}}%",
     "title": "Interpretar esta réplica",

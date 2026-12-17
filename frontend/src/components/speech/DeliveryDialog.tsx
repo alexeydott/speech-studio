@@ -80,8 +80,8 @@ export default function DeliveryDialog({ pid, onCompare, block, engine, voice, n
           </fieldset>
           {scope && block && !changed && !Object.keys(patch).length &&
             <StyleEditor key={scope.key} pid={pid} scope={scope} block={block} input={input} onSaved={onClose} onCompare={onCompare} />}
-          {scope?.line && block && !changed && !Object.keys(patch).length &&
-            <LineReviewEditor key={scope.key + ":line-review"} pid={pid} block={block} scope={{ ...scope, line: scope.line }} />}
+          {(scope?.line || scope?.openLine) && block && !changed && !Object.keys(patch).length &&
+            <LineReviewEditor key={scope.key + ":line-review"} pid={pid} block={block} scope={scope} onCompare={onCompare} />}
         </div>
         <div className="flex items-center gap-3 px-5 py-3 border-t border-[var(--color-border)]">
           {changed ? <p role="alert" className="text-xs text-[var(--color-warn)]">{t("speech.deliveryChanged")}</p>

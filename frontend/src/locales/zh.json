@@ -11,6 +11,15 @@
     "noApproval": "测量结果不会批准录音。"
   },
   "actingLine": {
+    "profile": "明确选择朗读配置",
+    "openReading": "检查所选朗读",
+    "asrTranscript": "本地识别转写",
+    "retain": "将录音及已确认转写保存到项目",
+    "retainHint": "保存会创建新版本。合成前请重新打开并检查台词。",
+    "sessionOnly": "会话录音仅供检查，不能生成新录音。",
+    "reopened": "录音已保存到项目。生成新录音前请重新分析并确认。",
+    "recheckRequired": "需重新检查录音。修改词语或时间不能确认不匹配。",
+    "pronunciationRequired": "请先确认语音语言和发音。",
     "wer": "词错误率： {{percent}}%",
     "cer": "字符错误率： {{percent}}%",
     "title": "表演这句台词",

@@ -36,20 +36,22 @@ interface Props {
   /** Includes the open editor instance, project, revision, source take and reading revision. */
   scopeKey: string;
   reading?: TextRevision;
+  fixedSampleLang?: string;
+  allowProject?: boolean;
   take?: { block: string; take: number };
-  onConfirmed: () => void;
+  onConfirmed: (storage: Storage) => void;
 }
 
 export default function SampleCapture(props: Props) {
   return <Editor key={props.scopeKey} {...props} />;
 }
 
-function Editor({ driver, reading, take, personOnly, onConfirmed }: Props) {
+function Editor({ driver, reading, take, personOnly, onConfirmed, fixedSampleLang, allowProject }: Props) {
   const { t } = useTranslation();
   const [devices, setDevices] = useState<string[]>([]);
   const [device, setDevice] = useState("");
-  const [sampleLang, setSampleLang] = useState("");
-  const [storage, setStorage] = useState<Storage>("parameters");
+  const [sampleLang, setSampleLang] = useState(fixedSampleLang ?? "");
+  const [storage, setStorage] = useState<Storage>(reading ? "session" : "parameters");
   const line = reading !== undefined;
   const [consent, setConsent] = useState(false);
   const [mic, setMic] = useState("");
@@ -169,7 +171,7 @@ function Editor({ driver, reading, take, personOnly, onConfirmed }: Props) {
     setSaving(true);
     try {
       await op.driver.saveSample(preview.assetId, trim, true);
-      if (op === active.current) { active.current = { ...op, token: undefined }; discard(); onConfirmed(); }
+      if (op === active.current) { active.current = { ...op, token: undefined }; discard(); onConfirmed(storage); }
     } catch (e) {
       if (op === active.current) { discard(); setError(errorText(e)); }
     }
@@ -179,11 +181,11 @@ function Editor({ driver, reading, take, personOnly, onConfirmed }: Props) {
     <h3 className="font-semibold">{t(line ? "actingCapture.line" : "actingCapture.style")}</h3>
     <p>{t("actingCapture.limits")}</p>
     <fieldset className="grid gap-2" disabled={busy || !!mic || !!preview}>
-      <label>{t("actingCapture.language")} <input maxLength={63} value={sampleLang} onChange={(e) => setSampleLang(e.target.value)} /></label>
+      <label>{t("actingCapture.language")} <input readOnly={!!fixedSampleLang} maxLength={63} value={sampleLang} onChange={(e) => setSampleLang(e.target.value)} /></label>
       <label>{t("actingCapture.storage")} <select value={storage} onChange={(e) => { setStorage(e.target.value as Storage); setConsent(false); }}>
-        <option value="parameters">{t("actingCapture.parameters")}</option>
+        {!line && <option value="parameters">{t("actingCapture.parameters")}</option>}
         <option value="session">{t("actingCapture.session")}</option>
-        <option value="project">{t("actingCapture.project")}</option>
+        {allowProject !== false && <option value="project">{t("actingCapture.project")}</option>}
       </select></label>
       <label><input type="checkbox" {...(personOnly ? PERSON_ONLY : {})} checked={consent} onChange={e => { if (!personOnly || byPerson(e)) setConsent(e.target.checked); }} /> {t("actingCapture.consent")}</label>
       <label>{t("voices.device")} <select value={device} onChange={(e) => setDevice(e.target.value)}>

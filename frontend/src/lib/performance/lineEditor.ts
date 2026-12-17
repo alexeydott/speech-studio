@@ -2,6 +2,7 @@ import type { CaptureDriver } from "../../components/performance/SampleCapture";
 import { toSelection } from "./ranges";
 import type { AudioSlice, Focus, LanguagePlan, PerformancePlan, TextRevision } from "./types";
 
+export type LineProfile = "ru@1" | "zh@1";
 export type LineIssue = "differentLine" | "wrongLanguage" | "missingAnchor" | "ambiguousAnchor" | "staleReading" | "unavailable";
 export type Timing = {
   id: string;
@@ -46,6 +47,10 @@ export interface LineScope {
   voiceFingerprint: string;
   reading: LineReading;
   capture: CaptureDriver;
+  /** Currently live reviewers use ASR-only transcript and timings. */
+  live?: { retained: boolean; canRetain: boolean; sampleLang: string };
+  retain?(review: string, signal: AbortSignal): Promise<void>;
+  audition?(plan: string, acceptedLosses: string[], signal: AbortSignal): Promise<number>;
   analyze(signal: AbortSignal): Promise<LineReview>;
   recheck(edit: LineCorrection, signal: AbortSignal): Promise<LineReview>;
   listen(review: string, from: number, to: number, signal: AbortSignal): Promise<Blob>;
@@ -73,7 +78,7 @@ export function checkLineReview(review: LineReview, line: LineReading, pid: stri
   for (const item of review.timings) {
     if (!item.id || ids.has(item.id)) return "ambiguousAnchor";
     ids.add(item.id);
-    try { toSelection(line.prepared,item.expected); }
+    try { toSelection(line.selected,item.expected); }
     catch { return "staleReading"; }
     if (item.status === "matched") {
       if (!verifyAudioRange(review.audio,item.from,item.to) || item.from < last || item.expected.from < lastText) return "ambiguousAnchor";

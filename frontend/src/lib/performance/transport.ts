@@ -3,6 +3,8 @@ import { followJob } from "../followJob";
 import i18n from "../i18n";
 import { actingError } from "./errors";
 import type { ActingScope, AuditionPair, SceneActions, SceneCue, ScenePreview, StyleEdit, StylePreview, TakeEvidence } from "./editor";
+import type { CaptureDriver } from "../../components/performance/SampleCapture";
+import { sameRevision, type LineReading, type LineReview, type LineScope } from "./lineEditor";
 import type { StyleRevision } from "./types";
 
 export type Session = { pid: string; editor: string; nonce: string; revision: number };
@@ -11,7 +13,7 @@ export type ScopeRead = Pick<ActingScope, "key" | "binding" | "effectiveStyle" |
   pairs?: Candidate[];
   first?: Candidate;
 };
-export type ContextRead = Pick<Session, "nonce" | "revision"> & { styles: StyleRevision[]; blocks: Record<string, ScopeRead> };
+export type ContextRead = Pick<Session, "nonce" | "revision"> & { styles: StyleRevision[]; blocks: Record<string, ScopeRead>; lineEnabled?: boolean };
 
 const route = (pid: string) => BASE + "/projects/" + encodeURIComponent(pid) + "/performance";
 const fail = (key: "speech.deliveryChanged" | "styleEditor.unavailable" | "styleEditor.noAnalysis" = "speech.deliveryChanged") => new Error(i18n.t(key));
@@ -19,7 +21,13 @@ const fail = (key: "speech.deliveryChanged" | "styleEditor.unavailable" | "style
 async function check(response: Response) {
   if (response.ok) return response;
   const { error } = await response.json().catch(() => ({ error: undefined })) as { error?: string };
-  throw new Error(response.status === 409 ? i18n.t("speech.deliveryChanged") : (error && (actingError(error) ?? error)) || i18n.t("styleEditor.unavailable"));
+  const lineError = error === "transcription_requires_recheck" ? i18n.t("actingLine.recheckRequired") :
+    error === "ambiguous_alignment" ? i18n.t("actingLine.ambiguousAnchor") :
+    error === "pronunciation_required" ? i18n.t("actingLine.pronunciationRequired") :
+    error === "line_retention_required" ? i18n.t("actingLine.retainHint") :
+    error === "wrong_language" ? i18n.t("actingLine.wrongLanguage") :
+    (error === "sample_purpose" || error === "unsupported_mode") && response.url.includes("/performance/line/") ? i18n.t("actingLine.unavailable") : undefined;
+  throw new Error(response.status === 409 ? i18n.t("speech.deliveryChanged") : lineError ?? ((error && (actingError(error) ?? error)) || i18n.t("styleEditor.unavailable")));
 }
 
 async function read(pid: string, editor: string, signal: AbortSignal): Promise<ContextRead | null> {
@@ -62,7 +70,7 @@ export interface ActingTransport {
   read: typeof read;
   close(session: Session): Promise<void>;
   scenes(session: Session, guard: () => void, refresh: () => void): SceneActions;
-  bind(session: Session, bid: string, dto: ScopeRead, styles: StyleRevision[], guard: () => void, refresh: () => void, protectedBlock: boolean): ActingScope;
+  bind(session: Session, bid: string, dto: ScopeRead, styles: StyleRevision[], guard: () => void, refresh: () => void, protectedBlock: boolean, lineEnabled?: boolean): ActingScope;
 }
 
 export const actingTransport: ActingTransport = {
@@ -103,7 +111,7 @@ export const actingTransport: ActingTransport = {
       },
     };
   },
-  bind(s, block, dto, styles, guard, refresh, protectedBlock) {
+  bind(s, block, dto, styles, guard, refresh, protectedBlock, lineEnabled) {
     const previewed = new Map<string, {view: StylePreview; pair?: true}>();
     let sample: string | undefined;
     async function send<T>(path: string, data: object, signal?: AbortSignal, file?: File): Promise<T> {
@@ -116,6 +124,28 @@ export const actingTransport: ActingTransport = {
       signal.throwIfAborted();
       try { await post(s, path, data); }
       finally { refresh(); }
+    }
+    function driver(onSaved: (id: string) => void, line?: LineReading, canRetain = false): CaptureDriver {
+      const target = line ? {target_block: block} : {};
+      function intentFor(intent: Parameters<CaptureDriver["start"]>[0]) {
+        if (line && (intent.purpose !== "line" || !sameRevision(intent.reading,line.reading) ||
+          intent.sampleLang !== line.languages.speechLang.effective || intent.storage === "parameters" ||
+          (intent.storage === "project" && !canRetain))) throw fail();
+        if (!line && intent.purpose !== "style") throw fail();
+        return intent;
+      }
+      return {
+        devices: async () => { guard(); return (await api.recordDevices()).devices; },
+        start: async (intent, device) => (await send<{ session: string }>("/record/start", { intent: intentFor(intent), device, ...target })).session,
+        pulse: async session => (await send<{ level: number }>("/record/pulse", { session })).level,
+        stop: session => send("/record/stop", { session, ...target }),
+        stage: (intent, source) => source instanceof File
+          ? send("/upload", { intent: intentFor(intent), ...target }, undefined, source)
+          : send("/stage", { intent: intentFor(intent), ...source, ...target }),
+        listen: async asset => { guard(); return (await post(s, "/listen", { asset })).blob(); },
+        cancel: async token => { await post(s, "/record/cancel", { token }); },
+        saveSample: async (asset, trim, consent) => onSaved((await send<{sample_id: string}>("/samples", { asset, trim, consent, ...target })).sample_id),
+      };
     }
     const pairs = new Map(dto.pairs?.map(p => [p.take, { planId: p.planId, reason: p.reason,
       evidence: async (c: import("../directorReview").Comparison, signal: AbortSignal) => {
@@ -141,16 +171,52 @@ export const actingTransport: ActingTransport = {
         use: dto.first.reason ? undefined : signal => mutation("/accept", { block, plan_id: dto.first!.planId,
           candidate_take: dto.first!.take, selection: "use_first", confirmed: true }, signal),
       } : undefined,
-      capture: {
-        devices: async () => { guard(); return (await api.recordDevices()).devices; },
-        start: async (intent, device) => (await send<{ session: string }>("/record/start", { intent, device })).session,
-        pulse: async session => (await send<{ level: number }>("/record/pulse", { session })).level,
-        stop: session => send("/record/stop", { session }),
-        stage: (intent, source) => source instanceof File ? send("/upload", { intent }, undefined, source) : send("/stage", { intent, ...source }),
-        listen: async asset => { guard(); return (await post(s, "/listen", { asset })).blob(); },
-        cancel: async token => { await post(s, "/record/cancel", { token }); },
-        saveSample: async (asset, trim, consent) => { sample = (await send<{sample_id: string}>("/samples", { asset, trim, consent })).sample_id; },
-      },
+      capture: driver(id => { sample = id; }),
+      openLine: lineEnabled ? async (profile, signal): Promise<LineScope> => {
+        if (profile !== "ru@1" && profile !== "zh@1") throw fail();
+        const { reading, voiceFingerprint } = await send<{reading: LineReading; voiceFingerprint: string}>("/line/reading",{block,profile},signal);
+        signal.throwIfAborted();
+        guard();
+        if (!reading?.reading?.digest || !voiceFingerprint || !reading.languages?.speechLang?.effective) throw fail();
+        const sampleLang = reading.languages.speechLang.effective;
+        const retained = dto.binding?.sample?.purpose === "line" ? dto.binding.sample.id : undefined;
+        const canRetain = !protectedBlock && !dto.binding?.sample;
+        let draft: string | undefined;
+        let ticket: string | undefined;
+        return {
+          reading, voiceFingerprint,
+          live: { retained: !!retained, canRetain, sampleLang },
+          capture: driver(id => { draft = id; ticket = undefined; },reading,canRetain),
+          async analyze(signal) {
+            guard(); signal.throwIfAborted(); ticket = undefined;
+            const sample_id = retained ?? draft;
+            if (!sample_id) throw fail();
+            const { review } = await job<{review: string}>(post(s,retained ? "/line/reopen" : "/line/analyze",{block,profile,sample_id}),signal,"analyze");
+            if (!review) throw fail();
+            return send<LineReview>("/line/result",{block,review},signal);
+          },
+          listen: async (review,from,to,signal) => { guard(); return (await post(s,"/line/listen",{block,review,from,to},signal)).blob(); },
+          recheck: (edit,signal) => { ticket = undefined; return send("/line/recheck",{block,...edit},signal); },
+          retain: canRetain ? async (review,signal) =>
+            mutation("/line/retain",{block,review,language:true,pronunciation:true,confirmed:true},signal) : undefined,
+          async preview(review, confirmation, signal) {
+            if (!retained) throw fail();
+            const result = await send<Awaited<ReturnType<LineScope["preview"]>>>("/line/plan",{block,review,...confirmation},signal);
+            ticket = result.canAudition && result.plan.route === "tts_line" ? result.plan.id : undefined;
+            return result;
+          },
+          audition: retained ? async (plan_id,accepted_losses,signal) => {
+            guard(); signal.throwIfAborted();
+            if (!ticket || ticket !== plan_id) throw fail();
+            ticket = undefined;
+            try {
+              const result = await job<{candidate_take: number}>(post(s,"/candidate",{block,plan_id,accepted_losses,variant:"line",budget:1}),signal,"synth");
+              if (!Number.isSafeInteger(result.candidate_take) || result.candidate_take < 1) throw fail();
+              return result.candidate_take;
+            } finally { refresh(); }
+          } : undefined,
+        };
+      } : undefined,
       async analyze(signal) {
         guard();
         signal.throwIfAborted();

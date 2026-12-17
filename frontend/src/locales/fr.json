@@ -11,6 +11,15 @@
     "noApproval": "Les mesures ne valident pas la prise."
   },
   "actingLine": {
+    "profile": "Profil de lecture explicite",
+    "openReading": "Vérifier la lecture choisie",
+    "asrTranscript": "Transcription de la reconnaissance locale",
+    "retain": "Enregistrer la prise et la transcription confirmée dans le projet",
+    "retainHint": "L’enregistrement crée une révision. Rouvrez la réplique et vérifiez-la avant la synthèse.",
+    "sessionOnly": "La prise de session sert uniquement à la vérification, pas à la génération.",
+    "reopened": "Prise enregistrée dans le projet. Analysez-la et confirmez-la à nouveau avant de générer une prise.",
+    "recheckRequired": "Revérifiez la prise. Modifier les mots ou les temps ne valide pas un écart.",
+    "pronunciationRequired": "Confirmez d’abord la langue parlée et la prononciation.",
     "wer": "Taux d’erreur par mot : {{percent}}%",
     "cer": "Taux d’erreur par caractère : {{percent}}%",
     "title": "Jouer cette réplique",

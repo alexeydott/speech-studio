@@ -65,7 +65,7 @@ export function useActingSession({ pid, project, revision, disabled, isPending, 
         const dto = blocks[block.id];
         const key = JSON.stringify([editor, revision, block.id, dto.key]);
         return [[block.id, transport.bind(session, block.id, { ...dto, key }, styles, requireCurrent, () => callbacks.current.refresh(),
-          block.review === "approved" || block.approved_take != null)] as const];
+          block.review === "approved" || block.approved_take != null, data.lineEnabled === true)] as const];
       })));
       setRead({ project, revision, value: { pid, blocks: scopes, scenes: transport.scenes(session, requireCurrent, () => callbacks.current.refresh()) } });
     }).catch(e => {

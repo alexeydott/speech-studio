@@ -11,6 +11,15 @@
     "noApproval": "Evidence does not approve a take."
   },
   "actingLine": {
+    "profile": "Explicit reading profile",
+    "openReading": "Check selected reading",
+    "asrTranscript": "Local recognition transcript",
+    "retain": "Save this recording and confirmed transcript in the project",
+    "retainHint": "Saving creates a new project revision. Reopen this line to check it again before synthesis.",
+    "sessionOnly": "This session recording is review-only and cannot produce a take.",
+    "reopened": "Saved project recording. Analyze and confirm it again before generating a take.",
+    "recheckRequired": "The recording must be checked again. Editing words or timings cannot confirm a mismatch.",
+    "pronunciationRequired": "Confirm the spoken language and pronunciation first.",
     "wer": "Word error rate: {{percent}}%",
     "cer": "Character error rate: {{percent}}%",
     "title": "Perform this line",

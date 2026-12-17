@@ -137,3 +137,55 @@ it("asks for two renders only with explicit pair mode and returns typed listenin
   await expect(s.audition("p",[],signal)).resolves.toEqual({candidate:2,neutral:3,mode:"matched",renders:2});
   for (const [,init] of request.mock.calls) expect(JSON.parse(String(init!.body))).toMatchObject({variant:"pair",budget:2});
 });
+
+it("binds line capture only for explicit flagged capability and uses the source/target wire shape", async () => {
+  const request = vi.spyOn(globalThis,"fetch")
+    .mockResolvedValueOnce(json({reading:{reading:{id:"read",rev:1,digest:"test"},languages:{speechLang:{effective:"ru"}}},voiceFingerprint:"voice"}))
+    .mockResolvedValueOnce(json({assetId:"asset"})).mockResolvedValueOnce(json({sample_id:"draft"}))
+    .mockResolvedValueOnce(json({job_id:"private"})).mockResolvedValueOnce(json({id:"review-1"}))
+    .mockResolvedValueOnce(json({revision:5}));
+  vi.mocked(followJob).mockResolvedValueOnce({review:"review-1"});
+  const refresh = vi.fn();
+  expect(actingTransport.bind(initial,"b",dto,[],vi.fn(),refresh,false).openLine).toBeUndefined();
+  const session = actingTransport.bind(initial,"b",dto,[],vi.fn(),refresh,false,true);
+  const controller = new AbortController();
+  const line = await session.openLine!("ru@1",controller.signal);
+  const intent = {purpose:"line",sampleLang:"ru",consent:true,storage:"project",reading:line.reading.reading} as const;
+  await line.capture.stage(intent,{block:"different-source",take:1});
+  await line.capture.saveSample("asset",[0,11],true);
+  await expect(line.analyze(controller.signal)).resolves.toEqual({id:"review-1"});
+  await expect(line.preview("review-1",{language:true,pronunciation:true},controller.signal)).rejects.toThrow();
+  expect(line.audition).toBeUndefined();
+  expect(refresh).not.toHaveBeenCalled();
+  await line.retain!("review-1",controller.signal);
+  const calls = request.mock.calls.map(([url,init]) => [new URL(String(url),window.location.href).pathname, JSON.parse(String(init?.body))]);
+  expect(calls).toEqual([
+    ["/projects/book/performance/line/reading",expect.objectContaining({block:"b",profile:"ru@1"})],
+    ["/projects/book/performance/stage",expect.objectContaining({target_block:"b",block:"different-source",take:1,intent})],
+    ["/projects/book/performance/samples",expect.objectContaining({target_block:"b",asset:"asset",trim:[0,11],consent:true})],
+    ["/projects/book/performance/line/analyze",expect.objectContaining({block:"b",profile:"ru@1",sample_id:"draft"})],
+    ["/projects/book/performance/line/result",expect.objectContaining({block:"b",review:"review-1"})],
+    ["/projects/book/performance/line/retain",expect.objectContaining({block:"b",review:"review-1",confirmed:true,language:true,pronunciation:true})],
+  ]);
+  expect(refresh).toHaveBeenCalledOnce();
+});
+
+it("reopens a retained line and only renders its explicit server plan via variant line and budget one", async () => {
+  const request = vi.spyOn(globalThis,"fetch")
+    .mockResolvedValueOnce(json({reading:{reading:{id:"read",rev:1,digest:"test"},languages:{speechLang:{effective:"zh"}}},voiceFingerprint:"voice"}))
+    .mockResolvedValueOnce(json({job_id:"reopen"})).mockResolvedValueOnce(json({id:"review-2"}))
+    .mockResolvedValueOnce(json({plan:{id:"line-plan",route:"tts_line"},canAudition:true,limitations:[]}))
+    .mockResolvedValueOnce(json({job_id:"line-job"}));
+  vi.mocked(followJob).mockResolvedValueOnce({review:"review-2"}).mockResolvedValueOnce({candidate_take:3});
+  const line = await actingTransport.bind({...initial,revision:5},"b",{...dto,binding:{schema:1,blockId:"b",mode:"inherit",sample:{id:"retained",purpose:"line"}}},
+    [],vi.fn(),vi.fn(),false,true).openLine!("zh@1",new AbortController().signal);
+  const signal = new AbortController().signal;
+  await expect(line.audition!("guessed",[],signal)).rejects.toThrow();
+  await line.analyze(signal);
+  expect(JSON.parse(String(request.mock.calls[1][1]?.body))).toMatchObject({block:"b",profile:"zh@1",sample_id:"retained",expected_revision:5});
+  expect(request.mock.calls[1][0]).toMatch(/\/line\/reopen$/);
+  await line.preview("review-2",{language:true,pronunciation:true},signal);
+  await expect(line.audition!("line-plan",[],signal)).resolves.toBe(3);
+  expect(request.mock.calls[4][0]).toMatch(/\/candidate$/);
+  expect(JSON.parse(String(request.mock.calls[4][1]?.body))).toMatchObject({block:"b",variant:"line",budget:1,plan_id:"line-plan",accepted_losses:[]});
+});
