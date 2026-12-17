@@ -12,9 +12,12 @@ import { sameRevision, type LineReading, type LineReview, type LineScope, type P
 import { exactBatchSelection, MAX_BATCH_BLOCKS, type BatchActions, type BatchPreview, type BatchStatus } from "./batch";
 import type { Storage, StyleRevision } from "./types";
 
+import { bindReading, readingErrorKey } from "./readingEditor";
+
 export type Session = { pid: string; editor: string; nonce: string; revision: number; onExpired?: () => void };
 type Candidate = { take: number; planId: string; reason?: string; canReattest?: true; reattested?: true };
 export type ScopeRead = Pick<ActingScope, "key" | "binding" | "effectiveStyle" | "characterStyle" | "source" | "previous" | "unavailable" | "referenceReviewEnabled"> & {
+  readingEnabled?: boolean;
   pairs?: Candidate[];
   first?: Candidate;
 };
@@ -27,13 +30,14 @@ export class ActingLeaseExpired extends Error {
   constructor() { super(i18n.t("styleEditor.leaseExpired")); }
 }
 
-async function check(response: Response, onExpired?: () => void) {
+async function check(response: Response, onExpired?: () => void, reading = false) {
   if (response.ok) return response;
   const { error } = await response.json().catch(() => ({ error: undefined })) as { error?: string };
   if (response.status === 409 && error === "acting_lease_expired") {
     onExpired?.();
     throw new ActingLeaseExpired();
   }
+  if (reading && response.status !== 409) throw new Error(i18n.t(readingErrorKey(error)));
   const lineError = error === "transcription_requires_recheck" ? i18n.t("actingLine.recheckRequired") :
     error === "ambiguous_alignment" ? i18n.t("actingLine.ambiguousAnchor") :
     error === "pronunciation_required" ? i18n.t("actingLine.pronunciationRequired") :
@@ -58,7 +62,7 @@ function post(s: Session, path: string, data: object, signal?: AbortSignal, file
   const headers = new Headers({ "x-speech-peek": "1", "x-acting-editor": s.editor, "x-acting-nonce": s.nonce });
   if (!file) {
     headers.set("Content-Type", "application/json");
-    return apiFetch(route(s.pid) + path, { method: "POST", headers, body: JSON.stringify(meta), signal, keepalive }).then(response => allowMissing && response.status === 404 ? response : check(response,s.onExpired));
+    return apiFetch(route(s.pid) + path, { method: "POST", headers, body: JSON.stringify(meta), signal, keepalive }).then(response => allowMissing && response.status === 404 ? response : check(response, s.onExpired, path.startsWith("/reading/")));
   }
   const body = new FormData();
   body.append("meta", JSON.stringify(meta));
@@ -309,6 +313,9 @@ export const actingTransport: ActingTransport = {
     }));
     return {
       ...dto, pairs, styles, revision: s.revision, protectedBlock, personOnly: true,
+      reading: dto.readingEnabled === true && !protectedBlock
+        ? bindReading(s.revision, block, JSON.stringify([s.pid, s.editor, s.nonce, block]),
+          (path, body, signal) => post(s, path, body, signal), guard, refresh) : undefined,
       first: dto.first && !protectedBlock ? {
         take: dto.first.take, reason: dto.first.reason,
         use: dto.first.reason ? undefined : signal => mutation("/accept", { block, plan_id: dto.first!.planId,

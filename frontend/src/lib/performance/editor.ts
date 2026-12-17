@@ -1,4 +1,5 @@
 import type { ReferenceMode, ReferenceReview, ReferenceWitness } from "./referenceReview";
+import type { ReadingActions } from "./readingEditor";
 import type { LineProfile, LineScope } from "./lineEditor";
 import type { ProposalActions } from "./proposals";
 import type { BatchActions } from "./batch";
@@ -43,6 +44,7 @@ export interface TakeEvidence {
 export type AuditionPair = { candidate: number; neutral: number; mode: "matched" | "rank_only" | "reused"; renders: number };
 
 export interface ActingScope {
+  reading?: ReadingActions;
   key: string;
   protectedBlock?: boolean;
   personOnly?: boolean;
