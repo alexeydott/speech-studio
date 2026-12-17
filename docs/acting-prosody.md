@@ -13,6 +13,17 @@ Director offers **Check speech timing** for the active take, use it separately.
 Otherwise synthesize a new ordinary take with text checking enabled, then reopen
 the comparison. An unchecked status is not an instruction to unlock or edit a take.
 
+This candidate workflow is still being verified. An old generic QC verdict
+alone does not require a new synthesis when the saved word times are verified
+for the exact unchanged audio. A newly created plain Director candidate can
+collect temporary word timing when **Text check** is enabled: a local Russian
+or Mandarin reading, with no changed voice or rate, match to the previous take,
+or processing. Its timing observation uses only an installed compatible
+recognizer. It is valid only in the same running app, at the current revision,
+for no more than 30 minutes (up to 16 recent receipts). Older, processed and
+direct Acting candidates are not automatically eligible. Nothing here changes
+approval or acceptance.
+
 Word timing, quiet inside a Russian compound, punctuation, physical rhythm and
 relative pitch are separate observations. A quiet marker is a place to listen
 in the original saved take, not a chapter timecode or a recommendation to edit.
@@ -40,6 +51,17 @@ polling the proposal.
 запустите её отдельно. Иначе создайте новый обычный дубль с включённой проверкой
 текста и откройте сравнение заново.
 
+Этот сценарий для новых дублей ещё проверяется. Старый общий вердикт о
+качестве не требует повторного синтеза, если тайминги уже подтверждены именно
+для неизменённого файла. Новый обычный режиссёрский дубль может получить
+временные тайминги при включённой **Проверке текста**: локальное чтение на
+русском или путунхуа без смены голоса или темпа, подстройки к предыдущему
+дублю и обработки. Для этой проверки используется только установленное
+совместимое распознавание. Тайминги действуют в том же сеансе программы и
+только для текущей ревизии, не дольше 30 минут (не более 16 последних
+результатов). Старые, обработанные и созданные напрямую в актёрском режиме
+дубли не становятся доступными автоматически. Проверка не утверждает дубль.
+
 Тайминги слов, тишина внутри русского сложного слова, пунктуация, ритм и
 относительная высота тона — разные наблюдения. Указанное время отсчитывается от
 начала сохранённого дубля, а не главы. Из знаков препинания учитываются
@@ -65,6 +87,17 @@ coinciden, no inicia un reconocimiento ni descarga un modelo. Para una toma
 compatible, usa por separado la comprobación de tiempos si se ofrece para la
 toma activa. Si no está disponible, sintetiza una toma nueva con la comprobación
 de texto activada y vuelve a abrir la comparación.
+
+El análisis de candidatos nuevos aún se está verificando. Un resultado antiguo
+de control general no obliga a sintetizar otra vez si los tiempos ya están
+verificados para el mismo audio intacto. Una toma nueva y normal del Director
+puede obtener tiempos temporales con **Comprobar texto** activado: lectura local
+en ruso o mandarín, sin cambiar voz o velocidad, sin ajuste a la toma anterior y
+sin procesamiento. Solo usa un reconocedor compatible ya instalado. La evidencia
+es válida en esta misma ejecución y revisión, durante un máximo de 30 minutos
+(hasta 16 registros recientes). Las tomas antiguas, procesadas o creadas
+directamente en el modo de interpretación no cumplen los requisitos por
+defecto. Esto no concede aprobación.
 
 Los tiempos de palabras, los silencios internos de compuestos rusos, la
 puntuación, el ritmo físico y el tono relativo se muestran por separado. Los
@@ -94,6 +127,18 @@ téléchargement ne démarre. Si la vérification du minutage est proposée pour
 prise active, lancez-la séparément. Sinon, synthétisez une nouvelle prise avec
 la vérification du texte activée puis rouvrez la comparaison.
 
+Le traitement des nouvelles prises candidates est encore en cours de
+vérification. Un ancien verdict général n’impose pas une nouvelle synthèse si le
+minutage de l’audio intact a déjà été vérifié. Avec la **Vérification du texte**,
+une nouvelle prise ordinaire du Directeur peut obtenir un minutage temporaire :
+lecture locale en russe ou en mandarin, sans changement de voix ou de débit,
+sans alignement sur la prise précédente et sans traitement. Seul un
+reconnaisseur compatible déjà installé est utilisé. Ce minutage est valide dans
+l’exécution et la révision en cours, pendant 30 minutes au maximum (16 relevés
+récents au plus). Les prises anciennes, traitées ou créées directement dans le
+mode de jeu d’acteur ne sont pas automatiquement admissibles. Cela ne vaut
+pas approbation.
+
 Le minutage des mots, les silences dans les mots composés russes, la ponctuation,
 le rythme physique et la hauteur relative restent distincts. Les repères partent
 du début de la prise, non du chapitre. Seuls une virgule, un deux-points
@@ -121,6 +166,17 @@ tomada compatível, verifique os tempos separadamente se a opção aparecer para
 a tomada ativa. Caso contrário, sintetize uma nova tomada com a conferência de
 texto ativada e reabra a comparação.
 
+O fluxo para novas tomadas candidatas ainda está em verificação. Um parecer
+geral antigo não exige nova síntese se os tempos já foram verificados para o
+mesmo áudio intacto. Com a **Conferência de texto** ativa, uma nova tomada
+normal do Diretor pode obter tempos temporários: leitura local em russo ou
+mandarim sem trocar a voz ou o ritmo, sem ajuste à tomada anterior e sem
+processamento. Usa apenas um reconhecedor compatível já instalado. Os tempos
+valem na execução e na revisão atuais por até 30 minutos (no máximo 16
+registros recentes). Tomadas antigas, processadas ou criadas diretamente no
+modo de interpretação não são qualificadas automaticamente. Isso não aprova
+a tomada.
+
 Tempos das palavras, silêncio interno em compostos russos, pontuação, ritmo físico
 e altura relativa do tom são observações separadas. Os tempos começam na tomada
 salva, não no capítulo. A pontuação inclui apenas vírgula, dois-pontos ou
@@ -144,6 +200,13 @@ aprovação.
 裁剪的常规合成版本中已经验证的词语时间。如果缺少时间或时间不再匹配，不会启动识别
 或下载模型。如果当前版本可以单独检查语音时间，请先检查；否则，请启用文本检查，
 重新进行一次常规合成，再重新打开对比。
+
+新候选版本的检查仍在验证中。如果未更改的音频已有经过验证的词语时间，
+仅因旧的通用质检结论不佳，不必重新合成。开启**文本检查**后，新生成的普通
+导演候选版本可以获取临时词语时间：仅支持俄语或普通话的本地读法，不切换
+声音或速度，不匹配上一版本，也不做音频处理。检查只使用已安装的兼容识别器。
+结果仅在本次程序运行和当前项目修订中有效，最长 30 分钟，最多保留最近 16 条。
+旧版本、经处理的版本或直接通过表演模式生成的版本不会自动符合条件。检查不会批准版本。
 
 词语时间、俄语复合词内部的安静区间、标点、声学节奏和相对音高分别显示。提示时间
 从已保存版本的开头算起，不是章节或拼接预览的时间。标点检查仅涵盖紧跟在
