@@ -14,11 +14,11 @@ import SampleCapture from "./SampleCapture";
 import VoiceConversionUnavailable from "./VoiceConversionUnavailable";
 import { reviewButton } from "../speech/directorReviewUi";
 
-type Props = { startOpen?: boolean; pid: string; block: Block; scope: ActingScope; onCompare?: (take: number) => void };
+type Props = { startOpen?: boolean; initialProfile?: LineProfile; pid: string; block: Block; scope: ActingScope; onCompare?: (take: number) => void };
 const profiles: LineProfile[] = ["ru@1","zh@1"];
 const inputStyle = "rounded border border-[var(--color-border)] p-1 bg-[var(--color-surface)]";
 
-export default function LineReviewEditor({ pid, block, scope, onCompare, startOpen }: Props) {
+export default function LineReviewEditor({ pid, block, scope, onCompare, startOpen, initialProfile }: Props) {
   const help = useActingHelp("line");
   const { t } = useTranslation();
   const [open, setOpen] = useState(!!startOpen);
@@ -27,15 +27,15 @@ export default function LineReviewEditor({ pid, block, scope, onCompare, startOp
     <button {...help.control("line")} type="button" className={reviewButton} aria-expanded={open} onClick={() => setOpen(!open)}>{t("actingLine.title")}</button>
     {open && <>
       <VoiceConversionUnavailable />
-      <LineSetup key={scope.key} pid={pid} block={block} scope={scope} onCompare={onCompare} />
+      <LineSetup key={scope.key} initialProfile={initialProfile} pid={pid} block={block} scope={scope} onCompare={onCompare} />
     </>}
   </section>;
 }
 
-function LineSetup({ pid, block, scope, onCompare }: Props) {
+function LineSetup({ pid, block, scope, onCompare, initialProfile }: Props) {
   const help = useActingHelp("line");
   const { t } = useTranslation();
-  const [profile, setProfile] = useState<LineProfile | "">("");
+  const [profile, setProfile] = useState<LineProfile | "">(initialProfile ?? "");
   const [opened, setOpened] = useState<LineScope>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -52,14 +52,14 @@ function LineSetup({ pid, block, scope, onCompare }: Props) {
     } catch (e) { if (!request.signal.aborted) setError(errorText(e)); }
     finally { op.current = null; if (!request.signal.aborted) setBusy(false); }
   }
-  const line = opened ?? scope.line;
+  const line = opened ?? (initialProfile ? undefined : scope.line);
   if (line) return <LineWorkspace pid={pid} block={block} scope={{ ...scope,line }} onCompare={onCompare} />;
   return <section className="grid gap-2">
     <ActingHelpNotes help={help} visible="line" />
     <label>{t("actingLine.profile")} <select {...help.control("line")} value={profile} disabled={busy} onChange={e => setProfile(e.target.value as typeof profile)}>
       <option value="">—</option>{profiles.map(profile => <option key={profile} value={profile}>{profile}</option>)}
     </select></label>
-    <button {...help.control("line")} type="button" className={reviewButton} disabled={!profile || busy} onClick={() => void load()}>{t("actingLine.openReading")}</button>
+    <button {...help.control("line")} {...(initialProfile ? PERSON_ONLY : {})} type="button" className={reviewButton} disabled={!profile || busy} onClick={e => { if (!initialProfile || byPerson(e)) void load(); }}>{t("actingLine.openReading")}</button>
     {error && <p role="alert">{error}</p>}
   </section>;
 }

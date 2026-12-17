@@ -49,3 +49,31 @@ it("requires opt-in capability, explicit rows and a trusted audition start", asy
     await act_(() => mounted.unmount());
   }
 });
+
+it("prefills only the proposed chapter and visible stable IDs without previewing or starting", async () => {
+  const el=document.createElement("div"), root=createRoot(el);
+  const project=speechProject({chapters:[
+    chapter("other",[block("outside","another chapter")]),
+    chapter("c",[block("a","not proposed"),block("h","hidden",{hidden:true}), ...Array.from({length:105},(_,i) => block("f"+i,"unselected")),block("b","proposed")]),
+  ]});
+  const actions: BatchActions={revision:2,preview:vi.fn(async () => ({batch_plan_id:"p",revision:2,rows:[]})),start:vi.fn()};
+  const draw = (entry?: {chapter:string;serial:number;selectedIds:string[]}) => act_(() =>
+    root.render(createElement(BatchAuditions,{pid:"p",project,entry,actions,visible:true,onJump:vi.fn()})));
+  const input=(text:string) => [...el.querySelectorAll("label")].find(x => x.textContent?.includes(text))!.querySelector("input")!;
+  try {
+    await draw({chapter:"c",serial:1,selectedIds:["b"]});
+    expect(el.querySelector("select")?.value).toBe("c");
+    expect(input("not proposed").checked).toBe(false);
+    expect(input("Anna: proposed").checked).toBe(true);
+    expect(input("hidden").checked).toBe(false);
+    expect(actions.preview).not.toHaveBeenCalled();
+    expect(actions.start).not.toHaveBeenCalled();
+    await draw({chapter:"c",serial:2,selectedIds:["a"]});
+    expect(input("not proposed").checked).toBe(true);
+    expect(el.textContent).not.toContain("Anna: proposed");
+    const preview=[...el.querySelectorAll("button")].find(x => x.textContent === "actingBatch.preview")!;
+    await act_(() => preview.click());
+    expect(actions.preview).toHaveBeenCalledExactlyOnceWith("c",["a"],undefined,expect.any(AbortSignal));
+    expect(actions.start).not.toHaveBeenCalled();
+  } finally {await act_(() => root.unmount());}
+});

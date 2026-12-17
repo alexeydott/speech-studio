@@ -13,6 +13,11 @@ vi.mock("react-i18next", async original => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
+vi.mock("../src/lib/person", async original => ({
+  ...await original<typeof import("../src/lib/person")>(),
+  byPerson: (e: { detail: number }) => e.detail === 1,
+}));
+
 const reading = { id:"b",rev:2,digest:"a".repeat(64) };
 const lang = { selected:"ru",effective:"ru",source:"block" as const };
 const languages: LanguagePlan = { sourceLang:lang,textLang:lang,speechLang:lang,
@@ -163,4 +168,24 @@ it("does not permit unadvertised transcript edits in live line review", async ()
   expect(m.el.querySelectorAll("textarea:not([readonly])")).toHaveLength(0);
   expect(m.el.textContent).toContain("actingLine.asrTranscript");
   expect(s.line.recheck).not.toHaveBeenCalled();
+});
+
+it("shows a proposed line profile but does not open a reading or record until a separate deliberate action", async () => {
+  const original=scope();
+  const openLine=vi.fn(async () => original.line);
+  const el=document.createElement("div"), root=createRoot(el);
+  cleanup.push(() => act_(() => root.unmount()));
+  await act_(() => root.render(createElement(LineReviewEditor,{
+    pid:"p",block:block("b","Text"),scope:{...original,openLine},startOpen:true,initialProfile:"zh@1",
+  })));
+  expect(el.querySelector("select")?.value).toBe("zh@1");
+  expect(openLine).not.toHaveBeenCalled();
+  expect(original.line.capture.start).not.toHaveBeenCalled();
+  const button=[...el.querySelectorAll("button")].find(x => x.textContent === "actingLine.openReading")!;
+  expect(button.hasAttribute("data-person-only")).toBe(true);
+  await act_(() => button.click());
+  expect(openLine).not.toHaveBeenCalled();
+  await act_(() => button.dispatchEvent(new MouseEvent("click",{bubbles:true,detail:1})));
+  expect(openLine).toHaveBeenCalledExactlyOnceWith("zh@1",expect.any(AbortSignal));
+  expect(original.line.capture.start).not.toHaveBeenCalled();
 });

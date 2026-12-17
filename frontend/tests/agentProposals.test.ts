@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import AgentProposals from "../src/components/performance/AgentProposals";
-import { proposalFrom, type ProposalActions } from "../src/lib/performance/proposals";
+import { proposalDestination, proposalFrom, type ProposalActions } from "../src/lib/performance/proposals";
 import { PERFORMANCE_REQUESTS_CHANGED } from "../src/lib/mcpBridge";
 import { speechProject,chapter,block } from "./support/factories";
 import { act_ } from "./support/mount";
@@ -86,4 +86,17 @@ it("rejects malformed, overbroad, or private fields", () => {
   expect(proposalFrom({...row,bid:"/untrusted"})).toBeUndefined();
   expect(proposalFrom({...row,mode:"batch",chapter:"c",selected_ids:["b","b"]})).toBeUndefined();
   expect(proposalFrom({...row,mode:"blind",take:0})).toBeUndefined();
+});
+
+it("carries exact batch IDs, line profile, role and paired-style intent only to the scoped destination", () => {
+  const mixed = speechProject({chapters:[chapter("c",[block("b","one"),block("x","hidden",{hidden:true}),block("d","two")]),chapter("other",[block("z","outside")])]});
+  const destination = (extra: object) => proposalDestination(mixed,proposalFrom({proposal_id:row.proposal_id,...extra})!);
+  expect(destination({mode:"batch",chapter:"c",selected_ids:["d","b"]})).toEqual({pane:"director",chapter:"c",batch:true,selectedIds:["d","b"]});
+  expect(destination({mode:"batch",chapter:"c",selected_ids:["b","x"]})).toBeUndefined();
+  expect(destination({mode:"batch",chapter:"c",selected_ids:["b","z"]})).toBeUndefined();
+  expect(destination({mode:"line",bid:"b",profile:"zh@1"})).toEqual({pane:"delivery",section:"line",bid:"b",profile:"zh@1"});
+  expect(destination({mode:"line_private",bid:"b",profile:"ru@1"})).toEqual({pane:"delivery",section:"line",bid:"b",profile:"ru@1"});
+  for(const mode of ["role","paired_style"]) {
+    expect(destination({mode,bid:"b"})).toEqual({pane:"delivery",section:"style",bid:"b",goal:mode});
+  }
 });

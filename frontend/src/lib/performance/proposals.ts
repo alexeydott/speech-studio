@@ -47,10 +47,11 @@ export function proposalFrom(value: unknown): ActingProposal | undefined {
 }
 
 export type ProposalDestination =
-  | { pane:"delivery"; bid:string; section:"style" | "line" }
-  | { pane:"director"; chapter:string; bid?:string; batch:boolean }
+  | { pane:"delivery"; bid:string; section:"style"; goal?:"role" | "paired_style" }
+  | { pane:"delivery"; bid:string; section:"line"; profile:"ru@1" | "zh@1" }
+  | { pane:"director"; chapter:string; bid?:string; batch:false }
+  | { pane:"director"; chapter:string; batch:true; selectedIds:string[] }
   | { pane:"compare"; bid:string; take:number };
-
 export function proposalDestination(project: SpeechProject, row: ActingProposal): ProposalDestination | undefined {
   const chapter = project.chapters.find(ch => ch.id === row.chapter);
   const block = (chapter ? chapter.blocks : project.chapters.flatMap(ch => ch.blocks)).find(b => b.id === row.bid && !b.hidden);
@@ -61,6 +62,16 @@ export function proposalDestination(project: SpeechProject, row: ActingProposal)
       row.take === (block.approved_take ?? block.active)) return;
     return {pane:"compare",bid:block.id,take:row.take};
   }
-  if (chapter) return {pane:"director",chapter:chapter.id,bid:block?.id,batch:row.mode === "batch"};
-  if (block) return {pane:"delivery",bid:block.id,section:row.mode === "line" || row.mode === "line_private" ? "line" : "style"};
+  if (row.mode === "batch") {
+    if (!chapter || !row.selected_ids?.length) return;
+    return {pane:"director",chapter:chapter.id,batch:true,selectedIds:[...row.selected_ids]};
+  }
+  if (chapter) return {pane:"director",chapter:chapter.id,bid:block?.id,batch:false};
+  if (!block) return;
+  if (row.mode === "line" || row.mode === "line_private") {
+    if (!row.profile) return;
+    return {pane:"delivery",bid:block.id,section:"line",profile:row.profile};
+  }
+  const goal = row.mode === "role" || row.mode === "paired_style" ? row.mode : undefined;
+  return {pane:"delivery",bid:block.id,section:"style", ...(goal ? {goal} : {})};
 }

@@ -6,6 +6,7 @@ import { useEscapeLayer } from "../../lib/escape";
 import { useEngines } from "../../lib/engines";
 import type { Block } from "../../lib/speech";
 import { useActing, type AuditionPair } from "../../lib/performance/editor";
+import type { ProposalDestination } from "../../lib/performance/proposals";
 import LineReviewEditor from "../performance/LineReviewEditor";
 import StyleEditor from "../performance/StyleEditor";
 import BlockVoiceFx from "./BlockVoiceFx";
@@ -14,8 +15,9 @@ import TagPalette from "./TagPalette";
 const field = "w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-2 text-sm focus:border-[var(--color-accent)]";
 const suggestions = ["calm", "tense", "warm", "low", "bright", "rough"] as const;
 
-export default function DeliveryDialog({ initialActingPane, pid, onCompare, block, engine, voice, number, onApply, onClose }: {
+export default function DeliveryDialog({ initialActingPane, proposal, pid, onCompare, block, engine, voice, number, onApply, onClose }: {
   initialActingPane?: "style" | "line";
+  proposal?: Extract<ProposalDestination, {pane:"delivery"}>;
   pid: string; onCompare: (take: number, pair?: AuditionPair) => void;
   block?: Block; engine: string; voice: string | null; number: number;
   onApply: (change: Partial<Pick<Block, "text" | "direction" | "fx">>) => void; onClose: () => void;
@@ -80,9 +82,9 @@ export default function DeliveryDialog({ initialActingPane, pid, onCompare, bloc
           <p className="text-[var(--color-muted)]">{t("hint.voiceFx")}</p>
           </fieldset>
           {scope && block && !changed && !Object.keys(patch).length &&
-            <StyleEditor startOpen={initialActingPane === "style"} key={scope.key} pid={pid} scope={scope} block={block} input={input} onSaved={onClose} onCompare={onCompare} />}
+            <StyleEditor startOpen={(proposal?.section ?? initialActingPane) === "style"} initialGoal={proposal?.section === "style" ? proposal.goal : undefined} key={scope.key} pid={pid} scope={scope} block={block} input={input} onSaved={onClose} onCompare={onCompare} />}
           {(scope?.line || scope?.openLine) && block && !changed && !Object.keys(patch).length &&
-            <LineReviewEditor startOpen={initialActingPane === "line"} key={scope.key + ":line-review"} pid={pid} block={block} scope={scope} onCompare={onCompare} />}
+            <LineReviewEditor startOpen={(proposal?.section ?? initialActingPane) === "line"} initialProfile={proposal?.section === "line" ? proposal.profile : undefined} key={scope.key + ":line-review"} pid={pid} block={block} scope={scope} onCompare={onCompare} />}
         </div>
         <div className="flex items-center gap-3 px-5 py-3 border-t border-[var(--color-border)]">
           {changed ? <p role="alert" className="text-xs text-[var(--color-warn)]">{t("speech.deliveryChanged")}</p>

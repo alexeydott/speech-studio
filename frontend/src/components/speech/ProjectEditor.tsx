@@ -304,8 +304,8 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
   const [recast, setRecast] = useState<{ speaker: string; to: string | null } | null>(null);
   const [anchor, setAnchor] = useState<string | null>(null);
   const [delivery, setDelivery] = useState<string | null>(null);
-  const [proposalDelivery, setProposalDelivery] = useState<"style" | "line">();
-  const [batchRequest, setBatchRequest] = useState<{chapter:string; serial:number}>();
+  const [proposalDelivery, setProposalDelivery] = useState<Extract<ProposalDestination, {pane:"delivery"}>>();
+  const [batchRequest, setBatchRequest] = useState<{chapter:string; serial:number; selectedIds:readonly string[]}>();
   const [sceneRequest, setSceneRequest] = useState<{chapter: string; serial: number}>();
   const [menu, setMenu] = useState<{ left: number; top: number; id: string } | null>(null);
   const [textDialog, setTextDialog] = useState(false);
@@ -1689,8 +1689,8 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     if (!acting.value || delivery || directorCompare) return false;
     if (destination.pane === "delivery") {
       const scope = acting.value.blocks.get(destination.bid);
-      if (!scope || (destination.section === "line" && !scope.openLine && !scope.line)) return false;
-      setProposalDelivery(destination.section);
+      if (!scope || (destination.section === "line" && !scope.openLine)) return false;
+      setProposalDelivery(destination);
       setDelivery(destination.bid);
     } else if (destination.pane === "compare") {
       if (!acting.value.blocks.get(destination.bid)?.pairs?.has(destination.take)) return false;
@@ -1700,7 +1700,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
       if (destination.batch ? !acting.value.batch : !acting.value.scenes) return false;
       setDirectorOpen(true);
       if (destination.batch) {
-        setBatchRequest(current => ({chapter:destination.chapter,serial:(current?.serial ?? 0) + 1}));
+        setBatchRequest(current => ({chapter:destination.chapter,serial:(current?.serial ?? 0) + 1,selectedIds:destination.selectedIds}));
         window.requestAnimationFrame(() => {
           const panel = document.getElementById("acting-chapter-batch");
           panel?.scrollIntoView({block:"nearest"}); panel?.focus();
@@ -2088,7 +2088,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
       {quality && <QualityReport pid={pid} blocks={blocks} onClose={() => setQuality(false)} onChanged={reload} onJump={(id) => { setSelected([id]); revealBlock(id); }} />}
       {linting && <LintDialog pid={pid} blocks={blocks} onClose={() => setLinting(false)} onJump={(id) => { setSelected([id]); revealBlock(id); }} />}
       {exporting && <ExportDialog pid={pid} project={project} onChange={edit} flush={flush} onClose={() => setExporting(false)} onVoiceMissing={(ids) => { setExporting(false); void runSynth({ ids, force: true }); }} onDone={(file) => { setExported(true); pushActivity(t("speech.exported", { file }), "done"); }} />}
-      {delivery && <DeliveryDialog initialActingPane={proposalDelivery} pid={pid} onCompare={(audition, pair) => { setProposalDelivery(undefined); setDelivery(null); setDirectorCompare({ block: delivery, audition, pair }); }} key={delivery} block={deliveryBlock} number={(blockIndex.get(delivery) ?? 0) + 1}
+      {delivery && <DeliveryDialog proposal={proposalDelivery} pid={pid} onCompare={(audition, pair) => { setProposalDelivery(undefined); setDelivery(null); setDirectorCompare({ block: delivery, audition, pair }); }} key={delivery} block={deliveryBlock} number={(blockIndex.get(delivery) ?? 0) + 1}
         engine={deliveryBlock ? engineOf(project, deliveryBlock) : ""} voice={deliveryBlock ? voiceOf(project, deliveryBlock) : null}
         onClose={() => { setProposalDelivery(undefined); setDelivery(null); }} onApply={(change) => {
           if (deliveryBlock && deliveryBlock.review !== "approved") actions(deliveryBlock).patch(change);

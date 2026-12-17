@@ -26,6 +26,7 @@ export function ActingSource({ source, previous, masked, reason }: {
 
 type Props = {
   startOpen?: boolean;
+  initialGoal?: "role" | "paired_style";
   pid: string; block: Block; scope: ActingScope; input: RefObject<HTMLTextAreaElement | null>;
   onSaved: () => void; onCompare: (take: number, pair?: AuditionPair) => void;
 };
@@ -41,16 +42,18 @@ export default function StyleEditor(props: Props) {
   </section>;
 }
 
-function Workspace({ pid, block, scope, input, onSaved, onCompare }: Props) {
+function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal }: Props) {
   const help = useActingHelp("style", "source", "losses");
   const { t } = useTranslation();
   const b = scope.binding;
-  const [edit, setEdit] = useState<StyleEdit>({ target: "block", mode: b?.mode ?? "inherit",
+  const [edit, setEdit] = useState<StyleEdit>(() => initialGoal === "role" ? {
+    target: "character", mode: "explicit", styleRev: scope.characterStyle ?? scope.effectiveStyle, unlink: false,
+  } : { target: "block", mode: b?.mode ?? "inherit",
     styleRev: b?.styleRev, intensity: b?.intensity ?? 1, intent: b?.intent, focus: b?.focus, pauses: b?.pauses, unlink: false });
   const [capture, setCapture] = useState(false);
   const [sample, setSample] = useState(false);
   const [measured, setMeasured] = useState<StyleRevision>();
-  const [paired, setPaired] = useState(false);
+  const [paired, setPaired] = useState(initialGoal === "paired_style");
   const [preview, setPreview] = useState<StylePreview>();
   const [accepted, setAccepted] = useState(false);
   const [confirmedRussianIntent, confirmRussianIntent] = useState(false);

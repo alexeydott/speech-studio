@@ -34,7 +34,7 @@ function scope(): ActingScope {
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0)) await close(); vi.restoreAllMocks(); });
 
-async function mount(s?: ActingScope, mode?: "first" | "pair" | "control") {
+async function mount(s?: ActingScope, mode?: "first" | "pair" | "control", goal?: "role" | "paired_style") {
   const div = document.createElement("div");
   const root = createRoot(div);
   const onClose = vi.fn(), onApply = vi.fn(), onCompare = vi.fn();
@@ -42,7 +42,7 @@ async function mount(s?: ActingScope, mode?: "first" | "pair" | "control") {
     pid: "book", engine: "drama3", voices: [], language: "ru", audition: 2,
     controlPair: mode === "control" ? { candidate:2,neutral:3,mode:"matched",renders:2 } : undefined,
     block: mode === "first" ? { ...source, active: null } : mode === "control" ? {...source,takes:[...source.takes,take(3)]} : source, flush: async () => {}, onClose, onAccepted: onApply, onRefresh: vi.fn(),
-  }) : h(DeliveryDialog, { pid: "book", block: source, voice: "Anna", number: 2, engine: "drama3", onClose, onCompare, onApply });
+  }) : h(DeliveryDialog, { proposal:goal ? {pane:"delivery",section:"style",bid:"b",goal} : undefined, pid: "book", block: source, voice: "Anna", number: 2, engine: "drama3", onClose, onCompare, onApply });
   const render = (next?: ActingScope) => act_(() => root.render(h(ActingContext.Provider, {
     value: next ? { pid: "book", blocks: new Map([["b",next]]) } : null,
   }, dialog)));
@@ -51,7 +51,7 @@ async function mount(s?: ActingScope, mode?: "first" | "pair" | "control") {
   const button = (key: string) => [...div.querySelectorAll("button")].find(el => el.textContent === key)!;
   const click = (key: string) => act_(() => button(key).click());
   const check = (key: string) => act_(() => [...div.querySelectorAll("label")].find(el => el.textContent?.includes(key))!.querySelector("input")!.click());
-  if (s && !mode) await click("styleEditor.title");
+  if (s && !mode && !goal) await click("styleEditor.title");
   return { div, render, click, check, button, onApply, onCompare, onClose };
 }
 
@@ -283,4 +283,15 @@ it("preferring the directed control lets the operator enter separate book compar
   expect(m.button("directorReview.compareCandidates")).toBeDefined();
   expect(m.div.querySelector<HTMLSelectElement>('select[title="hint.directorCompareTakes"] option[value="3"]')).toBeNull();
   expect(m.button("directorReview.acceptCandidate")).toBeUndefined();
+});
+
+it("prefills role or paired style without previewing, rendering or saving", async () => {
+  for (const [goal,label] of [["role","styleEditor.character"],["paired_style","actingPair.request"]] as const) {
+    const s=scope(), m=await mount(s,undefined,goal);
+    const check=[...m.div.querySelectorAll("label")].find(x => x.textContent?.includes(label))?.querySelector("input");
+    expect(check?.checked).toBe(true);
+    expect(s.preview).not.toHaveBeenCalled();
+    expect(s.apply).not.toHaveBeenCalled();
+    expect(s.audition).not.toHaveBeenCalled();
+  }
 });

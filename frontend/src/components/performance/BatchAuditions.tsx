@@ -11,13 +11,13 @@ import { reviewButton } from "../speech/directorReviewUi";
 const reasons = ["hidden","outside_scene","no_accepted_binding","manual","protected","before_resume","needs_fresh_recipe","broken_link","unsupported_route"] as const;
 
 export default function BatchAuditions({ pid, project, actions, visible, onJump, entry }: {
-  entry?: {chapter:string; serial:number}; pid: string; project: SpeechProject; actions?: BatchActions; visible: boolean; onJump: (block: string) => void;
+  entry?: {chapter:string; serial:number; selectedIds:readonly string[]}; pid: string; project: SpeechProject; actions?: BatchActions; visible: boolean; onJump: (block: string) => void;
 }) {
   const help = useActingHelp("batch", "resume", "losses");
   const { t } = useTranslation();
   const [seenEntry, setSeenEntry] = useState(entry);
   const [chapter, setChapter] = useState(entry?.chapter ?? project.chapters[0]?.id ?? "");
-  const [selected, setSelected] = useState<string[]>([]);
+  const [selected, setSelected] = useState<string[]>(() => [...(entry?.selectedIds ?? [])]);
   const [approved, setApproved] = useState<string[]>([]);
   const [prepared, setPrepared] = useState<{ owner: BatchActions; value: BatchPreview }>();
   const [running, setRunning] = useState<BatchRun>();
@@ -31,7 +31,12 @@ export default function BatchAuditions({ pid, project, actions, visible, onJump,
   const action = useRef(false);
   const currentStatus = useRef<BatchStatus | undefined>(undefined);
   const lines = project.chapters.find(c => c.id === chapter)?.blocks ?? [];
-  const rows = lines.filter(b => !filter || b.text.toLocaleLowerCase().includes(filter.toLocaleLowerCase()) || b.id.includes(filter)).slice(0,100);
+  const matching = lines.filter(b => !filter || b.text.toLocaleLowerCase().includes(filter.toLocaleLowerCase()) || b.id.includes(filter));
+  const proposed = new Set(entry?.chapter === chapter ? entry.selectedIds : []);
+  // Keep the exact proposed rows visible even beyond the ordinary 100-row window.
+  const rows = (proposed.size
+    ? [...matching.filter(b => proposed.has(b.id)), ...matching.filter(b => !proposed.has(b.id))]
+    : matching).slice(0,100);
   const chosen = selected.filter(id => lines.some(b => b.id === id && !b.hidden));
   const preview = prepared?.owner === actions ? prepared?.value : undefined;
   const terminal = status?.outcome;
@@ -39,7 +44,7 @@ export default function BatchAuditions({ pid, project, actions, visible, onJump,
   if (entry !== seenEntry && !frozen && !busy) {
     setSeenEntry(entry);
     if (entry) {
-      setChapter(entry.chapter); setSelected([]); setApproved([]); setPrepared(undefined); setResume(undefined); setFilter("");
+      setChapter(entry.chapter); setSelected([...entry.selectedIds]); setApproved([]); setPrepared(undefined); setResume(undefined); setFilter("");
     }
   }
 
