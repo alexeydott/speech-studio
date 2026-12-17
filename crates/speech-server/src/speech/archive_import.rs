@@ -861,8 +861,8 @@ impl NamespaceGuard {
 mod mutation_gate_tests {
     use super::*;
 
-    #[test]
-    fn empty_authority_bootstraps_one_namespace_lock_for_reads_and_recovery() {
+    #[tokio::test]
+    async fn empty_authority_bootstraps_one_namespace_lock_for_reads_and_recovery() {
         let root = tempfile::tempdir().unwrap();
         let workspace = root.path().join("workspace");
         let voices = root.path().join("voices");
