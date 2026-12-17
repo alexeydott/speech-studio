@@ -99,6 +99,7 @@ enum Error {
     Invalid,
     Missing,
     Sample(String),
+    Unavailable(&'static str),
 }
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
@@ -107,6 +108,7 @@ impl IntoResponse for Error {
             Self::Conflict => (StatusCode::CONFLICT, "acting_conflict"),
             Self::Invalid => (StatusCode::BAD_REQUEST, "acting_invalid"),
             Self::Missing => (StatusCode::NOT_FOUND, "acting_missing"),
+            Self::Unavailable(code) => (StatusCode::SERVICE_UNAVAILABLE, *code),
             Self::Busy => (StatusCode::SERVICE_UNAVAILABLE, "acting_busy"),
             Self::Sample(code) => (StatusCode::UNPROCESSABLE_ENTITY, code.as_str()),
         };

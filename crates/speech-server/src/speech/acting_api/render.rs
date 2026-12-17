@@ -101,6 +101,42 @@ fn checked(e: &Editor, bid: &str, v: &Value) -> Result<Ticket, Error> {
         .cloned()
         .ok_or(Error::Conflict)
 }
+// This is an installed-only path, never the legacy synthesis/setup path.
+// Require ASR and VAD before spending an audition or starting a model.
+fn check_components(
+    repo: &std::path::Path,
+    models: &std::path::Path,
+    lang: &str,
+) -> Result<(), Error> {
+    crate::app::recognition::choice_of(repo, models, lang, "performance", "")
+        .map_err(|_| Error::Unavailable("acting_asr_unavailable"))?;
+    if !crate::engines::vad::installed(models) {
+        return Err(Error::Unavailable("acting_vad_unavailable"));
+    }
+    Ok(())
+}
+fn job_error(msg: String) -> String {
+    match msg.as_str() {
+        jobs::CANCELLED
+        | "acting_asr_failed"
+        | "acting_vad_failed"
+        | "acting_qc_failed"
+        | "acting_qc_normalization_failed"
+        | "acting_voice_check_failed"
+        | "acting_alignment_failed"
+        | "acting_store_failed" => return msg,
+        _ => {}
+    }
+    if let Some(mut f) = msg
+        .strip_prefix("performance: ")
+        .and_then(|s| serde_json::from_str::<Failure>(s).ok())
+    {
+        f.block_id = None;
+        f.range = None;
+        return format!("performance: {}", json!(f));
+    }
+    "acting_render_failed".into()
+}
 pub(super) async fn candidate(
     st: AppState,
     e: Arc<Editor>,
@@ -135,6 +171,22 @@ pub(super) async fn candidate(
     };
     req.check(&ticket.plan).map_err(|_| Error::Invalid)?;
     let paths = api::paths(&st);
+    let lang = ticket
+        .plan
+        .snapshot
+        .language_plan
+        .speech_lang
+        .engine_code
+        .clone()
+        .ok_or(Error::Invalid)?;
+    let expected = s.clone();
+    let checked_state = st.clone();
+    let paths = blocking(move || {
+        current(&checked_state, &expected)?;
+        check_components(&paths.repo_root, &paths.models_root, &lang)?;
+        Ok(paths)
+    })
+    .await?;
     let pid = s.pid.clone();
     let work: jobs::JobFn = Box::new(move |_| {
         e.check().map_err(|_| "acting_conflict")?;
@@ -159,18 +211,7 @@ pub(super) async fn candidate(
                     "render_budget"
                 }
             })?;
-        engine::candidate(&paths, &pid, &bid, &ticket, &req, &losses).map_err(|msg| {
-            if msg == jobs::CANCELLED
-                || msg
-                    .strip_prefix("performance: ")
-                    .and_then(|s| serde_json::from_str::<Failure>(s).ok())
-                    .is_some()
-            {
-                msg
-            } else {
-                "acting_render_failed".into()
-            }
-        })
+        engine::candidate(&paths, &pid, &bid, &ticket, &req, &losses).map_err(job_error)
     });
     st.jobs
         .enqueue(jobs::JobMeta::new(jobs::JobKind::Synth, Some(&s.pid)), work)
@@ -294,6 +335,40 @@ pub(super) fn evidence(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn missing_local_recognizer_fails_without_setup_or_renderer() {
+        let root = tempfile::tempdir().unwrap();
+        let models = root.path().join("models");
+        let e = check_components(root.path(), &models, "en").unwrap_err();
+        assert!(matches!(e, Error::Unavailable("acting_asr_unavailable")));
+        assert_eq!(e.into_response().status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+    }
+    #[test]
+    fn job_errors_never_pass_paths_or_transcripts() {
+        for id in [
+            jobs::CANCELLED,
+            "acting_asr_failed",
+            "acting_store_failed",
+            "acting_vad_failed",
+        ] {
+            assert_eq!(job_error(id.to_owned()), id);
+            assert_eq!(
+                job_error(format!("{id}: private audio.flac")),
+                "acting_render_failed"
+            );
+        }
+        let f = Failure {
+            schema: Version,
+            status: Status::Stale,
+            reason: Reason::ProtectedBlock,
+            block_id: Some("private".into()),
+            range: Some([1, 4]),
+        };
+        let clean = job_error(format!("performance: {}", json!(f)));
+        assert!(!clean.contains("private"));
+        assert!(clean.contains("protected_block"));
+    }
     #[test]
     fn paired_calls_are_explicit_and_rerolls_share_the_block_budget() {
         assert_eq!(variant(&json!({})).unwrap(), ("style", 1));

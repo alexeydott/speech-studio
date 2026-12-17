@@ -789,7 +789,7 @@ fn execute(
         d.live()?;
         let (mut take, samples, fit) = render::synth(arm, &project, b, &mut run)?;
         let tmp = work.path().join(format!("candidate-{}.flac", arm.number));
-        write_flac(&samples, &tmp)?;
+        write_flac(&samples, &tmp).map_err(|e| render::stage(e, "acting_store_failed"))?;
         let output = source::hash(&tmp)?;
         take.bytes = std::fs::metadata(&tmp).map_err(|e| e.to_string())?.len();
         let (now, rev) = storage::load_with_revision(&p.workspace, pid)?;
@@ -890,7 +890,7 @@ fn execute(
                     msg.push_str(&format!("; rollback: {e}"))
                 }
             }
-            Err(msg)
+            Err(render::stage(msg, "acting_store_failed"))
         }
     }
 }
