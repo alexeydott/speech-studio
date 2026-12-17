@@ -30,7 +30,13 @@ struct Source {
     opts: engine::Options,
 }
 
-fn source(st: &AppState, s: &Scope, bid: &str, profile: &str) -> Result<Source, Error> {
+fn source(
+    st: &AppState,
+    s: &Scope,
+    bid: &str,
+    profile: &str,
+    sample_lang: Option<&str>,
+) -> Result<Source, Error> {
     let p = current(st, s)?;
     let block = p
         .blocks()
@@ -69,8 +75,21 @@ fn source(st: &AppState, s: &Scope, bid: &str, profile: &str) -> Result<Source, 
     {
         return Err(Error::Sample("manual_conflict".into()));
     }
-    binding.language_plan =
-        Some(language::resolve_line(&p, block, &binding, None, profile).map_err(plans::failure)?);
+    // Before capture no sample language has been asserted. Once actual consented
+    // audio is selected, bind its declaration separately, never copy the UI or
+    // engine code. A frozen plan cannot be silently changed for a new sample.
+    let plan = language::resolve_line(&p, block, &binding, sample_lang, profile)
+        .map_err(plans::failure)?;
+    if sample_lang.is_some_and(|tag| {
+        tag != plan.speech_lang.effective
+            || plan
+                .sample_lang
+                .as_ref()
+                .is_none_or(|lang| lang.effective != tag)
+    }) {
+        return Err(Error::Sample("wrong_language".into()));
+    }
+    binding.language_plan = Some(plan);
     // Identical reads in this revision produce the same registered reading identity.
     if binding.reading.is_none() {
         let hash = digest(&block.text);
@@ -171,7 +190,7 @@ impl Workspace {
 
 pub(super) fn reading(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<Value, Error> {
     let bid = field(v, "block")?;
-    let src = source(st, s, bid, field(v, "profile")?)?;
+    let src = source(st, s, bid, field(v, "profile")?, None)?;
     let p = current(st, s)?;
     let b = p.blocks().find(|b| b.id == bid).ok_or(Error::Conflict)?;
     let result = json!({"reading":{"original":b.text,"selected":src.projection.source,"prepared":src.projection.pronounced,
@@ -362,9 +381,18 @@ pub(super) async fn analyze(
     let (src, sample, code, token, permit) = blocking(move || {
         check_e.check()?;
         let permit = check_e.line.lock().map_err(|_| Error::Busy)?.admit()?;
-        let src = source(&check_st, &check_s, &bid, &profile)?;
         let (sample, _) = audio(&check_st, &check_e, &check_s, &bid, &id, retained)?;
-        if sample.reading.as_ref() != Some(&src.seed.reading.selected) || !sample.consent {
+        if !sample.consent {
+            return Err(Error::Conflict);
+        }
+        let src = source(
+            &check_st,
+            &check_s,
+            &bid,
+            &profile,
+            Some(&sample.sample_lang),
+        )?;
+        if sample.reading.as_ref() != Some(&src.seed.reading.selected) {
             return Err(Error::Conflict);
         }
         let code = src
@@ -374,9 +402,6 @@ pub(super) async fn analyze(
             .engine_code
             .clone()
             .ok_or(Error::Invalid)?;
-        if sample.sample_lang != src.seed.language_plan.speech_lang.effective {
-            return Err(Error::Sample("wrong_language".into()));
-        }
         let paths = api::paths(&check_st);
         render::check_recognizer(&paths.repo_root, &paths.models_root, &code)?;
         let token = sid();
@@ -701,7 +726,7 @@ pub(super) fn dispatch(
         return Err(Error::Sample("pronunciation_required".into()));
     }
     let bid = &r.src.block;
-    let mut now = source(st, s, bid, &r.src.profile)?;
+    let mut now = source(st, s, bid, &r.src.profile, Some(&r.sample.sample_lang))?;
     let project = current(st, s)?;
     let (sample, evidence) = prove(r, &now, &project, s, &wav)?;
     e.check()?;
@@ -859,7 +884,14 @@ mod tests {
     #[tokio::test]
     async fn reviewed_line_blocks_forged_timing_then_seals_only_explicit_project_retention() {
         let dir = tempfile::tempdir().unwrap();
-        let st = AppState::new(dir.path());
+        let mut st = AppState::new(dir.path());
+        st.models_root = dir.path().join("no-models");
+        st.voices_dir = dir.path().join("fixture-voices");
+        std::fs::create_dir_all(&st.voices_dir).unwrap();
+        let voice: Vec<_> = (0..48000).map(|i| (i as f32 * 0.03).sin() * 0.2).collect();
+        crate::audio::wavio::write_mono_f32(&st.voices_dir.join("fixture.wav"), &voice, 24000)
+            .unwrap();
+        crate::voices::write_transcript(&st.voices_dir, "fixture", "Original words").unwrap();
         let editor = Editor::new(Capture::new(), true);
         let pid = sid();
         let text = format!("{FIRST} {SECOND} {THIRD}.");
@@ -876,7 +908,8 @@ mod tests {
             owner: editor.nonce,
             expected_revision: rev,
         };
-        let src = source(&st, &s, &bid, "ru@1").unwrap();
+        let src = source(&st, &s, &bid, "ru@1", None).unwrap();
+        assert!(src.seed.language_plan.sample_lang.is_none());
         let reading = src.seed.reading.selected.clone();
         let intent = Intent {
             purpose: Purpose::Line,
@@ -909,6 +942,17 @@ mod tests {
             )
             .unwrap();
         let id = sample.id.clone();
+        assert!(source(&st, &s, &bid, "ru@1", Some("zh")).is_err());
+        let src = source(&st, &s, &bid, "ru@1", Some(&sample.sample_lang)).unwrap();
+        assert_eq!(
+            src.seed
+                .language_plan
+                .sample_lang
+                .as_ref()
+                .unwrap()
+                .effective,
+            "ru"
+        );
         let review = Review {
             current: Arc::new(AtomicBool::new(true)),
             id: sid(),
@@ -924,6 +968,7 @@ mod tests {
             ],
             anchors: vec![],
         };
+        let fresh_words = review.words.clone();
         let view = review.view(&s).unwrap();
         assert_eq!(view["issues"], json!([]));
         assert_eq!(view["timings"][0]["from"], 1760);
@@ -985,11 +1030,46 @@ mod tests {
         let saved = dispatch(&st, &editor, &s, "line/retain", &body).unwrap();
         assert_eq!(saved["revision"], rev + 1);
         let persisted = retained::load_retained(&st.workspace, &pid, &bid, &id, rev + 1).unwrap();
-        let saved = persisted.sample.transcript.unwrap();
+        let saved = persisted.sample.transcript.as_ref().unwrap();
         assert!(saved.confirmed);
         assert_eq!(saved.text, edited);
         assert!(editor.line.lock().unwrap().review.is_none());
         assert!(editor.draft.lock().unwrap().is_none());
+        // New revision and independent timing snapshot; neither old anchors nor
+        // the old ID are accepted. The actual preview uses the character fixture,
+        // not this line as voice reference, and loads no model.
+        let s = Scope {
+            expected_revision: rev + 1,
+            ..s
+        };
+        let src = source(&st, &s, &bid, "ru@1", Some(&persisted.sample.sample_lang)).unwrap();
+        let fresh = Review {
+            current: Arc::new(AtomicBool::new(true)),
+            id: sid(),
+            rev: rev + 1,
+            src,
+            text: saved.text.clone(),
+            sample: persisted.sample,
+            retained: true,
+            words: fresh_words,
+            anchors: vec![],
+        };
+        correction["review"] = json!(fresh.id);
+        editor.line.lock().unwrap().review = Some(fresh);
+        assert!(dispatch(&st, &editor, &s, "line/plan", &body).is_err());
+        let reopened = dispatch(&st, &editor, &s, "line/recheck", &correction).unwrap();
+        body["review"] = reopened["id"].clone();
+        let response = dispatch(&st, &editor, &s, "line/plan", &body).unwrap();
+        assert_eq!(response["canAudition"], true);
+        assert_eq!(
+            response["plan"]["snapshot"]["languagePlan"]["sampleLang"]["effective"],
+            "ru"
+        );
+        assert_eq!(
+            storage::load_with_revision(&st.workspace, &pid).unwrap().1,
+            rev + 1
+        );
+        assert!(!st.models_root.exists());
         assert!(storage::load(&st.workspace, &pid)
             .unwrap()
             .blocks()
