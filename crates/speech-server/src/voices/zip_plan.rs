@@ -116,8 +116,8 @@ pub(crate) mod staging {
 
     #[derive(Serialize)]
     struct FileReceipt {
-        file: String,
-        bytes: u64,
+        relative_path: String,
+        len: u64,
         sha256: [u8; 32],
     }
 
@@ -127,6 +127,10 @@ pub(crate) mod staging {
     }
 
     impl SealedVoiceStage {
+        pub(crate) fn into_directory(self) -> tempfile::TempDir {
+            self.directory
+        }
+
         pub(crate) fn path(&self) -> &Path {
             self.directory.path()
         }
@@ -228,8 +232,8 @@ pub(crate) mod staging {
             hook(index)?;
             write_private(directory.path(), file, data)?;
             receipts.push(FileReceipt {
-                file: file.clone(),
-                bytes: data.len() as u64,
+                relative_path: file.clone(),
+                len: data.len() as u64,
                 sha256: Sha256::digest(data).into(),
             });
         }

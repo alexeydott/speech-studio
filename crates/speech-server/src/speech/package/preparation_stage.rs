@@ -24,6 +24,10 @@ fn files_in_stage(root: &Path) -> Result<Vec<ObjectFile>, String> {
                 return Err("unsupported private-stage entry".into());
             }
         }
+        #[cfg(not(windows))]
+        std::fs::File::open(dir)
+            .and_then(|f| f.sync_all())
+            .map_err(|e| e.to_string())?;
         Ok(())
     }
 
@@ -70,12 +74,12 @@ fn files_in_stage(root: &Path) -> Result<Vec<ObjectFile>, String> {
         .collect()
 }
 
-struct SealedWorkspace {
-    private: tempfile::TempDir,
-    sha256: [u8; 32],
+pub(super) struct SealedWorkspace {
+    pub(super) private: tempfile::TempDir,
+    pub(super) sha256: [u8; 32],
 }
 
-fn stage_workspace(
+pub(super) fn stage_workspace(
     volume_private_parent: &Path,
     pid: &str,
     plan: &PreparedArchive,

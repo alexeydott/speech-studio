@@ -21,6 +21,8 @@ const SAMPLE_BUDGET: u64 = 128 * 1024 * 1024;
 #[cfg(test)]
 mod preparation_stage;
 #[cfg(test)]
+mod paired_stage;
+#[cfg(test)]
 mod transaction_journal;
 #[cfg(test)]
 mod boundary_tests;

@@ -5,20 +5,23 @@ use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-const SCHEMA: u32 = 1;
+pub(super) const SCHEMA: u32 = 1;
 const MAX_RECORD: usize = 1024 * 1024;
 const MAX_VOICES: usize = 4096;
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 #[serde(transparent)]
-struct Id(String);
+pub(super) struct Id(String);
 
 impl Id {
-    fn new() -> Self {
+    pub(super) fn as_str(&self) -> &str {
+        &self.0
+    }
+    pub(super) fn new() -> Self {
         Self(uuid::Uuid::new_v4().simple().to_string())
     }
 
-    fn validate(&self) -> io::Result<()> {
+    pub(super) fn validate(&self) -> io::Result<()> {
         let id = uuid::Uuid::parse_str(&self.0).map_err(|_| invalid("invalid object ID"))?;
         if id.get_version_num() != 4
             || id.get_variant() != uuid::Variant::RFC4122
@@ -32,21 +35,21 @@ impl Id {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ArtifactReceipt {
-    id: Id,
-    bytes: u64,
-    sha256: [u8; 32],
+pub(super) struct ArtifactReceipt {
+    pub(super) id: Id,
+    pub(super) bytes: u64,
+    pub(super) sha256: [u8; 32],
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Manifest {
-    schema: u32,
-    tx: Id,
+pub(super) struct Manifest {
+    pub(super) schema: u32,
+    pub(super) tx: Id,
     // These are store-relative object IDs; no journal input composes file paths
     // other than the validated transaction ID in the journal's own directory.
-    workspace_project: ArtifactReceipt,
-    library_voices: Vec<ArtifactReceipt>,
+    pub(super) workspace_project: ArtifactReceipt,
+    pub(super) library_voices: Vec<ArtifactReceipt>,
 }
 
 impl Manifest {
@@ -73,7 +76,7 @@ impl Manifest {
 }
 
 #[derive(Debug, Eq, PartialEq)]
-enum Decision {
+pub(super) enum Decision {
     Absent,
     Prepared(Manifest),
     Committed(Manifest),
@@ -96,14 +99,14 @@ fn reparse(metadata: &Metadata) -> bool {
     }
 }
 
-struct Journal {
+pub(super) struct Journal {
     root: PathBuf,
 }
 
 impl Journal {
     // Requires an already provisioned app-owned private directory; callers
     // must protect its ancestors and require a supported local filesystem.
-    fn open(root: &Path) -> io::Result<Self> {
+    pub(super) fn open(root: &Path) -> io::Result<Self> {
         let metadata = fs::symlink_metadata(root)?;
         if !metadata.is_dir() || reparse(&metadata) {
             return Err(invalid("journal root is not a private directory"));
@@ -178,7 +181,7 @@ impl Journal {
         }
     }
 
-    fn decision(&self, tx: &Id) -> io::Result<Decision> {
+    pub(super) fn decision(&self, tx: &Id) -> io::Result<Decision> {
         let _lock = self.lock(true)?;
         self.decision_locked(tx)
     }
@@ -199,7 +202,7 @@ impl Journal {
         )
     }
 
-    fn prepare(&self, manifest: &Manifest) -> io::Result<()> {
+    pub(super) fn prepare(&self, manifest: &Manifest) -> io::Result<()> {
         manifest.validate(&manifest.tx)?;
         let _lock = self.lock(false)?;
         match self.decision_locked(&manifest.tx)? {
@@ -216,7 +219,7 @@ impl Journal {
         }
     }
 
-    fn commit(
+    pub(super) fn commit(
         &self,
         tx: &Id,
         verify_seal: impl FnOnce(&Manifest) -> io::Result<()>,
@@ -238,7 +241,7 @@ impl Journal {
         }
     }
 
-    fn recover(
+    pub(super) fn recover(
         &self,
         tx: &Id,
         forward: impl FnOnce(&Manifest) -> io::Result<()>,
