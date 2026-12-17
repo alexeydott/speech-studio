@@ -234,7 +234,7 @@ In builds that include the acting editor, start the local server with `SPEECH_ST
 
 Chapter batches accept up to 32 selected blocks. Preview constraints and losses, then explicitly start the checked rows. Cancelling stops later candidates; saved trials remain available for listening. Neither batches nor blind comparisons approve a take automatically.
 
-Experimental **Perform this line** also requires `SPEECH_STUDIO_ACTING_LINE=1` in a build containing that pilot. Explicitly select a Russian or Chinese reading profile. Session samples are review-only; a project sample must be retained and reopened before a new audition. This is not voice conversion. See the [acting guide](docs/USER-GUIDE.md#experimental-acting-tools) for storage, approvals and model limits.
+Experimental **Perform this line** also requires `SPEECH_STUDIO_ACTING_LINE=1` in a build containing that pilot. Explicitly select a Russian or Chinese reading profile. Session samples can be reviewed and, where enabled, auditioned privately without saving a take. A project sample must be explicitly retained and reopened before generating a saved candidate. This is not voice conversion. See the [acting guide](docs/USER-GUIDE.md#experimental-acting-tools) for storage, approvals and model limits.
 
 > On Windows, the portable build keeps data next to the EXE and needs a writable folder. The installer also uses the app folder when writable; otherwise it uses `%LOCALAPPDATA%\Speech Studio`. On Linux the data folder is `~/.local/share/speech-studio`; on macOS it is `~/Library/Application Support/Speech Studio`.
 

@@ -229,7 +229,7 @@ Live——与 AI 智能体语音对话：你说了什么、它回答了什么，
 
 批量最多处理 32 个选中的段落。先查看限制和可能损失，再明确启动勾选的项目。取消会停止后续生成，已保存的试听仍可播放。批量操作和盲听均不会自动批准任何录音。
 
-实验性“表演这句台词”还需要 `SPEECH_STUDIO_ACTING_LINE=1` 和包含该试验功能的构建。请明确选择俄语或中文朗读配置。会话样本仅供审阅；要生成试听，需先将录音保存到项目，再重新打开。这不是声音转换。存储、批准与模型限制详见[表演工具指南](docs/USER-GUIDE.md#experimental-acting-tools)。
+实验性“表演这句台词”还需要 `SPEECH_STUDIO_ACTING_LINE=1` 和包含该试验功能的构建。请明确选择俄语或中文朗读配置。会话样本可供审阅；若已启用相应功能，也可私下试听，不会保存录音。要生成可保存的候选录音，需先明确保留项目录音，再重新打开。这不是声音转换。存储、批准与模型限制详见[表演工具指南](docs/USER-GUIDE.md#experimental-acting-tools)。
 
 > 在 Windows 上，便携版把数据保存在 EXE 旁，所在文件夹必须可写。安装版优先使用可写的程序文件夹，否则使用 `%LOCALAPPDATA%\Speech Studio`。Linux 的数据目录为 `~/.local/share/speech-studio`，macOS 的数据目录为 `~/Library/Application Support/Speech Studio`。
 

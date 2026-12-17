@@ -229,7 +229,7 @@ Em uma compilação que inclua esse editor, inicie o servidor local com `SPEECH_
 
 O lote aceita até 32 blocos selecionados. Confira os limites e as perdas e só então inicie explicitamente as linhas marcadas. Cancelar interrompe as próximas gerações; os testes já salvos continuam disponíveis para escuta. O lote e a comparação cega não aprovam tomadas automaticamente.
 
-A opção experimental **Interpretar esta fala** também exige `SPEECH_STUDIO_ACTING_LINE=1` e uma compilação com o piloto. Escolha explicitamente um perfil de leitura russo ou chinês. As amostras da sessão servem apenas para revisão; para gerar um teste, salve e reabra a gravação do projeto. Isso não é conversão de voz. Veja o [guia de interpretação](docs/USER-GUIDE.md#experimental-acting-tools) para armazenamento, aprovação e limites dos modelos.
+A opção experimental **Interpretar esta fala** também exige `SPEECH_STUDIO_ACTING_LINE=1` e uma compilação com o piloto. Escolha explicitamente um perfil de leitura russo ou chinês. As amostras da sessão podem ser verificadas e, quando disponível, ouvidas em privado sem salvar a tomada. Para gerar uma tomada candidata salva, mantenha e reabra a gravação do projeto. Isso não é conversão de voz. Veja o [guia de interpretação](docs/USER-GUIDE.md#experimental-acting-tools) para armazenamento, aprovação e limites dos modelos.
 
 > No Windows, a versão portátil guarda os dados ao lado do EXE e precisa de uma pasta gravável. A versão instalada também usa a pasta do aplicativo quando é possível gravar nela; caso contrário, usa `%LOCALAPPDATA%\Speech Studio`. No Linux, os dados ficam em `~/.local/share/speech-studio`; no macOS, em `~/Library/Application Support/Speech Studio`.
 

@@ -217,7 +217,15 @@ letter case or a final full stop. Those edits require fresh confirmation and
 clear earlier anchors. A word mismatch, ambiguous timing or changed meaning calls
 for a new recording, not a text override.
 
-A session recording is review-only. To prepare a synthesis trial, first consent
+A session recording is never a saved candidate. If the build offers **Preview
+private line audition**, confirm language and pronunciation, then review the plan
+and explicitly generate the private preview. The temporary FLAC player does not
+autoplay and clears its audio after two minutes or when you leave or edit the review.
+It offers no Keep, compare-against-book, approve or promote action. A compatible
+playback runtime is required; if it cannot decode the FLAC, no alternate format or
+engine is used.
+
+To prepare a saved synthesis candidate, first consent
 to project storage and separately save the checked recording and transcript.
 That creates a new project revision. Reopen the line and review fresh evidence,
 including explicit language and pronunciation confirmation, before preview and
