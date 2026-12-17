@@ -53,7 +53,7 @@ pub(super) fn validate(project: &SpeechProject) -> Result<(), String> {
     for chapter in &project.chapters {
         for (i, b) in chapter.blocks.iter().enumerate() {
             require(
-                blocks.insert(&b.id, (&chapter.id, i, b)).is_none(),
+                blocks.insert(b.id.as_str(), (&chapter.id, i, b)).is_none(),
                 "duplicate block",
             )?;
         }
@@ -114,15 +114,14 @@ pub(super) fn validate(project: &SpeechProject) -> Result<(), String> {
     };
     let mut scenes = HashSet::new();
     for s in p.scenes.iter().flatten() {
-        let index = |id: &String| {
+        let index = |id: &str| {
             blocks
                 .get(id)
                 .filter(|(c, _, _)| **c == s.chapter)
                 .map(|(_, i, _)| *i)
-                .ok_or("performance: wrong chapter")
         };
-        let first = index(&s.first_block)?;
-        let last = index(&s.last_block)?;
+        let first = index(&s.first_block).ok_or("performance: wrong chapter")?;
+        let last = index(&s.last_block).ok_or("performance: wrong chapter")?;
         require(
             scenes.insert(&s.id)
                 && first <= last
@@ -132,9 +131,15 @@ pub(super) fn validate(project: &SpeechProject) -> Result<(), String> {
                     .all(|id| characters.contains_key(id)),
             "invalid scene",
         )?;
+        s.check_transitions(index).map_err(|status| {
+            format!(
+                "performance: invalid scene transition metadata ({})",
+                u16::from(status)
+            )
+        })?;
         let mut at = first;
         for change in &s.changes {
-            let i = index(&change.block_id)?;
+            let i = index(&change.block_id).ok_or("performance: wrong chapter")?;
             let c = characters
                 .get(&change.character_id)
                 .ok_or("performance: missing character")?;
@@ -154,7 +159,7 @@ pub(super) fn validate(project: &SpeechProject) -> Result<(), String> {
     let mut bindings = HashSet::new();
     for b in p.bindings.iter().flatten() {
         let (_, _, block) = blocks
-            .get(&b.block_id)
+            .get(b.block_id.as_str())
             .ok_or("performance: missing block")?;
         require(
             bindings.insert(&b.block_id) && b.style_rev.as_ref().is_none_or(|s| styles.contains(s)),
@@ -212,7 +217,7 @@ pub(super) fn validate(project: &SpeechProject) -> Result<(), String> {
             .get(&t.plan_id)
             .ok_or("performance: missing frozen plan")?;
         let (_, _, b) = blocks
-            .get(&t.block_id)
+            .get(t.block_id.as_str())
             .ok_or("performance: missing take block")?;
         require(
             plan.snapshot.block_id == t.block_id
@@ -374,3 +379,7 @@ pub(super) fn detach(p: &mut Performance, keep: &[String], reason: Availability)
         t.reproducible = false;
     }
 }
+
+#[cfg(test)]
+#[path = "acting/transition_tests.rs"]
+mod transition_tests;
