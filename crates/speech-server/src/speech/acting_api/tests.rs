@@ -124,7 +124,51 @@ async fn project_capture_real_router_replay_consent_and_analysis() {
         storage::load_with_revision(&st.workspace, &pid).unwrap().1,
         rev
     );
-    let mut body = json!(p);
+    let mut plan = meta();
+    let bid = &p.chapters[0].blocks[0].id;
+    let style = &job["result"]["style"];
+    plan["block"] = json!(bid);
+    plan["edit"] = json!({"target":"block","mode":"explicit","styleRev":format!("{}@1",style["id"].as_str().unwrap()),"unlink":false});
+    let preview = call(
+        &app,
+        post("plan"),
+        Body::from(plan.to_string()),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(preview["canApply"], true, "{preview}");
+    let mut apply = meta();
+    apply["plan_id"] = preview["plan"]["id"].clone();
+    apply["accepted_losses"] = preview["plan"]["losses"].clone();
+    apply["selected_ids"] = json!([bid]);
+    let result = call(
+        &app,
+        post("apply"),
+        Body::from(apply.to_string()),
+        StatusCode::OK,
+    )
+    .await;
+    let saved = storage::load(&st.workspace, &pid).unwrap();
+    let perf = saved.performance.as_ref().unwrap();
+    assert_eq!(perf.bindings.as_ref().unwrap()[0].block_id, *bid);
+    assert!(perf.samples.as_ref().is_none_or(Vec::is_empty));
+    assert_eq!(saved.blocks().next().unwrap().active, None);
+    let mut undo = meta();
+    undo["expected_revision"] = result["revision"].clone();
+    undo["undo_id"] = result["undo_id"].clone();
+    call(
+        &app,
+        post("apply"),
+        Body::from(undo.to_string()),
+        StatusCode::OK,
+    )
+    .await;
+    let after = storage::load(&st.workspace, &pid).unwrap();
+    assert!(after
+        .performance
+        .as_ref()
+        .is_none_or(|v| v.bindings.as_ref().is_none_or(Vec::is_empty)));
+    let mut body = json!(after);
     body["name"] = json!("New title");
     let put = || req("PUT", &format!("/projects/{pid}")).header("content-type", "application/json");
     call(&app, put(), Body::from(body.to_string()), StatusCode::OK).await;

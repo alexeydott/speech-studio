@@ -19,6 +19,7 @@ use axum::{
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
+mod plans;
 mod session;
 use session::{Replay, Sessions};
 
@@ -35,6 +36,7 @@ struct Editor {
     capture: Capture,
     nonce: Uuid,
     replay: Replay,
+    plans: Mutex<plans::Plans>,
     draft: Mutex<Option<Draft>>,
 }
 struct Draft {
@@ -50,6 +52,7 @@ impl Editor {
             capture,
             nonce: Uuid::new_v4(),
             replay: Replay::default(),
+            plans: Mutex::default(),
             draft: Mutex::new(None),
         }
     }
@@ -331,6 +334,8 @@ fn dispatch(
     }
     let p = current(st, s)?;
     Ok(match op {
+        "plan" => plans::plan(st, e, s, v)?,
+        "apply" => plans::apply(st, e, s, v)?,
         "record/start" => {
             let device = v["device"]
                 .as_str()
