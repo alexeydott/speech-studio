@@ -17,6 +17,14 @@ fn target_quiet_and_native_tempo_remain_independent_on_two_readings() {
     }
     assert!(reading(2.,0.,c).relative_to(&base).unwrap().pause_ratios.is_empty());
     assert!(reading(2.,0.2,PauseClass::Sentence).relative_to(&base).unwrap().pause_ratios.is_empty());
+    let mut mixed=reading(2.,0.3,c);
+    mixed.pause_classes.get_mut(&c).unwrap().observed_boundaries=2;
+    let x=mixed.relative_to(&base).unwrap();
+    assert_eq!(x.pause_classes[&c].observed_boundaries,2);
+    assert!(x.pause_ratios.is_empty());
+    let mut absent=reading(2.,0.2,c);
+    absent.pause_classes.get_mut(&c).unwrap().with_acoustic_quiet=0;
+    assert!(reading(2.,0.3,c).relative_to(&absent).unwrap().pause_ratios.is_empty());
 }
 use std::f64::consts::TAU;
 
