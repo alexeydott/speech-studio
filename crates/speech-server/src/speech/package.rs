@@ -19,6 +19,8 @@ pub const VERSION: u32 = 1;
 const SAMPLE_BUDGET: u64 = 128 * 1024 * 1024;
 
 #[cfg(test)]
+mod preparation_stage;
+#[cfg(test)]
 mod boundary_tests;
 #[cfg(test)]
 mod acting_tests;
@@ -113,8 +115,20 @@ fn portable_identity(voices: &Path, name: Option<&str>) -> String {
 }
 
 fn restore_take_keys(p: &SpeechPaths, project: &mut SpeechProject, archived: &BTreeMap<String, TakeKey>) {
-    let portable = super::jobs::keys_with_portable_voice_tag(p, project, portable_voice_tag);
-    let current = super::jobs::keys(p, project);
+    restore_take_keys_using(p, project, archived, portable_identity, super::preparation::voice_tags);
+}
+
+/// One source view has to cover portable identity, current keys and the old
+/// predecessor compatibility pass. The normal importer passes the live view;
+/// transactional preparation can pass sealed private objects instead.
+fn restore_take_keys_using(
+    p: &SpeechPaths, project: &mut SpeechProject, archived: &BTreeMap<String, TakeKey>,
+    portable_identity: impl Fn(&Path, Option<&str>) -> String,
+    voice_tags: impl Fn(&Path, Option<&str>) -> super::preparation::VoiceTags,
+) {
+    use super::preparation::VoiceTags;
+    let portable = super::jobs::keys_with_portable_voice_tag(p, project, |voices, name| VoiceTags::portable(portable_identity(voices, name)));
+    let current = super::jobs::keys_with_voice_tag(p, project, &voice_tags);
     let restore = |block: &mut sp::Block, key: &TakeKey, current: &String| {
         if let Some(error) = block.error.as_mut().filter(|error| error.key == key.original) {
             error.key.clone_from(current);
@@ -134,7 +148,7 @@ fn restore_take_keys(p: &SpeechPaths, project: &mut SpeechProject, archived: &BT
         return;
     }
     // Linked take keys include the predecessor's now-restored key.
-    let current = super::jobs::keys(p, project);
+    let current = super::jobs::keys_with_voice_tag(p, project, voice_tags);
     let index=sp::acting::KeyIndex::new(project);
     let eligible: BTreeSet<_> = sp::continuation_index_for(project,index.as_ref()).into_iter()
         .filter(|(_, (left, take))| take.key == current[&left.id])
@@ -428,9 +442,17 @@ pub fn unpack(p: &SpeechPaths, bytes: &[u8]) -> Result<(String, Vec<String>), St
     unpack_reviewed(p, bytes, &[], None)
 }
 
-pub fn unpack_reviewed(
-    p: &SpeechPaths, bytes: &[u8], include: &[String], reviewed_sha256: Option<&str>,
-) -> Result<(String, Vec<String>), String> {
+struct PreparedArchive {
+    manifest: Manifest,
+    project: SpeechProject,
+    entries: BTreeMap<String, Vec<u8>>,
+    assets: BTreeMap<String, String>,
+    recordings: BTreeMap<String, String>,
+}
+
+/// Decode and validate the reviewed archive without consulting either store.
+/// A later stager can consume this plan without entering the live project writer.
+fn prepare_archive(bytes: &[u8], include: &[String], reviewed_sha256: Option<&str>) -> Result<PreparedArchive, String> {
     if !include.is_empty() && reviewed_sha256 != Some(sha(bytes).as_str()) {
         return Err("performance: conflict: archive not reviewed".into());
     }
@@ -508,7 +530,7 @@ pub fn unpack_reviewed(
         let path = format!("performance/sample-{}.wav",s.asset_id.as_ref().unwrap());
         let wav = entries.get(&path).ok_or("performance: missing recording")?;
         super::storage::check_wav(s,wav)?;
-        recordings.insert(s.id.clone(),wav.as_slice());
+        recordings.insert(s.id.clone(),path);
     }
     if include.iter().collect::<BTreeSet<_>>().len()!=include.len() || recordings.len()!=entries.keys().filter(|k|k.starts_with("performance/")).count() || include.iter().any(|id|!recordings.contains_key(id)){
         return Err("performance: unexpected sample".into());
@@ -517,6 +539,14 @@ pub fn unpack_reviewed(
         super::acting::detach(perf,include,crate::performance::types::Availability::Detached);
         super::acting::redact_line_archive(perf);
     }
+    Ok(PreparedArchive { manifest, project, entries, assets, recordings })
+}
+
+pub fn unpack_reviewed(
+    p: &SpeechPaths, bytes: &[u8], include: &[String], reviewed_sha256: Option<&str>,
+) -> Result<(String, Vec<String>), String> {
+    let PreparedArchive { manifest, mut project, entries, assets, recordings } =
+        prepare_archive(bytes, include, reviewed_sha256)?;
     let mut added = Vec::new();
     if let Some(zip) = entries.get("voices.zip") {
         preflight_import_workspace(&p.workspace)?;
@@ -533,8 +563,18 @@ pub fn unpack_reviewed(
     }
     let pid = sp::new_id();
     let project_dir = p.workspace.join(&pid);
+    materialize_assets(&project_dir, &assets, &entries)?;
+    let files: Vec<_> = project.performance.iter().flat_map(|p| p.samples.iter().flatten())
+        .filter(|s| s.asset_id.is_some()).map(|s| (s, entries[&recordings[&s.id]].as_slice())).collect();
+    super::storage::save_samples(&p.workspace,&pid,&project,&files)?;
+    Ok((pid, added))
+}
+
+fn materialize_assets(
+    project_dir: &Path, assets: &BTreeMap<String, String>, entries: &BTreeMap<String, Vec<u8>>,
+) -> Result<(), String> {
     for (archive_path, project_path) in assets {
-        let Some(data) = entries.get(&archive_path) else { continue };
+        let Some(data) = entries.get(archive_path) else { continue };
         let target = project_dir.join(project_path);
         let dir = target.parent().expect("project asset directory");
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -549,9 +589,7 @@ pub fn unpack_reviewed(
         std::fs::create_dir_all(&takes).map_err(|e| format!("{}: {e}", takes.display()))?;
         std::fs::write(takes.join(file), data).map_err(|e| format!("{file}: {e}"))?;
     }
-    let files:Vec<_>=project.performance.iter().flat_map(|p|p.samples.iter().flatten()).filter(|s|s.asset_id.is_some()).map(|s|(s,recordings[&s.id])).collect();
-    super::storage::save_samples(&p.workspace,&pid,&project,&files)?;
-    Ok((pid, added))
+    Ok(())
 }
 
 #[cfg(test)]

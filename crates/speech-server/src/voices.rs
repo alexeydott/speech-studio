@@ -8,6 +8,7 @@ pub(crate) mod ref_pick;
 mod ref_selection;
 mod reference;
 mod transfer;
+pub(crate) mod zip_plan;
 
 pub(crate) use library::{audio_path, check_name, rename};
 pub(crate) use reference::prepare_reference;

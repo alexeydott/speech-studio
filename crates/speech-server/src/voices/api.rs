@@ -1,7 +1,7 @@
 //! Маршруты библиотеки голосов: список с карточками, фото, транскрипт рефа, импорт файлов и архивов, экспорт,
 //! очистка голоса и распознавание транскрипта задачами очереди.
 
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::Path;
 
 use axum::extract::{Multipart, Query, State};
@@ -629,60 +629,17 @@ pub fn import_zip(dir: &Path, bytes: &[u8]) -> Result<(Vec<String>, Vec<String>)
 
 /// То же, что `import_zip`, с исходным именем каждого добавленного голоса: `(как звался в архиве, как назван здесь)`.
 pub fn import_zip_mapped(dir: &Path, bytes: &[u8]) -> Result<(Vec<(String, String)>, Vec<String>), String> {
-    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
-    let mut groups: std::collections::BTreeMap<String, Vec<(String, Vec<u8>)>> = Default::default();
-    for i in 0..archive.len() {
-        let mut f = archive.by_index(i).map_err(|e| e.to_string())?;
-        if f.is_dir() {
-            continue;
-        }
-        let entry = Path::new(f.name().map_err(|e| e.to_string())?.as_ref()).file_name().and_then(|s| s.to_str()).unwrap_or("").to_string();
-        let Some((stem, ext)) = entry.strip_suffix(".words.json").map(|stem| (stem, "words.json")).or_else(|| entry.rsplit_once('.')) else { continue };
-        let Ok(name) = lib::check_name(stem) else { continue };
-        if name.contains(':') {
-            continue;
-        }
-        let ext = ext.to_ascii_lowercase();
-        let known = lib::AUDIO_EXTS.contains(&ext.as_str()) || lib::PHOTO_EXTS.contains(&ext.as_str()) || ext == "txt" || ext == "json" || ext == "words.json";
-        if !known {
-            continue;
-        }
-        let mut data = Vec::new();
-        f.read_to_end(&mut data).map_err(|e| e.to_string())?;
-        groups.entry(name).or_default().push((ext, data));
-    }
-    // Parse every importable group's optional cards before touching the library.
-    // Metadata-only groups remain ignored, like groups with an unknown extension.
-    let validated = groups
-        .into_iter()
-        .filter(|(_, files)| files.iter().any(|(ext, _)| lib::AUDIO_EXTS.contains(&ext.as_str())))
-        .map(|(name, files)| {
-            let cards = files
-                .iter()
-                .enumerate()
-                .filter(|(_, (ext, _))| ext == "json")
-                .map(|(index, (_, data))| {
-                    serde_json::from_slice::<lib::VoiceCard>(data)
-                        .map(|card| (index, card))
-                        .map_err(|err| format!("{name}.json: {err}"))
-                })
-                .collect::<Result<std::collections::BTreeMap<_, _>, _>>()?;
-            Ok((name, files, cards))
-        })
-        .collect::<Result<Vec<_>, String>>()?;
+    let validated = super::zip_plan::parse(bytes)?;
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let (mut added, mut same) = (Vec::new(), Vec::new());
-    for (name, files, cards) in validated {
-        let Some((audio_ext, audio)) = files.iter().find(|(e, _)| lib::AUDIO_EXTS.contains(&e.as_str())) else { continue };
-        if let Some(existing) = lib::audio_path(dir, &name) {
-            let transcript = files.iter().find(|(ext, _)| ext == "txt")
-                .and_then(|(_, data)| std::str::from_utf8(data).ok()).map(str::trim).unwrap_or_default();
-            let same_transcript = lib::read_transcript(dir, &name).as_deref().unwrap_or_default() == transcript;
-            if same_transcript && std::fs::read(&existing).ok().as_deref() == Some(audio.as_slice()) {
-                same.push(name);
-                continue;
-            }
+    for group in validated {
+        let same_bytes = group.same_as(dir);
+        let super::zip_plan::VoiceZipGroup { name, files, cards } = group;
+        if same_bytes {
+            same.push(name);
+            continue;
         }
+        let Some((audio_ext, audio)) = files.iter().find(|(e, _)| lib::AUDIO_EXTS.contains(&e.as_str())) else { continue };
         let target = lib::free_name(dir, &name);
         std::fs::write(dir.join(format!("{target}.{audio_ext}")), audio).map_err(|e| format!("{target}: {e}"))?;
         for (index, (ext, data)) in files.iter().enumerate().filter(|(_, (e, _))| !lib::AUDIO_EXTS.contains(&e.as_str())) {

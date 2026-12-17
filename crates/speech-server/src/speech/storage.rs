@@ -289,6 +289,46 @@ pub fn attach_dictionary(workspace: &Path, pid: &str, project: &mut SpeechProjec
 }
 
 /// Записать проект через ревизии (кто сохранил — окно, агент, задача — узнают все окна).
+
+#[cfg(test)]
+pub(super) fn write_private_import(
+    workspace: &Path,
+    pid: &str,
+    project: &SpeechProject,
+    recordings: &[(&crate::performance::types::PerformanceSample, &[u8])],
+) -> Result<(), String> {
+    super::validation::validate(project)?;
+    if !is_pid(pid) {
+        return Err("invalid staged project id".into());
+    }
+    let dir = workspace.join(pid);
+    let path = dir.join("project.json");
+    if path.try_exists().map_err(|e| e.to_string())? {
+        return Err("staged project already exists".into());
+    }
+    acting::prepare_upgrade(workspace, pid, project, recordings, None)?;
+    if !recordings.is_empty() {
+        acting::cleanup::stage(&dir, project, recordings, None)?;
+    }
+    let mut existing_format = project.clone();
+    existing_format.dictionary.clear();
+    if let Some(dictionary) = stage_dictionary(&dir, &project.dictionary)? {
+        std::fs::rename(dictionary.tmp, dictionary_file(&dir)).map_err(|e| e.to_string())?;
+    }
+    let body = serde_json::to_string_pretty(&existing_format).map_err(|e| e.to_string())?;
+    write_synced(&path, body.as_bytes())?;
+    if !recordings.is_empty() {
+        // This is private and no other reader can observe it. Disarm the normal
+        // recording cleanup marker only after the referenced, synced tree exists.
+        acting::cleanup::recover(&dir, Some(project))?;
+    }
+    // Same initial revision layout as app::save_with_revision without touching
+    // its runtime registry or emitting PROJECT_CHANGED from private staging.
+    let rev_dir = workspace.join(".speech-revisions");
+    std::fs::create_dir(&rev_dir).map_err(|e| e.to_string())?;
+    write_synced(&rev_dir.join(format!("{pid}.revision")), b"1")
+}
+
 pub fn save(workspace: &Path, pid: &str, project: &SpeechProject) -> Result<(), String> {
     save_recordings(workspace, pid, project, &[], None, None)
 }
