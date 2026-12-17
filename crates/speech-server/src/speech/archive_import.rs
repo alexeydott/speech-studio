@@ -2,7 +2,7 @@
 //! Product package publication and reader/writer callers must all use these gates.
 use std::{
     fs::{self, File, OpenOptions},
-    io::{self, Read, Write},
+    io::{self, Read},
     path::{Path, PathBuf},
 };
 
@@ -50,6 +50,7 @@ pub(crate) struct Placement {
     pub(crate) workspace_key: String,
     pub(crate) pid: String,
     pub(crate) voices: Vec<String>,
+    pub(crate) reused: Vec<String>,
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -175,7 +176,7 @@ fn validate_placement(p: &Placement) -> io::Result<()> {
         return Err(invalid("invalid archive workspace identity"));
     }
     let mut aliases = std::collections::BTreeSet::new();
-    if p.voices.iter().any(|name| {
+    if p.voices.iter().chain(&p.reused).any(|name| {
         crate::voices::check_name(name).as_deref() != Ok(name.as_str())
             || !aliases.insert(voice_slot(name))
     }) {
@@ -196,6 +197,7 @@ fn read_index(root: &Path) -> io::Result<PlacementIndex> {
             || placement
                 .voices
                 .iter()
+                .chain(&placement.reused)
                 .any(|name| !voices.insert(voice_slot(name)))
         {
             return Err(invalid("conflicting archive namespace reservations"));
@@ -432,13 +434,167 @@ pub(crate) fn lock_voice_namespace(library: &Path) -> io::Result<NamespaceGuard>
 impl NamespaceGuard {
     pub(crate) fn voice_claimed(&self, name: &str) -> io::Result<bool> {
         let slot = voice_slot(name);
-        Ok(read_index(&self.root)?
-            .pending
-            .iter()
-            .any(|p| p.voices.iter().any(|name| voice_slot(name) == slot)))
+        Ok(read_index(&self.root)?.pending.iter().any(|p| {
+            p.voices
+                .iter()
+                .chain(&p.reused)
+                .any(|name| voice_slot(name) == slot)
+        }))
     }
 
     pub(crate) fn project_claimed(&self, workspace: &Path, pid: &str) -> io::Result<bool> {
         Ok(read_project_claim(workspace, pid)?.is_some())
     }
+}
+fn ensure_private(parent: &Path, name: &str) -> io::Result<PathBuf> {
+    let dir = parent.join(name);
+    match fs::create_dir(&dir) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(e),
+    }
+    if !existing_directory(&dir)? {
+        return Err(invalid("invalid private archive directory"));
+    }
+    Ok(dir)
+}
+
+fn persist_document<T: Serialize>(
+    target: &Path,
+    value: &T,
+    replace: bool,
+    max: u64,
+) -> io::Result<()> {
+    let bytes = serialize(value)?;
+    if bytes.len() as u64 > max {
+        return Err(invalid("archive authority record exceeds limit"));
+    }
+    let dir = target
+        .parent()
+        .ok_or_else(|| invalid("invalid archive authority destination"))?;
+    let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+    use std::io::Write;
+    temp.write_all(&bytes)?;
+    temp.as_file().sync_all()?;
+    let temp_path = temp.into_temp_path();
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+        };
+        let utf16 = |path: &Path| {
+            path.as_os_str()
+                .encode_wide()
+                .chain(Some(0))
+                .collect::<Vec<_>>()
+        };
+        let source = utf16(temp_path.as_ref());
+        let target = utf16(target);
+        let flags = MOVEFILE_WRITE_THROUGH
+            | if replace {
+                MOVEFILE_REPLACE_EXISTING
+            } else {
+                0
+            };
+        if unsafe { MoveFileExW(source.as_ptr(), target.as_ptr(), flags) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        if replace {
+            fs::rename(&temp_path, target)?;
+        } else {
+            fs::hard_link(&temp_path, target)?;
+        }
+        File::open(dir)?.sync_all()?;
+    }
+    Ok(())
+}
+
+impl NamespaceGuard {
+    /// Leases are private metadata. The caller must compute name allocation from
+    /// the actual raw namespace while holding this same guard.
+    pub(crate) fn reserve(
+        &self,
+        workspace: &Path,
+        pid: &str,
+        tx: journal::Id,
+        voices: Vec<String>,
+        reused: Vec<String>,
+    ) -> io::Result<Placement> {
+        validate_pid(pid)?;
+        fs::create_dir_all(workspace)?;
+        let placement = Placement {
+            tx,
+            workspace_key: workspace_key(workspace)?,
+            pid: pid.into(),
+            voices,
+            reused,
+        };
+        validate_placement(&placement)?;
+        if self.project_claimed(workspace, pid)? || safe_metadata(&workspace.join(pid))?.is_some() {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "project archive destination already reserved",
+            ));
+        }
+        let mut index = read_index(&self.root)?;
+        let names = |p: &Placement| {
+            p.voices
+                .iter()
+                .chain(&p.reused)
+                .map(|name| voice_slot(name))
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        let new_names = names(&placement);
+        if index.pending.iter().any(|entry| {
+            entry.tx == placement.tx
+                || (entry.workspace_key == placement.workspace_key
+                    && entry.pid.eq_ignore_ascii_case(&placement.pid))
+                || !names(entry).is_disjoint(&new_names)
+        }) {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "voice archive namespace already reserved",
+            ));
+        }
+        let private = ensure_private(workspace, PRIVATE)?;
+        let _claims = ensure_private(&private, PROJECT_CLAIMS)?;
+        index.pending.push(placement.clone());
+        persist_document(&self.root.join(INDEX), &index, true, MAX_INDEX)?;
+        // Both readers see a reservation before any physical adoption. A
+        // persisted index with missing local claim is unfinished; never publish.
+        persist_document(
+            &project_claim_path(workspace, pid)?,
+            &ProjectClaim {
+                tx: placement.tx.clone(),
+                pid: pid.into(),
+            },
+            false,
+            MAX_RECORD,
+        )?;
+        Ok(placement)
+    }
+
+    pub(crate) fn journal(&self) -> io::Result<journal::Journal> {
+        journal::Journal::open(&ensure_private(&self.root, "decisions")?)
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn reserve_fixture_pending(
+    stores: &ArchiveStores,
+    pid: &str,
+    voices: &[&str],
+) -> io::Result<()> {
+    stores.lock_namespace()?.reserve(
+        &stores.workspace,
+        pid,
+        journal::Id::new(),
+        voices.iter().map(|name| name.to_string()).collect(),
+        Vec::new(),
+    )?;
+    Ok(())
 }
