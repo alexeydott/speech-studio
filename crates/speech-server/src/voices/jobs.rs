@@ -298,11 +298,12 @@ pub fn ref_candidates(p: &VoicePaths, name: &str) -> Result<Value, String> {
 mod tests {
     use super::*;
 
-    /// The language on a voice's card comes before its project's and before what is heard in it.
+    /// An explicit card language wins even when the detector would return another language.
     #[test]
     fn a_voice_s_card_language_comes_first() {
-        let dir = tempfile::tempdir().unwrap();
-        let p = VoicePaths { repo_root: dir.path().into(), models_root: dir.path().join("models"), voices_dir: dir.path().join("voices") };
-        assert_eq!(reference_language(&p, &dir.path().join("ref.wav"), "en", "ru", &|_| {}), "en");
+        assert_eq!(
+            reference_language("en", || Ok(Some("ru".into()))).unwrap(),
+            "en",
+        );
     }
 }
