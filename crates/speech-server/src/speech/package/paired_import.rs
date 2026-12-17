@@ -250,6 +250,31 @@ pub(super) fn run(
         let target = allocate_voice(name, &mut used, &guard).map_err(|e| e.to_string())?;
         owned.insert(name.clone(), target);
     }
+    // A reused voice's card must never be edited. If its bundled parent
+    // moved, take a new copy instead of retaining a relation to a foreign
+    // voice at the old name. Follow dependency chains without relinking a
+    // genuinely external parent or scanning all groups for each move.
+    let mut children: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for group in &groups {
+        for parent in group.variant_parents() {
+            children.entry(parent).or_default().push(group.name.as_str());
+        }
+    }
+    let mut reused: BTreeSet<_> = reused.into_iter().collect();
+    let mut moved: std::collections::VecDeque<_> = owned.iter()
+        .filter(|(from, to)| *from != *to).map(|(from, _)| from.clone()).collect();
+    while let Some(parent) = moved.pop_front() {
+        for child in children.get(parent.as_str()).into_iter().flatten() {
+            if !reused.remove(*child) {
+                continue;
+            }
+            let target = allocate_voice(child, &mut used, &guard).map_err(|e| e.to_string())?;
+            if target != *child {
+                moved.push_back((*child).to_owned());
+            }
+            owned.insert((*child).to_owned(), target);
+        }
+    }
     let renamed: Vec<_> = owned
         .iter()
         .filter(|(from, to)| *from != *to)
@@ -261,7 +286,7 @@ pub(super) fn run(
             &pid,
             tx.clone(),
             owned.values().cloned().collect(),
-            reused,
+            reused.into_iter().collect(),
             Some(plan.request_key.clone()),
             renamed.clone(),
         )
@@ -377,6 +402,61 @@ pub(super) fn run(
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn paired_archive_remaps_only_bundled_variant_parents_and_preserves_existing_dedup_voice() {
+        use crate::voices::{get, VoiceCard};
+        let source_root = tempfile::tempdir().unwrap();
+        let source = super::super::boundary_tests::paths(source_root.path());
+        fs::create_dir_all(&source.voices_dir).unwrap();
+        for (name, audio, parent) in [
+            ("Root", b"source parent".as_slice(), ""),
+            ("Variant", b"same variant".as_slice(), "Root"),
+            ("External variant", b"external relative".as_slice(), "External name"),
+            ("Dotted.words", b"dotted literal".as_slice(), ""),
+        ] {
+            fs::write(source.voices_dir.join(format!("{name}.wav")), audio).unwrap();
+            crate::voices::write_card(&source.voices_dir, name, &VoiceCard {
+                display: format!("Imported {name}"), variant_of: parent.into(), ..Default::default()
+            }).unwrap();
+        }
+        let mut project = sp::from_text("Synthetic cast", "A small test reading.", "Narrator");
+        project.settings.voice = Some("Root".into());
+        project.cast.insert("Role 1".into(), "Variant".into());
+        project.cast.insert("Role 2".into(), "External variant".into());
+        project.cast.insert("Role 3".into(), "Dotted.words".into());
+        crate::speech::save(&source.workspace, "fixture", &project).unwrap();
+        let (part, _) = crate::speech::package::pack(&source, "fixture", false).unwrap();
+        let archive = fs::read(source.workspace.join("fixture/exports").join(part)).unwrap();
+
+        let target_root = tempfile::tempdir().unwrap();
+        let target = super::super::boundary_tests::paths(target_root.path());
+        fs::create_dir_all(&target.voices_dir).unwrap();
+        for (name, audio) in [
+            ("Root", b"unrelated local root".as_slice()),
+            ("Variant", b"same variant".as_slice()),
+            ("External name", b"user external audio".as_slice()),
+        ] {
+            fs::write(target.voices_dir.join(format!("{name}.wav")), audio).unwrap();
+        }
+        crate::voices::write_card(&target.voices_dir, "Variant", &VoiceCard {
+            display: "Original local card".into(), variant_of: "Root".into(), ..Default::default()
+        }).unwrap();
+        let existing = fs::read(target.voices_dir.join("Variant.json")).unwrap();
+        let (pid, renamed) = crate::speech::package::unpack(&target, &archive).unwrap();
+        assert_eq!(renamed, ["Root 2", "Variant 2"]);
+        let reopened = crate::speech::load(&target.workspace, &pid).unwrap();
+        assert_eq!(reopened.settings.voice.as_deref(), Some("Root 2"));
+        assert_eq!(reopened.cast["Role 1"], "Variant 2");
+        assert_eq!(reopened.cast["Role 2"], "External variant");
+        assert_eq!(reopened.cast["Role 3"], "Dotted.words");
+        assert_eq!(get(&target.voices_dir, "Variant 2").unwrap().card.variant_of, "Root 2");
+        assert_eq!(get(&target.voices_dir, "External variant").unwrap().card.variant_of, "External name");
+        assert_eq!(get(&target.voices_dir, "Dotted.words").unwrap().card.display, "Imported Dotted.words");
+        assert_eq!(fs::read(target.voices_dir.join("Variant.json")).unwrap(), existing);
+        assert_eq!(fs::read(target.voices_dir.join("Root.wav")).unwrap(), b"unrelated local root");
+        assert_eq!(fs::read(target.voices_dir.join("External name.wav")).unwrap(), b"user external audio");
+    }
 
     #[test]
     fn package_committed_partial_projection_keeps_both_pending_and_recovers() {

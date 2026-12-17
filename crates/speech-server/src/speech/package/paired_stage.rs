@@ -601,7 +601,7 @@ impl PairView {
         let table: Vec<StageFile> = serde_json::from_slice(&table_bytes(&self.library)?)
             .map_err(|_| io_invalid("invalid committed voice table"))?;
         for entry in table {
-            let suffix = [
+            let owners = [
                 "words.json",
                 "wav",
                 "mp3",
@@ -615,9 +615,10 @@ impl PairView {
                 "txt",
             ]
             .iter()
-            .find_map(|ext| entry.relative_path.strip_suffix(&format!(".{ext}")))
-            .ok_or_else(|| io_invalid("invalid committed voice file"))?;
-            if !placement.voices.iter().any(|name| name == suffix) {
+            .filter_map(|ext| entry.relative_path.strip_suffix(&format!(".{ext}")))
+            .filter(|candidate| placement.voices.iter().any(|name| name == candidate))
+            .count();
+            if owners != 1 {
                 return Err(io_invalid("unbound committed voice file"));
             }
             install_link(

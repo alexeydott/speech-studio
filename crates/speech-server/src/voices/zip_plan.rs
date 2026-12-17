@@ -11,44 +11,71 @@ pub(crate) struct VoiceZipGroup {
     pub(super) cards: BTreeMap<usize, lib::VoiceCard>,
 }
 
+fn normalized_entry_name(stem: &str) -> Option<String> {
+    lib::check_name(stem).ok().filter(|name| !name.contains(':'))
+}
+
+fn without_words_json(leaf: &str) -> Option<&str> {
+    let split = leaf.len().checked_sub(".words.json".len())?;
+    leaf.get(split..)?.eq_ignore_ascii_case(".words.json").then(|| &leaf[..split])
+}
+
 /// Old packages may omit cards and may carry unrelated or metadata-only entries.
 /// Keep that decoder behavior; all recognized cards are checked before any write.
 pub(crate) fn parse(bytes: &[u8]) -> Result<Vec<VoiceZipGroup>, String> {
     let mut archive =
         zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
-    let mut groups: std::collections::BTreeMap<String, Vec<(String, Vec<u8>)>> = Default::default();
+    // Scan names before contents: <voice>.words.json may mean timings
+    // for <voice>, or the card of a bundled voice literally named <voice>.words.
+    let mut leaves = Vec::new();
+    let mut audio_stems = std::collections::HashSet::new();
+    let voice_slot = crate::speech::archive_import::voice_slot;
     for i in 0..archive.len() {
-        let mut f = archive.by_index(i).map_err(|e| e.to_string())?;
+        let f = archive.by_index(i).map_err(|e| e.to_string())?;
         if f.is_dir() {
             continue;
         }
-        let entry = Path::new(f.name().map_err(|e| e.to_string())?.as_ref())
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("")
-            .to_string();
-        let Some((stem, ext)) = entry
-            .strip_suffix(".words.json")
-            .map(|stem| (stem, "words.json"))
-            .or_else(|| entry.rsplit_once('.'))
-        else {
+        let entry = f.name().map_err(|e| e.to_string())?;
+        let Some(leaf) = Path::new(entry.as_ref()).file_name().and_then(|name| name.to_str()) else {
             continue;
         };
-        let Ok(name) = lib::check_name(stem) else {
-            continue;
-        };
-        if name.contains(':') {
-            continue;
+        let Some((stem, ext)) = leaf.rsplit_once('.') else { continue };
+        if lib::AUDIO_EXTS.iter().any(|audio| ext.eq_ignore_ascii_case(audio)) {
+            if let Some(stem) = normalized_entry_name(stem) {
+                audio_stems.insert(voice_slot(&stem));
+            }
         }
+        leaves.push((i, leaf.to_owned()));
+    }
+    let mut layout = Vec::new();
+    for (i, leaf) in leaves {
+        let Some((card_stem, ext)) = leaf.rsplit_once('.') else { continue };
+        let (stem, ext) = if let Some(words_stem) = without_words_json(&leaf) {
+            match (
+                audio_stems.contains(&voice_slot(words_stem)),
+                audio_stems.contains(&voice_slot(card_stem)),
+            ) {
+                (true, true) => return Err(format!("ambiguous voice ZIP entry {leaf}: both audio stems are bundled")),
+                (false, true) => (card_stem, "json"),
+                _ => (words_stem, "words.json"),
+            }
+        } else {
+            (card_stem, ext)
+        };
+        let Some(name) = normalized_entry_name(stem) else { continue };
         let ext = ext.to_ascii_lowercase();
         let known = lib::AUDIO_EXTS.contains(&ext.as_str())
             || lib::PHOTO_EXTS.contains(&ext.as_str())
             || ext == "txt"
             || ext == "json"
             || ext == "words.json";
-        if !known {
-            continue;
+        if known {
+            layout.push((i, name, ext));
         }
+    }
+    let mut groups: std::collections::BTreeMap<String, Vec<(String, Vec<u8>)>> = Default::default();
+    for (i, name, ext) in layout {
+        let mut f = archive.by_index(i).map_err(|e| e.to_string())?;
         let mut data = Vec::new();
         f.read_to_end(&mut data).map_err(|e| e.to_string())?;
         groups.entry(name).or_default().push((ext, data));
@@ -78,6 +105,10 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Vec<VoiceZipGroup>, String> {
         .collect()
 }
 impl VoiceZipGroup {
+    pub(crate) fn variant_parents(&self) -> impl Iterator<Item = &str> {
+        self.cards.values().map(|card| card.variant_of.as_str()).filter(|name| !name.is_empty())
+    }
+
     pub(crate) fn same_as(&self, dir: &Path) -> bool {
         let Some(existing) = lib::audio_path(dir, &self.name) else {
             return false;
@@ -210,7 +241,11 @@ pub(crate) mod staging {
                         .cards
                         .get(&index)
                         .ok_or("missing validated voice card")?;
-                    Cow::Owned(serde_json::to_vec_pretty(card).map_err(|e| e.to_string())?)
+                    let mut card = Cow::Borrowed(card);
+                    if let Some(mapped) = new_names.get(&card.variant_of).filter(|mapped| **mapped != card.variant_of) {
+                        card.to_mut().variant_of = mapped.clone();
+                    }
+                    Cow::Owned(serde_json::to_vec_pretty(card.as_ref()).map_err(|e| e.to_string())?)
                 } else {
                     Cow::Borrowed(bytes.as_slice())
                 };
@@ -293,5 +328,44 @@ pub(crate) mod staging {
         let [mut input] = groups;
         input.files[1].1 = b"original".to_vec();
         assert!(input.same_as(live.path()));
+    }
+}
+
+#[cfg(test)]
+mod sidecar_layout_tests {
+    use super::*;
+    use std::io::Write;
+
+    fn archive(files: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, bytes) in files {
+            zip.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn words_json_selects_a_unique_audio_stem_and_refuses_two_possible_owners() {
+        let card = br#"{"display":"Literal dotted name"}"#;
+        let layout = archive(&[("A.words.json", card), ("A.words.wav", b"fake PCM")]);
+        let groups = parse(&layout).unwrap();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].name, "A.words");
+        assert_eq!(groups[0].cards.values().next().unwrap().display, "Literal dotted name");
+
+        let layout = archive(&[("A.WORDS.JSON", b"[]"), ("A.wav", b"fake PCM")]);
+        let groups = parse(&layout).unwrap();
+        assert_eq!(groups[0].name, "A");
+        assert!(groups[0].files.iter().any(|(ext, data)| ext == "words.json" && data == b"[]"));
+        assert!(groups[0].cards.is_empty());
+
+        for order in [
+            [("A.words.json", card.as_slice()), ("A.wav", b"fake A"), ("A.words.wav", b"fake B")],
+            [("a.words.wav", b"fake B"), ("A.wav", b"fake A"), ("A.WORDS.JSON", card.as_slice())],
+        ] {
+            let error = parse(&archive(&order)).err().expect("both stems are ambiguous");
+            assert!(error.contains("both audio stems are bundled"), "{error}");
+        }
     }
 }
