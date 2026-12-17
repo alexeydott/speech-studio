@@ -218,6 +218,10 @@ pub fn ensure(repo_root: &Path, models_root: &Path, engine: &str, progress: &cra
     super::engine_setup::ensure_components(repo_root, &ids, progress)
 }
 
+fn alternate_engine(first_whisper: bool) -> &'static str {
+    if first_whisper { "parakeet" } else { "whisper" }
+}
+
 /// Whisper when `transcribe` runs Parakeet or Nemotron, Parakeet when it runs Whisper, if that one is on this computer
 /// and knows the language: a second opinion on a take its sound made suspect (Game Dub's checks heard a repeat one of
 /// them missed). `None` when there is no such model.
@@ -227,13 +231,37 @@ pub fn second_opinion(repo_root: &Path, models_root: &Path, audio: &Path, lang: 
     let lang = if lang.is_empty() || lang == "auto" { "" } else { lang };
     let first_whisper = matches!(first, crate::engines::models::AsrChoice::CrisperWhisper { .. });
     if let Some(obj) = sel.as_object_mut() {
-        obj.insert("asr_engine".into(), json!(if first_whisper { "parakeet" } else { "whisper" }));
+        obj.insert("asr_engine".into(), json!(alternate_engine(first_whisper)));
     }
     let second = crate::engines::models::resolve_asr_choice(repo_root, models_root, &sel);
     if matches!(second, crate::engines::models::AsrChoice::CrisperWhisper { .. }) == first_whisper || !second.knows(lang) {
         return Ok(None);
     }
     run(&second, models_root, audio, lang).map(Some)
+}
+
+/// Acting's optional additional check must never provision an engine. Use
+/// the actually selected primary (including the existing language fallback)
+/// to avoid mistaking the same model for independent corroboration.
+pub(crate) fn second_opinion_installed(
+    repo_root: &Path, models_root: &Path, audio: &Path, lang: &str,
+) -> Result<Option<Heard>, String> {
+    use crate::engines::{acpp, models::AsrChoice};
+    let primary=choice(repo_root,models_root,lang,"performance")?;
+    let first_whisper=matches!(primary,AsrChoice::CrisperWhisper{..});
+    let alternate = alternate_engine(first_whisper);
+    let Ok(second)=choice_of(repo_root,models_root,lang,"performance",alternate) else{return Ok(None)};
+    if matches!(second,AsrChoice::CrisperWhisper{..})==first_whisper{return Ok(None)}
+    // choice_of checks model availability and supported language. The
+    // audio.cpp backend executable must also exist before it can be asked.
+    match &second {
+        AsrChoice::CrisperWhisper{choice,..}|AsrChoice::Server{choice,..}=>{
+            let Ok(build)=acpp::build_for(choice) else{return Ok(None)};
+            if !acpp::exe(repo_root,build).is_file(){return Ok(None)}
+        }
+        AsrChoice::Ggml{..}=>{}
+    }
+    run(&second,models_root,audio,lang).map(Some)
 }
 
 /// Below this share of the probability in a model's own languages the recording is taken to be in another language.

@@ -1,5 +1,4 @@
 use super::*;
-use crate::audio::flags::Role;
 use crate::audio::qc::Check;
 
 // Keep raw engine diagnostics out of the editor job stream. Cancellation and
@@ -181,23 +180,17 @@ pub(super) fn check(
     if asr || prefs.asr_check || prefs.takes > 1 || take.alignment.is_some() {
         tts_host::make_room(&p.models_root);
         let heard = recognize(p, path, lang).map_err(|e| stage(e, "acting_asr_failed"))?;
-        let (want, said) = crate::audio::qc::said_alike(spoken, &heard.text, lang)
-            .map_err(|e| stage(e, "acting_qc_normalization_failed"))?;
-        qc = crate::audio::qc::check(&want, &said, &prefs.strictness, lang);
-        qc.heard = heard.text;
-        qc.timed = checked_timings(take, &heard.words);
-        let pauses = timing_pauses(take, &take.text, &want, lang, &heard.words);
-        qc.issues = crate::audio::qc::timing_issues(
-            &heard.words,
-            used_sound_end(take, Some(&features)),
-            &pauses,
-        );
-        if crate::audio::qc::repeated(
-            &crate::audio::qc::normalize_in(&want, lang),
-            &crate::audio::qc::normalize_in(&said, lang),
-        ) {
-            qc.issues.push("repeat".into())
-        }
+        qc = qc_shared::heard_check(
+            take,
+            spoken,
+            &take.text,
+            lang,
+            lang,
+            &prefs.strictness,
+            heard,
+            Some(&features),
+        )
+        .map_err(|e| stage(e, "acting_qc_normalization_failed"))?;
         if non_speech(p, path).map_err(|e| stage(e, "acting_vad_failed"))? {
             qc.issues.push("noise".into())
         }
@@ -218,15 +211,27 @@ pub(super) fn check(
         qc.similarity = Some(cos);
         qc.similar = Some(cos >= dub_faces::voice_cos_threshold() as f64);
     }
-    qc.speech_secs = Some(features.trimmed_s);
-    qc.lufs = features.lufs;
-    qc.syllables = Some(crate::audio::flags::syllables(spoken));
-    for flag in flags {
-        match crate::audio::flags::role(&flag) {
-            Role::Note => qc.notes.push(flag),
-            Role::Suspect if qc.text_checked && qc.passed => qc.notes.push(flag),
-            _ => qc.issues.push(flag),
-        }
+    let suspects = qc_shared::sound_check(&mut qc, spoken, &features, flags);
+    if !suspects.is_empty() {
+        let second = if qc.text_checked && qc.ok() {
+            let answer = crate::app::recognition::second_opinion_installed(
+                &p.repo_root,
+                &p.models_root,
+                path,
+                lang,
+            );
+            crate::jobs::check_cancelled()?;
+            match answer {
+                Err(e) if e == crate::jobs::CANCELLED => return Err(e),
+                Ok(answer) => answer.map(|h| h.text),
+                // Missing/failed secondary evidence never clears a suspect.
+                Err(_) => None,
+            }
+        } else {
+            None
+        };
+        qc_shared::acting_suspects(&mut qc, spoken, lang, suspects, second.as_deref())
+            .map_err(|e| stage(e, "acting_qc_normalization_failed"))?;
     }
     Ok(qc)
 }

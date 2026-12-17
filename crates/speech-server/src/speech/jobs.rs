@@ -5,6 +5,7 @@
 
 pub(super) mod alignment;
 pub(super) mod acting;
+mod qc_shared;
 
 use super::naming::{name_keys, sequence_width, EXPORT_NAME_KEYS};
 
@@ -2122,39 +2123,22 @@ fn check_run(p: &SpeechPaths, pid: &str, made: &BTreeMap<String, Vec<u32>>, reco
             let mut check = if asr_on {
                 let Some((language, result)) = heard_all.remove(&(id.clone(), take.n)) else { continue };
                 if language != lang { continue; }
-                let mut heard = result?;
-                place_checked_words(take, &mut heard.words);
-                let expected = &spoken;
-                let (expected, heard_said) = crate::audio::qc::said_alike(&expected, &heard.text, &crate::text::prep::block_lang(&b.text, &lang))?;
-                let mut c = crate::audio::qc::check(&expected, &heard_said, &strictness, &lang);
-                c.heard = heard.text.clone();
-                // the written pause a word may carry is the one the text writes after that word, not the longest pause of
-                // the block: an unrelated stretched word elsewhere is still a defect
-                let pauses_after = timing_pauses(take, &b.text, &expected, &lang, &heard.words);
-                c.issues = crate::audio::qc::timing_issues(&heard.words, used_sound_end(take, sound.as_ref().map(|(_, (f, _))| f)), &pauses_after);
-                if crate::audio::qc::repeated(&crate::audio::qc::normalize_in(&expected, &lang), &crate::audio::qc::normalize_in(&heard_said, &lang)) {
-                    c.issues.push("repeat".to_string());
-                }
-                if (take.source == "own" && heard.words.is_empty()) || non_speech(p, &file)? {
+                let heard = result?;
+                let own_without_words = take.source == "own" && heard.words.is_empty();
+                let normalization_language = crate::text::prep::block_lang(&b.text, &lang);
+                let mut c = qc_shared::heard_check(
+                    take, &spoken, &b.text, &lang, &normalization_language, &strictness, heard,
+                    sound.as_ref().map(|(_, (f, _))| f),
+                )?;
+                if own_without_words || non_speech(p, &file)? {
                     c.issues.push("noise".to_string());
                 }
-                c.timed = checked_timings(take, &heard.words);
                 c
             } else {
                 crate::audio::qc::Check { passed: true, ..Default::default() }
             };
             if let Some((spoken, (features, raised))) = sound {
-                check.speech_secs = Some(features.trimmed_s);
-                check.syllables = Some(crate::audio::flags::syllables(&spoken));
-                check.lufs = features.lufs;
-                let mut suspects: Vec<String> = Vec::new();
-                for flag in raised {
-                    match crate::audio::flags::role(&flag) {
-                        crate::audio::flags::Role::Defect => check.issues.push(flag),
-                        crate::audio::flags::Role::Note => check.notes.push(flag),
-                        crate::audio::flags::Role::Suspect => suspects.push(flag),
-                    }
-                }
+                let suspects = qc_shared::sound_check(&mut check, spoken, &features, raised);
                 if !suspects.is_empty() && !asr_on && !crate::app::recognition::supports_optional_check(&p.repo_root, &p.models_root, &lang) {
                     check.notes.extend(suspects);
                     check.notes.push("unsupported_language".to_string());

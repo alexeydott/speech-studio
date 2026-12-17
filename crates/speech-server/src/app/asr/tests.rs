@@ -147,3 +147,18 @@ fn a_language_no_recogniser_knows_gives_way_to_the_likeliest_one_it_does() {
     assert_eq!(recognisable_language(&ranked(&[("gn", 0.7), ("ia", 0.3)])).as_deref(), Some("gn"));
     assert_eq!(recognisable_language(&[]), None);
 }
+
+#[test]
+fn acting_secondary_does_not_reuse_automatic_whisper_fallback_as_independent() {
+    let root=tempfile::tempdir().unwrap();
+    let models=selection(root.path(),json!({"asr_engine":"parakeet","asr_backend":"cpu"}));
+    let fake=models.join(crate::engines::acpp::CRISPERWHISPER_DIR);
+    std::fs::create_dir(&fake).unwrap();
+    std::fs::write(fake.join("model.safetensors"),b"test marker, not a model").unwrap();
+    assert!(matches!(choice(root.path(),&models,"zh","performance").unwrap(),
+        crate::engines::models::AsrChoice::CrisperWhisper{..}));
+    let audio=root.path().join("must-not-read.wav");
+    assert!(second_opinion_installed(root.path(),&models,&audio,"zh").unwrap().is_none());
+    assert!(!root.path().join("tools").exists());
+    assert!(!audio.exists());
+}
