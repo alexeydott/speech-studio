@@ -6,7 +6,7 @@ a voice, export the result.
 
 ## Install or upgrade the Windows fork
 
-Download [v0.6.1-preview.8](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.8). For a single-file installation, run the standalone `speech-studio.exe` in a writable folder with Microsoft Edge WebView2 Runtime installed. The interface and Windows runtime DLLs are embedded; choose the models and engines to download on first run. The NSIS installer with its Tauri updater signature and the complete portable ZIP are still available. Back up your data and close the app before upgrading. For an existing NSIS
+Download [v0.6.1-preview.8](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.8). For a single-file installation, run the standalone `speech-studio.exe` in a writable folder with Microsoft Edge WebView2 Runtime installed. The interface and Windows runtime DLLs are embedded; choose the models and engines to download on first run. If the standalone EXE reports that local runtime DLLs differ, it leaves them in place. Use a fresh folder for the EXE, or update your existing installation with its matching package. The NSIS installer with its Tauri updater signature and the complete portable ZIP are still available. Back up your data and close the app before upgrading. For an existing NSIS
 installation, use the same install location. To refresh a ZIP-based portable copy, keep a backup and
 extract the complete ZIP, not just the EXE. On Windows, locate your data in the app folder
 (or in `%LOCALAPPDATA%\Speech Studio` for a non-writable installation). The fork uses its own [Windows update feed](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json).

@@ -118,17 +118,19 @@ editor discards the pending response and cannot navigate the new editor.
 
 Only the editor capability `referenceReviewEnabled: true` exposes the explicit
 selector for eligible committed whole-library references. Automatic mode sends
-neither review field. A human can request a single style audition preview with
-top-level `reference_mode` (`in_context` or `x_vector_only`) and
-`reference_review: {audioRevision, proof, consent:true, transcriptDigest?}`.
-The local editor obtains matching metadata/proof from `reference/review`
-and plays only the checked WAV returned by `reference/audio` in the same
-editor lease. Replacing the project or changing reference data invalidates
-the confirmation. Skipping to the end does not count as playback. The
-digest is lowercase SHA-256 of exact UTF-8 shown after trimming Unicode
-whitespace, required for `in_context` and omitted for `x_vector_only`.
-The server validates the current permitted audio revision, metadata language
-and text; a mismatch is stale, never an automatic retry. An explicit reference
+neither review field. Under the existing editor nonce and project revision,
+POST /reference/review with block and reference_mode (in_context or
+x_vector_only). The selected eligible voice returns proof, audioRevision,
+voice, language and, for in_context only, the exact transcript. POST
+/reference/audio with block, mode and proof gets the checked WAV for full
+playback. Skipping to the end does not count. Do not put the proof in a URL or save it. A human who confirmed
+that playback can request a single style audition preview with top-level
+reference_mode and reference_review: {proof, audioRevision, consent:true,
+transcriptDigest?}. The digest is lowercase SHA-256 of exact UTF-8 shown after
+trimming Unicode whitespace, required for in_context and omitted for
+x_vector_only. The server verifies permission, current card metadata and
+the actual opened WAV bytes at playback and rendering; a mismatch is stale,
+never an automatic retry. An explicit reference
 choice is not a saved assignment or adoption. Automation/MCP may not supply
 this attestation, start playback, or infer consent. Standard audition and
 human adoption checks still apply.

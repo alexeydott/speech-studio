@@ -229,6 +229,9 @@ try {
     Copy-Item $nsisInstaller.FullName (Join-Path $releaseDir $installerName) -Force
     Copy-Item $signaturePath (Join-Path $releaseDir "$installerName.sig") -Force
     $installerSignature = (Get-Content -Raw $signaturePath).Trim()
+    Invoke-Step 'verify signed Windows updater payload' {
+        cargo run --locked -p speech-server --example verify-windows-updater -- (Join-Path $releaseDir $installerName) (Join-Path $releaseDir "$installerName.sig")
+    }
 
     # Portable: the executable, the bundle beside it, and the marker that makes the copy portable.
     $builtExe = Join-Path $releaseTarget "$binaryName.exe"

@@ -344,24 +344,54 @@ fn crt_with(
     let directory_error = |e| StageError::new("crt_directory_failed", e);
     mkdir(&parent).map_err(directory_error)?;
     mkdir(&dir).map_err(directory_error)?;
+    // Raw-EXE launches can meet here before Tauri's single-instance plugin.
+    // Keep an OS lock on a stable file through verification and publication.
+    let locked = |e| StageError::new("crt_lock_failed", e);
+    let path = dir.join(".standalone-crt.lock");
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Opening the lock itself must not follow a junction/symlink.
+        options.custom_flags(0x0020_0000).share_mode(0x0000_0003); // OPEN_REPARSE_POINT, SHARE_READ | SHARE_WRITE
+    }
+    let lock = options.open(&path).map_err(locked)?;
+    let meta = lock.metadata().map_err(locked)?;
+    if !meta.is_file() || reparse(&meta) || meta.len() != 0 {
+        return Err(locked(fail("invalid standalone runtime lock file")));
+    }
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    loop {
+        match lock.try_lock() {
+            Ok(()) => break,
+            Err(fs::TryLockError::WouldBlock) if std::time::Instant::now() < until => {
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            Err(fs::TryLockError::WouldBlock) => {
+                return Err(locked(fail(
+                    "another Speech Studio launch is preparing the runtime",
+                )));
+            }
+            Err(fs::TryLockError::Error(e)) => return Err(locked(e)),
+        }
+    }
+
     let conflict = |e| StageError::new("crt_existing_conflict", e);
     let mut present = Vec::new();
-    for (name, _) in files {
-        if regular(&dir.join(name)).map_err(conflict)? {
-            present.push(*name);
+    for &(name, bytes) in files {
+        let path = dir.join(name);
+        if regular(&path).map_err(conflict)? {
+            if !same(&path, bytes).map_err(conflict)? {
+                return Err(conflict(fail(
+                    "existing VC++ runtime differs; use a fresh EXE folder or the regular Speech Studio installer",
+                )));
+            }
+            present.push(name);
         }
     }
-    // Do not replace existing complete installations. If a partial old/manual
-    // install differs from this payload, do not silently mix CRT versions.
     if present.len() == files.len() {
         return Ok(());
-    }
-    for &(name, bytes) in files {
-        if present.contains(&name) && !same(&dir.join(name), bytes).map_err(conflict)? {
-            return Err(conflict(fail(
-                "partial existing VC++ runtime differs; use the regular Speech Studio installer",
-            )));
-        }
     }
     let staged = |e| StageError::new("crt_staging_failed", e);
     let mut stage = Stage::new(&dir).map_err(staged)?;
@@ -370,7 +400,8 @@ fn crt_with(
             stage.write(name, bytes).map_err(staged)?;
         }
     }
-    let mut created = Vec::new();
+    // Complete verified files are immutable and can be reused after a crash.
+    // Never delete a destination another process (or an installer) may use.
     let publish = (|| {
         for &(name, bytes) in files {
             let path = dir.join(name);
@@ -378,20 +409,18 @@ fn crt_with(
                 continue;
             }
             match publish_file(&stage.path.join(name), &path) {
-                Ok(()) => created.push((path, bytes)),
+                Ok(()) => {}
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists && same(&path, bytes)? => {}
                 Err(e) => return Err(e),
             }
         }
-        Ok(())
-    })();
-    if publish.is_err() {
-        for (path, bytes) in created.into_iter().rev() {
-            if same(&path, bytes).unwrap_or(false) {
-                let _ = fs::remove_file(path);
+        for &(name, bytes) in files {
+            if !same(&dir.join(name), bytes)? {
+                return Err(fail("published VC++ runtime changed during preparation"));
             }
         }
-    }
+        Ok(())
+    })();
     publish.map_err(|e| StageError::new("crt_publish_failed", e))
 }
 
@@ -531,7 +560,7 @@ mod tests {
     }
 
     #[test]
-    fn crt_rolls_back_a_partial_publication_and_retry_preserves_unrelated_files() {
+    fn crt_resumes_a_partial_publication_and_retry_preserves_unrelated_files() {
         let root = scratch("crt");
         let dir = root.join("models/higgs-engine");
         fs::create_dir_all(&dir).unwrap();
@@ -551,7 +580,8 @@ mod tests {
         })
         .unwrap_err();
         assert_eq!(failure.code(), "crt_publish_failed");
-        assert!(files.iter().all(|(name, _)| !dir.join(name).exists()));
+        assert!(same(&dir.join(files[0].0), files[0].1).unwrap());
+        assert!(files[1..].iter().all(|(name, _)| !dir.join(name).exists()));
         assert_eq!(fs::read(dir.join("foreign.dll")).unwrap(), b"user library");
         crt(&root, &files).unwrap();
         crt(&root, &files).unwrap();
@@ -560,6 +590,78 @@ mod tests {
             .all(|(name, bytes)| same(&dir.join(name), bytes).unwrap()));
         assert_eq!(fs::read(dir.join("foreign.dll")).unwrap(), b"user library");
     }
+    #[test]
+    fn complete_but_corrupt_runtime_is_not_accepted_or_replaced() {
+        let root = scratch("corrupt-full");
+        let files: Vec<_> = CRT_NAMES
+            .iter()
+            .map(|n| (*n, b"fixture microsoft dll".as_slice()))
+            .collect();
+        crt(&root, &files).unwrap();
+        let dir = root.join("models/higgs-engine");
+        let changed = dir.join(CRT_NAMES[1]);
+        let mut corrupt = files[1].1.to_vec();
+        corrupt[0] ^= 1;
+        fs::write(&changed, &corrupt).unwrap();
+        let failure = crt(&root, &files).unwrap_err();
+        assert_eq!(failure.code(), "crt_existing_conflict");
+        assert_eq!(fs::read(changed).unwrap(), corrupt);
+        assert!(same(&dir.join(CRT_NAMES[0]), files[0].1).unwrap());
+    }
+
+    #[test]
+    fn simultaneous_startup_does_not_publish_while_another_writer_is_inside() {
+        use std::{sync::mpsc, thread, time::Duration};
+
+        let root = scratch("parallel");
+        let files: Vec<_> = CRT_NAMES
+            .iter()
+            .map(|n| (*n, b"fixture microsoft dll".as_slice()))
+            .collect();
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (resume_tx, resume_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        thread::scope(|scope| {
+            let root_first = &root;
+            let files_first = &files;
+            let first = scope.spawn(move || {
+                let mut n = 0;
+                crt_with(root_first, files_first, |from, to| {
+                    n += 1;
+                    if n == 1 {
+                        publish_new(from, to)?;
+                        entered_tx.send(()).unwrap();
+                        resume_rx.recv_timeout(Duration::from_secs(8)).unwrap();
+                        return Ok(());
+                    }
+                    Err(fail("forced failure after installing one file"))
+                })
+            });
+            entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            let root = &root;
+            let files = &files;
+            scope.spawn(move || {
+                let result = crt(root, files);
+                done_tx.send(result).unwrap();
+            });
+            let while_locked = done_rx.recv_timeout(Duration::from_millis(100));
+            resume_tx.send(()).unwrap();
+            assert!(matches!(while_locked, Err(mpsc::RecvTimeoutError::Timeout)));
+            assert_eq!(
+                first.join().unwrap().unwrap_err().code(),
+                "crt_publish_failed"
+            );
+            done_rx
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .unwrap();
+        });
+        let dir = root.join("models/higgs-engine");
+        assert!(files
+            .iter()
+            .all(|(name, bytes)| same(&dir.join(name), bytes).unwrap()));
+    }
+
     #[test]
     fn partial_foreign_runtime_is_not_overwritten() {
         let root = scratch("foreign");

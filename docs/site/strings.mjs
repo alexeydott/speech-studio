@@ -7,7 +7,7 @@ export const STRINGS = {
   en: {
     forkPreviewTitle: "Windows fork preview",
     forkVoiceGuide: "Merge Higgs LoRA in Studio, with the CLI or via MCP",
-    forkPreviewNote: "Windows x64: NSIS installer and portable ZIP. This preview is published by the fork; the upstream downloads above are separate.",
+    forkPreviewNote: "Windows x64: single-file speech-studio.exe, NSIS installer, and portable ZIP. This preview is published by the fork; the upstream downloads above are separate.",
     label: 'English',
     title: 'Speech Studio — free offline AI voice studio: text to speech, voice cloning, transcription',
     description: 'Free, open-source desktop studio for Windows, macOS and Linux: voice any text with cloned and built-in voices, make audiobooks and podcasts, and turn recordings into text with the speakers. Russian done right: numbers, stress marks, «ё» and homographs. Runs offline, made for NVIDIA cards.',
@@ -107,7 +107,7 @@ export const STRINGS = {
   ru: {
     forkPreviewTitle: "Предварительный выпуск форка для Windows",
     forkVoiceGuide: "Слияние LoRA с Higgs в Студии, командной строке и через MCP",
-    forkPreviewNote: "Windows x64: установщик NSIS и портативный ZIP. Это предварительный выпуск форка; ссылки выше ведут на сборки исходного проекта.",
+    forkPreviewNote: "Windows x64: отдельный speech-studio.exe, установщик NSIS и портативный ZIP. Это предварительный выпуск форка; ссылки выше ведут на сборки исходного проекта.",
     label: 'Русский',
     title: 'Speech Studio — бесплатная офлайн-студия озвучки: синтез речи, клонирование голоса, распознавание',
     description: 'Бесплатная студия с открытым кодом для Windows, macOS и Linux: озвучивает любой текст клонированными и встроенными голосами, делает аудиокниги и подкасты и превращает записи в текст с тем, кто что сказал. Русский как надо: числа, ударения, «ё» и омографы. Работает офлайн, сделана под видеокарты NVIDIA.',
@@ -207,7 +207,7 @@ export const STRINGS = {
   es: {
     forkPreviewTitle: "Versión preliminar del fork para Windows",
     forkVoiceGuide: "Integrar una LoRA en Higgs desde Studio, la línea de comandos o MCP",
-    forkPreviewNote: "Windows x64: instalador NSIS y ZIP portátil. Esta versión preliminar pertenece al fork; las descargas de arriba son del proyecto original.",
+    forkPreviewNote: "Windows x64: archivo único speech-studio.exe, instalador NSIS y ZIP portátil. Esta versión preliminar pertenece al fork; las descargas de arriba son del proyecto original.",
     label: 'Español',
     title: 'Speech Studio — estudio de voz con IA gratuito y sin conexión: texto a voz, clonación de voz, transcripción',
     description: 'Estudio de escritorio gratuito y de código abierto para Windows, macOS y Linux: da voz a cualquier texto con voces clonadas e integradas, crea audiolibros y pódcasts y convierte grabaciones en texto con quién habla. Funciona sin conexión, hecho para tarjetas NVIDIA.',
@@ -307,7 +307,7 @@ export const STRINGS = {
   fr: {
     forkPreviewTitle: "Version préliminaire Windows du fork",
     forkVoiceGuide: "Fusionner une LoRA avec Higgs dans Studio, en ligne de commande ou via MCP",
-    forkPreviewNote: "Windows x64 : installeur NSIS et ZIP portable. Cette préversion provient du fork ; les téléchargements ci-dessus viennent du projet d’origine.",
+    forkPreviewNote: "Windows x64 : exécutable autonome speech-studio.exe, installeur NSIS et ZIP portable. Cette préversion provient du fork ; les téléchargements ci-dessus viennent du projet d’origine.",
     label: 'Français',
     title: 'Speech Studio — studio vocal IA gratuit et hors ligne : synthèse vocale, clonage de voix, transcription',
     description: 'Studio de bureau gratuit et open source pour Windows, macOS et Linux : donne une voix à n’importe quel texte avec des voix clonées et intégrées, crée des livres audio et des podcasts et transforme les enregistrements en texte avec qui parle. Fonctionne hors ligne, conçu pour les cartes NVIDIA.',
@@ -407,7 +407,7 @@ export const STRINGS = {
   pt: {
     forkPreviewTitle: "Versão prévia do fork para Windows",
     forkVoiceGuide: "Incorporar uma LoRA ao Higgs no Studio, na linha de comando ou via MCP",
-    forkPreviewNote: "Windows x64: instalador NSIS e ZIP portátil. Esta prévia é do fork; os downloads acima são do projeto original.",
+    forkPreviewNote: "Windows x64: executável único speech-studio.exe, instalador NSIS e ZIP portátil. Esta prévia é do fork; os downloads acima são do projeto original.",
     label: 'Português',
     title: 'Speech Studio — estúdio de voz com IA gratuito e offline: texto para fala, clonagem de voz, transcrição',
     description: 'Estúdio de desktop gratuito e de código aberto para Windows, macOS e Linux: dá voz a qualquer texto com vozes clonadas e integradas, cria audiolivros e podcasts e transforma gravações em texto com quem fala. Funciona offline, feito para placas NVIDIA.',
@@ -507,7 +507,7 @@ export const STRINGS = {
   zh: {
     forkPreviewTitle: "Windows 分支预览版",
     forkVoiceGuide: "在 Studio 中、通过命令行或 MCP 将 LoRA 合并到 Higgs",
-    forkPreviewNote: "Windows x64：提供 NSIS 安装程序和便携 ZIP。此预览版由分支发布，上方下载链接属于原项目。",
+    forkPreviewNote: "Windows x64：提供单文件 speech-studio.exe、NSIS 安装程序和便携 ZIP。此预览版由分支发布，上方下载链接属于原项目。",
     label: '中文',
     title: 'Speech Studio — 免费离线 AI 语音工作室：文本转语音、声音克隆、语音识别',
     description: '免费开源的桌面工作室，支持 Windows、macOS 和 Linux：用克隆声音和内置声音为任意文本配音，制作有声书和播客，并把录音转成带说话人的文字。离线运行，为 NVIDIA 显卡打造。',

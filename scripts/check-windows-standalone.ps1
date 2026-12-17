@@ -6,6 +6,18 @@ $source = Get-Item -LiteralPath $Executable -Force
 if ($source.PSIsContainer -or ($source.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
     throw 'The standalone candidate must be a regular executable file.'
 }
+# DLLs needed by the Windows loader cannot be extracted by the EXE after launch.
+# Windows' inbox Universal CRT (api-ms-win-crt-*) and system DLLs are expected.
+$vswhere = Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Microsoft Visual Studio\Installer\vswhere.exe'
+if (!(Test-Path -LiteralPath $vswhere -PathType Leaf)) { throw 'Visual Studio tools are required for checking the PE imports.' }
+$dumpbins = @(& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe')
+if ($LASTEXITCODE -ne 0 -or !$dumpbins.Count) { throw 'Could not locate Visual Studio dumpbin.' }
+$imports = @(& $dumpbins[0] /DEPENDENTS $source.FullName)
+if ($LASTEXITCODE -ne 0 -or !($imports -match '^\s+kernel32\.dll\s*$')) {
+    throw 'Could not read the standalone executable import table.'
+}
+$startupCrt = $imports -match '^\s+(?:msvcp|msvcr|vcruntime|vcomp|concrt|vccorlib)\d+[a-z0-9_]*\.dll\s*$'
+if ($startupCrt) { throw "The EXE needs a separate VC runtime DLL before it can start: $($startupCrt.Trim() -join ', ')" }
 # Keep receipts out of the verified EXE folder: --check-standalone requires a fresh root.
 $probe = Join-Path ([IO.Path]::GetTempPath()) ("speech-standalone-" + [guid]::NewGuid().ToString('N'))
 $exeDir = Join-Path $probe 'app'

@@ -141,3 +141,8 @@ path = "../../scripts/readme-downloads.rs"
 [[example]]
 name = "live-bench"
 path = "../../scripts/live-bench.rs"
+
+# Verify the published NSIS installer against the Windows updater's embedded public key.
+[[example]]
+name = "verify-windows-updater"
+path = "../../scripts/verify-windows-updater.rs"

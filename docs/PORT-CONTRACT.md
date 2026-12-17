@@ -620,6 +620,19 @@ temporary data even after a revision change. No automatic approval, retry or mod
   mode can use a written cue without a recording or measured style. The proof
   is scoped to this plan and editor lease, not a saved consent, and may not be
   supplied by MCP, candidate bodies or scene plans.
+* For a single local Qwen Base audition with a whole, permitted WAV library clone,
+  set an explicit reference mode through the same editor lease. POST
+  /reference/review with block and reference_mode (in_context or x_vector_only)
+  returns proof, audioRevision, voice, language, and transcript only when needed.
+  POST /reference/audio with the same block, mode and proof returns bounded WAV
+  after rechecking the bytes and card. Listen to the complete clip and explicitly
+  confirm it. In context mode also verify the exact displayed transcript.
+  Add reference_mode and reference_review (proof, audioRevision, consent:true,
+  and transcriptDigest only for in_context) to the block /plan request. The
+  transcript digest is lowercase SHA-256 of the displayed UTF-8 after trimming.
+  Automatic mode omits both fields. A changed reference, metadata or permission
+  requires a fresh review rather than fallback. The choice is not saved and cannot
+  be supplied by MCP, a batch or a scene plan. Do not log or persist the proof.
 * /suggest accepts chapter and block. This explicit, local-only request returns job_id for an analysis job.
   The terminal result contains cue (possibly null). An unavailable local component reports missing_model,
   not a remote fallback. Reviewing a cue never writes a scene, assignment or take.

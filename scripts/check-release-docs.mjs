@@ -34,6 +34,7 @@ for (const lang of ORDER) {
   assert.ok(html.includes('data-fork-preview><a href="' + release + '">'), page(lang) + ': regenerate the site');
   assert.ok(html.includes('v' + version + '</a>'), page(lang) + ': stale displayed version');
   assert.ok(STRINGS[lang].forkPreviewTitle && STRINGS[lang].forkPreviewNote, page(lang) + ': missing translation');
+  assert.ok(STRINGS[lang].forkPreviewNote.includes('speech-studio.exe') && html.includes('speech-studio.exe'), page(lang) + ': mention the standalone download');
   assert.ok(news.title[lang]?.trim() && news.body[lang]?.trim(), 'Missing news translation: ' + lang);
 }
 for (const path of ['docs/USER-GUIDE.md', 'llms.txt']) {
