@@ -267,3 +267,80 @@ fn close_between_revision_check_and_device_admission_blocks_start() {
     resume.send(()).unwrap();
     assert!(matches!(driver.join().unwrap(), Err(Error::Conflict)));
 }
+
+#[tokio::test]
+async fn offline_local_suggestion_and_unproven_comparison_cannot_modify_project() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = AppState::new(tmp.path());
+    st.models_root = tmp.path().join("no-models");
+    let pid = Uuid::new_v4().simple().to_string();
+    let mut p = project::from_text("Book", "Где?", "A");
+    let ch = p.chapters[0].id.clone();
+    let b = p.chapters[0].blocks[0].id.clone();
+    let text = &p.chapters[0].blocks[0].text;
+    let h = digest(text);
+    let r = json!({"id":"reading","rev":1,"digest":h});
+    let language = json!({"selected":"ru","effective":"ru","source":"block"});
+    p.reading_revisions.insert("reading@1".into(), text.clone());
+    let scene: ScenePlan = serde_json::from_value(json!({"id":"scene","chapter":ch,
+            "firstBlock":b,"lastBlock":b,"participants":["role"],"addressees":[],"intent":"ask",
+            "changes":[],"tempoMarks":[],"transitions":[],"reset":true,"origin":"user"}))
+    .unwrap();
+    p.performance=Some(serde_json::from_value(json!({"schema":1,"scenes":[scene],"characters":[{
+            "id":"role","speaker":"A","traits":[],"moods":{},"locks":[],"overrides":{},"calibrations":[]
+        }],"bindings":[{"schema":1,"blockId":b,"mode":"inherit",
+            "reading":{"original":r,"selected":r,"approved":true,"requiresTranslation":false,"preparedDigest":h},
+            "languagePlan":{"sourceLang":language,"textLang":language,"speechLang":language,"segments":[],
+                "profile":{"id":"ru","version":"1","rules":[],"segmenter":"rus","alignmentUnit":"word","metricUnit":"word","pronunciation":[]}}
+        }]})).unwrap());
+
+    storage::save(&st.workspace, &pid, &p).unwrap();
+    let initial = storage::load_with_revision(&st.workspace, &pid).unwrap();
+    let app = enabled().with_state(st.clone());
+    let win = Uuid::new_v4().to_string();
+    let editor = Uuid::new_v4().to_string();
+    let base = format!("/projects/{pid}/performance");
+    let req = |method: &str, path: &str| {
+        Request::builder()
+            .method(method)
+            .uri(path)
+            .header("host", "localhost:8797")
+            .header("origin", "http://localhost:8797")
+            .header("x-speech-window", &win)
+            .header("x-acting-editor", &editor)
+    };
+    let view = call(&app, req("GET", &base), Body::empty(), StatusCode::OK).await;
+
+    let post = |op: &str| {
+        req("POST", &format!("{base}/{op}"))
+            .header("content-type", "application/json")
+            .header("x-acting-nonce", view["nonce"].as_str().unwrap())
+    };
+    let fake = json!({"request_id":Uuid::new_v4().to_string(),"expected_revision":initial.1,"block":b,"plan_id":"forged","confirmed":true,"selection":"approve","candidate_take":2,"approved_take":1,"mode":"neighbors","fingerprint":"no","comparison":"no"});
+    let denied = call(
+        &app,
+        post("evidence"),
+        Body::from(fake.to_string()),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert!(denied.get("evidence").is_none());
+    let body = json!({"request_id":Uuid::new_v4().to_string(),"expected_revision":initial.1,"chapter":ch,"block":b});
+    let result = call(
+        &app,
+        post("suggest"),
+        Body::from(body.to_string()),
+        StatusCode::OK,
+    )
+    .await;
+    let job = st
+        .jobs
+        .wait(result["job_id"].as_str().unwrap(), 10)
+        .await
+        .unwrap();
+    assert_eq!(job["error"], "missing_model", "{job}");
+    assert_eq!(
+        storage::load_with_revision(&st.workspace, &pid).unwrap(),
+        initial
+    );
+}
