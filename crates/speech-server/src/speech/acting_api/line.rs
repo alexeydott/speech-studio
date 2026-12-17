@@ -1,7 +1,7 @@
 //! Local, editor-only line review. No raw words/audio in job events or proof supplied by clients.
 use super::*;
 use crate::performance::{
-    alignment::{line as align, Projection},
+    alignment::{Projection, line as align},
     compile::Evidence,
 };
 use crate::speech::{
@@ -196,8 +196,12 @@ pub(super) fn reading(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result
     let result = json!({"reading":{"original":b.text,"selected":src.projection.source,"prepared":src.projection.pronounced,
         "languages":src.seed.language_plan,"reading":src.seed.reading.selected},"voiceFingerprint":src.voice});
     e.check()?;
-    e.line.lock().map_err(|_| Error::Busy)?.target =
-        Some((s.expected_revision, bid.into(), src.seed.reading.selected));
+    let mut state = e.line.lock().map_err(|_| Error::Busy)?;
+    let target = Some((s.expected_revision, bid.into(), src.seed.reading.selected));
+    if state.target != target {
+        e.clear_audition();
+    }
+    state.target = target;
     Ok(result)
 }
 
@@ -417,6 +421,7 @@ pub(super) async fn analyze(
         {
             return Err(Error::Conflict);
         }
+        check_e.clear_audition();
         state.review = None;
         state.pending = Some(token.clone());
         Ok((src, sample, code, token, permit))
@@ -714,6 +719,7 @@ pub(super) fn dispatch(
         "line/result" => return r.view(s),
         "line/recheck" => {
             let result = recheck(r, s, v)?;
+            e.clear_audition();
             *e.ticket.lock().map_err(|_| Error::Busy)? = None;
             return Ok(result);
         }
@@ -721,6 +727,8 @@ pub(super) fn dispatch(
             if !r.retained && r.sample.storage == Storage::Project && v["confirmed"] == true => {}
         "line/retain" => return Err(Error::Forbidden),
         "line/plan" if r.retained => {}
+        "line/audition/plan" if !r.retained && r.sample.storage == Storage::Session => {}
+        "line/audition/plan" => return Err(Error::Forbidden),
         "line/plan" => return Err(Error::Sample("line_retention_required".into())),
         _ => return Err(Error::Missing),
     }
@@ -749,6 +757,81 @@ pub(super) fn dispatch(
         state.draft = None;
         return Ok(json!({"revision":revision}));
     }
+    let focus: Vec<_> = r
+        .anchors
+        .iter()
+        .filter(|a| a.kind == "focus")
+        .map(|a| a.selection.clone())
+        .collect();
+    if !focus.is_empty() {
+        if now
+            .opts
+            .binding
+            .focus
+            .as_ref()
+            .is_some_and(|prior| prior != &focus)
+        {
+            return Err(Error::Sample("manual_conflict".into()));
+        }
+        now.opts.binding.focus = Some(focus);
+    }
+    if op == "line/audition/plan" {
+        now.opts.binding.sample = Some(SampleRef {
+            id: sample.id.clone(),
+            purpose: Purpose::Line,
+        });
+        let scope = s.clone();
+        let cap = e.capture.clone();
+        let mut source = sample.clone();
+        source.transcript = None; // The capture lease needs only audio identity.
+        let asset = source.asset_id.clone().ok_or(Error::Conflict)?;
+        let review = r.current.clone();
+        let live = review.clone();
+        let fresh = Arc::new(move || {
+            live.load(Ordering::Acquire)
+                && cap
+                    .listen(&scope, &asset)
+                    .is_ok_and(|wav| storage::check_wav(&source, &wav).is_ok())
+                && live.load(Ordering::Acquire)
+        });
+        let verified = fresh.clone();
+        let author = s.pid.clone();
+        let expected = sample.clone();
+        let proof = engine::SessionLineProof {
+            evidence: Arc::new(evidence),
+            sample,
+            audio: Arc::new(move |_, pid, actual| {
+                if pid != author || actual != &expected || !verified() {
+                    return Err("performance: stale line source".into());
+                }
+                Ok(actual.audio.clone())
+            }),
+        };
+        let paths = api::paths(st);
+        let mut prepared =
+            engine::preview_session_line(&paths, &s.pid, bid, s.expected_revision, now.opts, proof)
+                .map_err(plans::failure)?;
+        render::check_installed(&paths, &prepared.plan)?;
+        e.check()?;
+        prepared.lease = Some(e.closed.clone());
+        let plan = &prepared.plan;
+        let result = json!({"plan": {"id":plan.id,"route":plan.route,"engine":plan.engine,
+            "voiceId":plan.voice_id,"commands":[],"losses":plan.losses},
+            "limitations":plan.losses,"canAudition":true,"listenOnly":true});
+        let mut ticket = e.ticket.lock().map_err(|_| Error::Busy)?;
+        let mut slot = e.audition.lock().map_err(|_| Error::Busy)?;
+        e.check()?;
+        slot.arm(super::audition::CandidateLease::new(
+            s.clone(),
+            bid.clone(),
+            plan.id.clone(),
+            review,
+            move || fresh(),
+        ));
+        *ticket = Some(Arc::new(prepared));
+        return Ok(result);
+    }
+
     // This callback is also run under the writer. Never recurse into load_retained.
     let author = s.pid.clone();
     let current = r.current.clone();
@@ -778,24 +861,6 @@ pub(super) fn dispatch(
             Ok(actual.audio.clone())
         }),
     };
-    let focus: Vec<_> = r
-        .anchors
-        .iter()
-        .filter(|a| a.kind == "focus")
-        .map(|a| a.selection.clone())
-        .collect();
-    if !focus.is_empty() {
-        if now
-            .opts
-            .binding
-            .focus
-            .as_ref()
-            .is_some_and(|prior| prior != &focus)
-        {
-            return Err(Error::Sample("manual_conflict".into()));
-        }
-        now.opts.binding.focus = Some(focus);
-    }
     let mut prepared = engine::preview_line(
         &api::paths(st),
         &s.pid,
@@ -811,6 +876,7 @@ pub(super) fn dispatch(
     safe.provenance.remove("params");
     let result = json!({"plan":safe,"limitations":safe.losses,"canAudition":true});
     *e.ticket.lock().map_err(|_| Error::Busy)? = Some(Arc::new(prepared));
+    e.clear_audition();
     Ok(result)
 }
 
@@ -1031,10 +1097,12 @@ mod tests {
             dispatch(&st, &editor, &s, "line/result", &replay).unwrap(),
             checked
         );
-        assert!(editor
-            .replay
-            .begin(op, request_id, blake3::hash(b"forged"))
-            .is_err());
+        assert!(
+            editor
+                .replay
+                .begin(op, request_id, blake3::hash(b"forged"))
+                .is_err()
+        );
         assert!(!authority.load(Ordering::Acquire));
         correction["anchors"] = anchors;
         correction["review"] = checked["id"].clone();
@@ -1097,9 +1165,11 @@ mod tests {
             rev + 1
         );
         assert!(!st.models_root.exists());
-        assert!(storage::load(&st.workspace, &pid)
-            .unwrap()
-            .blocks()
-            .all(|b| b.takes.is_empty()));
+        assert!(
+            storage::load(&st.workspace, &pid)
+                .unwrap()
+                .blocks()
+                .all(|b| b.takes.is_empty())
+        );
     }
 }

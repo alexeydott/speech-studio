@@ -210,11 +210,15 @@ pub(super) async fn candidate(
     e: Arc<Editor>,
     s: Scope,
     v: Value,
+    private: bool,
 ) -> Result<Value, Error> {
     let bid = field(&v, "block")?.to_owned();
     let ticket = checked(&e, &bid, &v)?;
     if ticket.is_reattested() {
         return Err(Error::Conflict);
+    }
+    if ticket.is_private_session() != private {
+        return Err(Error::Forbidden);
     }
     let losses: Vec<String> =
         serde_json::from_value(v["accepted_losses"].clone()).map_err(|_| Error::Invalid)?;
@@ -270,12 +274,30 @@ pub(super) async fn worker(
     }
     let budget = req.performance.budget;
     let paths = api::paths(&st);
+    let private = ticket.is_private_session();
+    if private && batch.is_some() {
+        return Err(Error::Forbidden);
+    }
     let expected = s.clone();
     let selected = ticket.clone();
     let checked_state = st.clone();
+    let admission_editor = e.clone();
     let paths = blocking(move || {
         current(&checked_state, &expected)?;
         check_installed(&paths, &selected.plan)?;
+        if private {
+            let bid = &selected.plan.snapshot.block_id;
+            let lease = admission_editor
+                .audition
+                .lock()
+                .map_err(|_| Error::Busy)?
+                .lookup(&expected, bid, Some(&selected.plan.id))?;
+            lease.verify(&expected)?;
+            selected
+                .verify_session_audition(&paths, &expected.pid, bid)
+                .map_err(plans::failure)?;
+            admission_editor.check()?;
+        }
         Ok(paths)
     })
     .await?;
@@ -301,7 +323,7 @@ pub(super) async fn worker(
         if !live {
             return Err("acting_conflict".into());
         }
-        if batch.is_some() {
+        if batch.is_some() || private {
             check_installed(&paths, &ticket.plan).map_err(|_| "acting_components_unavailable")?;
         }
         e.budget
@@ -315,12 +337,48 @@ pub(super) async fn worker(
                     "render_budget"
                 }
             })?;
-        engine::candidate(&paths, &pid, &bid, &ticket, &req, &losses).map_err(job_error)
+        if !private {
+            return engine::candidate(&paths, &pid, &bid, &ticket, &req, &losses)
+                .map_err(job_error);
+        }
+        let err = |_: Error| "acting_conflict".to_owned();
+        let lease = e
+            .audition
+            .lock()
+            .map_err(|_| "acting_busy")?
+            .lookup(&s, &bid, Some(&ticket.plan.id))
+            .map_err(err)?;
+        lease.verify(&s).map_err(err)?;
+        e.audition
+            .lock()
+            .map_err(|_| "acting_busy")?
+            .consume(&s, &lease)
+            .map_err(err)?;
+        let result = engine::session_candidate(&paths, &pid, &bid, &ticket, &req, &losses)
+            .map_err(job_error)?;
+        ticket
+            .verify_session_audition(&paths, &pid, &bid)
+            .map_err(job_error)?;
+        if !result.duration.is_finite() || result.duration <= 0.0 {
+            return Err("acting_render_failed".into());
+        }
+        lease.verify(&s).map_err(err)?;
+        jobs::check_cancelled()?;
+        if let Some(job) = jobs::current() {
+            job.begin_commit()?;
+        }
+        let mut slot = e.audition.lock().map_err(|_| "acting_busy")?;
+        e.check().map_err(err)?;
+        let id = slot.publish(&s, &lease, result.bytes).map_err(err)?;
+        Ok(json!({"audition_id":id.to_string(),"listen_only":true}))
     }))
 }
 pub(super) fn accept(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<Value, Error> {
     let bid = field(v, "block")?;
     let ticket = checked(e, bid, v)?;
+    if ticket.is_private_session() {
+        return Err(Error::Forbidden);
+    }
     let mut body = v.clone();
     body.as_object_mut().ok_or(Error::Invalid)?.remove("block");
     body.as_object_mut()
@@ -388,6 +446,9 @@ pub(super) fn present(
 pub(super) fn evidence(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<Value, Error> {
     let bid = field(v, "block")?;
     let ticket = checked(e, bid, v)?;
+    if ticket.is_private_session() {
+        return Err(Error::Forbidden);
+    }
     let mut body = v.clone();
     body.as_object_mut().ok_or(Error::Invalid)?.remove("block");
     body.as_object_mut()

@@ -1,27 +1,27 @@
 //! Acting is deliberately opt-in. No extra recorder or sessions in legacy mode.
 use super::{api, project, storage};
 use crate::{
-    jobs,
+    AppState, jobs,
     performance::{
         capture::{Capture, Intent, Scope},
         features,
         types::*,
     },
-    AppState,
 };
 use axum::{
+    Extension, Json, Router,
     extract::{DefaultBodyLimit, Multipart, Path, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
-    Extension, Json, Router,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
 };
 use uuid::Uuid;
+mod audition;
 mod batch;
 mod batch_route;
 mod line;
@@ -55,6 +55,7 @@ struct Editor {
     budget: Mutex<render::Budget>,
     draft: Mutex<Option<Draft>>,
     line: Mutex<line::Workspace>,
+    audition: Mutex<audition::Slot>,
 }
 struct Draft {
     target: Option<String>,
@@ -72,6 +73,7 @@ impl Editor {
     }
     fn revoke(&self) {
         self.closed.store(true, Ordering::Release);
+        self.clear_audition();
         if let Ok(batch) = self.batch.lock() {
             batch.cancel()
         }
@@ -85,6 +87,11 @@ impl Editor {
         }
         if let Ok(mut d) = self.draft.try_lock() {
             *d = None
+        }
+    }
+    fn clear_audition(&self) {
+        if let Ok(mut slot) = self.audition.lock() {
+            *slot = audition::Slot::default();
         }
     }
     fn check(&self) -> Result<(), Error> {
@@ -110,6 +117,7 @@ impl Editor {
             budget: Mutex::default(),
             draft: Mutex::new(None),
             line: Mutex::default(),
+            audition: Mutex::default(),
         }
     }
 }
@@ -393,7 +401,8 @@ fn editor_view(st: &AppState, pid: &str, e: &Editor) -> Result<Json<Value>, Erro
         "blocks":rows
     });
     if e.line_enabled {
-        view["lineEnabled"] = json!(true)
+        view["lineEnabled"] = json!(true);
+        view["linePrivateAuditionEnabled"] = json!(true);
     }
     Ok(Json(view))
 }
@@ -557,6 +566,9 @@ fn envelope<'a>(op: &'a str, v: &Value) -> Result<Option<&'a str>, Error> {
         "line/analyze" | "line/reopen" => &["block", "profile", "sample_id"],
         "line/result" => &["block", "review"],
         "line/listen" => &["block", "review", "from", "to"],
+        "line/audition/listen" => &["block", "audition_id"],
+        "line/audition/plan" => &["block", "review", "language", "pronunciation"],
+        "line/audition/start" => &["block", "plan_id", "accepted_losses", "variant", "budget"],
         "line/recheck" => &["block", "review", "transcript", "timings", "anchors"],
         "line/retain" => &["block", "review", "language", "pronunciation", "confirmed"],
         "line/plan" => &["block", "review", "language", "pronunciation"],
@@ -612,6 +624,10 @@ async fn command(
         return Err(Error::Invalid);
     }
     let analyze = envelope(&op, &v)?;
+    if op == "line/audition/listen" {
+        let bytes = blocking(move || audition::listen(&st, &e, &s, &v)).await?;
+        return Ok(([("content-type", "audio/flac")], bytes).into_response());
+    }
     if op == "line/listen" {
         let bytes = blocking(move || line::listen(&st, &e, &s, &v)).await?;
         return Ok(([("content-type", "audio/wav")], bytes).into_response());
@@ -645,6 +661,27 @@ async fn command(
     rt.sessions.claim(&s.pid, &op, id, &e)?;
     let digest = blake3::hash(&serde_json::to_vec(&v).map_err(|_| Error::Invalid)?);
     if let Some(r) = e.replay.begin(&op, id, digest)? {
+        if matches!(op.as_str(), "line/audition/plan" | "line/audition/start") {
+            let plan = r
+                .get("plan")
+                .and_then(|p| p["id"].as_str())
+                .or_else(|| v.get("plan_id").and_then(Value::as_str))
+                .ok_or(Error::Conflict)?
+                .to_owned();
+            let block = field(&v, "block")?.to_owned();
+            blocking(move || {
+                current(&st, &s)?;
+                let lease =
+                    e.audition
+                        .lock()
+                        .map_err(|_| Error::Busy)?
+                        .lookup(&s, &block, Some(&plan))?;
+                lease.verify(&s)?;
+                e.check()
+            })
+            .await?;
+            return Ok(Json(r).into_response());
+        }
         if op == "line/recheck" {
             // Reconstruct only the still-current checked view; replay is not
             // authority to hear a superseded recording or retrieve its words.
@@ -657,8 +694,8 @@ async fn command(
     }
     let editor = e.clone();
     let name = op.clone();
-    let result = if op == "candidate" {
-        render::candidate(st, editor, s, v).await
+    let result = if matches!(op.as_str(), "candidate" | "line/audition/start") {
+        render::candidate(st, editor, s, v, op == "line/audition/start").await
     } else if op == "reattest/compare" {
         reattest::compare(st, editor, s, v).await
     } else if matches!(op.as_str(), "line/analyze" | "line/reopen") {
@@ -685,7 +722,7 @@ async fn command(
     Ok(Json(e.replay.finish(op, id, result)?).into_response())
 }
 async fn suggest(st: AppState, e: Arc<Editor>, s: Scope, v: Value) -> Result<Value, Error> {
-    use super::scene_director::{suggest, CueError};
+    use super::scene_director::{CueError, suggest};
     let chapter = field(&v, "chapter")?.to_owned();
     let bid = field(&v, "block")?.to_owned();
     let pid = s.pid;
@@ -724,6 +761,7 @@ fn dispatch(
 ) -> Result<Value, Error> {
     let c = &rt.capture;
     if op == "record/cancel" {
+        e.clear_audition();
         c.cancel(s, field(v, "token")?).map_err(sample)?;
         return Ok(json!({}));
     }
@@ -795,6 +833,7 @@ fn dispatch(
                         return Err("sample_purpose".into());
                     }
                     let mut line = e.line.lock().map_err(|_| "sample_state")?;
+                    e.clear_audition();
                     line.draft = target.as_ref().map(|b| (b.clone(), sample.id.clone()));
                     line.pending = None;
                     *e.draft.lock().map_err(|_| "sample_state")? = Some(Draft {
