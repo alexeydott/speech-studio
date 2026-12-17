@@ -47,7 +47,11 @@ fn fixture() -> (SpeechProject, Vec<u8>) {
         hash.update(x.to_le_bytes());
     }
     writer.finalize().unwrap();
-    sample.audio.hash = format!("{:x}", hash.finalize());
+    sample.audio.hash = hash
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
     let plan = &mut p.plans.as_mut().unwrap()[0];
     plan.route = Route::TtsStyle;
     plan.sample.as_mut().unwrap().purpose = Purpose::Style;
@@ -241,7 +245,8 @@ fn acting_package_default_detaches_opt_in_checks_and_legacy_rolls_back() {
         let bytes = std::fs::read(dir.join("exports").join(name)).unwrap();
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
         assert_eq!(
-            zip.file_names().any(|n| n.starts_with("performance/")),
+            zip.file_names()
+                .any(|n| n.unwrap().starts_with("performance/")),
             include
         );
         let mut data = String::new();

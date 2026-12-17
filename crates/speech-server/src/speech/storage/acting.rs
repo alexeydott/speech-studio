@@ -88,7 +88,13 @@ pub(crate) fn check_wav(sample: &PerformanceSample, wav: &[u8]) -> Result<(), St
     for v in reader.samples::<i16>() {
         hash.update(v.map_err(|e| e.to_string())?.to_le_bytes());
     }
-    if format!("{:x}", hash.finalize()) != sample.audio.hash {
+    if hash
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>()
+        != sample.audio.hash
+    {
         return Err("performance: sample digest mismatch".into());
     }
     Ok(())
