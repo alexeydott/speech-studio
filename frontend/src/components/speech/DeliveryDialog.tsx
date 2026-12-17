@@ -12,15 +12,17 @@ import type { ProposalDestination } from "../../lib/performance/proposals";
 import ReadingEditor from "../performance/ReadingEditor";
 import LineReviewEditor from "../performance/LineReviewEditor";
 import StyleEditor from "../performance/StyleEditor";
+import type { SavedRoleManners } from "../../lib/performance/roleStyles";
 import BlockVoiceFx from "./BlockVoiceFx";
 import TagPalette from "./TagPalette";
 
 const field = "w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-2 text-sm focus:border-[var(--color-accent)]";
 const suggestions = ["calm", "tense", "warm", "low", "bright", "rough"] as const;
 
-export default function DeliveryDialog({ initialActingPane, actingLeaseNotice, proposal, pid, onCompare, block, engine, voice, voiceEntry, continuation, number, onApply, onClose }: {
+export default function DeliveryDialog({ initialActingPane, actingLeaseNotice, proposal, roleManners, pid, onCompare, block, engine, voice, voiceEntry, continuation, number, onApply, onClose }: {
   initialActingPane?: "style" | "line";
   actingLeaseNotice?: ReactNode;
+  roleManners?: readonly SavedRoleManners[];
   proposal?: Extract<ProposalDestination, {pane:"delivery"}>;
   pid: string; onCompare: (take: number, pair?: AuditionPair) => void;
   block?: Block; engine: string; voice: string | null; voiceEntry?: VoiceEntry; continuation?: boolean; number: number;
@@ -91,7 +93,7 @@ export default function DeliveryDialog({ initialActingPane, actingLeaseNotice, p
           <p className="text-[var(--color-muted)]">{t("hint.voiceFx")}</p>
           </fieldset>
           {scope && block && !changed && !Object.keys(patch).length &&
-            <StyleEditor startOpen={(proposal?.section ?? initialActingPane) === "style"} initialGoal={proposal?.section === "style" ? proposal.goal : undefined} referenceCard={referenceCard} key={scope.key} pid={pid} scope={scope} block={block} input={input} onSaved={onClose} onCompare={onCompare} />}
+            <StyleEditor startOpen={(proposal?.section ?? initialActingPane) === "style"} initialGoal={proposal?.section === "style" ? proposal.goal : undefined} referenceCard={referenceCard} roleManners={roleManners} key={scope.key} pid={pid} scope={scope} block={block} input={input} onSaved={onClose} onCompare={onCompare} />}
           {block && <ReadingEditor action={!changed && !Object.keys(patch).length && block.review !== "approved" && !scope?.protectedBlock ? scope?.reading : undefined} />}
           {(scope?.line || scope?.openLine) && block && !changed && !Object.keys(patch).length &&
             <LineReviewEditor startOpen={(proposal?.section ?? initialActingPane) === "line"} initialProfile={proposal?.section === "line" ? proposal.profile : undefined} key={scope.key + ":line-review"} pid={pid} block={block} scope={scope} onCompare={onCompare} />}

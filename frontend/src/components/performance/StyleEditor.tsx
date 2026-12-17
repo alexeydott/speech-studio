@@ -14,6 +14,8 @@ import { actingError } from "../../lib/performance/errors";
 import type { Block } from "../../lib/speech";
 import { byPerson, PERSON_ONLY } from "../../lib/person";
 import SampleCapture from "./SampleCapture";
+import RoleMannerCopy from "./RoleMannerCopy";
+import type { SavedRoleManners } from "../../lib/performance/roleStyles";
 
 const control = "rounded-md border border-[var(--color-border)] p-1.5 bg-[var(--color-surface)] disabled:opacity-50";
 const revision = (s: StyleRevision) => s.id + "@" + s.rev;
@@ -33,6 +35,7 @@ type Props = {
   startOpen?: boolean;
   initialGoal?: "role" | "paired_style";
   referenceCard?: ReferenceCard;
+  roleManners?: readonly SavedRoleManners[];
   pid: string; block: Block; scope: ActingScope; input: RefObject<HTMLTextAreaElement | null>;
   onSaved: () => void; onCompare: (take: number, pair?: AuditionPair) => void;
 };
@@ -48,7 +51,7 @@ export default function StyleEditor(props: Props) {
   </section>;
 }
 
-function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, referenceCard }: Props) {
+function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, referenceCard, roleManners }: Props) {
   const help = useActingHelp("style", "source", "losses");
   const { t } = useTranslation();
   const b = scope.binding;
@@ -254,6 +257,9 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
           <option value="inherit">{t("styleEditor.clearRoleStyle")}</option>
         </select></label>
         {resettingRole && <p className="text-xs">{t("styleEditor.roleResetHint")}</p>}
+        {roleManners && !scope.protectedBlock && block.review !== "approved" && block.approved_take == null && block.pinned == null && !block.hidden &&
+          <RoleMannerCopy roles={roleManners} speaker={block.speaker} styles={scope.styles} control={control}
+            onChoose={styleRev => change({ mode: "explicit", styleRev, axesOff: undefined })} />}
       </>
         : <select {...help.control("style")} aria-label={t("styleEditor.title")} className={control} value={edit.mode} onChange={e => {
           const mode = e.target.value as StyleEdit["mode"];
