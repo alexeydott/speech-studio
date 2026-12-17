@@ -265,7 +265,17 @@ mod tests {
         crate::audio::wavio::write_mono_f32(&st.voices_dir.join("fixture.wav"), &voice, 24000)
             .unwrap();
         crate::voices::write_transcript(&st.voices_dir, "fixture", "Character voice only").unwrap();
-        let editor = Editor::new(Capture::new(), true);
+        use axum::{
+            body::{Body, to_bytes},
+            http::{Request, StatusCode},
+        };
+        use tower::ServiceExt;
+        let capture = Capture::new();
+        let rt = Arc::new(Runtime {
+            sessions: Sessions::new(capture.clone(), true),
+            capture,
+        });
+        let app = configured_runtime(rt.clone()).with_state(st.clone());
         let pid = sid();
         let text = "Привет, мир.";
         let mut p = project::from_text("Test", text, "A");
@@ -273,7 +283,37 @@ mod tests {
         p.settings.engine = "qwen3-tts".into();
         p.settings.lang = "ru".into();
         p.settings.voice = Some("fixture".into());
+        let mut other_block = p.chapters[0].blocks[0].clone();
+        other_block.id = sid();
+        other_block.text = "Горят новые огни.".into();
+        let other = other_block.id.clone();
+        p.chapters[0].blocks.push(other_block);
         storage::save(&st.workspace, &pid, &p).unwrap();
+        let base = format!("/projects/{pid}/performance");
+        let window = Uuid::new_v4().to_string();
+        let editor_id = Uuid::new_v4().to_string();
+        let request = |method, path: &str| {
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header("host", "localhost:8797")
+                .header("origin", "http://localhost:8797")
+                .header("x-speech-window", &window)
+                .header("x-acting-editor", &editor_id)
+        };
+        let get = || request("GET", &base);
+        let view = app
+            .clone()
+            .oneshot(get().body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(view.status(), StatusCode::OK);
+        let view: Value =
+            serde_json::from_slice(&to_bytes(view.into_body(), 256 * 1024).await.unwrap()).unwrap();
+        let editor = rt
+            .sessions
+            .get(get().headers_ref().unwrap(), &pid, true)
+            .unwrap();
         let rev = storage::load_with_revision(&st.workspace, &pid).unwrap().1;
         let bid = p.chapters[0].blocks[0].id.clone();
         let s = Scope {
@@ -399,5 +439,38 @@ mod tests {
             rev
         );
         assert!(call(req(&good, "demonstrated", true)).is_err());
+
+        // The regular public editor preview may use the style directly on
+        // different text without first writing it to the calibration line.
+        let id = result["style"]["id"].as_str().unwrap();
+        let request_body = json!({"block":other,"expected_revision":rev,
+            "request_id": Uuid::new_v4().to_string(),
+            "edit":{"target":"block","mode":"explicit","styleRev":format!("{id}@1"),"unlink":false}});
+        let plan = app
+            .oneshot(
+                request("POST", &format!("{base}/plan"))
+                    .header("x-acting-nonce", view["nonce"].as_str().unwrap())
+                    .header("content-type", "application/json")
+                    .body(Body::from(request_body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = plan.status();
+        let buf = to_bytes(plan.into_body(), 256 * 1024).await.unwrap();
+        assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&buf));
+        let plan: Value = serde_json::from_slice(&buf).unwrap();
+        assert_eq!(plan["blocked"], json!([]));
+        assert_eq!(plan["canApply"], true);
+        assert!(
+            plan["axes"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("pace_ratio"))
+        );
+        let (saved, observed_rev) = storage::load_with_revision(&st.workspace, &pid).unwrap();
+        assert_eq!(observed_rev, rev);
+        assert_eq!(saved.settings.voice.as_deref(), Some("fixture"));
+        assert!(saved.performance.is_none());
     }
 }
