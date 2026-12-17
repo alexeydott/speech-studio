@@ -3207,6 +3207,55 @@ mod route_tests {
         assert_eq!(status, StatusCode::NOT_FOUND, "{data}");
     }
 
+    #[tokio::test]
+    async fn archive_readers_open_both_surfaces_after_real_import_recovery() {
+        use crate::speech::archive_import::ArchiveStores;
+        let source_root = tempfile::tempdir().unwrap();
+        let source = paths(&crate::AppState::new(source_root.path()));
+        std::fs::create_dir_all(&source.voices_dir).unwrap();
+        std::fs::write(source.voices_dir.join("Synthetic.wav"), b"synthetic new voice").unwrap();
+        std::fs::write(source.voices_dir.join("Synthetic.txt"), b"synthetic transcript").unwrap();
+        let mut project = sp::from_text("Synthetic book", "An ordinary phrase.", "Narrator");
+        project.settings.voice = Some("Synthetic".into());
+        crate::speech::save(&source.workspace, "synthetic", &project).unwrap();
+        let (file, _) = super::super::package::pack(&source, "synthetic", false).unwrap();
+        let bytes = std::fs::read(source.workspace.join("synthetic/exports").join(file)).unwrap();
+
+        let root = tempfile::tempdir().unwrap();
+        let st = crate::AppState::new(root.path());
+        let target = paths(&st);
+        std::fs::create_dir_all(&target.voices_dir).unwrap();
+        std::fs::write(target.voices_dir.join("Synthetic.wav"), b"existing voice").unwrap();
+        let result = crate::speech::import_archive_fixture_with_hook(&target, &bytes, || {
+            Err(std::io::Error::other("exercise post-commit recovery"))
+        });
+        assert!(result.unwrap_err().contains("finalization pending"));
+        let stores = ArchiveStores::open(&target.workspace, &target.voices_dir).unwrap();
+        let pending = stores.pending().unwrap();
+        assert_eq!(pending.len(), 1);
+        let location = format!("/projects/{}", pending[0].pid);
+        assert!(target.voices_dir.join("Synthetic 2.txt").is_file());
+        assert_eq!(crate::voices::read_transcript(&target.voices_dir, "Synthetic 2"), None);
+        let app = crate::build_router(st);
+        let mk = |uri: &str| request("GET", uri, Value::Null);
+        let (status, data) = send(&app, mk(&location)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{data}");
+        let (status, data) = send(&app, mk("/voices/sample?name=Synthetic%202")).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{data}");
+
+        crate::speech::recover_archive_imports(&target).unwrap();
+        assert!(stores.pending().unwrap().is_empty());
+        let (status, data) = send(&app, mk(&location)).await;
+        assert_eq!(status, StatusCode::OK, "{data}");
+        assert_eq!(data["settings"]["voice"], "Synthetic 2");
+        assert_eq!(crate::voices::read_transcript(&target.voices_dir, "Synthetic 2").as_deref(), Some("synthetic transcript"));
+        let response = app.clone().oneshot(mk("/voices/sample?name=Synthetic%202")).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let audio = to_bytes(response.into_body(), 64).await.unwrap();
+        assert_eq!(audio.as_ref(), b"synthetic new voice");
+        assert_eq!(std::fs::read(target.voices_dir.join("Synthetic.wav")).unwrap(), b"existing voice");
+    }
+
     /// A project as the window saved it: a name, settings, a cast, characters and a block whose take is on disk.
     fn saved_project(root: &Path) -> String {
         let pid = sp::new_id();
