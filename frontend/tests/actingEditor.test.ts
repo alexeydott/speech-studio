@@ -147,7 +147,8 @@ it.each([false,true])("requires can_accept=%s and a revealed comparison before a
   const s = scope();
   vi.spyOn(Math, "random").mockReturnValue(0.99);
   const approve = vi.fn(async () => undefined);
-  s.pairs = new Map([[2,{ planId: "p2", approve }]]);
+  const evidence = vi.fn(async () => ({ authorizesAdoption: false as const, status: "unmatchedControls" as const, sides: [] }));
+  s.pairs = new Map([[2,{ planId: "p2", approve, evidence }]]);
   vi.spyOn(directorApi, "compare").mockResolvedValue({job_id:"test"});
   const accept = vi.spyOn(directorApi, "accept");
   vi.mocked(followJob).mockResolvedValue({
@@ -160,7 +161,14 @@ it.each([false,true])("requires can_accept=%s and a revealed comparison before a
   await m.click("directorReview.compareCandidates");
   expect(m.button("directorReview.acceptCandidate")).toBeUndefined();
   expect(m.button("directorReview.reveal")).toBeUndefined();
+  expect(m.button("actingEvidence.inspect")).toBeUndefined();
   await m.click("styleEditor.prefer:directorReview.sideB");
+  if (allowed) {
+    expect(m.button("actingEvidence.inspect").hasAttribute("data-person-only")).toBe(true);
+    await m.click("actingEvidence.inspect");
+  } else expect(m.button("actingEvidence.inspect")).toBeUndefined();
+  expect(evidence).not.toHaveBeenCalled();
+  expect(approve).not.toHaveBeenCalled();
   expect(m.button("directorReview.acceptCandidate").disabled).toBe(!allowed);
   await m.click("directorReview.acceptCandidate");
   expect(approve).toHaveBeenCalledTimes(allowed ? 1 : 0);

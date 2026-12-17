@@ -1,4 +1,15 @@
 {
+  "actingEvidence": {
+    "inspect": "显示选择后的测量结果",
+    "unmatchedControls": "对照条件不一致。测量结果仅供描述。",
+    "manualReview": "测量结果可供听审。",
+    "measured": "已测量音频",
+    "unavailable": "无法测量音频",
+    "overBudget": "音频超出测量限制",
+    "dynamic": "对比度 {{value}} 分贝",
+    "pitch": "音高跨度 {{value}} 半音",
+    "noApproval": "测量结果不会批准录音。"
+  },
   "actingScenes": {
     "suggest": "建议表演动作",
     "noSuggestion": "此台词没有可用建议。",

@@ -1,7 +1,7 @@
 import { api, apiFetch, BASE } from "../api";
 import { followJob } from "../followJob";
 import i18n from "../i18n";
-import type { ActingScope, SceneActions, SceneCue, ScenePreview, StyleEdit, StylePreview } from "./editor";
+import type { ActingScope, SceneActions, SceneCue, ScenePreview, StyleEdit, StylePreview, TakeEvidence } from "./editor";
 import type { StyleRevision } from "./types";
 
 export type Session = { pid: string; editor: string; nonce: string; revision: number };
@@ -117,6 +117,17 @@ export const actingTransport: ActingTransport = {
       finally { refresh(); }
     }
     const pairs = new Map(dto.pairs?.map(p => [p.take, { planId: p.planId, reason: p.reason,
+      evidence: async (c: import("../directorReview").Comparison, signal: AbortSignal) => {
+        if (c.mode !== "neighbors" || c.candidate_take !== p.take || !c.fingerprint || !c.comparison || c.text_changed || !c.sides.some(s => s.reference)) throw fail();
+        const result = await send<{ evidence: TakeEvidence }>("/evidence", {
+          block, plan_id: p.planId, candidate_take: p.take, approved_take: c.approved_take ?? c.reference_take,
+          comparison: c.comparison, fingerprint: c.fingerprint, mode: c.mode, selection: "approve", confirmed: true,
+        }, signal);
+        signal.throwIfAborted();
+        guard();
+        if (result.evidence?.authorizesAdoption !== false || !Array.isArray(result.evidence.sides)) throw fail();
+        return result.evidence;
+      },
       approve: p.reason ? undefined : (c: import("../directorReview").Comparison, signal: AbortSignal) => mutation("/accept", {
         block, plan_id: p.planId, candidate_take: p.take, approved_take: c.approved_take ?? c.reference_take,
         comparison: c.comparison, fingerprint: c.fingerprint, mode: c.mode, selection: "approve", confirmed: true,

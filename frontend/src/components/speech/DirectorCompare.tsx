@@ -10,6 +10,7 @@ import Hint from "../Hint";
 import { useActing } from "../../lib/performance/editor";
 import { ActingSource } from "../performance/StyleEditor";
 import { byPerson, PERSON_ONLY } from "../../lib/person";
+import TakeEvidence from "../performance/TakeEvidence";
 import DirectorPronunciation from "./DirectorPronunciation";
 import { reviewButton } from "./directorReviewUi";
 
@@ -274,6 +275,8 @@ function Compare({ audition, pid, block, previous, voices, language, engine, bas
           setPosition(audio.current.currentTime - side.anchor);
           if (audio.current.currentTime >= side.playback_duration) { audio.current.pause(); setPlaying(null); }
         }} onEnded={() => setPlaying(null)} />
+        {revealed && allowAccept && preferred === candidate && comparison.mode === "neighbors" && pair?.evidence &&
+          <TakeEvidence key={comparison.comparison} comparison={comparison} inspect={pair.evidence} />}
         <div className="flex flex-wrap items-center gap-2">
           {blind && <>
             {sides.map((side,index) => <button key={index} className={reviewButton} onClick={() => {

@@ -1,4 +1,15 @@
 {
+  "actingEvidence": {
+    "inspect": "Voir les mesures après le choix",
+    "unmatchedControls": "Les conditions diffèrent. Les mesures sont uniquement descriptives.",
+    "manualReview": "Mesures disponibles pour la vérification à l’écoute.",
+    "measured": "Audio mesuré",
+    "unavailable": "Mesure audio indisponible",
+    "overBudget": "L’audio dépasse les limites de mesure",
+    "dynamic": "Contraste : {{value}} dB",
+    "pitch": "Étendue de hauteur : {{value}} demi-tons",
+    "noApproval": "Les mesures ne valident pas la prise."
+  },
   "actingScenes": {
     "suggest": "Suggérer une action de jeu",
     "noSuggestion": "Aucune suggestion étayée pour cette réplique.",

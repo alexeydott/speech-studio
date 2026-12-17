@@ -1,4 +1,15 @@
 {
+  "actingEvidence": {
+    "inspect": "Show post-choice evidence",
+    "unmatchedControls": "Controls do not match. Measurements are descriptive only.",
+    "manualReview": "Measurements available for listening review.",
+    "measured": "Audio measured",
+    "unavailable": "Audio measurement unavailable",
+    "overBudget": "Audio exceeds measurement limits",
+    "dynamic": "Contrast {{value}} dB",
+    "pitch": "Pitch span {{value}} semitones",
+    "noApproval": "Evidence does not approve a take."
+  },
   "actingScenes": {
     "suggest": "Suggest an acting action",
     "noSuggestion": "No supported suggestion for this line.",

@@ -1,4 +1,15 @@
 {
+  "actingEvidence": {
+    "inspect": "Mostrar medições após a escolha",
+    "unmatchedControls": "As condições diferem. As medições são apenas descritivas.",
+    "manualReview": "Medições disponíveis para revisão auditiva.",
+    "measured": "Áudio medido",
+    "unavailable": "Medição de áudio indisponível",
+    "overBudget": "O áudio excede o limite de medição",
+    "dynamic": "Indicador de contraste: {{value}} dB",
+    "pitch": "Faixa tonal de {{value}} semitons",
+    "noApproval": "As medições não aprovam a tomada."
+  },
   "actingScenes": {
     "suggest": "Sugerir uma ação interpretativa",
     "noSuggestion": "Não há sugestão fundamentada para esta fala.",

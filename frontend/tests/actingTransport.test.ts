@@ -111,3 +111,18 @@ it("requests K8 cues without staging or applying, and rejects a cue from a stale
   expect(refresh).not.toHaveBeenCalled();
   expect(request.mock.calls.every(([url]) => String(url).endsWith("/performance/suggest"))).toBe(true);
 });
+
+it("submits evidence as a read-only action with fresh neighboring proof, never as accept", async () => {
+  const request = vi.spyOn(globalThis,"fetch").mockResolvedValue(json({evidence:{status:"unmatchedControls",sides:[],authorizesAdoption:false}}));
+  const refresh = vi.fn();
+  const s = actingTransport.bind(initial,"b",{...dto,pairs:[{take:2,planId:"p"}]},[],vi.fn(),refresh,false);
+  const c = {mode:"neighbors",candidate_take:2,reference_take:1,approved_take:null,comparison:"proof",fingerprint:"fp",text_changed:false,sides:[{reference:true}]} as import("../src/lib/directorReview").Comparison;
+  const read = s.pairs!.get(2)!.evidence!;
+  const op = new AbortController().signal;
+  await expect(read({...c,mode:"line"},op)).rejects.toThrow();
+  await expect(read(c,op)).resolves.toMatchObject({authorizesAdoption:false});
+  expect(request).toHaveBeenCalledOnce();
+  expect(request.mock.calls[0][0]).toMatch(/\/performance\/evidence$/);
+  expect(JSON.parse(String(request.mock.calls[0][1]!.body))).toMatchObject({plan_id:"p",comparison:"proof",fingerprint:"fp",approved_take:1});
+  expect(refresh).not.toHaveBeenCalled();
+});

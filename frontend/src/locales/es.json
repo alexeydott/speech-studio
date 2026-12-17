@@ -1,4 +1,15 @@
 {
+  "actingEvidence": {
+    "inspect": "Ver mediciones tras elegir",
+    "unmatchedControls": "Las condiciones difieren. Las mediciones solo describen las tomas.",
+    "manualReview": "Mediciones disponibles para revisión auditiva.",
+    "measured": "Audio medido",
+    "unavailable": "Medición de audio no disponible",
+    "overBudget": "El audio supera el límite de medición",
+    "dynamic": "Contraste de {{value}} dB",
+    "pitch": "Rango tonal de {{value}} semitonos",
+    "noApproval": "Las mediciones no aprueban la toma."
+  },
   "actingScenes": {
     "suggest": "Sugerir una acción interpretativa",
     "noSuggestion": "No hay sugerencia válida para esta réplica.",
