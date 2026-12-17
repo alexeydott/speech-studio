@@ -256,6 +256,8 @@
     "roleOpen": "Styles du personnage",
     "roleVoiceHint": "Ouvrir les styles de {{speaker}} sans changer la voix sélectionnée.",
     "roleRecastHint": "Modifiez le rôle tel qu’il est enregistré. Le changement de voix en attente n’est pas appliqué.",
+    "leaseExpired": "Cette session de jeu vocal a expiré. Les échantillons privés non enregistrés et les aperçus ne sont plus disponibles. Les modifications enregistrées et les prises publiées pour écoute sont conservées.",
+    "newLease": "Ouvrir une nouvelle session de jeu vocal",
     "applied": "Style Acting enregistré.",
     "undo": "Annuler le style",
     "undoHint": "Annule uniquement cette modification du style. Une nouvelle modification du projet rend cette annulation indisponible.",

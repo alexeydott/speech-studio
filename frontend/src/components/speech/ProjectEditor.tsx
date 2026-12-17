@@ -26,6 +26,7 @@ import type { BlockVoiceVariants } from "./VoiceVariants";
 import { comboOf, matches, modalOpen, typingIn, unclaimedDelete, useShortcuts } from "../../lib/shortcuts";
 import { currentUiZoom, menuPlacement } from "../../lib/uiScale";
 import DirectorAsk from "./DirectorAsk";
+import { byPerson, PERSON_ONLY } from "../../lib/person";
 import { ActingContext, type AuditionPair } from "../../lib/performance/editor";
 import { managedTake, managedTakeIndex } from "../../lib/performance/managedTake";
 import { useActingSession } from "../../lib/performance/session";
@@ -1747,7 +1748,13 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     <main className="flex-1 min-h-0 flex flex-col" data-mcp-page={`Speech: ${project.name}`}>
       {acting.styleUndo && <StyleUndoNotice notice={acting.styleUndo} />}
       <AgentProposals pid={pid} project={project} actions={acting.value?.proposals} canOpen={canOpenActingDestination} open={openActingDestination} />
-      {acting.error && <p role="status" className="px-3 text-xs text-[var(--color-warn)]">{t("styleEditor.unavailable")}</p>}
+      {acting.expired && <section className="mx-5 my-2 space-y-1 rounded border border-[var(--color-border)] p-2 text-xs">
+        <p role="status">{t("styleEditor.leaseExpired")}</p>
+        <button type="button" className="rounded border border-[var(--color-border)] px-2 py-1"
+          title={t("styleEditor.leaseExpired")} {...PERSON_ONLY} disabled={!acting.canReset}
+          onClick={e => { if (byPerson(e)) acting.reset(); }}>{t("styleEditor.newLease")}</button>
+      </section>}
+      {!acting.expired && acting.error && <p role="status" className="px-3 text-xs text-[var(--color-warn)]">{t("styleEditor.unavailable")}</p>}
       <div className="flex flex-wrap lg:flex-nowrap items-center gap-x-2 gap-y-2 px-3 md:px-5 py-2.5 border-b border-[var(--color-border)] bg-[var(--color-surface)]/60">
         <button onClick={onBack} className="grid place-items-center w-9 h-9 rounded-md text-[var(--color-muted)] hover:text-[var(--color-text)]" {...named(t("speech.allProjects"))}><ArrowLeft size={16} /></button>
         <input value={project.name} onChange={(e) => edit((p) => ({ ...p, name: e.target.value }))} aria-label={t("speech.name")}
@@ -1829,7 +1836,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
           onPlay={(id) => { const block = blocks.find((item) => item.id === id); if (block) playBlock(block, []); }} onPlayJoin={playDirectorJoin}
           onCompare={openDirectorCompare} flush={flush} onRefresh={refreshDirector} project={project} refresh={projectSaved} />
       </section>}
-      <BatchAuditions entry={batchRequest} pid={pid} visible={directorOpen} project={project} actions={acting.value?.batch} onJump={id => revealBlock(id,{smooth:true})} />
+      {!acting.expired && <BatchAuditions entry={batchRequest} pid={pid} visible={directorOpen} project={project} actions={acting.value?.batch} onJump={id => revealBlock(id,{smooth:true})} />}
 
       {selected.length > 0 && (
         <div role="toolbar" aria-label={t("speech.selection")} className="flex flex-wrap items-center gap-2 px-5 py-2 border-b border-[var(--color-border)] bg-[color-mix(in_oklab,var(--color-accent)_8%,var(--color-surface))]">

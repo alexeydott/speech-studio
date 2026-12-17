@@ -127,7 +127,9 @@ impl Sessions {
         Ok(())
     }
     pub fn get(&self, h: &HeaderMap, pid: &str, open: bool) -> Result<Arc<Editor>, Error> {
-        self.get_at(h, pid, open, true, Instant::now())
+        // An existing editor read can fetch the latest project revision, but
+        // cannot open another lease or extend sample authority.
+        self.get_at(h, pid, open, !open || !h.contains_key("x-acting-nonce"), Instant::now())
     }
 
     /// Passive inbox polling must not keep recording/sample authority alive.
@@ -144,6 +146,11 @@ impl Sessions {
         now: Instant,
     ) -> Result<Arc<Editor>, Error> {
         let k = owner(h, pid, open)?;
+        let nonce = if !open || h.contains_key("x-acting-nonce") {
+            Some(uuid(h, "x-acting-nonce")?)
+        } else {
+            None
+        };
         let pending = expired(&self.0, now)?;
         if !pending.is_empty() {
             if let Ok(runtime) = tokio::runtime::Handle::try_current() {
@@ -153,7 +160,7 @@ impl Sessions {
             }
         }
         let mut all = self.0.lock().map_err(|_| Error::Busy)?;
-        if open && !all.contains_key(&k) {
+        if open && nonce.is_none() && !all.contains_key(&k) {
             if all.len() >= 32 {
                 return Err(Error::Busy);
             }
@@ -162,8 +169,8 @@ impl Sessions {
                 (now, Arc::new(Editor::new(self.2.clone(), self.3))),
             );
         }
-        let (t, e) = all.get_mut(&k).ok_or(Error::Conflict)?;
-        if !open && uuid(h, "x-acting-nonce")? != e.nonce {
+        let (t, e) = all.get_mut(&k).ok_or(Error::LeaseExpired)?;
+        if nonce.is_some_and(|nonce| nonce != e.nonce) {
             return Err(Error::Forbidden);
         }
         e.check()?;
@@ -275,13 +282,17 @@ mod tests {
         assert_eq!(s.0.lock().unwrap().get(&key).unwrap().0, now);
         let near = now + TTL - Duration::from_secs(1);
         assert!(s.get_at(&h, pid, false, false, near).is_ok());
+        assert!(Arc::ptr_eq(&first, &s.get_at(&h, pid, true, false, near).unwrap()));
+        assert_eq!(s.0.lock().unwrap().get(&key).unwrap().0, now);
         assert!(matches!(
             s.get_at(&h, pid, false, false, now + TTL),
-            Err(Error::Conflict)
+            Err(Error::LeaseExpired)
         ));
         assert!(matches!(first.check(), Err(Error::Conflict)));
         assert!(s.peek(&h, pid).is_err());
 
+        assert!(matches!(s.get_at(&h, pid, true, false, now + TTL), Err(Error::LeaseExpired)));
+        h.remove("x-acting-nonce");
         let reopened = s.get_at(&h, pid, true, true, now + TTL).unwrap();
         h.insert(
             "x-acting-nonce",

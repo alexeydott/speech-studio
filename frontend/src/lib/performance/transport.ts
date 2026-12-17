@@ -12,7 +12,7 @@ import { sameRevision, type LineReading, type LineReview, type LineScope, type P
 import { exactBatchSelection, MAX_BATCH_BLOCKS, type BatchActions, type BatchPreview, type BatchStatus } from "./batch";
 import type { Storage, StyleRevision } from "./types";
 
-export type Session = { pid: string; editor: string; nonce: string; revision: number };
+export type Session = { pid: string; editor: string; nonce: string; revision: number; onExpired?: () => void };
 type Candidate = { take: number; planId: string; reason?: string; canReattest?: true; reattested?: true };
 export type ScopeRead = Pick<ActingScope, "key" | "binding" | "effectiveStyle" | "characterStyle" | "source" | "previous" | "unavailable" | "referenceReviewEnabled"> & {
   pairs?: Candidate[];
@@ -23,9 +23,17 @@ export type ContextRead = Pick<Session, "nonce" | "revision"> & { styles: StyleR
 const route = (pid: string) => BASE + "/projects/" + encodeURIComponent(pid) + "/performance";
 const fail = (key: "speech.deliveryChanged" | "styleEditor.unavailable" | "styleEditor.noAnalysis" = "speech.deliveryChanged") => new Error(i18n.t(key));
 
-async function check(response: Response) {
+export class ActingLeaseExpired extends Error {
+  constructor() { super(i18n.t("styleEditor.leaseExpired")); }
+}
+
+async function check(response: Response, onExpired?: () => void) {
   if (response.ok) return response;
   const { error } = await response.json().catch(() => ({ error: undefined })) as { error?: string };
+  if (response.status === 409 && error === "acting_lease_expired") {
+    onExpired?.();
+    throw new ActingLeaseExpired();
+  }
   const lineError = error === "transcription_requires_recheck" ? i18n.t("actingLine.recheckRequired") :
     error === "ambiguous_alignment" ? i18n.t("actingLine.ambiguousAnchor") :
     error === "pronunciation_required" ? i18n.t("actingLine.pronunciationRequired") :
@@ -35,8 +43,8 @@ async function check(response: Response) {
   throw new Error(response.status === 409 ? i18n.t("speech.deliveryChanged") : lineError ?? ((error && (actingError(error) ?? error)) || i18n.t("styleEditor.unavailable")));
 }
 
-async function read(pid: string, editor: string, signal: AbortSignal): Promise<ContextRead | null> {
-  const r = await apiFetch(route(pid), { headers: { "x-speech-peek": "1", "x-acting-editor": editor }, signal });
+async function read(pid: string, editor: string, signal: AbortSignal, nonce?: string): Promise<ContextRead | null> {
+  const r = await apiFetch(route(pid), { headers: { "x-speech-peek": "1", "x-acting-editor": editor, ...(nonce ? {"x-acting-nonce":nonce} : {}) }, signal });
   if (r.status === 404) return null;
   const value = await (await check(r)).json() as ContextRead;
   if (!value || !value.nonce || !Number.isSafeInteger(value.revision) || !Array.isArray(value.styles) || !value.blocks) {
@@ -50,12 +58,12 @@ function post(s: Session, path: string, data: object, signal?: AbortSignal, file
   const headers = new Headers({ "x-speech-peek": "1", "x-acting-editor": s.editor, "x-acting-nonce": s.nonce });
   if (!file) {
     headers.set("Content-Type", "application/json");
-    return apiFetch(route(s.pid) + path, { method: "POST", headers, body: JSON.stringify(meta), signal, keepalive }).then(response => allowMissing && response.status === 404 ? response : check(response));
+    return apiFetch(route(s.pid) + path, { method: "POST", headers, body: JSON.stringify(meta), signal, keepalive }).then(response => allowMissing && response.status === 404 ? response : check(response,s.onExpired));
   }
   const body = new FormData();
   body.append("meta", JSON.stringify(meta));
   body.append("file", file);
-  return apiFetch(route(s.pid) + path, { method: "POST", headers, body, signal }).then(check);
+  return apiFetch(route(s.pid) + path, { method: "POST", headers, body, signal }).then(response => check(response,s.onExpired));
 }
 
 async function job<T>(start: Promise<Response>, signal: AbortSignal, kind: "analyze" | "synth") {
@@ -82,7 +90,10 @@ export interface ActingTransport {
 
 export const actingTransport: ActingTransport = {
   read,
-  async close(session) { await post(session, "/close", {}, undefined, undefined, true); },
+  async close(session) {
+    try { await post(session, "/close", {}, undefined, undefined, true); }
+    catch (error) { if (!(error instanceof ActingLeaseExpired)) throw error; }
+  },
   proposals(session,guard) {
     return {
       async list(signal) {

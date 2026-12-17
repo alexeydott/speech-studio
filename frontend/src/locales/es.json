@@ -256,6 +256,8 @@
     "roleOpen": "Estilos del personaje",
     "roleVoiceHint": "Abre los estilos de {{speaker}} sin cambiar la voz seleccionada.",
     "roleRecastHint": "Edita el papel tal como está guardado. El cambio de voz pendiente no se aplica.",
+    "leaseExpired": "Esta sesión de interpretación ha caducado. Las muestras privadas no guardadas y las vistas previas ya no están disponibles. Se conservan los cambios guardados y las tomas publicadas para escuchar.",
+    "newLease": "Abrir una nueva sesión de interpretación",
     "applied": "Estilo de Acting guardado.",
     "undo": "Deshacer estilo",
     "undoHint": "Revierte solo este cambio de estilo. Un cambio posterior del proyecto impide deshacerlo.",

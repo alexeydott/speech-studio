@@ -3,7 +3,7 @@ import { errorText } from "../voices";
 import i18n from "../i18n";
 import type { SpeechProject } from "../speech";
 import type { ActingContext, StyleUndoReceipt } from "./editor";
-import { actingTransport, type ActingTransport, type Session } from "./transport";
+import { ActingLeaseExpired, actingTransport, type ActingTransport, type Session } from "./transport";
 
 type Inputs = {
   pid: string; project: SpeechProject | null; revision?: number; disabled: boolean;
@@ -15,12 +15,14 @@ type EditorContext = NonNullable<ContextType<typeof ActingContext>>;
 type StyleNotice = { session: Session; receipt: StyleUndoReceipt };
 
 export function useActingSession({ pid, project, revision, disabled, isPending, refresh }: Inputs, transport: ActingTransport = actingTransport) {
-  const [editor] = useState(() => crypto.randomUUID());
+  const [editor, setEditor] = useState(() => crypto.randomUUID());
   const [read, setRead] = useState<{ project: SpeechProject; session: Session; value: EditorContext }>();
   const [notice, setNotice] = useState<StyleNotice>();
   const [undoError, setUndoError] = useState<{pid: string; message: string}>();
   const pendingReceipt = useRef<StyleNotice | undefined>(undefined);
   const [error, setError] = useState("");
+  const [expiredSession, setExpired] = useState<Session>();
+  const expired = expiredSession?.pid === pid && expiredSession?.editor === editor;
   const absent = useRef<string | undefined>(undefined);
   const lease = useRef<Session | undefined>(undefined);
   const request = useRef<AbortController | undefined>(undefined);
@@ -41,10 +43,21 @@ export function useActingSession({ pid, project, revision, disabled, isPending, 
   useLayoutEffect(() => { callbacks.current = { isPending, refresh }; }, [isPending, refresh]);
 
   useEffect(() => {
-    if (!project || revision === undefined || disabled || absent.current === pid) return;
+    if (!project || revision === undefined || disabled || expired || absent.current === pid) return;
     const op = new AbortController();
     request.current = op;
-    void transport.read(pid, editor, op.signal).then(data => {
+    const previous = lease.current?.pid === pid && lease.current.editor === editor ? lease.current : undefined;
+    const expire = (expiredLease: Session) => {
+      const current = lease.current;
+      if (!current || current.pid !== expiredLease.pid || current.editor !== expiredLease.editor || current.nonce !== expiredLease.nonce) return;
+      request.current?.abort();
+      pendingReceipt.current = undefined;
+      setNotice(undefined);
+      setUndoError(undefined);
+      setRead(undefined);
+      setExpired(expiredLease);
+    };
+    void transport.read(pid, editor, op.signal, previous?.nonce).then(data => {
       if (op.signal.aborted) return;
       setError("");
       if (!data) { absent.current = pid; setRead(undefined); return; }
@@ -60,7 +73,7 @@ export function useActingSession({ pid, project, revision, disabled, isPending, 
       }
       revisionMismatch.current = "";
       const { nonce, styles, blocks } = data;
-      const session = { pid, nonce, editor, revision };
+      const session: Session = { pid, nonce, editor, revision, onExpired: () => expire({ pid, nonce, editor, revision }) };
       const requireCurrent = () => {
         if (op.signal.aborted || callbacks.current.isPending()) throw new Error(i18n.t("speech.deliveryChanged"));
       };
@@ -83,12 +96,15 @@ export function useActingSession({ pid, project, revision, disabled, isPending, 
       const proposals = data.agentProposalsEnabled === true ? transport.proposals(session, requireCurrent) : undefined;
       setRead({ project, session, value: { pid, blocks: scopes, batch, proposals, scenes: transport.scenes(session, requireCurrent, () => callbacks.current.refresh()) } });
     }).catch(e => {
-      if (!op.signal.aborted) { setRead(undefined); setError(errorText(e)); }
+      if (!op.signal.aborted) {
+        if (e instanceof ActingLeaseExpired && previous) expire(previous);
+        else { setRead(undefined); setError(errorText(e)); }
+      }
     });
     return () => { op.abort(); };
-  }, [pid, project, revision, disabled, transport, editor]);
+  }, [pid, project, revision, disabled, expired, transport, editor]);
 
-  const value = !disabled && read?.value.pid === pid && read.project === project && read.session.revision === revision ? read.value : null;
+  const value = !disabled && !expired && read?.value.pid === pid && read.project === project && read.session.revision === revision ? read.value : null;
   const own = notice?.session.pid === pid ? notice : undefined;
   const stale = !!own && ((revision ?? -1) > own.receipt.revision ||
     (!!value && read?.session.nonce !== own.session.nonce));
@@ -116,5 +132,14 @@ export function useActingSession({ pid, project, revision, disabled, isPending, 
   const styleUndo = own || undoError?.pid === pid ? {
     ready, stale, undo: undoStyle, dismiss: dismissUndo, error: undoError?.pid === pid ? undoError.message : undefined,
   } : undefined;
-  return { value, error, styleUndo };
+  const reset = () => {
+    if (!expired || disabled || callbacks.current.isPending()) return;
+    if (lease.current?.nonce !== expiredSession?.nonce) return;
+    lease.current = undefined;
+    revisionMismatch.current = "";
+    setError("");
+    setExpired(undefined);
+    setEditor(crypto.randomUUID());
+  };
+  return { value, error, styleUndo, expired, canReset: !!expired && !disabled, reset };
 }

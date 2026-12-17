@@ -596,8 +596,13 @@ original receipt within the lease. Keys are scoped by project and operation. Per
 512 receipts per lease, 8,192 project-operation reservations (24-hour retention before pressure eviction).
 Unknown fields or mixed operations are rejected. After restart or expiration, reload the project before
 deciding on any new action. Pulse, listen and post-choice evidence are
-live reads, not replayed. The idle lease expires after ten minutes. POST /close drops that editor's
-temporary data even after a revision change. No automatic approval, retry or model download.
+live reads, not replayed. The idle lease expires after ten minutes. An authenticated GET P with
+`x-acting-nonce` reads the existing editor without creating or extending its lease. A missing
+lease returns `409 acting_lease_expired` (distinct from a revision conflict). The editor clears
+temporary authority and offers a person-only new session. Unsaved private samples and previews
+do not carry forward; saved changes and published listening candidates are kept. POST /close
+drops that editor's temporary data even after a revision change. No automatic approval,
+retry, keepalive or model download.
 
 * /record/start accepts intent (style purpose, sampleLang, storage and explicit consent) plus optional device;
   /record/pulse and /record/stop use session. /record/cancel takes token. The microphone requires a person.
@@ -694,7 +699,7 @@ common request fields.
 |---|---|
 | /batch/preview | `chapter`, `selected_ids` (1–32 stable block IDs), optional `resume` (visible block ID). Read-only project preview returns `batch_plan_id`, `revision`, and per-block `rows` with `staleHistory` and a `blocked`, `current` or `ready` outcome. A ready row carries exact ordered losses and its render cost. |
 | /batch/start | `batch_plan_id`, `accepted` rows `{block,losses}` from that exact preview, at its revision. The user explicitly grants a nonempty subset of ready rows. Returns `batch_id`. Use the same request ID and payload for a transport retry. |
-| /batch/status, /batch/cancel | `batch_id`; returns `running`, `cancel_requested`, and a nullable terminal `outcome`. Keep the same editor lease, issue a fresh request ID for each poll, and keep the preview revision across the job's own revision changes. |
+| /batch/status, /batch/cancel | `batch_id`; returns `running`, `cancel_requested`, and a nullable terminal `outcome`. Keep the same editor lease, issue a fresh request ID for each poll, and keep the preview revision across the job's own revision changes. Neither call allocates a replay slot or renews the lease; cancellation signals only a still-running batch and can be repeated safely. |
 
 The terminal outcome contains the stop reason, revision, published take receipts,
 already current block IDs, and `nextBlock` (possibly null). Cancellation stops

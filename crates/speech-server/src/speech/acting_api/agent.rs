@@ -293,7 +293,7 @@ pub(crate) fn run(st: &AppState, op: &str, args: Value) -> std::result::Result<V
         return Err("acting_missing".into());
     }
     run_enabled(st, op, args, line::enabled()).map_err(|e| match e {
-        Error::Conflict => "acting_conflict".into(),
+        Error::Conflict | Error::LeaseExpired => "acting_conflict".into(),
         Error::Busy => "acting_busy".into(),
         Error::Invalid => "acting_invalid".into(),
         Error::Missing => "acting_missing".into(),

@@ -130,6 +130,7 @@ impl Editor {
 enum Error {
     Forbidden,
     Conflict,
+    LeaseExpired,
     Busy,
     Invalid,
     Missing,
@@ -141,6 +142,7 @@ impl IntoResponse for Error {
         let (status, key) = match &self {
             Self::Forbidden => (StatusCode::FORBIDDEN, "acting_forbidden"),
             Self::Conflict => (StatusCode::CONFLICT, "acting_conflict"),
+            Self::LeaseExpired => (StatusCode::CONFLICT, "acting_lease_expired"),
             Self::Invalid => (StatusCode::BAD_REQUEST, "acting_invalid"),
             Self::Missing => (StatusCode::NOT_FOUND, "acting_missing"),
             Self::Unavailable(code) => (StatusCode::SERVICE_UNAVAILABLE, *code),

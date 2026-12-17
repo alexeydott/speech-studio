@@ -256,6 +256,8 @@
     "roleOpen": "Character styles",
     "roleVoiceHint": "Open the styles for {{speaker}} without changing the selected voice.",
     "roleRecastHint": "Edit this role as currently saved. The pending voice replacement is not applied.",
+    "leaseExpired": "This Acting session expired. Unsaved private samples and previews are no longer available. Saved project changes and published listening candidates are kept.",
+    "newLease": "Open a new Acting session",
     "applied": "Acting style saved.",
     "undo": "Undo style",
     "undoHint": "Revert only this style edit. Any later project change makes this undo unavailable.",
