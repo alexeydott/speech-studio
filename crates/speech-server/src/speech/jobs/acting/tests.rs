@@ -865,3 +865,158 @@ fn tampered_control_bytes_block_style_use() {
     assert!(s.use_first(&d).is_err());
     assert!(block(&s.load(), "b17").unwrap().active.is_none());
 }
+
+#[test]
+fn reviewed_line_uses_character_voice_and_publishes_measured_timing() {
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+    let s = setup("qwen3-tts");
+    let mut o = s.options();
+    o.variant = "line".into();
+    let l = o.binding.language_plan.as_mut().unwrap();
+    l.sample_lang = Some(l.speech_lang.clone());
+    let reading = o.binding.reading.as_ref().unwrap();
+    let revision = reading.selected.clone();
+    let audio = AudioSlice {
+        hash: digest("private synthetic bytes"),
+        format: "pcm16le-mono".into(),
+        from: 0,
+        to: 3 * SR,
+        sample_rate: SR,
+    };
+    let sample = PerformanceSample {
+        id: "recording".into(),
+        rev: 1,
+        purpose: Purpose::Line,
+        asset_id: Some("line".into()),
+        audio: audio.clone(),
+        sample_lang: "ru".into(),
+        segments: vec![],
+        transcript: Some(Transcript {
+            text: TEXT.into(),
+            rev: 1,
+            confirmed: true,
+        }),
+        quality: vec![],
+        storage: Storage::Project,
+        consent: true,
+        availability: Availability::Available,
+        reading: Some(revision.clone()),
+    };
+    o.binding.sample = Some(SampleRef {
+        id: sample.id.clone(),
+        purpose: Purpose::Line,
+    });
+    let mut proj = s.load();
+    proj.performance.as_mut().unwrap().samples = Some(vec![sample]);
+    storage::save(&s.p.workspace, &s.pid, &proj).unwrap();
+    let rev = crate::app::revision(&s.pid);
+    let first_word = TEXT.split_whitespace().next().unwrap();
+    let anchor = first_word.chars().count() as u32;
+    let words = TEXT
+        .split_whitespace()
+        .enumerate()
+        .scan(0u32, |offset, (i, word)| {
+            let n = word.trim_end_matches(',').chars().count() as u32;
+            let unit = LineLexicalUnit {
+                source: [*offset, *offset + n],
+                transcript: [*offset, *offset + n],
+                frames: [i as u32 * SR / 2, i as u32 * SR / 2 + SR / 5],
+                speech_lang: "ru".into(),
+            };
+            *offset += word.chars().count() as u32 + 1;
+            Some(unit)
+        })
+        .collect::<Vec<_>>();
+    let receipt = LineReviewReceipt {
+        schema: Version,
+        context: LineReviewContext {
+            project_id: s.pid.clone(),
+            block_id: "b17".into(),
+            sample_id: "recording".into(),
+            sample_rev: 1,
+            audio,
+            transcript_rev: 1,
+            transcript_digest: digest(TEXT),
+            original: reading.original.clone(),
+            selected: revision,
+            prepared_digest: digest(TEXT),
+            language_plan_digest: line_language_plan_digest(l).unwrap(),
+            language_plan_rev: rev,
+        },
+        units: words.clone(),
+        pronunciation_confirmed: true,
+        anchors: vec![LineAnchor {
+            after: anchor,
+            frame: SR / 4,
+        }],
+    };
+    let alive = Arc::new(AtomicBool::new(true));
+    let flag = alive.clone();
+    let proof = LineProof {
+        evidence: Arc::new(LineReviewEvidence::from_server_review(receipt).unwrap()),
+        audio: Arc::new(move |_, _, s| {
+            if !flag.load(Ordering::Acquire) {
+                return Err(stale());
+            }
+            Ok(s.audio.clone())
+        }),
+    };
+    let d = preview_line(&s.p, &s.pid, "b17", rev, o, proof).unwrap();
+    let mut req = request(&d);
+    req.performance.route = Route::TtsLine;
+    let utterance = TEXT
+        .split_whitespace()
+        .map(|s| s.trim_end_matches(',').to_owned())
+        .collect::<Vec<_>>();
+    let mut checks = 0;
+    let outcome = execute(
+        &s.p,
+        &s.pid,
+        "b17",
+        &d,
+        &req,
+        &d.plan.losses,
+        |req| {
+            let mut synth = backend(req)?;
+            assert_eq!(req.ref_text, Some("Original words"));
+            synth.samples = vec![0.2; 3 * SR as usize];
+            synth.samples[SR as usize / 5..SR as usize / 3].fill(0.);
+            Ok(synth)
+        },
+        |_, _, _, _| {
+            let shift = checks > 0;
+            checks += 1;
+            Ok(crate::audio::qc::Check {
+                passed: true,
+                text_checked: true,
+                timed: utterance
+                    .iter()
+                    .enumerate()
+                    .map(|(i, w)| {
+                        let start = if i == 0 {
+                            0.
+                        } else {
+                            (i as f64 - 1.) * 0.35 + if shift { 0.5 } else { 1. / 3. }
+                        };
+                        (w.clone(), start, start + 0.2)
+                    })
+                    .collect(),
+                ..Default::default()
+            })
+        },
+    )
+    .unwrap();
+    assert_eq!(checks, 2);
+    assert_eq!(outcome["first"], true);
+    let p = s.load();
+    let plan = ctx::frozen(&p, "b17", 1).unwrap();
+    assert_eq!(plan.route, Route::TtsLine);
+    assert!(plan.provenance["line_timing"].contains("300"));
+    assert!(block(&p, "b17").unwrap().active.is_none());
+    alive.store(false, Ordering::Release);
+    assert!(s.use_first(&d).is_err());
+    assert!(block(&s.load(), "b17").unwrap().active.is_none());
+}

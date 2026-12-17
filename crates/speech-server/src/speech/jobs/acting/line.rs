@@ -1,0 +1,370 @@
+//! Bounded silence insertion between checked words, never retiming speech.
+use super::*;
+use crate::performance::alignment::line;
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub(super) struct PauseGoal {
+    pub after: u32,
+    pub ms: u32,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub(super) struct PauseMeasurement {
+    pub after: u32,
+    pub target_ms: u32,
+    pub dry_ms: u32,
+    pub inserted_ms: u32,
+    pub final_ms: Option<u32>,
+}
+
+pub(super) fn apply(
+    projection: &Projection,
+    goals: &[PauseGoal],
+    samples: &mut Vec<f32>,
+    heard: &[(String, f64, f64)],
+) -> Result<Vec<PauseMeasurement>, String> {
+    let span = [0., samples.len() as f64 / f64::from(SR)];
+    let comparison = line::compare(projection, heard, Some(span), Some(span))
+        .map_err(|s| fail(s, Reason::AmbiguousRange))?;
+    if !comparison.exact() {
+        return Err(fail(Status::Inapplicable, Reason::FailedQc));
+    }
+    let mut inserts = Vec::new();
+    let mut measured = Vec::new();
+    let at = |sec: f64| (sec * f64::from(SR)).round() as usize;
+    let ms = |frames: usize| (frames as f64 * 1000. / f64::from(SR)).round() as u32;
+    let mut last = 0;
+    let mut total = 0;
+    for goal in goals {
+        let [a, b] = comparison
+            .gap(goal.after)
+            .map_err(|s| fail(s, Reason::AmbiguousRange))?
+            .map(at);
+        if a < last || b > samples.len() {
+            return Err(unsupported());
+        }
+        last = b;
+        let need = (goal.ms as usize * SR as usize / 1000).saturating_sub(b - a);
+        if need > 0 {
+            // Refuse to cut breath/noise tails or fabricate a boundary using ASR alone.
+            let quiet = SR as usize / 50;
+            let start = a + quiet;
+            let end = b.saturating_sub(quiet);
+            if start >= end {
+                return Err(fail(Status::Inapplicable, Reason::AmbiguousRange));
+            }
+            let i = samples[start..end]
+                .windows(quiet)
+                .position(|v| v.iter().all(|x| x.abs() <= 0.0001))
+                .map(|i| start + i + quiet / 2)
+                .ok_or_else(|| fail(Status::Inapplicable, Reason::AmbiguousRange))?;
+            total += need;
+            if total > SR as usize * 4 {
+                return Err(unsupported());
+            }
+            inserts.push((i, need));
+        }
+        measured.push(PauseMeasurement {
+            after: goal.after,
+            target_ms: goal.ms,
+            dry_ms: ms(b - a),
+            inserted_ms: ms(need),
+            final_ms: None,
+        });
+    }
+    for (i, n) in inserts.into_iter().rev() {
+        samples.splice(i..i, std::iter::repeat_n(0., n));
+    }
+    Ok(measured)
+}
+
+/// Read-only recheck of the original decoded recording, never a synthesis reference.
+/// The trusted adapter supplies a scoped verifier for the persisted/session asset.
+pub(in crate::speech) type LineAudioCheck =
+    dyn Fn(&SpeechPaths, &str, &PerformanceSample) -> Result<AudioSlice, String> + Send + Sync;
+
+#[derive(Clone)]
+pub(in crate::speech) struct LineProof {
+    pub evidence: std::sync::Arc<LineReviewEvidence>,
+    pub audio: std::sync::Arc<LineAudioCheck>,
+}
+
+#[derive(Clone)]
+pub(super) struct Line {
+    proof: LineProof,
+    projection: std::sync::Arc<Projection>,
+    goals: Vec<PauseGoal>,
+}
+
+impl LineProof {
+    fn check<'a>(
+        &'a self,
+        p: &SpeechPaths,
+        snap: &JobSnapshot,
+        sample: &PerformanceSample,
+    ) -> Result<&'a LineReviewReceipt, String> {
+        if sample.purpose != Purpose::Line
+            || sample.availability != Availability::Available
+            || !sample.consent
+        {
+            return Err(fail(Status::Inapplicable, Reason::MissingConsent));
+        }
+        let t = sample
+            .transcript
+            .as_ref()
+            .filter(|x| x.confirmed)
+            .ok_or_else(|| fail(Status::Inapplicable, Reason::MissingText))?;
+        let audio = (self.audio)(p, &snap.project_id, sample)?;
+        if audio != sample.audio || sample.reading.as_ref() != Some(&snap.reading.selected) {
+            return Err(stale());
+        }
+        let context = LineReviewContext {
+            project_id: snap.project_id.clone(),
+            block_id: snap.block_id.clone(),
+            sample_id: sample.id.clone(),
+            sample_rev: sample.rev,
+            audio,
+            transcript_rev: t.rev,
+            transcript_digest: digest(&t.text),
+            original: snap.reading.original.clone(),
+            selected: snap.reading.selected.clone(),
+            prepared_digest: snap.reading.prepared_digest.clone(),
+            language_plan_digest: line_language_plan_digest(&snap.language_plan)
+                .map_err(|s| fail(s, Reason::AmbiguousLanguage))?,
+            language_plan_rev: snap.revision,
+        };
+        self.evidence
+            .revalidate(&context)
+            .map_err(|s| fail(s, Reason::StaleSource))
+    }
+
+    pub(super) fn attach(
+        self,
+        p: &SpeechPaths,
+        project: &SpeechProject,
+        sample: &PerformanceSample,
+        projection: Projection,
+        d: &mut Prepared,
+    ) -> Result<(), String> {
+        let receipt = self.check(p, &d.plan.snapshot, sample)?;
+        if project.settings.timeline || d.plan.snapshot.transition.mode != LinkMode::Off {
+            return Err(fail(Status::Inapplicable, Reason::ManualConflict));
+        }
+        let ambiguous = || fail(Status::Inapplicable, Reason::AmbiguousRange);
+        // An independently reviewed span is necessary even for advisory
+        // focus. We do not automate pitch or claim that listeners hear it.
+        for focus in d.binding.focus.iter().flatten() {
+            projection
+                .focus(focus)
+                .map_err(|s| fail(s, Reason::AmbiguousRange))?;
+            if !receipt.units.iter().any(|u| u.source[0] == focus.from)
+                || !receipt.units.iter().any(|u| u.source[1] == focus.to)
+            {
+                return Err(ambiguous());
+            }
+        }
+        let mut goals = Vec::new();
+        for a in &receipt.anchors {
+            projection
+                .pause(a.after)
+                .map_err(|s| fail(s, Reason::AmbiguousRange))?;
+            let i = receipt
+                .units
+                .iter()
+                .rposition(|u| u.source[1] == a.after)
+                .ok_or_else(ambiguous)?;
+            let left = &receipt.units[i];
+            let right = receipt.units.get(i + 1).ok_or_else(ambiguous)?;
+            if !(left.frames[1]..=right.frames[0]).contains(&a.frame) {
+                return Err(ambiguous());
+            }
+            let ms = (f64::from(right.frames[0] - left.frames[1]) * 1000.
+                / f64::from(sample.audio.sample_rate))
+            .round() as u32;
+            let ms = d
+                .binding
+                .pauses
+                .iter()
+                .flatten()
+                .find(|x| x.after == a.after)
+                .map_or(ms, |x| x.ms);
+            if ms > 2000 {
+                return Err(unsupported());
+            }
+            if ms > 0 {
+                goals.push(PauseGoal { after: a.after, ms })
+            }
+        }
+        if d.binding
+            .pauses
+            .iter()
+            .flatten()
+            .any(|x| !goals.iter().any(|a| a.after == x.after))
+        {
+            return Err(ambiguous());
+        }
+        if goals.is_empty() {
+            return Err(fail(Status::Inapplicable, Reason::UnavailableHandler));
+        }
+        let reviewed = key(receipt)?;
+        d.plan
+            .provenance
+            .insert("line_review".into(), reviewed.clone());
+        d.plan
+            .provenance
+            .insert("axis:pause".into(), "timing".into());
+        d.plan.losses.retain(|x| x != "pause:unmeasured_boundary");
+        if d.plan.targets.keys().any(|x| x.starts_with("focus:")) {
+            d.plan
+                .provenance
+                .insert("axis:focus".into(), "manual".into());
+            d.plan.losses.push("focus:manual_review_required".into());
+        }
+        for a in &goals {
+            let offset = d
+                .text
+                .chars()
+                .count()
+                .checked_sub(projection.engine.chars().count())
+                .ok_or_else(ambiguous)?;
+            let at = projection
+                .pause(a.after)
+                .map_err(|s| fail(s, Reason::AmbiguousRange))?
+                + u32::try_from(offset).map_err(|_| ambiguous())?;
+            d.plan
+                .targets
+                .insert(format!("pause:{at}"), f64::from(a.ms));
+        }
+        d.input_key = key(&(&d.input_key, &goals, "checked-line-pause-v1"))?;
+        d.target_key = key(&(&d.target_key, reviewed, &goals, "line-v1"))?;
+        d.plan
+            .provenance
+            .insert("input_key".into(), d.input_key.clone());
+        d.plan
+            .provenance
+            .insert("target_key".into(), d.target_key.clone());
+        d.line = Some(Line {
+            proof: self,
+            projection: std::sync::Arc::new(projection),
+            goals,
+        });
+        Ok(())
+    }
+}
+
+impl Line {
+    pub(super) fn recheck(
+        &self,
+        p: &SpeechPaths,
+        plan: &PerformancePlan,
+        project: &SpeechProject,
+    ) -> Result<(), String> {
+        let id = &plan.sample.as_ref().ok_or_else(stale)?.id;
+        let sample = project
+            .performance
+            .iter()
+            .filter_map(|x| x.samples.as_ref())
+            .flatten()
+            .find(|s| s.id == *id)
+            .ok_or_else(stale)?;
+        let current = self.proof.check(p, &plan.snapshot, sample)?;
+        if plan.provenance.get("line_review") != Some(&key(current)?) {
+            return Err(stale());
+        }
+        Ok(())
+    }
+    pub(super) fn render(
+        &self,
+        audio: &mut Vec<f32>,
+        check: &crate::audio::qc::Check,
+    ) -> Result<Vec<PauseMeasurement>, String> {
+        if !check.ok() || !check.text_checked {
+            return Err(fail(Status::Inapplicable, Reason::FailedQc));
+        }
+        apply(&self.projection, &self.goals, audio, &check.timed)
+    }
+    pub(super) fn final_check(
+        &self,
+        duration: f64,
+        check: &crate::audio::qc::Check,
+        measured: &mut [PauseMeasurement],
+    ) -> Result<(), String> {
+        if !check.ok() || !check.text_checked {
+            return Err(fail(Status::Inapplicable, Reason::FailedQc));
+        }
+        let cut = Some([0., duration]);
+        let result = line::compare(&self.projection, &check.timed, cut, cut)
+            .map_err(|s| fail(s, Reason::AmbiguousRange))?;
+        for (g, m) in self.goals.iter().zip(measured) {
+            let [a, b] = result
+                .gap(g.after)
+                .map_err(|s| fail(s, Reason::AmbiguousRange))?;
+            m.final_ms = Some(((b - a) * 1000.).round() as u32);
+            if (b - a) * 1000. + 100. < f64::from(g.ms) {
+                return Err(fail(Status::Inapplicable, Reason::FailedQc));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::performance::alignment::prepare;
+    fn fixture() -> (Projection, Vec<f32>, Vec<(String, f64, f64)>) {
+        let projection = prepare(
+            "one two",
+            &speech_text::prep::Opts {
+                lang: "en",
+                voice: None,
+                engine: "qwen3-tts",
+                entries: &[],
+                normalize: true,
+                normalize_off: &[],
+            },
+            speech_text::adapter::Adapter::Plain {
+                acute: true,
+                own: &[],
+            },
+            |s| Ok(s.into()),
+        )
+        .unwrap();
+        let sr = SR as usize;
+        let mut samples = vec![0.2; sr];
+        samples[sr / 4..sr / 2].fill(0.);
+        let words = vec![("one".into(), 0., 0.25), ("two".into(), 0.5, 0.8)];
+        (projection, samples, words)
+    }
+    #[test]
+    fn adds_residual_once_and_keeps_original_samples() {
+        let (p, mut audio, words) = fixture();
+        let goal = PauseGoal { after: 3, ms: 500 };
+        let m = apply(&p, &[goal.clone()], &mut audio, &words).unwrap();
+        assert_eq!((m[0].dry_ms, m[0].inserted_ms), (250, 250));
+        assert_eq!(audio.len(), SR as usize * 5 / 4);
+        assert_eq!(
+            audio.iter().filter(|&&s| s != 0.).count(),
+            SR as usize * 3 / 4
+        );
+        let moved = vec![("one".into(), 0., 0.25), ("two".into(), 0.75, 1.05)];
+        assert_eq!(
+            apply(&p, &[goal], &mut audio, &moved).unwrap()[0].inserted_ms,
+            0
+        );
+    }
+    #[test]
+    fn refuses_unquiet_missing_or_overlapping_words_without_editing() {
+        let (p, mut audio, words) = fixture();
+        audio.fill(0.01);
+        let original = audio.clone();
+        let mut wrong = words.clone();
+        wrong[1].0 = "three".into();
+        let mut overlap = words.clone();
+        overlap[1].1 = 0.22;
+        for check in [wrong, overlap, words] {
+            assert!(apply(&p, &[PauseGoal { after: 3, ms: 500 }], &mut audio, &check).is_err());
+            assert_eq!(audio, original);
+        }
+    }
+}

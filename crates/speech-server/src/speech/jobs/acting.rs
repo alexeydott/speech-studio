@@ -4,6 +4,8 @@ use super::*;
 use crate::performance::{alignment::Projection, compile, types::*};
 use crate::speech::storage;
 use sp::acting as ctx;
+mod line;
+pub(in crate::speech) use line::LineProof;
 mod pair;
 mod render;
 mod source;
@@ -202,6 +204,7 @@ pub(in crate::speech) struct Options {
 #[derive(Clone)]
 pub(in crate::speech) struct Prepared {
     neutral: Option<Box<Prepared>>,
+    line: Option<line::Line>,
     consumed: std::sync::Arc<std::sync::atomic::AtomicBool>,
     receipts: std::sync::Arc<std::sync::OnceLock<Vec<String>>>,
     pub lease: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
@@ -355,7 +358,41 @@ pub(in crate::speech) fn preview(
     pid: &str,
     bid: &str,
     expected_revision: u64,
+    o: Options,
+) -> Result<Prepared, String> {
+    if o.variant == "line" {
+        return Err(unsupported());
+    }
+    preview_impl(p, pid, bid, expected_revision, o, None)
+}
+
+pub(in crate::speech) fn preview_line(
+    p: &SpeechPaths,
+    pid: &str,
+    bid: &str,
+    expected_revision: u64,
+    o: Options,
+    review: LineProof,
+) -> Result<Prepared, String> {
+    if o.variant != "line"
+        || o.previous.is_some()
+        || o.binding
+            .sample
+            .as_ref()
+            .is_none_or(|s| s.purpose != Purpose::Line)
+    {
+        return Err(unsupported());
+    }
+    preview_impl(p, pid, bid, expected_revision, o, Some(review))
+}
+
+fn preview_impl(
+    p: &SpeechPaths,
+    pid: &str,
+    bid: &str,
+    expected_revision: u64,
     mut o: Options,
+    review: Option<LineProof>,
 ) -> Result<Prepared, String> {
     let (mut project, revision) = storage::load_with_revision(&p.workspace, pid)?;
     if revision != expected_revision || bid != o.binding.block_id {
@@ -512,7 +549,11 @@ pub(in crate::speech) fn preview(
     let id = sp::new_id();
     let output = compile::compile(compile::Input {
         id: &id,
-        route: Route::TtsStyle,
+        route: if review.is_some() {
+            Route::TtsLine
+        } else {
+            Route::TtsStyle
+        },
         engine: &engine,
         version: &o.version,
         kind,
@@ -624,6 +665,7 @@ pub(in crate::speech) fn preview(
         .insert("target_key".into(), target_key.clone());
     let mut frozen = Prepared {
         neutral: None,
+        line: None,
         consumed: Default::default(),
         receipts: Default::default(),
         lease: None,
@@ -644,6 +686,15 @@ pub(in crate::speech) fn preview(
         added,
     };
     pair::attach(&mut frozen, &projection, base_params, input)?;
+    if let Some(proof) = review {
+        proof.attach(
+            p,
+            &project,
+            sample.ok_or_else(stale)?,
+            projection,
+            &mut frozen,
+        )?;
+    }
     let (current, now) = storage::load_with_revision(&p.workspace, pid)?;
     frozen.verify(p, pid, bid, &current, now)?;
     Ok(frozen)
@@ -717,6 +768,9 @@ impl Prepared {
                 }
             }
         }
+        if let Some(line) = &self.line {
+            line.recheck(p, plan, &proposed)?;
+        }
         Ok(proposed)
     }
 }
@@ -740,7 +794,15 @@ pub(in crate::speech) fn candidate(
         accepted_losses,
         |req| render::native(p, d, req),
         |project, b, t, path| {
-            render::check(p, d, project, b, t, path, request.check.unwrap_or(false))
+            render::check(
+                p,
+                d,
+                project,
+                b,
+                t,
+                path,
+                d.line.is_some() || request.check.unwrap_or(false),
+            )
         },
     )
 }
@@ -787,14 +849,44 @@ fn execute(
     let mut staged = Vec::new();
     for arm in std::iter::once(d).chain(d.neutral.as_deref()) {
         d.live()?;
-        let (mut take, samples, fit) = render::synth(arm, &project, b, &mut run)?;
+        let (mut take, mut samples, mut fit) = render::synth(arm, &project, b, &mut run)?;
         let tmp = work.path().join(format!("candidate-{}.flac", arm.number));
         write_flac(&samples, &tmp)?;
-        let output = source::hash(&tmp)?;
         take.bytes = std::fs::metadata(&tmp).map_err(|e| e.to_string())?.len();
         let (now, rev) = storage::load_with_revision(&p.workspace, pid)?;
         d.verify(p, pid, bid, &now, rev)?;
-        let checked = check(&project, b, &take, &tmp)?;
+        let mut checked = check(&project, b, &take, &tmp)?;
+        let mut timing = None;
+        if let Some(line) = &arm.line {
+            let original = samples.len();
+            let mut measurements = line.render(&mut samples, &checked)?;
+            if samples.len() != original {
+                let (now, rev) = storage::load_with_revision(&p.workspace, pid)?;
+                d.verify(p, pid, bid, &now, rev)?;
+                let final_wav = work.path().join("checked-line.flac");
+                write_flac(&samples, &final_wav)?;
+                take.duration = samples.len() as f64 / f64::from(SR);
+                let kept = crate::audio::trim::tidy_keeping_pauses(&samples, SR)
+                    .samples
+                    .len() as f64
+                    / f64::from(SR);
+                take.tidy = Some(kept);
+                take.tidy_pauses = Some(kept);
+                let added = (samples.len() - original) as f64 / f64::from(SR);
+                take.inserted_silence = Some(added);
+                take.inserted_silence_inner = Some(added);
+                fit.after_ms = (take.duration * 1000.).round() as u32;
+                take.bytes = std::fs::metadata(&final_wav)
+                    .map_err(|e| e.to_string())?
+                    .len();
+                checked = check(&project, b, &take, &final_wav)?;
+                std::fs::remove_file(&tmp).map_err(|e| e.to_string())?;
+                std::fs::rename(&final_wav, &tmp).map_err(|e| e.to_string())?;
+            }
+            line.final_check(take.duration, &checked, &mut measurements)?;
+            timing = Some(serde_json::to_string(&measurements).map_err(|_| unsupported())?);
+        }
+        let output = source::hash(&tmp)?;
         take.qc = marked(Some(checked), &take.flawed);
         let qc = match &take.qc {
             Some(q) if !q.ok() || take.fit_over || !take.flawed.is_empty() => Qc::Failed,
@@ -802,6 +894,9 @@ fn execute(
             _ => Qc::Unavailable,
         };
         let mut plan = arm.plan.clone();
+        if let Some(timing) = timing {
+            plan.provenance.insert("line_timing".into(), timing);
+        }
         plan.provenance
             .insert("output_sha256".into(), output.clone());
         plan.provenance.insert("take".into(), key(&take)?);
@@ -816,6 +911,11 @@ fn execute(
             take.fit_over,
             take.native_speed,
         ))?;
+        let render_key = if let Some(timing) = plan.provenance.get("line_timing") {
+            key(&(&render_key, timing))?
+        } else {
+            render_key
+        };
         let meta = TakePerformance {
             block_id: bid.into(),
             take: take.n,
@@ -967,10 +1067,9 @@ pub(in crate::speech) fn accept(
         let safe = !take.fit_over
             && take.cut.is_none()
             && take.flawed.is_empty()
-            && take
-                .qc
-                .as_ref()
-                .is_some_and(|q| q.ok() && (take.alignment.is_none() || q.text_checked));
+            && take.qc.as_ref().is_some_and(|q| {
+                q.ok() && (take.alignment.is_none() && d.line.is_none() || q.text_checked)
+            });
         if !safe {
             return Err(fail(Status::Inapplicable, Reason::FailedQc));
         }

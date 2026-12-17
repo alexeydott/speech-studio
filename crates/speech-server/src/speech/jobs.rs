@@ -2693,6 +2693,11 @@ pub(super) struct VoiceClip {
     pub words: Vec<(String, f64, f64)>,
 }
 
+fn keeps_line_pauses(project:&SpeechProject,b:&Block,take:&Take)->bool{
+    take.source=="acting" && sp::acting::frozen(project,&b.id,take.n).is_some_and(|plan|
+        plan.route==crate::performance::types::Route::TtsLine && plan.provenance.contains_key("line_timing"))
+}
+
 pub(super) fn voice_clip(project: &SpeechProject, b: &Block, take: &Take, src: &Path, wav: &Path) -> Result<VoiceClip, String> {
     crate::audio::media::extract_audio(src, wav, SR, 1)?;
     let (samples, _) = crate::audio::wavio::read_mono_f32(wav)?;
@@ -2704,7 +2709,7 @@ pub(super) fn voice_clip(project: &SpeechProject, b: &Block, take: &Take, src: &
         None => samples,
     };
     let tidied = project.settings.tidy_pauses.then(|| {
-        if crate::text::markup::has_explicit_pause(&b.text) {
+        if crate::text::markup::has_explicit_pause(&b.text) || keeps_line_pauses(project,b,take) {
             crate::audio::trim::tidy_keeping_pauses(&samples, SR)
         } else {
             crate::audio::trim::tidy(&samples, SR)
@@ -4353,7 +4358,7 @@ fn export_clips(p: &SpeechPaths, pid: &str, project: &SpeechProject, blocks: &[&
         crate::audio::media::extract_audio(&takes_dir(p, pid).join(&take.file), &wav, SR, 1)?;
         let (samples, _) = crate::audio::wavio::read_mono_f32(&wav)?;
         let samples = if project.settings.tidy_pauses {
-            if crate::text::markup::has_explicit_pause(&b.text) {
+            if crate::text::markup::has_explicit_pause(&b.text) || keeps_line_pauses(project,b,take) {
                 crate::audio::trim::tidy_keeping_pauses(&samples, SR).samples
             } else {
                 crate::audio::trim::tidy(&samples, SR).samples

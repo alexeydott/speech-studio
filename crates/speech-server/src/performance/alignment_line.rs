@@ -258,6 +258,20 @@ impl Comparison {
         Ok(result)
     }
 
+    /// Gap at two distinct adjacent recognized words. An ASR word may cover
+    /// multiple lexical units; that does not establish an internal gap.
+    pub(crate) fn gap(&self, after: u32) -> Result<[f64; 2], Status> {
+        if !self.exact() || self.boundaries.get(after as usize) != Some(&true) {
+            return Err(Inapplicable);
+        }
+        let i = self.changes.iter().rposition(|c| c.source.is_some_and(|s| s[1] == after)).ok_or(Inapplicable)?;
+        let left = self.changes[i].word.ok_or(Invalid)?;
+        let right = self.changes.get(i + 1).and_then(|c| c.word).filter(|&x| x != left).ok_or(Inapplicable)?;
+        let gap = [self.times[left][1], self.times[right][0]];
+        if gap[1] < gap[0] { return Err(Inapplicable); }
+        Ok(gap)
+    }
+
     /// Manual times are in original file seconds; they cannot rescue lexical
     /// errors, a stale cut, or a point inside a normalization group. No
     /// interpolation within an ASR word, even when several Han units match.
