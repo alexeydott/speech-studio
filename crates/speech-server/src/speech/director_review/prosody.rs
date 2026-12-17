@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     audio::qc,
-    performance::{alignment::Projection, compound_qc, prosody_qc},
+    performance::{alignment::Projection, compound_qc, features, prosody_qc},
     speech::acting::raw_take,
 };
 
@@ -334,7 +334,13 @@ fn run_bound(
         Ok(value) => value,
         Err(reason) => return unavailable(reason),
     };
-    let Ok((pcm, rate, digest)) = raw_take::decode_kept_take_hashed(p, pid, take, MAX_BYTES) else {
+    let Ok(raw_take::ObservedSource {
+        pcm,
+        rate,
+        digest,
+        native_channels_admissible,
+    }) = raw_take::decode_kept_take_with_native_evidence(p, pid, take, MAX_BYTES)
+    else {
         return unavailable("freshTimingRequired");
     };
     live()?;
@@ -368,14 +374,22 @@ fn run_bound(
     {
         return unavailable("freshTimingRequired");
     }
-    let compound = if lang == "ru" {
-        compound_qc::inspect_until(&projection, timed, &pcm, rate,
-            &|| cancelled() || jobs::cancelled()).ok()
+    let cancelled_for_analysis = || cancelled() || jobs::cancelled();
+    // Clock/word evidence may still be valid for a damaged recording. Do not claim
+    // acoustic measurements if a downmix or low-pass resample could hide clipping.
+    let acoustic_source = native_channels_admissible
+        && pcm.len() <= prosody_qc::MAX_SECONDS * rate as usize
+        && features::admit_native_pcm(&pcm, &cancelled_for_analysis).is_ok();
+    live()?;
+    let compound = if acoustic_source && lang == "ru" {
+        compound_qc::inspect_until(&projection, timed, &pcm, rate, &cancelled_for_analysis).ok()
     } else {
         None
     };
     live()?;
-    let signal = if rate == ANALYSIS_RATE {
+    let signal = if !acoustic_source {
+        None
+    } else if rate == ANALYSIS_RATE {
         Some(pcm)
     } else {
         audio_post::resample::mono(&pcm, rate, ANALYSIS_RATE).ok()
@@ -424,6 +438,109 @@ mod tests {
         assert!(same_frozen_reading("о\u{0301}бщем-то", "общем-то", "ru"));
         assert!(!same_frozen_reading("ba\u{0301}n", "ban", "vi"));
         assert!(!same_frozen_reading("в общем-то", "в общем то", "ru"));
+    }
+
+    #[test]
+    fn prosody_keeps_canonical_audio_but_abstains_on_native_clipping() {
+        let _isolated = PROSODY_TEST_LOCK.blocking_lock();
+        let root = tempfile::tempdir().unwrap();
+        let p = SpeechPaths {
+            workspace: root.path().join("workspace"),
+            voices_dir: root.path().join("voices"),
+            models_root: root.path().join("models"),
+            repo_root: root.path().into(),
+        };
+        let pid = &uuid::Uuid::new_v4().simple().to_string();
+        let mut project = project::from_text("Test", "A short line.", "Narrator");
+        project.settings.lang = "en".into();
+        project.settings.auto_stress = false;
+        let block = &project.chapters[0].blocks[0];
+        let id = block.id.clone();
+        let text = block.text.clone();
+        let spoken = crate::speech::text::visible(
+            &speech_jobs::acting::author_projection(&p, &project, block, &text, "en")
+                .unwrap()
+                .engine,
+        );
+        let key = speech_jobs::block_key(&p, &project, block).unwrap();
+        let dir = p.workspace.join(pid).join("takes");
+        fs::create_dir_all(&dir).unwrap();
+        let timings = vec![
+            ("A".into(), 0.05, 0.15),
+            ("short".into(), 0.20, 0.75),
+            ("line".into(), 0.80, 0.95),
+        ];
+        for (n, rate, channels) in [(1, 24000u32, 1u16), (2, 48000, 1), (3, 48000, 2), (4, 48000, 1)] {
+            let file = format!("voice-{n}.wav");
+            let mut wav = hound::WavWriter::create(
+                dir.join(&file),
+                hound::WavSpec {
+                    channels,
+                    sample_rate: rate,
+                    bits_per_sample: 32,
+                    sample_format: hound::SampleFormat::Float,
+                },
+            )
+            .unwrap();
+            for i in 0..rate {
+                let clipped = matches!(n, 2 | 3) && (rate / 3..2 * rate / 3).contains(&i);
+                let first = if n == 4 && i == rate / 2 {
+                    f32::NAN
+                } else if clipped {
+                    if i % 2 == 0 { 1. } else { -1. }
+                } else {
+                    0.2 * (i as f32 * 220. * std::f32::consts::TAU / rate as f32).sin()
+                };
+                wav.write_sample(first).unwrap();
+                if channels == 2 {
+                    // A channel peak must not be hidden by cancellation in the mono mix.
+                    wav.write_sample(if clipped { -first } else { first }).unwrap();
+                }
+            }
+            wav.finalize().unwrap();
+            let mut take = Take {
+                n,
+                file,
+                text: text.clone(),
+                spoken: spoken.clone(),
+                key: key.clone(),
+                source: "synth".into(),
+                duration: 1.,
+                fit_stretch: 1.,
+                native_speed: 1.,
+                ..Default::default()
+            };
+            let digest = raw_take::hash_kept_take_source(&p, pid, &take, MAX_BYTES).unwrap();
+            take.qc = Some(qc::Check {
+                text_checked: true,
+                passed: true,
+                heard: "A short line.".into(),
+                timed: timings.clone(),
+                timing_proof: qc::timing_proof(&digest, "en", &timings),
+                ..Default::default()
+            });
+            project.chapters[0].blocks[0].takes.push(take);
+        }
+        storage::save(&p.workspace, pid, &project).unwrap();
+        let revision = storage::load_with_revision(&p.workspace, pid).unwrap().1;
+        let observe = |take| {
+            run(&p, pid, &id, ProsodyRequest { take, expected_revision: revision }).unwrap()
+        };
+        let clean = observe(1);
+        assert_eq!(clean["status"], "ready", "{clean}");
+        assert_eq!(clean["acoustic"]["pitch"]["status"], "measured", "{clean}");
+        assert_eq!(clean["acoustic"]["rhythm"]["status"], "measured", "{clean}");
+        for n in [2, 3] {
+            let damaged = observe(n);
+            assert_eq!(damaged["status"], "ready", "{damaged}");
+            assert_eq!(damaged["checkedWords"], 3);
+            assert_eq!(damaged["acoustic"], Value::Null, "{damaged}");
+            assert_eq!(damaged["compound"], Value::Null, "{damaged}");
+        }
+        let invalid = observe(4);
+        assert_eq!(invalid["status"], "unavailable", "{invalid}");
+        assert!(invalid.get("acoustic").is_none(), "{invalid}");
+        assert_eq!(storage::load_with_revision(&p.workspace, pid).unwrap().1, revision);
     }
 
     #[test]

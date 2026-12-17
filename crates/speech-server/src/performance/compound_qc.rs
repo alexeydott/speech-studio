@@ -265,17 +265,7 @@ fn inspect_clock(
     if projection.protected_compounds.is_empty() {
         return Ok(out);
     }
-    // A low-pass resampler can erase clipped high-frequency input. Reject
-    // invalid native evidence before converting or classifying its silence.
-    for chunk in pcm.chunks(4096) {
-        live()?;
-        if chunk.iter().any(|s| !s.is_finite()) {
-            return Err(Missing::InvalidInput);
-        }
-        if chunk.iter().any(|s| s.abs() >= 0.999) {
-            return Err(Missing::Clipped);
-        }
-    }
+    features::admit_native_pcm(pcm, cancelled)?;
     let n = pcm.len() as u32;
     let bounds = [0., f64::from(n) / f64::from(sample_rate)];
     let comparison = line::compare_until(projection, words, Some(bounds), Some(bounds), true, cancelled);

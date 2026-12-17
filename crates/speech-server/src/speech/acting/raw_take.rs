@@ -91,7 +91,8 @@ pub(crate) fn decode_kept_take(
     take: &Take,
 ) -> Result<(Vec<f32>, u32), String> {
     let (file, bytes, format) = open_take(paths, pid, take, MAX_BYTES as u64)?;
-    decode(file, bytes, &format, take)
+    let (pcm, rate, _) = decode(file, bytes, &format, take)?;
+    Ok((pcm, rate))
 }
 
 fn open_take(
@@ -153,14 +154,39 @@ pub(in crate::speech) fn decode_kept_take_hashed(
     take: &Take,
     max_bytes: u64,
 ) -> Result<(Vec<f32>, u32, String), String> {
+    let source = decode_kept_take_with_native_evidence(paths, pid, take, max_bytes)?;
+    Ok((source.pcm, source.rate, source.digest))
+}
+
+pub(in crate::speech) struct ObservedSource {
+    pub pcm: Vec<f32>,
+    pub rate: u32,
+    pub digest: String,
+    /// Checked before losing channel-specific evidence to mono averaging.
+    /// For stereo FLAC the existing decoder only exposes the mix, so abstain.
+    pub native_channels_admissible: bool,
+}
+
+pub(in crate::speech) fn decode_kept_take_with_native_evidence(
+    paths: &SpeechPaths,
+    pid: &str,
+    take: &Take,
+    max_bytes: u64,
+) -> Result<ObservedSource, String> {
     let (mut file, bytes, format) = open_take(paths, pid, take, max_bytes)?;
     let before = hash_open_take(&mut file, bytes)?;
     // Only use sequentially: duplicate handles share a cursor, and hash_open_take rewinds.
-    let (pcm, rate) = decode(file.try_clone().map_err(|_| DECODE)?, bytes, &format, take)?;
+    let (pcm, rate, native_channels_admissible) =
+        decode(file.try_clone().map_err(|_| DECODE)?, bytes, &format, take)?;
     if before != hash_open_take(&mut file, bytes)? {
         return Err(DECODE.into());
     }
-    Ok((pcm, rate, before))
+    Ok(ObservedSource {
+        pcm,
+        rate,
+        digest: before,
+        native_channels_admissible,
+    })
 }
 
 /// Reopen and verify a take through the same bounded handle checks without decoding it again.
@@ -237,14 +263,14 @@ pub(in crate::speech) fn stage_exact_timing_bytes(paths: &SpeechPaths, pid: &str
     Ok((path, hash))
 }
 
-fn decode(file: File, bytes: u64, format: &str, take: &Take) -> Result<(Vec<f32>, u32), String> {
+fn decode(file: File, bytes: u64, format: &str, take: &Take) -> Result<(Vec<f32>, u32, bool), String> {
     if format == "wav" {
         return wav(BufReader::new(file), bytes, take);
     }
     flac(file, bytes, take)
 }
 
-fn wav<T: Read + Seek>(reader: T, bytes: u64, take: &Take) -> Result<(Vec<f32>, u32), String> {
+fn wav<T: Read + Seek>(reader: T, bytes: u64, take: &Take) -> Result<(Vec<f32>, u32, bool), String> {
     let mut reader = hound::WavReader::new(reader).map_err(|_| FORMAT)?;
     let spec = reader.spec();
     let rate = spec.sample_rate;
@@ -265,7 +291,8 @@ fn wav<T: Read + Seek>(reader: T, bytes: u64, take: &Take) -> Result<(Vec<f32>, 
         frames: usize,
         channels: u16,
         to_f64: impl Fn(T) -> f64,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
+        let mut native_channels_admissible = true;
         for _ in 0..frames {
             let mut frame = 0.;
             for _ in 0..channels {
@@ -273,13 +300,15 @@ fn wav<T: Read + Seek>(reader: T, bytes: u64, take: &Take) -> Result<(Vec<f32>, 
                 if !v.is_finite() {
                     return Err(DECODE.into());
                 }
+                native_channels_admissible &=
+                    !crate::performance::features::native_sample_clipped(v as f32);
                 frame += v;
             }
             out.push((frame / f64::from(channels)) as f32);
         }
-        Ok(())
+        Ok(native_channels_admissible)
     }
-    match spec.sample_format {
+    let native_channels_admissible = match spec.sample_format {
         hound::SampleFormat::Float => mono(
             &mut out,
             reader.samples::<f32>(),
@@ -294,11 +323,11 @@ fn wav<T: Read + Seek>(reader: T, bytes: u64, take: &Take) -> Result<(Vec<f32>, 
             channels,
             |x| f64::from(x) / scale,
         )?,
-    }
-    Ok((out, rate))
+    };
+    Ok((out, rate, native_channels_admissible))
 }
 
-fn flac(mut file: File, bytes: u64, take: &Take) -> Result<(Vec<f32>, u32), String> {
+fn flac(mut file: File, bytes: u64, take: &Take) -> Result<(Vec<f32>, u32, bool), String> {
     let mut header = [0u8; 42];
     file.read_exact(&mut header).map_err(|_| FORMAT)?;
     // First FLAC metadata block must be STREAMINFO (type 0, 34 bytes).
@@ -387,14 +416,16 @@ fn flac(mut file: File, bytes: u64, take: &Take) -> Result<(Vec<f32>, u32), Stri
         return Err(DECODE.into());
     }
     let mut result = Vec::with_capacity(kept.len());
+    let mut native_channels_admissible = channels == 1;
     for frame in raw.chunks_exact(4) {
         let value = f32::from_le_bytes(frame.try_into().map_err(|_| DECODE)?);
         if !value.is_finite() {
             return Err(DECODE.into());
         }
+        native_channels_admissible &= !crate::performance::features::native_sample_clipped(value);
         result.push(value);
     }
-    Ok((result, rate))
+    Ok((result, rate, native_channels_admissible))
 }
 
 #[cfg(test)]
@@ -557,7 +588,7 @@ mod tests {
         cursor.set_position(0);
         let bytes = cursor.get_ref().len() as u64;
         let count = Cell::new(0);
-        let (samples, _) = wav(
+        let (samples, _, _) = wav(
             Counted {
                 cursor,
                 reads: &count,

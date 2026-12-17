@@ -33,6 +33,34 @@ pub enum Missing {
     Excluded,
 }
 
+/// Match the acoustic mask's clipping boundary, before resampling or channel averaging.
+pub(crate) fn native_sample_clipped(sample: f32) -> bool {
+    sample.abs() >= 0.999
+}
+
+/// A resampler can turn clipped high-frequency input into apparent silence.
+/// Reject untrustworthy native evidence without changing the analyzed waveform.
+pub(crate) fn admit_native_pcm(pcm: &[f32], cancelled: &impl Fn() -> bool) -> Result<(), Missing> {
+    if cancelled() {
+        return Err(Missing::Cancelled);
+    }
+    if pcm.is_empty() {
+        return Err(Missing::InvalidInput);
+    }
+    for chunk in pcm.chunks(4096) {
+        if cancelled() {
+            return Err(Missing::Cancelled);
+        }
+        if chunk.iter().any(|s| !s.is_finite()) {
+            return Err(Missing::InvalidInput);
+        }
+        if chunk.iter().copied().any(native_sample_clipped) {
+            return Err(Missing::Clipped);
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone)]
 pub struct Period {
     pub hz: f64,
@@ -212,7 +240,7 @@ fn analyze_observation(pcm: &[f32], sample_rate: u32, cancelled: impl Fn() -> bo
     let mut active_samples = 0;
     for (i, (&amplitude, chunk)) in rms.iter().zip(x.chunks(STEP)).enumerate() {
         let start = i * STEP;
-        let relative_db = if chunk.iter().any(|v| v.abs() >= 0.999) {
+        let relative_db = if chunk.iter().copied().any(native_sample_clipped) {
             Err(Missing::Clipped)
         } else if amplitude <= 1e-6 || amplitude < threshold {
             Err(Missing::Silence)
