@@ -161,9 +161,9 @@ pub(super) fn recover(p: &SpeechPaths) -> io::Result<()> {
     result
 }
 
-pub(super) fn run(
+pub(super) fn run<R: Read + Seek>(
     p: &SpeechPaths,
-    mut plan: PreparedArchive<'_>,
+    mut plan: PreparedArchive<R>,
     fault: impl Fn() -> io::Result<()>,
 ) -> Result<(String, Vec<String>), String> {
     let store =

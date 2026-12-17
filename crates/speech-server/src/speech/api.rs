@@ -2465,20 +2465,62 @@ pub async fn package(State(st): State<AppState>, AxPath(pid): AxPath<String>, ag
 
 /// POST /speechproj/import (multipart `file`) — новый проект из файла переноса; голоса — в библиотеку.
 pub async fn import_package(State(st): State<AppState>, mut multipart: axum::extract::Multipart) -> Response {
-    let mut bytes: Option<Vec<u8>> = None;
-    while let Ok(Some(field)) = multipart.next_field().await {
-        match field.bytes().await {
-            Ok(b) => bytes = Some(b.to_vec()),
-            Err(e) => return refuse(StatusCode::BAD_REQUEST, "bad_request", e.to_string()),
-        }
-    }
-    let Some(bytes) = bytes else { return refuse(StatusCode::BAD_REQUEST, "bad_request", "no file") };
+    // Keep at most one upload/validation pipeline per process. Await writes
+    // before consuming more input so request memory does not scale with a book.
+    static IMPORT_SLOT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let Ok(slot) = IMPORT_SLOT.try_acquire() else {
+        return refuse(StatusCode::SERVICE_UNAVAILABLE, "speechproj-import-busy", "another project import is running");
+    };
     let p = paths(&st);
-    match joined(tokio::task::spawn_blocking(move || crate::speech::package::unpack(&p, &bytes)).await) {
+    let upload = match spool_package(&p.repo_root, &mut multipart).await {
+        Ok(upload) => upload,
+        Err(response) => return response,
+    };
+    match joined(tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        crate::speech::package::unpack_file(&p, upload)
+    }).await) {
         Ok(Ok((pid, voices))) => Json(json!({ "project_id": pid, "voices_added": voices })).into_response(),
         Ok(Err(e)) => refuse(StatusCode::BAD_REQUEST, "speechproj-refused", e),
         Err(r) => r,
     }
+}
+
+async fn spool_package(
+    scratch_parent: &Path,
+    multipart: &mut axum::extract::Multipart,
+) -> Result<std::fs::File, Response> {
+    use tokio::io::AsyncWriteExt;
+    let multipart_error = |e: axum::extract::multipart::MultipartError| {
+        refuse(StatusCode::BAD_REQUEST, "bad_request", e.to_string())
+    };
+    let io_error = |e: std::io::Error| {
+        refuse(StatusCode::BAD_REQUEST, "speechproj-refused", e.to_string())
+    };
+    let mut upload = None;
+    while let Some(mut field) = multipart.next_field().await.map_err(multipart_error)? {
+        if field.name() != Some("file") {
+            // Validate/consume optional trailing fields without accumulating or writing them.
+            while field.chunk().await.map_err(multipart_error)?.is_some() {}
+            continue;
+        }
+        if upload.is_some() {
+            return Err(refuse(StatusCode::BAD_REQUEST, "bad_request", "duplicate file"));
+        }
+        // Same volume as the deployed workspace, private server-owned handle,
+        // automatically removed on cancellation or any parse/IO failure.
+        let file = tempfile::tempfile_in(scratch_parent).map_err(io_error)?;
+        let mut file = tokio::fs::File::from_std(file);
+        file.set_max_buf_size(64 * 1024);
+        while let Some(chunk) = field.chunk().await.map_err(multipart_error)? {
+            file.write_all(&chunk).await.map_err(io_error)?;
+        }
+        file.flush().await.map_err(io_error)?;
+        upload = Some(file.into_std().await);
+    }
+    // A validated file part is not enough: only dispatch once the complete
+    // multipart structure reached its closing delimiter.
+    upload.ok_or_else(|| refuse(StatusCode::BAD_REQUEST, "bad_request", "no file"))
 }
 
 /// POST /projects/from-subtitles (multipart `file`, `name`) — проект по таймкодам из SRT, VTT или ASS.

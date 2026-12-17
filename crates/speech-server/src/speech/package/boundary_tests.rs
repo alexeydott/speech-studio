@@ -63,6 +63,52 @@ fn package_crc_failure_never_materializes_project_or_voice() {
     assert!(!p.workspace.exists() && !p.voices_dir.exists());
 }
 
+#[tokio::test]
+async fn package_http_streams_chunks_and_never_imports_an_incomplete_multipart() {
+    use axum::{body::{Body, Bytes, to_bytes}, http::{Request, StatusCode}};
+    use std::io;
+    use tower::ServiceExt;
+    let root = tempfile::tempdir().unwrap();
+    let st = crate::AppState::new(root.path());
+    let app = crate::app::build_router(st.clone());
+    let package = legacy_package(LEGACY, &[("audio/old.flac", b"streamed fixture take")]);
+    let mut body = b"--fixture\r\nContent-Disposition: form-data; name=\"file\"; filename=\"book.speechproj\"\r\n\r\n".to_vec();
+    body.extend_from_slice(&package);
+    body.extend_from_slice(b"\r\n--fixture\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\nsmall trailer");
+    let complete = b"\r\n--fixture--\r\n";
+    let before = std::fs::read_dir(&st.workspace).unwrap().count();
+    for (ending, disconnect, expected) in [
+        (b"".as_slice(), false, StatusCode::BAD_REQUEST),
+        (b"".as_slice(), true, StatusCode::BAD_REQUEST),
+        (complete.as_slice(), false, StatusCode::OK),
+    ] {
+        let chunks = body.chunks(7).chain(ending.chunks(7))
+            .map(|chunk| Ok::<Bytes, io::Error>(Bytes::copy_from_slice(chunk)))
+            .chain(disconnect.then(|| Err(io::Error::other("synthetic transport disconnected"))))
+            .collect::<Vec<_>>();
+        let req = Request::post("/speechproj/import")
+            .header("host", "localhost:8797")
+            .header("origin", "http://localhost:8797")
+            .header("content-type", "multipart/form-data; boundary=fixture")
+            .body(Body::from_stream(futures_util::stream::iter(chunks))).unwrap();
+        let reply = app.clone().oneshot(req).await.unwrap();
+        let status = reply.status();
+        let bytes = to_bytes(reply.into_body(), 64 * 1024).await.unwrap();
+        assert_eq!(status, expected, "{}", String::from_utf8_lossy(&bytes));
+        if expected != StatusCode::OK {
+            assert_eq!(std::fs::read_dir(&st.workspace).unwrap().count(), before);
+            continue;
+        }
+        let result: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let pid = result["project_id"].as_str().unwrap();
+        assert!(result["voices_added"].as_array().unwrap().is_empty());
+        assert_eq!(
+            std::fs::read(st.workspace.join(pid).join("takes/old.flac")).unwrap(),
+            b"streamed fixture take"
+        );
+    }
+}
+
 #[test]
 fn old_packages_keep_project_fields_and_defaults_through_the_new_storage() {
     let root = tempfile::tempdir().unwrap();

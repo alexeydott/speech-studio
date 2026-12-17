@@ -3,7 +3,7 @@
 //! performance recording set need resident bytes.
 use super::*;
 use std::cell::RefCell;
-use std::io::{self, Cursor, Seek};
+use std::io::{self, Seek};
 
 const MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
 const PROJECT_BYTES: u64 = 64 * 1024 * 1024;
@@ -138,15 +138,13 @@ impl<R: Read + Seek> CheckedZip<R> {
     }
 }
 
-pub(super) type SliceZip<'a> = CheckedZip<Cursor<&'a [u8]>>;
-
 #[cfg(test)]
 #[test]
 fn media_copies_in_fixed_windows_even_above_json_budget() {
     let payload: Vec<u8> = (0..150_000).map(|n| (n % 251) as u8).collect();
     let file = "audio/fixture.flac";
     let pkg = super::super::package::boundary_tests::legacy_package(b"{}", &[(file, &payload)]);
-    let archive = CheckedZip::open(Cursor::new(&pkg)).unwrap();
+    let archive = CheckedZip::open(std::io::Cursor::new(&pkg)).unwrap();
     assert!(archive.json::<serde_json::Value>("project.json", 1).unwrap_err().contains("oversized"));
     let mut total = 0;
     struct BoundedWriter<'a>(&'a mut usize, &'a [u8]);

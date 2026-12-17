@@ -79,10 +79,10 @@ pub(super) struct SealedWorkspace {
     pub(super) sha256: [u8; 32],
 }
 
-pub(super) fn stage_workspace(
+pub(super) fn stage_workspace<R: Read + Seek>(
     volume_private_parent: &Path,
     pid: &str,
-    plan: &PreparedArchive<'_>,
+    plan: &PreparedArchive<R>,
     before_project_metadata: impl FnOnce() -> Result<(), String>,
 ) -> Result<SealedWorkspace, String> {
     if !crate::platform::workspace::is_pid(pid) {

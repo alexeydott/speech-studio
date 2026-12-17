@@ -4,7 +4,9 @@
 //! ссылки проекта следуют за ними.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{Read, Write};
+use std::io::{Read, Seek, Write};
+#[cfg(test)]
+use std::io::Cursor;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -445,22 +447,22 @@ fn preflight_import_workspace(workspace: &Path) -> Result<(), String> {
     probe_dir.close().map_err(failure)
 }
 
+#[cfg(test)]
 pub fn unpack(p: &SpeechPaths, bytes: &[u8]) -> Result<(String, Vec<String>), String> {
     unpack_reviewed(p, bytes, &[], None)
 }
 
-struct PreparedArchive<'a> {
+struct PreparedArchive<R> {
     request_key: String,
     manifest: Manifest,
     project: SpeechProject,
-    archive: archive_read::SliceZip<'a>,
+    archive: archive_read::CheckedZip<R>,
     assets: BTreeMap<String, String>,
     recordings: BTreeMap<String, Vec<u8>>,
 }
 
-impl PreparedArchive<'_> {
+impl<R: Read + Seek> PreparedArchive<R> {
     fn voice_groups(&self) -> Result<Vec<crate::voices::zip_plan::VoiceZipGroup>, String> {
-        use std::io::Seek;
         // The nested ZIP needs random access. Use an owned unnamed temporary
         // file, not a byte vector or a user-controlled archive path.
         let mut nested = tempfile::tempfile().map_err(|e| e.to_string())?;
@@ -479,12 +481,23 @@ impl PreparedArchive<'_> {
 
 /// Decode and validate the reviewed archive without consulting either store.
 /// A later stager can consume this plan without entering the live project writer.
-fn prepare_archive<'a>(bytes: &'a [u8], include: &[String], reviewed_sha256: Option<&str>) -> Result<PreparedArchive<'a>, String> {
-    let digest = sha(bytes);
+fn prepare_archive_reader<R: Read + Seek>(mut source: R, include: &[String], reviewed_sha256: Option<&str>) -> Result<PreparedArchive<R>, String> {
+    // Both entry offsets and the review hash refer to the same owned upload
+    // (or a borrowed immutable test slice), never a client-provided path.
+    source.rewind().map_err(|e| e.to_string())?;
+    let mut buffer = [0; 64 * 1024];
+    let mut hash = Sha256::new();
+    loop {
+        let n = source.read(&mut buffer).map_err(|e| e.to_string())?;
+        if n == 0 { break; }
+        hash.update(&buffer[..n]);
+    }
+    let digest: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
     if !include.is_empty() && reviewed_sha256 != Some(digest.as_str()) {
         return Err("performance: conflict: archive not reviewed".into());
     }
-    let archive = archive_read::CheckedZip::open(std::io::Cursor::new(bytes))?;
+    source.rewind().map_err(|e| e.to_string())?;
+    let archive = archive_read::CheckedZip::open(source)?;
     let manifest = archive.manifest()?;
     if manifest.format != FORMAT {
         return Err(t!("speechproj-not-a-package"));
@@ -552,10 +565,26 @@ fn prepare_archive<'a>(bytes: &'a [u8], include: &[String], reviewed_sha256: Opt
     Ok(PreparedArchive { request_key, manifest, project, archive, assets, recordings })
 }
 
+#[cfg(test)]
+fn prepare_archive<'a>(bytes: &'a [u8], include: &[String], reviewed_sha256: Option<&str>) -> Result<PreparedArchive<Cursor<&'a [u8]>>, String> {
+    prepare_archive_reader(Cursor::new(bytes), include, reviewed_sha256)
+}
+
+#[cfg(test)]
 pub fn unpack_reviewed(
     p: &SpeechPaths, bytes: &[u8], include: &[String], reviewed_sha256: Option<&str>,
 ) -> Result<(String, Vec<String>), String> {
-    let mut prepared = prepare_archive(bytes, include, reviewed_sha256)?;
+    unpack_reader(p, Cursor::new(bytes), include, reviewed_sha256)
+}
+
+pub(super) fn unpack_file(p: &SpeechPaths, upload: std::fs::File) -> Result<(String, Vec<String>), String> {
+    unpack_reader(p, upload, &[], None)
+}
+
+fn unpack_reader<R: Read + Seek>(
+    p: &SpeechPaths, source: R, include: &[String], reviewed_sha256: Option<&str>,
+) -> Result<(String, Vec<String>), String> {
+    let mut prepared = prepare_archive_reader(source, include, reviewed_sha256)?;
     if prepared.archive.size("voices.zip").is_some() {
         return paired_import::run(p, prepared, || Ok(()));
     }
@@ -580,8 +609,8 @@ pub(crate) fn import_archive_fixture_with_hook(
 
 pub(crate) fn recover_archive_imports(p: &SpeechPaths) -> std::io::Result<()> { paired_import::recover(p) }
 
-fn materialize_assets(
-    project_dir: &Path, assets: &BTreeMap<String, String>, archive: &archive_read::SliceZip<'_>,
+fn materialize_assets<R: Read + Seek>(
+    project_dir: &Path, assets: &BTreeMap<String, String>, archive: &archive_read::CheckedZip<R>,
 ) -> Result<(), String> {
     for (archive_path, project_path) in assets {
         if archive.size(archive_path).is_none() { continue; }
