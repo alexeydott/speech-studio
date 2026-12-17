@@ -199,11 +199,10 @@ pub(super) async fn fish(State(st): State<AppState>, Json(body): Json<FishBatch>
                 }
                 if let Some(name) = row.voice.filter(|name| !name.is_empty()) {
                     let name = crate::voices::check_name(&name)?;
-                    let audio = crate::voices::audio_path(&voices, &name)
-                        .ok_or_else(|| t!("voice-missing", name = name.clone()))?;
-                    let transcript = crate::voices::read_transcript(&voices, &name)
+                    let mut snapshot = crate::voices::reference_snapshot(&voices, &name)?;
+                    let transcript = snapshot.voice.transcript.take()
                         .ok_or_else(|| t!("audio-tools-fish-transcript", name = name.clone()))?;
-                    request["voice_ref"] = json!(acpp::prepared_reference(&cache, &audio)?);
+                    request["voice_ref"] = json!(acpp::prepared_library_reference(&cache, &mut snapshot)?);
                     request["options"]["reference_text"] = json!(transcript);
                 }
                 Ok::<_, String>(request)

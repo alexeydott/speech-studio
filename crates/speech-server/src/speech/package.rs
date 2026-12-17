@@ -18,6 +18,10 @@ pub const FORMAT: &str = "speechproj";
 pub const VERSION: u32 = 1;
 const SAMPLE_BUDGET: u64 = 128 * 1024 * 1024;
 
+mod preparation_stage;
+mod paired_stage;
+mod paired_import;
+use super::archive_import::journal as transaction_journal;
 #[cfg(test)]
 mod boundary_tests;
 #[cfg(test)]
@@ -99,22 +103,33 @@ fn portable_voice_tag(voices: &Path, name: Option<&str>) -> super::preparation::
 }
 
 fn portable_identity(voices: &Path, name: Option<&str>) -> String {
-    let audio = name.and_then(|name| crate::voices::audio_path(voices, name));
-    if let Some((name, audio)) = name.zip(audio) {
-        return match std::fs::read(audio) {
-            Ok(bytes) => {
-                let transcript = crate::voices::read_transcript(voices, name).unwrap_or_default();
-                format!("package-voice:{}:{}", blake3::hash(&bytes).to_hex(), blake3::hash(transcript.as_bytes()).to_hex())
-            }
-            Err(_) => format!("package-unreadable:{name}"),
-        };
+    let Some(voice) = name else { return crate::speech::voice_tag(voices, None) };
+    match crate::voices::portable_voice_identity(voices, voice) {
+        Ok(Some(Ok((audio, transcript)))) => format!("package-voice:{}:{}", audio.to_hex(), transcript.to_hex()),
+        Ok(Some(Err(_))) => format!("package-unreadable:{voice}"),
+        Ok(None) => crate::speech::voice_tag(voices, name),
+        Err(error) if matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted) => {
+            format!("archive-pending:{voice}")
+        }
+        Err(_) => format!("archive-unavailable:{voice}"),
     }
-    crate::speech::voice_tag(voices, name)
 }
 
 fn restore_take_keys(p: &SpeechPaths, project: &mut SpeechProject, archived: &BTreeMap<String, TakeKey>) {
-    let portable = super::jobs::keys_with_portable_voice_tag(p, project, portable_voice_tag);
-    let current = super::jobs::keys(p, project);
+    restore_take_keys_using(p, project, archived, portable_identity, super::preparation::voice_tags);
+}
+
+/// One source view has to cover portable identity, current keys and the old
+/// predecessor compatibility pass. The normal importer passes the live view;
+/// transactional preparation can pass sealed private objects instead.
+fn restore_take_keys_using(
+    p: &SpeechPaths, project: &mut SpeechProject, archived: &BTreeMap<String, TakeKey>,
+    portable_identity: impl Fn(&Path, Option<&str>) -> String,
+    voice_tags: impl Fn(&Path, Option<&str>) -> super::preparation::VoiceTags,
+) {
+    use super::preparation::VoiceTags;
+    let portable = super::jobs::keys_with_portable_voice_tag(p, project, |voices, name| VoiceTags::portable(portable_identity(voices, name)));
+    let current = super::jobs::keys_with_voice_tag(p, project, &voice_tags);
     let restore = |block: &mut sp::Block, key: &TakeKey, current: &String| {
         if let Some(error) = block.error.as_mut().filter(|error| error.key == key.original) {
             error.key.clone_from(current);
@@ -134,7 +149,7 @@ fn restore_take_keys(p: &SpeechPaths, project: &mut SpeechProject, archived: &BT
         return;
     }
     // Linked take keys include the predecessor's now-restored key.
-    let current = super::jobs::keys(p, project);
+    let current = super::jobs::keys_with_voice_tag(p, project, voice_tags);
     let index=sp::acting::KeyIndex::new(project);
     let eligible: BTreeSet<_> = sp::continuation_index_for(project,index.as_ref()).into_iter()
         .filter(|(_, (left, take))| take.key == current[&left.id])
@@ -283,7 +298,12 @@ fn pack_inner(
         project.performance = None;
         project.reading_revisions.clear();
     }
-    let voices: Vec<String> = voices_of(&project).into_iter().filter(|v| crate::voices::audio_path(&p.voices_dir, v).is_some()).collect();
+    let mut voices = Vec::new();
+    for voice in voices_of(&project) {
+        if crate::voices::checked_audio_path(&p.voices_dir, &voice).map_err(|e| e.to_string())?.is_some() {
+            voices.push(voice);
+        }
+    }
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     let project_dir = p.workspace.join(pid);
     for id in include {
@@ -428,10 +448,20 @@ pub fn unpack(p: &SpeechPaths, bytes: &[u8]) -> Result<(String, Vec<String>), St
     unpack_reviewed(p, bytes, &[], None)
 }
 
-pub fn unpack_reviewed(
-    p: &SpeechPaths, bytes: &[u8], include: &[String], reviewed_sha256: Option<&str>,
-) -> Result<(String, Vec<String>), String> {
-    if !include.is_empty() && reviewed_sha256 != Some(sha(bytes).as_str()) {
+struct PreparedArchive {
+    request_key: String,
+    manifest: Manifest,
+    project: SpeechProject,
+    entries: BTreeMap<String, Vec<u8>>,
+    assets: BTreeMap<String, String>,
+    recordings: BTreeMap<String, String>,
+}
+
+/// Decode and validate the reviewed archive without consulting either store.
+/// A later stager can consume this plan without entering the live project writer.
+fn prepare_archive(bytes: &[u8], include: &[String], reviewed_sha256: Option<&str>) -> Result<PreparedArchive, String> {
+    let digest = sha(bytes);
+    if !include.is_empty() && reviewed_sha256 != Some(digest.as_str()) {
         return Err("performance: conflict: archive not reviewed".into());
     }
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|_| t!("speechproj-not-a-package"))?;
@@ -508,7 +538,7 @@ pub fn unpack_reviewed(
         let path = format!("performance/sample-{}.wav",s.asset_id.as_ref().unwrap());
         let wav = entries.get(&path).ok_or("performance: missing recording")?;
         super::storage::check_wav(s,wav)?;
-        recordings.insert(s.id.clone(),wav.as_slice());
+        recordings.insert(s.id.clone(),path);
     }
     if include.iter().collect::<BTreeSet<_>>().len()!=include.len() || recordings.len()!=entries.keys().filter(|k|k.starts_with("performance/")).count() || include.iter().any(|id|!recordings.contains_key(id)){
         return Err("performance: unexpected sample".into());
@@ -517,24 +547,47 @@ pub fn unpack_reviewed(
         super::acting::detach(perf,include,crate::performance::types::Availability::Detached);
         super::acting::redact_line_archive(perf);
     }
-    let mut added = Vec::new();
-    if let Some(zip) = entries.get("voices.zip") {
-        preflight_import_workspace(&p.workspace)?;
-        let (mapped, _same) = crate::voices::http::import_zip_mapped(&p.voices_dir, zip)?;
-        let rename: BTreeMap<_, _> = mapped.into_iter().filter(|(from, to)| from != to).collect();
-        added = rename.values().cloned().collect();
-        // Collision suffixes extend the original name. Rename longer names first so they cannot be swapped twice.
-        for (from, to) in rename.iter().rev() {
-            project.rename_voice(from, to);
-        }
+    let approved: BTreeSet<_> = include.iter().collect();
+    let request_key = sha(&serde_json::to_vec(&(digest, approved)).map_err(|e| e.to_string())?);
+    Ok(PreparedArchive { request_key, manifest, project, entries, assets, recordings })
+}
+
+pub fn unpack_reviewed(
+    p: &SpeechPaths, bytes: &[u8], include: &[String], reviewed_sha256: Option<&str>,
+) -> Result<(String, Vec<String>), String> {
+    let prepared = prepare_archive(bytes, include, reviewed_sha256)?;
+    if prepared.entries.contains_key("voices.zip") {
+        return paired_import::run(p, prepared, || Ok(()));
     }
+    let PreparedArchive { manifest, mut project, entries, assets, recordings, .. } = prepared;
     if !manifest.take_keys.is_empty() {
         restore_take_keys(p, &mut project, &manifest.take_keys);
     }
     let pid = sp::new_id();
     let project_dir = p.workspace.join(&pid);
+    materialize_assets(&project_dir, &assets, &entries)?;
+    let files: Vec<_> = project.performance.iter().flat_map(|p| p.samples.iter().flatten())
+        .filter(|s| s.asset_id.is_some()).map(|s| (s, entries[&recordings[&s.id]].as_slice())).collect();
+    super::storage::save_samples(&p.workspace,&pid,&project,&files)?;
+    Ok((pid, Vec::new()))
+}
+
+#[cfg(test)]
+pub(crate) fn import_archive_fixture_with_hook(
+    p: &SpeechPaths,
+    bytes: &[u8],
+    fault: impl Fn() -> std::io::Result<()>,
+) -> Result<(String, Vec<String>), String> {
+    paired_import::run(p, prepare_archive(bytes, &[], None)?, fault)
+}
+
+pub(crate) fn recover_archive_imports(p: &SpeechPaths) -> std::io::Result<()> { paired_import::recover(p) }
+
+fn materialize_assets(
+    project_dir: &Path, assets: &BTreeMap<String, String>, entries: &BTreeMap<String, Vec<u8>>,
+) -> Result<(), String> {
     for (archive_path, project_path) in assets {
-        let Some(data) = entries.get(&archive_path) else { continue };
+        let Some(data) = entries.get(archive_path) else { continue };
         let target = project_dir.join(project_path);
         let dir = target.parent().expect("project asset directory");
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -549,9 +602,7 @@ pub fn unpack_reviewed(
         std::fs::create_dir_all(&takes).map_err(|e| format!("{}: {e}", takes.display()))?;
         std::fs::write(takes.join(file), data).map_err(|e| format!("{file}: {e}"))?;
     }
-    let files:Vec<_>=project.performance.iter().flat_map(|p|p.samples.iter().flatten()).filter(|s|s.asset_id.is_some()).map(|s|(s,recordings[&s.id])).collect();
-    super::storage::save_samples(&p.workspace,&pid,&project,&files)?;
-    Ok((pid, added))
+    Ok(())
 }
 
 #[cfg(test)]

@@ -64,8 +64,6 @@ pub(crate) fn extract(ws: &Path, voices_dir: &Path, models_root: &Path, pid: &st
         } else if crate::engines::stress::is_russian(&best.text, "auto") {
             card.lang = "ru".into();
         }
-        let voice = crate::voices::import_audio(voices_dir, &crate::voices::sanitize(name), &tmp, card)?;
-        crate::voices::write_transcript(voices_dir, &voice, best.text.trim())?;
         let local: Vec<crate::voices::ref_pick::Word> = words
             .iter()
             .filter(|w| w.start >= best.start - 1e-6 && w.end <= best.end + 1e-6)
@@ -75,7 +73,9 @@ pub(crate) fn extract(ws: &Path, voices_dir: &Path, models_root: &Path, pid: &st
                 end: w.end - best.start,
             })
             .collect();
-        crate::voices::write_words(voices_dir, &voice, &local)?;
+        let voice = crate::voices::import_audio_with_reading(
+            voices_dir, &crate::voices::sanitize(name), &tmp, card, best.text.trim(), Some(&local),
+        )?;
         made.push(json!({ "speaker": key, "voice": voice, "seconds": best.duration }));
     }
     Ok(json!({ "made": made, "skipped": skipped }))

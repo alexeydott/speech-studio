@@ -1,7 +1,7 @@
 //! Маршруты библиотеки голосов: список с карточками, фото, транскрипт рефа, импорт файлов и архивов, экспорт,
 //! очистка голоса и распознавание транскрипта задачами очереди.
 
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::Path;
 
 use axum::extract::{Multipart, Query, State};
@@ -77,6 +77,15 @@ pub async fn list(State(st): State<AppState>, Query(q): Query<std::collections::
 }
 
 /// GET /voices/sample?name= with Range for playback, or profile=1 for a bounded analysis clip.
+fn archive_voice_block(dir: &Path, name: &str) -> Option<Response> {
+    use crate::speech::archive_import::ImportVisibility;
+    match lib::visibility(dir, name) {
+        Ok(ImportVisibility::Legacy | ImportVisibility::Ready) => None,
+        Ok(ImportVisibility::Pending) => Some(refuse(StatusCode::CONFLICT, "archive_import_pending", "voice archive import is pending")),
+        Err(_) => Some(refuse(StatusCode::SERVICE_UNAVAILABLE, "archive_import_unavailable", "voice archive visibility is unavailable")),
+    }
+}
+
 pub async fn sample(
     State(st): State<AppState>,
     Query(q): Query<std::collections::HashMap<String, String>>,
@@ -86,9 +95,12 @@ pub async fn sample(
         Ok(name) => name,
         Err(e) => return bad(e),
     };
+    if let Some(response) = archive_voice_block(&st.voices_dir, &name) {
+        return response;
+    }
     let original = q.get("original").is_some_and(|v| v == "1");
     let path = if original { lib::original_path(&st.voices_dir, &name) } else { lib::audio_path(&st.voices_dir, &name) };
-    match path {
+    let response = match path {
         Some(p) if q.get("profile").is_some_and(|v| v == "1") => {
             let result = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
                 let work = tempfile::tempdir().map_err(|e| e.to_string())?;
@@ -111,7 +123,8 @@ pub async fn sample(
             response
         }
         None => missing(&name),
-    }
+    };
+    archive_voice_block(&st.voices_dir, &name).unwrap_or(response)
 }
 
 /// POST /voices/design {description, sample, lang?, count?} — кандидаты голоса по описанию задачей (VoiceDesign).
@@ -235,14 +248,18 @@ pub async fn photo(
         Ok(name) => name,
         Err(e) => return bad(e),
     };
-    match lib::photo_path(&st.voices_dir, &name) {
+    if let Some(response) = archive_voice_block(&st.voices_dir, &name) {
+        return response;
+    }
+    let response = match lib::photo_path(&st.voices_dir, &name) {
         Some(p) => {
             let mut response = crate::app::serve_file_range(&p, req, None).await;
             response.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
             response
         }
-        None => refuse(StatusCode::NOT_FOUND, "no_photo", name),
-    }
+        None => refuse(StatusCode::NOT_FOUND, "no_photo", name.clone()),
+    };
+    archive_voice_block(&st.voices_dir, &name).unwrap_or(response)
 }
 
 /// POST /voices/photo (multipart: name, file) — поставить фото.
@@ -286,13 +303,7 @@ pub async fn set_card(State(st): State<AppState>, Json(body): Json<Value>) -> Re
     let patch = body.get("card").cloned().unwrap_or(Value::Null);
     let dir = st.voices_dir.clone();
     let res = joined(tokio::task::spawn_blocking(move || -> Result<lib::Voice, String> {
-        let _guard = lib::AUDIO_COMMIT.lock().map_err(|e| e.to_string())?;
-        lib::audio_path(&dir, &name).ok_or_else(|| t!("voice-missing", name = name.clone()))?;
-        let mut card = lib::read_card(&dir, &name)?;
-        lib::apply_patch(&mut card, &patch)?;
-        lib::check_variant(&dir, &name, &card)?;
-        lib::write_card(&dir, &name, &card)?;
-        lib::get(&dir, &name)
+        lib::edit_card(&dir, &name, &patch)
     })
     .await);
     match res {
@@ -588,18 +599,12 @@ pub fn export_zip(dir: &Path, names: &[String]) -> Result<Vec<u8>, String> {
         let mut zip = zip::ZipWriter::new(&mut buf);
         let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
         for name in names {
-            lib::audio_path(dir, name).ok_or_else(|| t!("voice-missing", name = name.clone()))?;
-            let exts = lib::AUDIO_EXTS.iter().chain(lib::PHOTO_EXTS.iter()).chain(["json", "words.json"].iter()).copied();
-            for ext in exts {
-                let p = dir.join(format!("{name}.{ext}"));
-                if !p.is_file() {
-                    continue;
-                }
-                let bytes = std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+            let (files, transcript) = lib::export_snapshot(dir, name)?;
+            for (ext, mut file) in files {
                 zip.start_file(format!("{name}.{ext}"), opts).map_err(|e| e.to_string())?;
-                zip.write_all(&bytes).map_err(|e| e.to_string())?;
+                std::io::copy(&mut file, &mut zip).map_err(|e| e.to_string())?;
             }
-            if let Some(transcript) = lib::read_transcript(dir, name) {
+            if let Some(transcript) = transcript {
                 zip.start_file(format!("{name}.txt"), opts).map_err(|e| e.to_string())?;
                 zip.write_all(transcript.as_bytes()).map_err(|e| e.to_string())?;
             }
@@ -618,70 +623,45 @@ pub fn import_zip(dir: &Path, bytes: &[u8]) -> Result<(Vec<String>, Vec<String>)
 
 /// То же, что `import_zip`, с исходным именем каждого добавленного голоса: `(как звался в архиве, как назван здесь)`.
 pub fn import_zip_mapped(dir: &Path, bytes: &[u8]) -> Result<(Vec<(String, String)>, Vec<String>), String> {
-    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
-    let mut groups: std::collections::BTreeMap<String, Vec<(String, Vec<u8>)>> = Default::default();
-    for i in 0..archive.len() {
-        let mut f = archive.by_index(i).map_err(|e| e.to_string())?;
-        if f.is_dir() {
-            continue;
-        }
-        let entry = Path::new(f.name().map_err(|e| e.to_string())?.as_ref()).file_name().and_then(|s| s.to_str()).unwrap_or("").to_string();
-        let Some((stem, ext)) = entry.strip_suffix(".words.json").map(|stem| (stem, "words.json")).or_else(|| entry.rsplit_once('.')) else { continue };
-        let Ok(name) = lib::check_name(stem) else { continue };
-        if name.contains(':') {
-            continue;
-        }
-        let ext = ext.to_ascii_lowercase();
-        let known = lib::AUDIO_EXTS.contains(&ext.as_str()) || lib::PHOTO_EXTS.contains(&ext.as_str()) || ext == "txt" || ext == "json" || ext == "words.json";
-        if !known {
-            continue;
-        }
-        let mut data = Vec::new();
-        f.read_to_end(&mut data).map_err(|e| e.to_string())?;
-        groups.entry(name).or_default().push((ext, data));
-    }
-    // Parse every importable group's optional cards before touching the library.
-    // Metadata-only groups remain ignored, like groups with an unknown extension.
-    let validated = groups
-        .into_iter()
-        .filter(|(_, files)| files.iter().any(|(ext, _)| lib::AUDIO_EXTS.contains(&ext.as_str())))
-        .map(|(name, files)| {
-            let cards = files
-                .iter()
-                .enumerate()
-                .filter(|(_, (ext, _))| ext == "json")
-                .map(|(index, (_, data))| {
-                    serde_json::from_slice::<lib::VoiceCard>(data)
-                        .map(|card| (index, card))
-                        .map_err(|err| format!("{name}.json: {err}"))
-                })
-                .collect::<Result<std::collections::BTreeMap<_, _>, _>>()?;
-            Ok((name, files, cards))
-        })
-        .collect::<Result<Vec<_>, String>>()?;
+    let validated = super::zip_plan::parse(bytes)?;
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let (mut added, mut same) = (Vec::new(), Vec::new());
-    for (name, files, cards) in validated {
+    for group in validated {
+        let observed = lib::audio_path(dir, &group.name)
+            .and_then(|p| lib::audio_revision(&p).map(|rev| (p, rev.cache_key())).ok());
+        let transcript = lib::read_transcript(dir, &group.name);
+        let same_bytes = group.same_as(dir);
+        let super::zip_plan::VoiceZipGroup { name, files, cards } = group;
         let Some((audio_ext, audio)) = files.iter().find(|(e, _)| lib::AUDIO_EXTS.contains(&e.as_str())) else { continue };
-        if let Some(existing) = lib::audio_path(dir, &name) {
-            let transcript = files.iter().find(|(ext, _)| ext == "txt")
-                .and_then(|(_, data)| std::str::from_utf8(data).ok()).map(str::trim).unwrap_or_default();
-            let same_transcript = lib::read_transcript(dir, &name).as_deref().unwrap_or_default() == transcript;
-            if same_transcript && std::fs::read(&existing).ok().as_deref() == Some(audio.as_slice()) {
+        let stage = tempfile::tempdir_in(dir).map_err(|e| e.to_string())?;
+        let mut moves = std::collections::BTreeMap::new();
+        for (index, (ext, data)) in files.iter().enumerate().filter(|(_, (e, _))| !lib::AUDIO_EXTS.contains(&e.as_str())) {
+            let path = stage.path().join(format!("voice.{ext}"));
+            if ext == "json" {
+                let card = cards.get(&index).ok_or("missing validated voice card")?;
+                lib::raw_write_card(stage.path(), "voice", card)?;
+            } else {
+                std::fs::write(&path, data).map_err(|e| e.to_string())?;
+            }
+            moves.insert(ext.as_str(), path);
+        }
+        let audio_file = stage.path().join(format!("voice.{audio_ext}"));
+        std::fs::write(&audio_file, audio).map_err(|e| e.to_string())?;
+
+        let writer = super::namespace::Writer::lock(dir)?;
+        if same_bytes && writer.require(&name).is_ok() {
+            let current = lib::raw_audio_path(dir, &name)
+                .and_then(|p| lib::audio_revision(&p).map(|rev| (p, rev.cache_key())).ok());
+            if observed.is_some() && current == observed && lib::raw_read_transcript(dir, &name) == transcript {
                 same.push(name);
                 continue;
             }
         }
-        let target = lib::free_name(dir, &name);
-        std::fs::write(dir.join(format!("{target}.{audio_ext}")), audio).map_err(|e| format!("{target}: {e}"))?;
-        for (index, (ext, data)) in files.iter().enumerate().filter(|(_, (e, _))| !lib::AUDIO_EXTS.contains(&e.as_str())) {
-            if ext == "json" {
-                let card = cards.get(&index).ok_or("missing validated voice card")?;
-                lib::write_card(dir, &target, card)?;
-            } else {
-                std::fs::write(dir.join(format!("{target}.{ext}")), data).map_err(|e| format!("{target}: {e}"))?;
-            }
-        }
+        let target = writer.free_name(&name)?;
+        let paths = moves.into_iter().chain([(audio_ext.as_str(), audio_file)]).map(|(ext, source)| {
+            Ok((source, writer.checked_path(&format!("{target}.{ext}"))?))
+        }).collect::<Result<Vec<_>, String>>()?;
+        super::namespace::link_new(&paths)?;
         added.push((name, target));
     }
     Ok((added, same))

@@ -223,6 +223,16 @@ fn load_unlocked(workspace: &Path, pid: &str) -> Result<SpeechProject, String> {
     Ok(project)
 }
 
+/// Check the workspace-local reservation even when the caller has no bound library context.
+pub(crate) fn require_visible_project(workspace: &Path, pid: &str) -> Result<(), String> {
+    use crate::speech::archive_import::{project_visibility_unbound, ImportVisibility};
+    match project_visibility_unbound(workspace, pid) {
+        Ok(ImportVisibility::Legacy | ImportVisibility::Ready) => Ok(()),
+        Ok(ImportVisibility::Pending) => Err("project archive import is pending".into()),
+        Err(_) => Err("project archive visibility is unavailable".into()),
+    }
+}
+
 pub fn load(workspace: &Path, pid: &str) -> Result<SpeechProject, String> {
     load_with_revision(workspace, pid).map(|(project, _)| project)
 }
@@ -241,10 +251,11 @@ pub(super) fn with_revision_snapshot<T>(
     pid: &str,
     inspect: impl FnOnce(SpeechProject, u64) -> T,
 ) -> Result<T, String> {
-    let _publishing = PUBLISH.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if !is_pid(pid) {
         return Err(format!("bad project id {pid}"));
     }
+    require_visible_project(workspace, pid)?;
+    let _publishing = PUBLISH.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let dir = workspace.join(pid);
     recover_publication(&dir)?;
     let mut project = load_unlocked(workspace, pid)?;
@@ -256,7 +267,11 @@ pub(super) fn with_revision_snapshot<T>(
         }
     }
     let revision = crate::app::observe_revision(pid, &dir)?;
-    Ok(inspect(project, revision))
+    let result = inspect(project, revision);
+    drop(_publishing);
+    // Do not wait on archive namespace/visibility while holding PUBLISH.
+    require_visible_project(workspace, pid)?;
+    Ok(result)
 }
 
 /// Дописать словарь проекта из отдельного файла в уже разобранный проект. Непустой словарь внутри проекта.json —
@@ -266,6 +281,7 @@ pub fn attach_dictionary(workspace: &Path, pid: &str, project: &mut SpeechProjec
     if !is_pid(pid) {
         return Err(format!("bad project id {pid}"));
     }
+    require_visible_project(workspace, pid)?;
     let _publishing = PUBLISH.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let dir = workspace.join(pid);
     recover_publication(&dir)?;
@@ -278,11 +294,52 @@ pub fn attach_dictionary(workspace: &Path, pid: &str, project: &mut SpeechProjec
         }
         }
     }
+    drop(_publishing);
+    require_visible_project(workspace, pid)?;
     *project = current;
     dictionary.map(|_| ())
 }
 
 /// Записать проект через ревизии (кто сохранил — окно, агент, задача — узнают все окна).
+
+pub(super) fn write_private_import(
+    workspace: &Path,
+    pid: &str,
+    project: &SpeechProject,
+    recordings: &[(&crate::performance::types::PerformanceSample, &[u8])],
+) -> Result<(), String> {
+    super::validation::validate(project)?;
+    if !is_pid(pid) {
+        return Err("invalid staged project id".into());
+    }
+    let dir = workspace.join(pid);
+    let path = dir.join("project.json");
+    if path.try_exists().map_err(|e| e.to_string())? {
+        return Err("staged project already exists".into());
+    }
+    acting::prepare_upgrade(workspace, pid, project, recordings, None)?;
+    if !recordings.is_empty() {
+        acting::cleanup::stage(&dir, project, recordings, None)?;
+    }
+    let mut existing_format = project.clone();
+    existing_format.dictionary.clear();
+    if let Some(dictionary) = stage_dictionary(&dir, &project.dictionary)? {
+        std::fs::rename(dictionary.tmp, dictionary_file(&dir)).map_err(|e| e.to_string())?;
+    }
+    let body = serde_json::to_string_pretty(&existing_format).map_err(|e| e.to_string())?;
+    write_synced(&path, body.as_bytes())?;
+    if !recordings.is_empty() {
+        // This is private and no other reader can observe it. Disarm the normal
+        // recording cleanup marker only after the referenced, synced tree exists.
+        acting::cleanup::recover(&dir, Some(project))?;
+    }
+    // Same initial revision layout as app::save_with_revision without touching
+    // its runtime registry or emitting PROJECT_CHANGED from private staging.
+    let rev_dir = workspace.join(".speech-revisions");
+    std::fs::create_dir(&rev_dir).map_err(|e| e.to_string())?;
+    write_synced(&rev_dir.join(format!("{pid}.revision")), b"1")
+}
+
 pub fn save(workspace: &Path, pid: &str, project: &SpeechProject) -> Result<(), String> {
     save_recordings(workspace, pid, project, &[], None, None)
 }

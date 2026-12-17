@@ -86,10 +86,23 @@ fn own_path(p: &SpeechPaths, pid: &str, b: &Block) -> Result<PathBuf, String> {
     }
     Ok(file)
 }
-fn library(p: &SpeechPaths, v: &str) -> Result<PathBuf, String> {
+fn library(p: &SpeechPaths, v: &str) -> Result<voices::ReferenceSnapshot, String> {
     let name = voices::check_name(v)?;
-    voices::audio_path(&p.voices_dir, &name)
-        .ok_or_else(|| fail(Status::Inapplicable, Reason::MissingVoice))
+    voices::require_visible_voice(&p.voices_dir, &name)?;
+    // Preserve the established missing-voice status for an ordinary absent name.
+    if voices::audio_path(&p.voices_dir, &name).is_none() {
+        return Err(fail(Status::Inapplicable, Reason::MissingVoice));
+    }
+    voices::reference_snapshot(&p.voices_dir, &name)
+}
+
+fn library_origin(snapshot: &mut voices::ReferenceSnapshot) -> Result<String, String> {
+    key(&(
+        snapshot.sha256()?,
+        snapshot.voice.card.rotate,
+        snapshot.voice.transcript.as_deref(),
+        snapshot.words.as_ref(),
+    ))
 }
 
 pub(super) fn fingerprint(
@@ -106,7 +119,7 @@ pub(super) fn fingerprint(
     if source == Source::OwnRef {
         return hash(&own_path(p, pid, b)?);
     }
-    let audio = hash(&library(p, v)?)?;
+    let audio = library(p, v)?.sha256()?;
     key(&(v, audio))
 }
 
@@ -120,13 +133,7 @@ pub(super) fn origin(
 ) -> Result<String, String> {
     match source {
         Source::Library => {
-            let card = voices::get(&p.voices_dir, v)?;
-            key(&(
-                hash(&library(p, v)?)?,
-                card.card.rotate,
-                card.transcript,
-                voices::read_words(&p.voices_dir, v),
-            ))
+            library_origin(&mut library(p, v)?)
         }
         Source::OwnRef => key(&(hash(&own_path(p, pid, b)?)?, &b.own_ref)),
         _ => {
@@ -290,9 +297,15 @@ pub(super) fn pin(
             }
         }
         Source::Library => {
-            let file = library(p, v)?;
-            let card = voices::get(&p.voices_dir, v)?;
-            let duration = media::duration(&file)?;
+            let mut snapshot = library(p, v)?;
+            let staged = snapshot.stage_audio(dir.path())?;
+            let file = staged.path();
+            let card = snapshot.voice;
+            let file_origin = key(&(hash(file)?, card.card.rotate, card.transcript.as_deref(), snapshot.words.as_ref()))?;
+            if file_origin != source_hash {
+                return Err(stale());
+            }
+            let duration = media::duration(file)?;
             let mut end = duration;
             let mut transcript = card.transcript;
             if reviewed
@@ -307,7 +320,7 @@ pub(super) fn pin(
                 end = limit;
                 transcript = None;
                 // Only timing recognition is shared by both modes. Never modify the card.
-                let words = match voices::read_words(&p.voices_dir, v) {
+                let words = match snapshot.words {
                     Some(words) => words,
                     None => recognize(p, &file, language(lang)?)?.words,
                 };

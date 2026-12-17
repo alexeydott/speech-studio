@@ -2,26 +2,28 @@ mod api;
 pub(crate) mod fx;
 mod jobs;
 mod library;
+pub(crate) mod namespace;
 mod profiles;
 pub(crate) mod record;
 pub(crate) mod ref_pick;
 mod ref_selection;
 mod reference;
 mod transfer;
+pub(crate) mod zip_plan;
 
-pub(crate) use library::{audio_revision, audio_path, check_name, rename};
+pub(crate) use library::{audio_path, check_name, rename};
 pub(crate) use reference::prepare_reference;
 
 pub(crate) use jobs::{ensure_words, transcribe_in, VoicePaths};
 
 pub(crate) use library::{
-    default_voice, free_name, guess_card, import_audio, level_voice, list, read_transcript, sanitize, write_card, write_transcript, write_words, Voice, VoiceCard,
+    publish_recording, default_voice, guess_card, import_audio_with_reading, level_voice, list, read_transcript, sanitize, write_card, write_transcript, write_words, Voice, VoiceCard,
     AGES, GENDERS,
 };
 
 pub(crate) mod http {
     pub(crate) use super::api::{
-        clean, delete, denoise, design, design_keep, design_sample, enqueue, export, export_zip, import, import_zip_mapped,
+        clean, delete, denoise, design, design_keep, design_sample, enqueue, export, export_zip, import,
         import_zip_route, level, list, listing, photo, ref_apply, ref_candidates, ref_keep, ref_select, rename, restore, transfer, transfer_keep, transfer_sample, sample, set_card, set_photo, set_transcript,
         transcribe,
     };
@@ -31,4 +33,4 @@ pub(crate) mod matching {
     pub(crate) use super::profiles::{forget, listing, matches, remember, Paths, Speaker, MAX_SECS, MIN_SECS};
 }
 
-pub(crate) use library::{get, read_words};
+pub(crate) use library::{checked_audio_path, get, portable_voice_identity, read_words, reference_snapshot, require_visible_voice, synthesis_identity, ReferenceSnapshot};

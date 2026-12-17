@@ -375,3 +375,52 @@ fn package_voice_preflight_checks_all_relevant_cards_before_library_writes() {
     assert_eq!(std::fs::read(p.voices_dir.join("Fixture 2.wav")).unwrap(), b"imported reference");
     assert_eq!(std::fs::read(p.workspace.join(pid).join("takes/old.flac")).unwrap(), b"saved take");
 }
+
+#[test]
+fn package_staged_voice_keys_match_final_same_volume_materialization() {
+    use crate::voices::zip_plan;
+    let src = tempfile::tempdir().unwrap();
+    let from = paths(src.path());
+    std::fs::create_dir_all(&from.voices_dir).unwrap();
+    std::fs::write(from.voices_dir.join("Narrator.flac"), b"synthetic audio").unwrap();
+    std::fs::write(from.voices_dir.join("Narrator.txt"), b"reference").unwrap();
+
+    let mut project = sp::from_text("Preparation fixture", "หนึ่ง.\n\nTwo.", "Narrator");
+    project.settings.engine = "higgs".into();
+    project.settings.voice = Some("Narrator".into());
+    let keys = super::super::jobs::keys(&from, &project);
+    let portable = super::super::jobs::keys_with_portable_voice_tag(&from, &project, portable_voice_tag);
+    let block = &mut project.chapters[0].blocks[0];
+    let bid = block.id.clone();
+    block.takes.push(sp::Take { n: 1, file: "synthetic.flac".into(), key: keys[&bid].clone(), voice: "Narrator".into(), ..Default::default() });
+    let receipt = BTreeMap::from([(bid.clone(), TakeKey { original: keys[&bid].clone(), portable: portable[&bid].clone() })]);
+    let bytes = crate::voices::http::export_zip(&from.voices_dir, &["Narrator".into()]).unwrap();
+    let parsed = zip_plan::parse(&bytes).unwrap();
+
+    let dst = tempfile::tempdir().unwrap();
+    let p = paths(dst.path());
+    let private = dst.path().join("private");
+    std::fs::create_dir_all(&private).unwrap();
+    std::fs::create_dir_all(&p.voices_dir).unwrap();
+    std::fs::write(p.voices_dir.join("Narrator.flac"), b"distinct existing").unwrap();
+
+    let new_name = "Narrator 2";
+    assert!(project.rename_voice("Narrator", new_name));
+    let owned = BTreeMap::from([("Narrator".to_owned(), new_name.to_owned())]);
+    let stage = zip_plan::staging::seal(&private, &parsed, &owned, |_| Ok(())).unwrap();
+    restore_take_keys_using(&p, &mut project, &receipt,
+        |live, name| portable_identity(if name == Some(new_name) { stage.path() } else { live }, name),
+        |live, name| crate::speech::preparation::voice_tags(if name == Some(new_name) { stage.path() } else { live }, name),
+    );
+    let take = &project.blocks().next().unwrap().takes[0];
+    assert_ne!(take.key, keys[&bid]);
+    assert!(!p.voices_dir.join("Narrator 2.flac").exists());
+
+    // No copy+retimestamp: a same-volume hard link preserves the exact
+    // synthesis revision consumed by the sealed stage before publication.
+    for file in ["Narrator 2.flac", "Narrator 2.txt"] {
+        std::fs::hard_link(stage.path().join(file), p.voices_dir.join(file)).unwrap();
+    }
+    assert_eq!(super::super::jobs::keys(&p, &project)[&bid], take.key);
+    assert_eq!(std::fs::read(p.voices_dir.join("Narrator.flac")).unwrap(), b"distinct existing");
+}

@@ -21,12 +21,16 @@ pub(crate) enum Source {
 }
 
 fn resolve_source(p: &VoicePaths, name: &str, requested: Source) -> Result<(PathBuf, Source), String> {
-    let current = library::audio_path(&p.voices_dir, name).ok_or_else(|| t!("voice-missing", name = name.to_owned()))?;
-    if requested == Source::Auto && library::read_card(&p.voices_dir, name)?.cleaned {
+    library::read_visible(&p.voices_dir, name, || raw_resolve_source(p, name, requested)).map_err(|e| e.to_string())?
+}
+
+fn raw_resolve_source(p: &VoicePaths, name: &str, requested: Source) -> Result<(PathBuf, Source), String> {
+    let current = library::raw_audio_path(&p.voices_dir, name).ok_or_else(|| t!("voice-missing", name = name.to_owned()))?;
+    if requested == Source::Auto && library::raw_read_card(&p.voices_dir, name)?.cleaned {
         return Ok((current, Source::Current));
     }
     if requested != Source::Current {
-        if let Some(original) = library::original_path(&p.voices_dir, name) {
+        if let Some(original) = library::raw_original_path(&p.voices_dir, name) {
             return Ok((original, Source::Original));
         }
         if requested == Source::Original {
@@ -44,14 +48,18 @@ pub(super) fn source_hash(path: &Path) -> Result<String, String> {
 
 // A new transcript or alignment can invalidate a clip even when its WAV is unchanged.
 pub(super) fn source_revision(dir: &Path, name: &str, source: &Path, hash: &str) -> Result<String, String> {
+    library::read_visible(dir, name, || raw_source_revision(dir, name, source, hash)).map_err(|e| e.to_string())?
+}
+
+pub(super) fn raw_source_revision(dir: &Path, name: &str, source: &Path, hash: &str) -> Result<String, String> {
     let folder = source.parent().ok_or_else(|| t!("voice-ref-source-changed"))?;
-    let mut card = library::read_card(dir, name)?;
+    let mut card = library::raw_read_card(dir, name)?;
     card.lufs = None;
     card.duration_s = None;
     card.favorite = false;
     card.rotate = false;
-    let text = library::read_transcript(folder, name);
-    let words = library::read_words(folder, name);
+    let text = library::raw_read_transcript(folder, name);
+    let words = library::raw_read_words(folder, name);
     let bytes = serde_json::to_vec(&(source.file_name(), hash, card, text, words)).map_err(|e| e.to_string())?;
     Ok(blake3::hash(&bytes).to_hex().to_string())
 }
@@ -162,7 +170,6 @@ fn assess(
 pub(super) fn select(
     p: &VoicePaths, name: &str, requested: Source, use_jev: bool, progress: &dyn Fn(Value),
 ) -> Result<Value, String> {
-    let guard = library::AUDIO_COMMIT.lock().map_err(|e| e.to_string())?;
     let (source, actual) = resolve_source(p, name, requested)?;
     let hash = source_hash(&source)?;
     let revision = source_revision(&p.voices_dir, name, &source, &hash)?;
@@ -172,7 +179,6 @@ pub(super) fn select(
         _ => library::read_words(&p.voices_dir, name),
     }.filter(|words| !words.is_empty());
     let lang = library::read_card(&p.voices_dir, name)?.lang;
-    drop(guard);
     let input = copy_checked(&source, work.path(), &hash)?;
     let can_apply_current = actual == Source::Current && words.is_some();
     let words = match words {
@@ -211,7 +217,6 @@ pub(super) fn select(
         }
     };
     jobs::check_cancelled()?;
-    let _guard = library::AUDIO_COMMIT.lock().map_err(|e| e.to_string())?;
     if resolve_source(p, name, requested)?.0 != source || source_hash(&source)? != hash
         || source_revision(&p.voices_dir, name, &source, &hash)? != revision {
         return Err(t!("voice-ref-source-changed"));
@@ -240,6 +245,7 @@ pub(super) fn keep(p: &VoicePaths, selection: Value, index: Option<usize>, name:
     let source_name = selection["name"].as_str().ok_or_else(|| t!("voice-ref-selection-missing"))?;
     let source_name = library::check_name(source_name)?;
     let source_kind: Source = serde_json::from_value(selection["source"].clone()).map_err(|e| e.to_string())?;
+    let observed = library::VoiceStamp::capture(&p.voices_dir, &source_name)?;
     let (source, actual) = resolve_source(p, &source_name, source_kind)?;
     let expected = selection["source_hash"].as_str().ok_or_else(|| t!("voice-ref-selection-missing"))?;
     if source_hash(&source)? != expected {
@@ -270,12 +276,11 @@ pub(super) fn keep(p: &VoicePaths, selection: Value, index: Option<usize>, name:
     card.transcript_auto = true;
     if actual == Source::Original { card.cleaned = false; }
     let revision = selection["source_revision"].as_str().ok_or_else(|| t!("voice-ref-selection-missing"))?;
+    if source_revision(&p.voices_dir, &source_name, &source, expected)? != revision {
+        return Err(t!("voice-ref-source-changed"));
+    }
     library::import_reference(&p.voices_dir, name, &wav, card, &clip.text, &clip.words, || {
-        if resolve_source(p, &source_name, source_kind)?.0 != source || source_hash(&source)? != expected
-            || source_revision(&p.voices_dir, &source_name, &source, expected)? != revision {
-            return Err(t!("voice-ref-source-changed"));
-        }
-        Ok(())
+        observed.verify_raw(&p.voices_dir, &source_name)
     })
 }
 

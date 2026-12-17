@@ -1,5 +1,6 @@
 mod acx;
 mod api;
+pub(crate) mod archive_import;
 mod auto_cast;
 mod bench;
 mod book_import;
@@ -17,6 +18,9 @@ mod jobs;
 mod live;
 mod metrics;
 mod package;
+pub(crate) use package::recover_archive_imports;
+#[cfg(test)]
+pub(crate) use package::import_archive_fixture_with_hook;
 mod preparation;
 mod acting;
 pub(crate) mod acting_api;
@@ -58,6 +62,7 @@ pub(crate) use project::{from_text, SpeechProject};
 pub(crate) use director::{casting_rules, podcast_rules};
 
 pub(crate) mod http {
+    pub(crate) use super::api::archive_read_guard;
     pub(crate) use super::api::{
         ab, auto_cast, book_chapter, book_preview, cancel_book_import, check, create, delete, direct_speech, engines, export, export_check, export_file,
         export_reveal, export_save_as, exports_list, exports_to_folder, fix, fragment, from_book, from_subtitles, get, google_report, history,
