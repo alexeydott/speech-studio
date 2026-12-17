@@ -952,8 +952,8 @@ mod tests {
         assert_eq!(get(&st, &pid).unwrap().1, rev);
     }
 
-    #[test]
-    fn private_line_handoff_tracks_block_scope_and_the_saved_revision() {
+    #[tokio::test]
+    async fn private_line_handoff_tracks_block_scope_and_the_saved_revision() {
         let dir = tempfile::tempdir().unwrap();
         let st = AppState::new(dir.path());
         let pid = Uuid::new_v4().simple().to_string();
