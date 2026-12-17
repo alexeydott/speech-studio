@@ -112,50 +112,77 @@ fn summary(p: &SpeechPaths, dir: &Path, global: &std::cell::OnceCell<Vec<pron_di
     Some(card)
 }
 
-/// Read only picker identity; Serde skips all other fields without building
-/// a JSON tree or deserializing chapter, take, or dictionary data.
-fn picker_identity(dir: &Path) -> Option<Value> {
+/// Shallow picker identity. A Listening-only view can use its existing
+/// summary without ever deserializing Speech chapters or checking their keys.
+fn index_card(dir: &Path, view: &str) -> Option<Value> {
     #[derive(serde::Deserialize)]
     struct Identity<'a> {
         #[serde(borrow)]
         kind: std::borrow::Cow<'a, str>,
         #[serde(borrow)]
-        name: std::borrow::Cow<'a, str>,
-        created: u64,
+        name: Option<std::borrow::Cow<'a, str>>,
+        created: Option<u64>,
     }
     let file = dir.join("project.json");
-    let json = std::fs::read(&file).ok()?;
-    let header: Identity<'_> = serde_json::from_slice(&json).ok()?;
-    if header.kind != sp::KIND {
+    let bytes = std::fs::read(&file).ok()?;
+    let header: Identity<'_> = serde_json::from_slice(&bytes).ok()?;
+    let listening = header.kind == crate::listening::KIND;
+    let speech = header.kind == sp::KIND;
+    if !(speech || listening) || (view == "picker" && !speech)
+        || (view == "listening" && !listening)
+    {
         return None;
     }
     let mtime = std::fs::metadata(file).ok()?.modified().ok()?
         .duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    let pid = dir.file_name()?.to_str()?;
+    if view == "listening" {
+        let project: crate::listening::ListenProject = serde_json::from_slice(&bytes).ok()?;
+        let mut summary = crate::listening::summary(&project);
+        let card = summary.as_object_mut()?;
+        card.insert("pid".into(), json!(pid));
+        card.insert("kind".into(), json!(header.kind));
+        card.insert("mtime".into(), json!(mtime));
+        return Some(summary);
+    }
+    let (name, created) = if speech {
+        (header.name?, header.created?)
+    } else {
+        (header.name.unwrap_or_default(), header.created.unwrap_or_default())
+    };
     Some(json!({
-        "pid": dir.file_name()?.to_str()?, "kind": header.kind, "name": header.name,
-        "created": header.created, "mtime": mtime,
+        "pid": pid, "kind": header.kind, "name": name, "created": created, "mtime": mtime,
     }))
 }
-/// GET /projects — проекты Speech и Listening, новые первыми.
+
+/// GET /projects — legacy full project cards by default; opt-in picker views.
 pub async fn list(State(st): State<AppState>, RawQuery(query): RawQuery) -> Response {
-    let picker = query.as_deref() == Some("view=picker");
+    let view = match query.as_deref() {
+        Some("view=picker") => Some("picker"),
+        Some("view=listening") => Some("listening"),
+        Some("view=identity") => Some("identity"),
+        _ => None,
+    };
     let p = paths(&st);
     let res = joined(tokio::task::spawn_blocking(move || {
         let global = std::cell::OnceCell::new();
         let mut out: Vec<Value> = std::fs::read_dir(&p.workspace)
-            .map(|rd| rd.flatten().map(|e| e.path()).filter(|d| d.join("project.json").is_file()).filter_map(|d| if picker { picker_identity(&d) } else { summary(&p, &d, &global) }).collect())
+            .map(|rd| rd.flatten().map(|e| e.path()).filter(|d| d.join("project.json").is_file())
+                .filter_map(|d| match view {
+                    Some(view) => index_card(&d, view),
+                    None => summary(&p, &d, &global),
+                }).collect())
             .unwrap_or_default();
         out.sort_by_key(|v| std::cmp::Reverse(v["mtime"].as_u64().unwrap_or(0)));
         out
     })
     .await);
     match res {
-        Ok(v) if picker => Json(json!({ "view": "picker", "projects": v })).into_response(),
+        Ok(v) if view.is_some() => Json(json!({ "view": view, "projects": v })).into_response(),
         Ok(v) => Json(json!({ "projects": v })).into_response(),
         Err(r) => r,
     }
 }
-
 /// Проект Speech с ключом инструмента агента.
 fn keyed_project(workspace: &Path, key: &str) -> Option<(String, SpeechProject)> {
     std::fs::read_dir(workspace).ok()?.flatten().find_map(|e| {
@@ -1785,6 +1812,49 @@ mod summary_tests {
         }
         assert!(full[0]["dictionary_error"].is_string());
         assert_eq!(read("/projects").await, details);
+    }
+    #[tokio::test]
+    async fn listening_index_keeps_its_metrics_and_bridge_identity_is_shallow_for_both_kinds() {
+        use axum::{body::{Body, to_bytes}, http::Request};
+        use tower::ServiceExt;
+        let root = tempfile::tempdir().unwrap();
+        let state = AppState::new(root.path());
+        let speech = sp::from_text("Book", "One block.", "Narrator");
+        crate::speech::save(&state.workspace, "s1", &speech).unwrap();
+        let mut listening = crate::listening::ListenProject::new("Listening", "audio.wav", "test");
+        listening.duration = 17.5;
+        listening.speakers.insert("1".into(), "Speaker".into());
+        let dir = state.workspace.join("l1");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("project.json"), serde_json::to_vec(&listening).unwrap()).unwrap();
+        let router = crate::build_router(state);
+        let read = |uri: &'static str| {
+            let router = router.clone();
+            async move {
+                let request = Request::builder().uri(uri).header("host","127.0.0.1:8797").body(Body::empty()).unwrap();
+                let response = router.oneshot(request).await.unwrap();
+                assert!(response.status().is_success(), "{uri}: {}", response.status());
+                serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 64 * 1024).await.unwrap()).unwrap()
+            }
+        };
+        let full = read("/projects").await;
+        let all = full["projects"].as_array().unwrap();
+        assert_eq!(all.len(), 2);
+        let legacy_listening = all.iter().find(|card| card["pid"] == "l1").unwrap();
+        let listening_view = read("/projects?view=listening").await;
+        assert_eq!(listening_view["projects"], json!([legacy_listening]));
+        assert_eq!(legacy_listening["duration"], 17.5);
+        assert_eq!(legacy_listening["speakers"], 1);
+        let identities = read("/projects?view=identity").await;
+        let identities = identities["projects"].as_array().unwrap();
+        assert_eq!(identities.len(), 2);
+        for id in identities {
+            let detailed = all.iter().find(|card| card["pid"] == id["pid"]).unwrap();
+            assert_eq!(id.as_object().unwrap().len(), 5);
+            for field in ["pid","name","kind","created","mtime"] {
+                assert_eq!(id[field], detailed[field]);
+            }
+        }
     }
     #[tokio::test]
     async fn a_project_card_counts_ready_blocks_by_the_side_dictionary() {

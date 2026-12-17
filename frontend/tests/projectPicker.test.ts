@@ -34,51 +34,42 @@ async function mount() {
   };
 }
 
-it("paints clickable cards before slow details, matches counts and warnings by PID", async () => {
-  vi.spyOn(speechApi,"picker").mockResolvedValue({view:"picker",projects:cards});
-  let finish!: (value: {projects:ProjectCard[]}) => void;
-  vi.spyOn(speechApi,"list").mockImplementation(() => new Promise(resolve => {finish = resolve;}));
+it("opens a shallow card without requesting detailed readiness before or after clicking", async () => {
+  const quick = vi.spyOn(speechApi,"picker").mockResolvedValue({view:"picker",projects:cards});
+  const detail = vi.spyOn(speechApi,"list");
   const m = await mount();
   try {
-    expect(m.box.textContent).toContain("speech.pickerLoadingDetails");
+    expect(quick).toHaveBeenCalledOnce();
+    expect(m.card("One")).toBeDefined();
     expect(m.box.textContent).not.toContain("0 of 0");
     await act_(() => m.card("One")!.click());
     expect(m.onOpen).toHaveBeenCalledExactlyOnceWith("one");
-    await act_(() => finish({projects:[
-      {...cards[1],blocks:6,ready:5}, {...cards[0],blocks:3,ready:2,dictionary_error:"broken"},
-    ]}));
-    expect(m.card("One")!.textContent).toContain("2 of 3");
-    expect(m.card("One")!.textContent).toContain("speech.dictionaryBroken");
-    expect(m.card("Two")!.textContent).toContain("5 of 6");
-    expect(m.box.textContent!.indexOf("One")).toBeLessThan(m.box.textContent!.indexOf("Two"));
-    expect(m.box.textContent).not.toContain("speech.pickerLoadingDetails");
+    expect(detail).not.toHaveBeenCalled();
   } finally { await m.close(); }
 });
 
-it("keeps projects usable when detail loading fails and aborts a pending fetch on unmount", async () => {
-  vi.spyOn(speechApi,"picker").mockResolvedValue({view:"picker",projects:cards});
+it("does not fall back to detailed cards on failure and cancels pending picker requests on unmount", async () => {
   let fail!: (e:Error) => void;
-  const detail = vi.spyOn(speechApi,"list").mockImplementationOnce(() => new Promise((_resolve,reject) => {fail = reject;}))
+  const quick = vi.spyOn(speechApi,"picker").mockImplementationOnce(() => new Promise((_resolve,reject) => {fail = reject;}))
     .mockImplementationOnce(() => new Promise(() => {}));
+  const detail = vi.spyOn(speechApi,"list");
   const m = await mount();
   try {
-    await act_(() => fail(new Error("details offline")));
-    expect(m.box.textContent).toContain("speech.pickerDetailsUnavailable");
-    expect(m.box.textContent).not.toContain("0 of 0");
-    await act_(() => m.card("One")!.click());
-    expect(m.onOpen).toHaveBeenCalledWith("one");
+    await act_(() => fail(new Error("list offline")));
+    expect(m.box.textContent).toContain("list offline");
+    expect(detail).not.toHaveBeenCalled();
   } finally { await m.close(); }
   const pending = await mount();
   await pending.close();
-  expect(detail.mock.calls[1][0]?.aborted).toBe(true);
+  expect(quick.mock.calls[1][0].aborted).toBe(true);
 });
 
-it("does not fetch detailed cards twice against a server that ignores the picker query", async () => {
+it("never displays status totals or repeats fetches if the server responds with legacy detail", async () => {
   vi.spyOn(speechApi,"picker").mockResolvedValue({projects:[{...cards[0],ready:2,blocks:4}]});
   const detail = vi.spyOn(speechApi,"list");
   const m = await mount();
   try {
-    expect(m.card("One")!.textContent).toContain("2 of 4");
+    expect(m.card("One")!.textContent).not.toContain("2 of 4");
     expect(detail).not.toHaveBeenCalled();
   } finally { await m.close(); }
 });

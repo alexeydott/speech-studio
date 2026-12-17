@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Ear, FileAudio, FolderOpen, Link2, Loader2, Mic, Sparkles, Square, Trash2 } from "lucide-react";
 import { PERSON_ONLY, byPerson } from "../../lib/person";
-import { api } from "../../lib/api";
+import { api, getCoded } from "../../lib/api";
 import { listenApi, clock, MEDIA, prepare, TRANSCRIPT_FORMATS, type ListenCard, type ListenEngine, type ListenProject, type Start, type TranscriptFormat } from "../../lib/listen";
 import QuickListen from "./QuickListen";
 import WatchFolder from "./WatchFolder";
@@ -75,7 +75,7 @@ export default function ListeningHome({ onOpen }: { onOpen: (pid: string) => voi
     try { localStorage.setItem(START, JSON.stringify(next)); } catch { /* the pick holds for this screen only */ }
   };
   const load = () => {
-    speechApi.list().then((r) => setProjects(r.projects.filter((p): p is ListenCard => p.kind === "listening") as ListenCard[]), (e: unknown) => setError(errorText(e)));
+    getCoded<{ projects: ListenCard[] }>("/projects?view=listening").then((r) => setProjects(r.projects.filter(p => p.kind === "listening")), (e: unknown) => setError(errorText(e)));
   };
   useEffect(load, []);
   useChanged(PROJECTS_CHANGED, load);
