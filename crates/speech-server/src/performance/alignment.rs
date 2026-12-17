@@ -498,3 +498,6 @@ impl Projection {
 #[cfg(test)]
 #[path = "alignment_tests.rs"]
 mod tests;
+
+#[path = "alignment_line.rs"]
+pub mod line;

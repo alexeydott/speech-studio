@@ -300,3 +300,126 @@ fn confirmed_revision_and_pronunciation_changes_invalidate_old_checks() {
     reading.selected.digest = digest("замки");
     assert_eq!(q.check(&plan, &reading), Err(Stale));
 }
+
+#[test]
+fn u03_negation_repetition_and_numbers() {
+    use line::{compare, Edit};
+    for (lang, s, asr) in [
+        ("ru", "Я не пойду", "Я пойду"),
+        ("zh", "我没说", "我说"),
+        ("zh", "銀行", "银行"),
+        ("ru", "один два", "два один"),
+        ("ru", "всё", "все"),
+    ] {
+        let p = Projection::from_prepared(s, &opts(lang, &[]), s, s).unwrap();
+        let c = compare(&p, &[(asr.into(), 0., 1.)], None, None).unwrap();
+        assert!(!c.exact());
+        assert!(c.changes.iter().any(|x| x.edit != Edit::Match));
+        assert_eq!(c.boundary(1, Some(0.4), None), Err(Inapplicable));
+    }
+    let p = Projection::from_prepared("等", &opts("zh", &[]), "等", "等").unwrap();
+    let c = compare(&p, &[("等等".into(), 0., 1.)], None, None).unwrap();
+    assert!(c.ambiguous);
+    assert!(c.changes.iter().any(|x| x.edit == Edit::Repeat));
+    assert_eq!(c.boundary(1, None, None), Err(Inapplicable));
+}
+
+#[test]
+fn line_cut_checked_times_manual_boundaries_never_interpolated() {
+    use line::compare;
+    let s = "银行行走";
+    let p = Projection::from_prepared(s, &opts("zh", &[]), s, s).unwrap();
+    let cut = Some([0.5004, 1.9996]);
+    let words = [("银行".into(), 0.5004, 0.75), ("行走".into(), 1.2, 1.9996)];
+    let c = compare(&p, &words, cut, cut).unwrap();
+    assert!(c.exact());
+    assert_eq!(c.boundary(1, None, cut), Err(Inapplicable));
+    assert_eq!(c.boundary(1, Some(0.63), cut), Ok(0.63));
+    assert_eq!(c.boundary(2, None, cut), Ok(0.75));
+    assert_eq!(c.boundary(4, None, cut), Ok(1.9996));
+    assert_eq!(c.boundary(1, Some(0.4), cut), Err(Invalid));
+    assert_eq!(c.boundary(1, Some(0.63), None), Err(Stale));
+    assert_eq!(compare(&p, &words, None, cut).unwrap_err(), Stale);
+    assert_eq!(
+        compare(&p, &[("银行".into(), 0., 0.3)], cut, cut).unwrap_err(),
+        Invalid
+    );
+}
+
+#[test]
+fn line_remembers_original_atomic_expression_and_review_is_separate() {
+    use line::compare;
+    let p = prepare("В 15:30", &opts("ru", &[]), PLAIN, |_| {
+        Ok("В пятн+адцать тр+идцать".into())
+    })
+    .unwrap();
+    let c = compare(
+        &p,
+        &[
+            ("В".into(), 0., 0.1),
+            ("пятнадцать".into(), 0.1, 0.6),
+            ("тридцать".into(), 0.7, 1.),
+        ],
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(c.exact());
+    assert_eq!(c.changes[1].source, Some([2, 7]));
+    assert_eq!(c.changes[2].source, Some([2, 7]));
+    assert_eq!(c.boundary(4, Some(0.56), None), Err(Inapplicable));
+    assert_eq!(c.boundary(7, None, None), Ok(1.));
+}
+
+#[test]
+fn confirmed_mixed_line_requires_exact_language_order_and_review() {
+    use super::super::types::{LanguageSource, Segment};
+    use line::{compare, Review};
+    let s = "Он ответил：明天回来。";
+    let p = Projection::from_prepared(s, &opts("ru", &[]), s, s).unwrap();
+    let (mut plan, reading) = revision(&p);
+    let mut lang = plan.speech_lang.clone();
+    lang.effective = "zh-Hans".into();
+    lang.selected = "zh-Hans".into();
+    lang.source = LanguageSource::Segment;
+    let mut profile = plan.profile.clone();
+    profile.id = "zh".into();
+    profile.alignment_unit = "character".into();
+    plan.segments.push(Segment {
+        from: 11,
+        to: 15,
+        expected: "明天回来".into(),
+        text_lang: lang.clone(),
+        speech_lang: lang,
+        profile,
+    });
+    let c = compare(
+        &p,
+        &[("Он ответил".into(), 0., 1.), ("明天回来".into(), 1.1, 2.)],
+        None,
+        None,
+    )
+    .unwrap();
+    let langs = ["ru", "zh-Hans"];
+    let verify = |languages: &[&str], pronunciation_confirmed, anchors: &[(u32, Option<f64>)]| {
+        c.confirm(
+            &p,
+            &plan,
+            &reading,
+            Review {
+                languages,
+                pronunciation_confirmed,
+                anchors,
+                current_cut: None,
+            },
+        )
+    };
+    assert_eq!(verify(&langs, true, &[(13, Some(1.5))]), Ok(vec![1.5]));
+    assert_eq!(verify(&langs, true, &[(13, None)]), Err(Inapplicable));
+    assert_eq!(verify(&langs, false, &[]), Err(Inapplicable));
+    assert_eq!(verify(&["zh-Hans", "ru"], true, &[]), Err(Inapplicable));
+    assert_eq!(
+        verify(&langs, true, &[(12, Some(1.6)), (13, Some(1.5))]),
+        Err(Invalid)
+    );
+}

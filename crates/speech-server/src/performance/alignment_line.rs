@@ -1,0 +1,299 @@
+//! M2: line matching, independent of style. Inputs use Check.timed after
+//! place_checked_words; no time is shifted or rescaled here.
+use super::*;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Edit {
+    Match,
+    Replace,
+    Omit,
+    Insert,
+    Repeat,
+}
+
+#[derive(Debug)]
+pub struct Change {
+    pub edit: Edit,
+    pub source: Option<Span>,
+    pub expected: Option<String>,
+    pub heard: Option<String>,
+    pub word: Option<usize>,
+}
+
+#[derive(Debug)]
+pub struct Comparison {
+    pub changes: Vec<Change>,
+    pub ambiguous: bool,
+    times: Vec<[f64; 2]>,
+    cut: Option<[f64; 2]>,
+    boundaries: Vec<bool>,
+    source_hash: String,
+    pronounced_hash: String,
+}
+
+static UNIT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+    r"<[^<>]*>|\[[^\]]*\]|\p{Han}\p{M}*|(?:\+?\p{Cyrillic}\p{M}*)+|[\p{Latin}\p{M}]+|\p{N}+|[\p{L}]"
+).expect("line unit")
+});
+fn units(s: &str) -> Vec<(Span, String)> {
+    let mut offset = 0;
+    let mut pos = 0;
+    let mut out = Vec::new();
+    for m in UNIT.find_iter(s) {
+        pos += len(&s[offset..m.start()]);
+        let end = pos + len(m.as_str());
+        if !m.as_str().starts_with(['<', '[']) {
+            out.push(([pos, end], m.as_str().replace('+', "").to_lowercase()));
+        }
+        pos = end;
+        offset = m.end();
+    }
+    out
+}
+
+// Reverse a lexical unit to all contributing source scalars. A word inside
+// an expansion belongs to the entire atomic source expression.
+fn origin(map: &TextMap, [a, b]: Span) -> Result<Span, Status> {
+    let mut source = None;
+    for s in &map.steps {
+        let [x, y] = s.dst;
+        if b <= x || y <= a || x == y {
+            continue;
+        }
+        let [u, v] = match s.kind {
+            MapKind::Copy => [s.src[0] + (a.max(x) - x), s.src[0] + (b.min(y) - x)],
+            MapKind::Replace => s.src,
+            MapKind::Insert => s.owner.ok_or(Inapplicable)?,
+            MapKind::Delete => continue,
+        };
+        source.get_or_insert([u, v])[1] = v;
+    }
+    source.ok_or(Inapplicable)
+}
+
+pub fn compare(
+    p: &Projection,
+    checked: &[(String, f64, f64)],
+    checked_cut: Option<[f64; 2]>,
+    current_cut: Option<[f64; 2]>,
+) -> Result<Comparison, Status> {
+    if checked_cut != current_cut {
+        return Err(Stale);
+    }
+    let [start, end] = checked_cut.unwrap_or([0., f64::MAX]);
+    if !start.is_finite() || !end.is_finite() || start < 0. || end <= start {
+        return Err(Invalid);
+    }
+    if p.map.sn.steps.iter().any(|s| s.rule == OPAQUE) {
+        return Err(Inapplicable);
+    }
+    p.map.sn.check(&p.source, &p.normalized)?;
+    p.map.nu.check(&p.normalized, &p.pronounced)?;
+    let mut times = Vec::new();
+    let mut got = Vec::new();
+    let mut prev = start;
+    for (i, (s, a, b)) in checked.iter().enumerate() {
+        if !a.is_finite() || !b.is_finite() || *a < prev || b <= a || *b > end {
+            return Err(Invalid);
+        }
+        if s.contains(['<', '[']) {
+            return Err(Inapplicable);
+        }
+        times.push([*a, *b]);
+        got.extend(units(s).into_iter().map(|(_, u)| (i, u)));
+        prev = *b;
+    }
+    let want = units(&p.pronounced);
+    let (mut i, mut j) = (want.len(), got.len());
+    let width = j + 1;
+    let size = (i + 1)
+        .checked_mul(width)
+        .filter(|&n| n <= 1_000_000)
+        .ok_or(Inapplicable)?;
+    let mut cost = vec![0usize; size];
+    for r in 0..=i {
+        for c in 0..=j {
+            let k = r * width + c;
+            cost[k] = if r == 0 || c == 0 {
+                r + c
+            } else {
+                (cost[k - 1] + 1)
+                    .min(cost[k - width] + 1)
+                    .min(cost[k - width - 1] + usize::from(want[r - 1].1 != got[c - 1].1))
+            };
+        }
+    }
+    let mut changes = Vec::new();
+    let mut ambiguous = false;
+    while i > 0 || j > 0 {
+        let k = i * width + j;
+        let equal = i > 0 && j > 0 && want[i - 1].1 == got[j - 1].1;
+        let both = i > 0 && j > 0 && cost[k] == cost[k - width - 1] + usize::from(!equal);
+        let omit = i > 0 && cost[k] == cost[k - width] + 1;
+        let insert = j > 0 && cost[k] == cost[k - 1] + 1;
+        ambiguous |= usize::from(both) + usize::from(omit) + usize::from(insert) > 1;
+        let edit = if both {
+            if equal {
+                Edit::Match
+            } else {
+                Edit::Replace
+            }
+        } else if omit {
+            Edit::Omit
+        } else if (j >= 2 && got[j - 2].1 == got[j - 1].1)
+            || (j < got.len() && got[j].1 == got[j - 1].1)
+        {
+            Edit::Repeat
+        } else {
+            Edit::Insert
+        };
+        let (source, expected) = if both || omit {
+            i -= 1;
+            let span = origin(&p.map.nu, want[i].0)?;
+            (Some(origin(&p.map.sn, span)?), Some(want[i].1.clone()))
+        } else {
+            (None, None)
+        };
+        let (word, heard) = if edit != Edit::Omit {
+            j -= 1;
+            (Some(got[j].0), Some(got[j].1.clone()))
+        } else {
+            (None, None)
+        };
+        changes.push(Change {
+            edit,
+            word,
+            source,
+            expected,
+            heard,
+        });
+    }
+    changes.reverse();
+    Ok(Comparison {
+        changes,
+        ambiguous,
+        times,
+        cut: checked_cut,
+        boundaries: p.boundaries.clone(),
+        source_hash: digest(&p.source),
+        pronounced_hash: digest(&p.pronounced),
+    })
+}
+
+pub struct Review<'a> {
+    pub languages: &'a [&'a str],
+    pub pronunciation_confirmed: bool,
+    pub anchors: &'a [(u32, Option<f64>)],
+    pub current_cut: Option<[f64; 2]>,
+}
+
+impl Comparison {
+    /// Lexical comparison only. Neither stress, tone nor language is established by ASR.
+    pub fn exact(&self) -> bool {
+        !self.ambiguous
+            && !self.changes.is_empty()
+            && self.changes.iter().all(|c| c.edit == Edit::Match)
+    }
+
+    /// A caller must obtain these confirmations from the reviewed recording,
+    /// not from an ASR score. Languages are the confirmed runs, in spoken order.
+    pub fn confirm(
+        &self,
+        p: &Projection,
+        plan: &LanguagePlan,
+        reading: &Reading,
+        review: Review<'_>,
+    ) -> Result<Vec<f64>, Status> {
+        let Review {
+            languages: reviewed_languages,
+            pronunciation_confirmed,
+            anchors,
+            current_cut,
+        } = review;
+        p.check(plan, reading)?;
+        if self.source_hash != digest(&p.source)
+            || self.pronounced_hash != digest(&p.pronounced)
+            || self.cut != current_cut
+        {
+            return Err(Stale);
+        }
+        if !self.exact() || !pronunciation_confirmed {
+            return Err(Inapplicable);
+        }
+        let mut languages = Vec::new();
+        for change in &self.changes {
+            let [a, b] = change.source.ok_or(Invalid)?;
+            let segment = plan.segments.iter().find(|s| s.from <= a && a < s.to);
+            let profile = segment.map_or(&plan.profile, |s| &s.profile);
+            let lang = plan.speech_at(a).effective.as_str();
+            let base = lang.split('-').next().ok_or(Invalid)?;
+            if !matches!(base, "ru" | "zh")
+                || profile.id != base
+                || profile.version != "1"
+                || plan
+                    .segments
+                    .iter()
+                    .any(|s| (a < s.from && s.from < b) || (a < s.to && s.to < b))
+            {
+                return Err(Inapplicable);
+            }
+            if languages.last() != Some(&lang) {
+                languages.push(lang);
+            }
+        }
+        if languages != reviewed_languages {
+            return Err(Inapplicable);
+        }
+        let mut result = Vec::new();
+        let mut previous = 0;
+        for &(after, t) in anchors {
+            let at = self.boundary(after, t, current_cut)?;
+            if after <= previous || result.last().is_some_and(|&x| x >= at) {
+                return Err(Invalid);
+            }
+            result.push(at);
+            previous = after;
+        }
+        Ok(result)
+    }
+
+    /// Manual times are in original file seconds; they cannot rescue lexical
+    /// errors, a stale cut, or a point inside a normalization group. No
+    /// interpolation within an ASR word, even when several Han units match.
+    pub fn boundary(
+        &self,
+        after: u32,
+        manual: Option<f64>,
+        current_cut: Option<[f64; 2]>,
+    ) -> Result<f64, Status> {
+        if current_cut != self.cut {
+            return Err(Stale);
+        }
+        if !self.exact() || self.boundaries.get(after as usize) != Some(&true) {
+            return Err(Inapplicable);
+        }
+        let k = self
+            .changes
+            .iter()
+            .rposition(|c| c.source.is_some_and(|s| s[1] == after))
+            .ok_or(Inapplicable)?;
+        let left = self.changes[k].word.ok_or(Invalid)?;
+        let right = self.changes.get(k + 1).and_then(|c| c.word);
+        if let Some(t) = manual {
+            let min = self.times[left][0];
+            let max = right.map_or_else(
+                || self.cut.map_or(self.times[left][1], |c| c[1]),
+                |r| self.times[r][1],
+            );
+            if !t.is_finite() || t <= min || t > max {
+                return Err(Invalid);
+            }
+            return Ok(t);
+        }
+        if right == Some(left) {
+            return Err(Inapplicable);
+        }
+        Ok(self.times[left][1])
+    }
+}
