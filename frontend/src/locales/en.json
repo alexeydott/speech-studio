@@ -1481,6 +1481,8 @@
     "recent": "Recent projects",
     "noProjects": "No projects yet.",
     "untitled": "Untitled",
+    "pickerLoadingDetails": "Loading project details…",
+    "pickerDetailsUnavailable": "Project details are unavailable. You can still open a project.",
     "readyOf": "{{ready}} of {{total}} voiced",
     "dictionaryBroken": "The pronunciation dictionary cannot be read: the ready count may be too low",
     "deleteProject": "Delete the project",

@@ -7,7 +7,7 @@ use crate::app::{refuse, joined};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use axum::extract::{Path as AxPath, Query, State};
+use axum::extract::{Path as AxPath, Query, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -112,19 +112,45 @@ fn summary(p: &SpeechPaths, dir: &Path, global: &std::cell::OnceCell<Vec<pron_di
     Some(card)
 }
 
+/// Read only picker identity; Serde skips all other fields without building
+/// a JSON tree or deserializing chapter, take, or dictionary data.
+fn picker_identity(dir: &Path) -> Option<Value> {
+    #[derive(serde::Deserialize)]
+    struct Identity<'a> {
+        #[serde(borrow)]
+        kind: std::borrow::Cow<'a, str>,
+        #[serde(borrow)]
+        name: std::borrow::Cow<'a, str>,
+        created: u64,
+    }
+    let file = dir.join("project.json");
+    let json = std::fs::read(&file).ok()?;
+    let header: Identity<'_> = serde_json::from_slice(&json).ok()?;
+    if header.kind != sp::KIND {
+        return None;
+    }
+    let mtime = std::fs::metadata(file).ok()?.modified().ok()?
+        .duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    Some(json!({
+        "pid": dir.file_name()?.to_str()?, "kind": header.kind, "name": header.name,
+        "created": header.created, "mtime": mtime,
+    }))
+}
 /// GET /projects — проекты Speech и Listening, новые первыми.
-pub async fn list(State(st): State<AppState>) -> Response {
+pub async fn list(State(st): State<AppState>, RawQuery(query): RawQuery) -> Response {
+    let picker = query.as_deref() == Some("view=picker");
     let p = paths(&st);
     let res = joined(tokio::task::spawn_blocking(move || {
         let global = std::cell::OnceCell::new();
         let mut out: Vec<Value> = std::fs::read_dir(&p.workspace)
-            .map(|rd| rd.flatten().map(|e| e.path()).filter(|d| d.join("project.json").is_file()).filter_map(|d| summary(&p, &d, &global)).collect())
+            .map(|rd| rd.flatten().map(|e| e.path()).filter(|d| d.join("project.json").is_file()).filter_map(|d| if picker { picker_identity(&d) } else { summary(&p, &d, &global) }).collect())
             .unwrap_or_default();
         out.sort_by_key(|v| std::cmp::Reverse(v["mtime"].as_u64().unwrap_or(0)));
         out
     })
     .await);
     match res {
+        Ok(v) if picker => Json(json!({ "view": "picker", "projects": v })).into_response(),
         Ok(v) => Json(json!({ "projects": v })).into_response(),
         Err(r) => r,
     }
@@ -1714,6 +1740,52 @@ mod summary_tests {
     use super::*;
     use crate::text::pron_dict::Entry;
 
+    #[tokio::test]
+    async fn picker_returns_shallow_identities_in_legacy_order_without_changing_details() {
+        use axum::{body::{Body, to_bytes}, http::Request};
+        use tower::ServiceExt;
+        let root = tempfile::tempdir().unwrap();
+        let state = AppState::new(root.path());
+        for (i, pid) in ["older", "newer"].iter().enumerate() {
+            let project = sp::from_text(&format!("Book {pid}"), "One block.", "Narrator");
+            crate::speech::save(&state.workspace, pid, &project).unwrap();
+            let dir = state.workspace.join(pid);
+            std::fs::OpenOptions::new().write(true).open(dir.join("project.json")).unwrap()
+                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1700000000 + i as u64))
+                .unwrap();
+            if i == 1 {
+                std::fs::write(dir.join("dictionary.json"), b"{ corrupt").unwrap();
+            }
+        }
+        let router = crate::build_router(state);
+        let read = |uri: &'static str| {
+            let r = router.clone();
+            async move {
+                let response = r.oneshot(Request::builder().uri(uri).header("host","127.0.0.1:8797").body(Body::empty()).unwrap()).await.unwrap();
+                assert!(response.status().is_success());
+                serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 64 * 1024).await.unwrap()).unwrap()
+            }
+        };
+        let details = read("/projects").await;
+        let picker = read("/projects?view=picker").await;
+        assert_eq!(picker["view"], "picker");
+        assert!(details.get("view").is_none());
+        let shown = picker["projects"].as_array().unwrap();
+        let full = details["projects"].as_array().unwrap();
+        assert_eq!(shown.len(), 2);
+        assert_eq!(full.len(), 2);
+        assert_eq!(shown[0]["pid"], "newer");
+        for (card, detailed) in shown.iter().zip(full) {
+            assert_eq!(card.as_object().unwrap().len(), 5);
+            for field in ["pid", "kind", "name", "created", "mtime"] {
+                assert_eq!(card[field], detailed[field], "{field}");
+            }
+            assert_eq!(detailed["blocks"], 1);
+            assert_eq!(detailed["ready"], 0);
+        }
+        assert!(full[0]["dictionary_error"].is_string());
+        assert_eq!(read("/projects").await, details);
+    }
     #[tokio::test]
     async fn a_project_card_counts_ready_blocks_by_the_side_dictionary() {
         let root = tempfile::tempdir().unwrap();

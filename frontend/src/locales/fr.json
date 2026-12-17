@@ -1481,6 +1481,8 @@
     "recent": "Projets récents",
     "noProjects": "Aucun projet pour l’instant.",
     "untitled": "Sans titre",
+    "pickerLoadingDetails": "Chargement des détails des projets…",
+    "pickerDetailsUnavailable": "Les détails sont indisponibles. Vous pouvez toujours ouvrir les projets.",
     "readyOf": "{{ready}} sur {{total}} en voix",
     "dictionaryBroken": "Le dictionnaire de prononciation est illisible : le nombre de passages en voix peut être sous-estimé",
     "deleteProject": "Supprimer le projet",

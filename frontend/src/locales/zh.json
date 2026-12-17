@@ -1481,6 +1481,8 @@
     "recent": "最近的项目",
     "noProjects": "还没有项目。",
     "untitled": "未命名",
+    "pickerLoadingDetails": "正在加载项目详情…",
+    "pickerDetailsUnavailable": "项目详情暂不可用，你仍然可以打开项目。",
     "readyOf": "已配音 {{ready}} / {{total}}",
     "dictionaryBroken": "发音词典无法读取：已配音计数可能偏低",
     "deleteProject": "删除项目",

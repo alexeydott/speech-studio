@@ -1481,6 +1481,8 @@
     "recent": "Proyectos recientes",
     "noProjects": "Aún no hay proyectos.",
     "untitled": "Sin título",
+    "pickerLoadingDetails": "Cargando los detalles de los proyectos…",
+    "pickerDetailsUnavailable": "Los detalles no están disponibles. Aún puedes abrir los proyectos.",
     "readyOf": "{{ready}} de {{total}} locutados",
     "dictionaryBroken": "No se puede leer el diccionario de pronunciación: el recuento de locutados puede ser menor",
     "deleteProject": "Eliminar el proyecto",
