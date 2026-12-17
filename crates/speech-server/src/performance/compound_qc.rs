@@ -109,6 +109,7 @@ fn measure(
     native_len: u32,
     rate: u32,
     [left, right]: [[f64; 2]; 2],
+    word_error_seconds: f64,
 ) -> Option<Evidence> {
     // Each native and analysis interval is rounded inwards. Never
     // promote a sub-threshold real gap by rounding either edge outwards.
@@ -124,10 +125,13 @@ fn measure(
         let result = observed.start.max(start)..observed.end.min(end);
         (!result.is_empty()).then_some(result)
     };
-    let l = convert(left)?;
-    let r = convert(right)?;
-    let gap_from = (left[1] * f64::from(rate)).ceil() as u64;
-    let gap_to = (right[0] * f64::from(rate)).floor() as u64;
+    let flank = |[start, end]: [f64; 2]| {
+        convert([start + word_error_seconds, end - word_error_seconds])
+    };
+    let l = flank(left)?;
+    let r = flank(right)?;
+    let gap_from = ((left[1] + word_error_seconds) * f64::from(rate)).ceil() as u64;
+    let gap_to = ((right[0] - word_error_seconds) * f64::from(rate)).floor() as u64;
     let gap_start = (gap_from * features::RATE as u64).div_ceil(u64::from(rate)) as usize;
     let gap_end = (gap_to * features::RATE as u64 / u64::from(rate)) as usize;
     let gap = gap_start..gap_end;
@@ -200,14 +204,27 @@ fn inspect(
     pcm: &[f32],
     sample_rate: u32,
 ) -> Report {
-    inspect_until(projection, words, pcm, sample_rate, &|| false).unwrap()
+    inspect_clock(projection, words, pcm, sample_rate, 0., &|| false).unwrap()
 }
 
+/// Persisted `checked_timings` round both edges to the nearest millisecond.
+/// Treat them as uncertain by half a millisecond before claiming an inward bound.
 pub(crate) fn inspect_until(
     projection: &Projection,
     words: &[(String, f64, f64)],
     pcm: &[f32],
     sample_rate: u32,
+    cancelled: &impl Fn() -> bool,
+) -> Result<Report, Missing> {
+    inspect_clock(projection, words, pcm, sample_rate, 0.0005, cancelled)
+}
+
+fn inspect_clock(
+    projection: &Projection,
+    words: &[(String, f64, f64)],
+    pcm: &[f32],
+    sample_rate: u32,
+    word_error_seconds: f64,
     cancelled: &impl Fn() -> bool,
 ) -> Result<Report, Missing> {
     let live = || {
@@ -282,6 +299,7 @@ pub(crate) fn inspect_until(
                     *n,
                     sample_rate,
                     words.observe_compound_words(after, compound.source)?,
+                    word_error_seconds,
                 )
             });
             let status = match &evidence {
@@ -305,6 +323,7 @@ pub(crate) fn inspect_until(
                     *n,
                     sample_rate,
                     words.observe_punctuation_words(after)?,
+                    word_error_seconds,
                 )
             });
             out.punctuation.push(Punctuation { after, evidence });
@@ -453,6 +472,7 @@ mod tests {
                 native_len,
                 rate,
                 [[0.25, 0.50], [0.70, 1.05]],
+                0.,
             );
             assert!(exact.unwrap().extended(), "{rate}");
             let sub_threshold = measure(
@@ -461,12 +481,26 @@ mod tests {
                 native_len,
                 rate,
                 [[0.25, 0.50001], [0.69999, 1.05]],
+                0.,
             );
             assert!(
                 sub_threshold.is_none(),
                 "fractional straddle is unverified at {rate}"
             );
         }
+    }
+
+    #[test]
+    fn rounded_asr_cannot_promote_an_uncertain_200ms_gap() {
+        let p = projection(TEXT, TEXT, TEXT);
+        let mut timings = words(0.7);
+        let rounded = |s: f64| (s * 1000.).round() / 1000.;
+        timings[2].2 = rounded(0.50049);
+        timings[3].1 = rounded(0.69951);
+        let pcm = signal(500..700);
+        assert_eq!(inspect(&p, &timings, &pcm, 16000).seams[0].status, Status::QuietBreak);
+        let conservative = inspect_until(&p, &timings, &pcm, 16000, &|| false).unwrap();
+        assert_eq!(conservative.seams[0].status, Status::Unverified);
     }
 
     #[test]
@@ -581,7 +615,7 @@ mod tests {
             assert_eq!(actual, c.sha256.to_ascii_lowercase());
             let (pcm, rate) = crate::audio::wavio::read_mono_f32(&c.wav).unwrap();
             let p = projection(&c.text, &c.text, &c.text);
-            let report = inspect(&p, &c.words, &pcm, rate);
+            let report = inspect_until(&p, &c.words, &pcm, rate, &|| false).unwrap();
             let wire = evidence_row(&report);
             let row = wire["seams"]
                 .as_array()
