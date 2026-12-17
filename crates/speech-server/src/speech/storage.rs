@@ -274,10 +274,14 @@ pub fn attach_dictionary(workspace: &Path, pid: &str, project: &mut SpeechProjec
 
 /// Записать проект через ревизии (кто сохранил — окно, агент, задача — узнают все окна).
 pub fn save(workspace: &Path, pid: &str, project: &SpeechProject) -> Result<(), String> {
-    save_recordings(workspace, pid, project, &[], None)
+    save_recordings(workspace, pid, project, &[], None, None)
 }
 
-fn save_recordings(workspace: &Path, pid: &str, project: &SpeechProject, staged: &[(&crate::performance::types::PerformanceSample, &[u8])], deleted: Option<(&str, &str, u64)>) -> Result<(), String> {
+pub(super) fn save_checked_revision(workspace: &Path, pid: &str, project: &SpeechProject, expected: u64) -> Result<(), String> {
+    save_recordings(workspace, pid, project, &[], None, Some(expected))
+}
+
+fn save_recordings(workspace: &Path, pid: &str, project: &SpeechProject, staged: &[(&crate::performance::types::PerformanceSample, &[u8])], deleted: Option<(&str, &str, u64)>, expected: Option<u64>) -> Result<(), String> {
     super::validation::validate(project)?;
     if !is_pid(pid) {
         return Err(format!("bad project id {pid}"));
@@ -287,7 +291,7 @@ fn save_recordings(workspace: &Path, pid: &str, project: &SpeechProject, staged:
     let dir = workspace.join(pid);
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     recover_publication(&dir)?;
-    if let Some((_,_,expected))=deleted {
+    if let Some(expected) = expected.or(deleted.map(|(_, _, revision)| revision)) {
         if crate::app::observe_revision(pid,&dir)? != expected {
             return Err("performance: stale project".into());
         }

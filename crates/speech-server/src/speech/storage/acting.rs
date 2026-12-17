@@ -162,7 +162,7 @@ pub(crate) fn save_samples(
     project: &SpeechProject,
     files: &[(&PerformanceSample, &[u8])],
 ) -> Result<(), String> {
-    save_recordings(workspace, pid, project, files, None)
+    save_recordings(workspace, pid, project, files, None, None)
 }
 
 /// The recording is not undoable. Delete only its own file after the tombstone commits.
@@ -200,6 +200,6 @@ pub(crate) fn delete_sample(
             .map(|s| s.id.clone())
             .collect();
         graph::detach(p, &keep, Availability::Deleted);
-        save_recordings(workspace, pid, &project, &[], Some((id, &asset, expected)))
+        save_recordings(workspace, pid, &project, &[], Some((id, &asset, expected)), None)
     })
 }
