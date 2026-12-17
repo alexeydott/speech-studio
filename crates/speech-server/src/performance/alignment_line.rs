@@ -335,6 +335,27 @@ pub fn preflight(
     checked: CheckedLine<'_>,
     review: Review<'_>,
 ) -> Result<Vec<f64>, Status> {
+    let comparison = compare(projection, checked.words, checked.cut, review.current_cut)?;
+    preflight_checked(
+        projection,
+        plan,
+        reading,
+        sample,
+        checked,
+        review,
+        &comparison,
+    )
+}
+
+fn preflight_checked(
+    projection: &Projection,
+    plan: &LanguagePlan,
+    reading: &Reading,
+    sample: &PerformanceSample,
+    checked: CheckedLine<'_>,
+    review: Review<'_>,
+    check: &Comparison,
+) -> Result<Vec<f64>, Status> {
     projection.check(plan, reading)?;
     sample.check()?;
     if checked.sample != sample || checked.reading != reading {
@@ -366,7 +387,6 @@ pub fn preflight(
     {
         return Err(Stale);
     }
-    let check = compare(projection, checked.words, checked.cut, review.current_cut)?;
     if !check.exact() || transcript.text.contains(['<', '[']) {
         return Err(Inapplicable);
     }
@@ -394,4 +414,190 @@ pub fn preflight(
         }
     }
     check.confirm(projection, plan, reading, review)
+}
+
+use super::super::types::{
+    line_language_plan_digest, LineAnchor, LineLexicalUnit, LineReviewContext, LineReviewEvidence,
+    LineReviewOutcome, LineReviewReceipt, LineReviewStatus, Version,
+};
+
+pub(crate) struct WitnessInput<'a> {
+    pub projection: &'a Projection,
+    pub plan: &'a LanguagePlan,
+    pub reading: &'a Reading,
+    pub sample: &'a PerformanceSample,
+    pub context: &'a LineReviewContext,
+    pub checked_context: &'a LineReviewContext,
+    pub checked: CheckedLine<'a>,
+    pub review: Review<'a>,
+    pub wav: &'a [u8],
+}
+
+#[derive(Debug)]
+pub(crate) struct WitnessFailure {
+    pub status: Status,
+    pub outcome: LineReviewOutcome,
+}
+
+fn failure(status: Status, reason: LineReviewStatus) -> WitnessFailure {
+    let reason = if status == Stale {
+        LineReviewStatus::Stale
+    } else {
+        reason
+    };
+    WitnessFailure {
+        status,
+        outcome: LineReviewOutcome {
+            schema: Version,
+            status: reason,
+        },
+    }
+}
+
+pub(crate) fn witness(
+    input: WitnessInput<'_>,
+) -> Result<(LineReviewEvidence, LineReviewReceipt), WitnessFailure> {
+    witness_checked(input, |sample, wav| {
+        wav.len() <= crate::performance::capture::MAX_BYTES
+            && crate::speech::storage::check_wav(sample, wav).is_ok()
+    })
+}
+
+pub(super) fn witness_checked(
+    input: WitnessInput<'_>,
+    verify_wav: impl FnOnce(&PerformanceSample, &[u8]) -> bool,
+) -> Result<(LineReviewEvidence, LineReviewReceipt), WitnessFailure> {
+    use LineReviewStatus::{
+        AmbiguousAlignment, LexicalMismatch, PronunciationRequired, Unavailable,
+    };
+    let WitnessInput {
+        projection,
+        plan,
+        reading,
+        sample,
+        context,
+        checked_context,
+        checked,
+        review,
+        wav,
+    } = input;
+    let unavailable = |status| failure(status, Unavailable);
+    if context != checked_context
+        || sample != checked.sample
+        || reading != checked.reading
+        || context.audio != sample.audio
+        || context.sample_id != sample.id
+        || context.sample_rev != sample.rev
+        || context.original != reading.original
+        || context.selected != reading.selected
+        || context.prepared_digest != reading.prepared_digest
+        || context.language_plan_digest != line_language_plan_digest(plan).map_err(unavailable)?
+    {
+        return Err(unavailable(Stale));
+    }
+    if context.project_id.trim().is_empty() || context.block_id.trim().is_empty() {
+        return Err(unavailable(Invalid));
+    }
+    projection.check(plan, reading).map_err(unavailable)?;
+    sample.check().map_err(unavailable)?;
+    if sample.purpose != Purpose::Line
+        || sample.availability != Availability::Available
+        || !sample.consent
+    {
+        return Err(unavailable(Inapplicable));
+    }
+    if sample.reading.as_ref() != Some(&reading.selected) {
+        return Err(unavailable(Stale));
+    }
+    let transcript = sample
+        .transcript
+        .as_ref()
+        .filter(|t| t.confirmed && t.rev > 0)
+        .ok_or_else(|| unavailable(Inapplicable))?;
+    if context.transcript_rev != transcript.rev
+        || context.transcript_digest != digest(&transcript.text)
+    {
+        return Err(unavailable(Stale));
+    }
+    if !verify_wav(sample, wav) {
+        return Err(unavailable(Stale));
+    }
+    let comparison =
+        compare(projection, checked.words, checked.cut, review.current_cut).map_err(unavailable)?;
+    let ts = units(&transcript.text);
+    if comparison.ambiguous {
+        return Err(failure(Inapplicable, AmbiguousAlignment));
+    }
+    if checked.words.is_empty() || ts.is_empty() {
+        return Err(unavailable(Inapplicable));
+    }
+    if !comparison.exact()
+        || transcript.text.contains(['<', '['])
+        || !ts
+            .iter()
+            .map(|(_, s)| s.as_str())
+            .eq(comparison.changes.iter().filter_map(|c| c.heard.as_deref()))
+    {
+        return Err(failure(Inapplicable, LexicalMismatch));
+    }
+    if !review.pronunciation_confirmed {
+        return Err(failure(Inapplicable, PronunciationRequired));
+    }
+    for &(after, manual) in review.anchors {
+        comparison
+            .boundary(after, manual, review.current_cut)
+            .map_err(|status| failure(status, AmbiguousAlignment))?;
+    }
+    let anchors = review.anchors;
+    let seconds = preflight_checked(
+        projection,
+        plan,
+        reading,
+        sample,
+        checked,
+        review,
+        &comparison,
+    )
+    .map_err(unavailable)?;
+    let to_frame = |sec: f64| -> Result<u32, WitnessFailure> {
+        let n = (sec * f64::from(sample.audio.sample_rate)).round();
+        if !n.is_finite() || n < f64::from(sample.audio.from) || n > f64::from(sample.audio.to) {
+            return Err(unavailable(Invalid));
+        }
+        Ok(n as u32)
+    };
+    let units = comparison
+        .changes
+        .into_iter()
+        .zip(ts)
+        .map(|(c, (transcript, _))| {
+            let source = c.source.ok_or_else(|| unavailable(Invalid))?;
+            let [a, b] = comparison.times[c.word.ok_or_else(|| unavailable(Invalid))?];
+            Ok(LineLexicalUnit {
+                source,
+                transcript,
+                frames: [to_frame(a)?, to_frame(b)?],
+                speech_lang: plan.speech_at(source[0]).effective.clone(),
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let anchors = anchors
+        .iter()
+        .zip(seconds)
+        .map(|(&(after, _), at)| {
+            Ok(LineAnchor {
+                after,
+                frame: to_frame(at)?,
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let receipt = LineReviewReceipt {
+        schema: Version,
+        context: context.clone(),
+        units,
+        pronunciation_confirmed: true,
+        anchors,
+    };
+    let evidence = LineReviewEvidence::from_server_review(receipt.clone()).map_err(unavailable)?;
+    Ok((evidence, receipt))
 }

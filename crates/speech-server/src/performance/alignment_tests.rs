@@ -568,4 +568,139 @@ fn m2_line_preflight_checks_selected_translation_live_review_and_original_slice(
         ),
         Err(Inapplicable)
     );
+
+    use super::super::types::{line_language_plan_digest, LineReviewContext, LineReviewStatus};
+    use line::{witness_checked, WitnessInput};
+    let transcript = sample.transcript.as_ref().unwrap();
+    let context = LineReviewContext {
+        project_id: "test".into(),
+        block_id: "b1".into(),
+        sample_id: sample.id.clone(),
+        sample_rev: sample.rev,
+        audio: sample.audio.clone(),
+        transcript_rev: transcript.rev,
+        transcript_digest: digest(&transcript.text),
+        original: reading.original.clone(),
+        selected: reading.selected.clone(),
+        prepared_digest: reading.prepared_digest.clone(),
+        language_plan_digest: line_language_plan_digest(&plan).unwrap(),
+        language_plan_rev: 4,
+    };
+    let witness = |now: &LineReviewContext,
+                   observed: &LineReviewContext,
+                   words: &[(String, f64, f64)],
+                   pronunciation_confirmed,
+                   manual,
+                   audio_ok| {
+        witness_checked(
+            WitnessInput {
+                projection: &p,
+                plan: &plan,
+                reading: &reading,
+                sample: &sample,
+                context: now,
+                checked_context: observed,
+                checked: CheckedLine {
+                    sample: &sample,
+                    reading: &reading,
+                    words,
+                    cut,
+                },
+                review: Review {
+                    languages: &["ru", "zh-Hans"],
+                    pronunciation_confirmed,
+                    anchors: &[(13, manual)],
+                    current_cut: cut,
+                },
+                wav: &[42],
+            },
+            |bound, bytes| audio_ok && bound == &sample && bytes == [42],
+        )
+    };
+    let (sealed, receipt) = witness(&context, &context, &words, true, Some(1.95), true).unwrap();
+    assert_eq!(sealed.revalidate(&context), Ok(&receipt));
+    assert_eq!(receipt.units.len(), 6);
+    assert_eq!(receipt.units[2].source, [11, 12]);
+    assert_eq!(receipt.units[2].transcript, [11, 12]);
+    assert_eq!(receipt.units[2].frames, [1400, 2400]);
+    assert_eq!(receipt.anchors[0].frame, 1950);
+    let bad = |check: Result<_, line::WitnessFailure>| {
+        let e = check.unwrap_err();
+        (e.status, e.outcome.status)
+    };
+    let mut new = context.clone();
+    new.language_plan_rev += 1;
+    assert_eq!(
+        bad(witness(&new, &context, &words, true, Some(1.95), true)),
+        (Stale, LineReviewStatus::Stale)
+    );
+    assert_eq!(
+        bad(witness(&context, &context, &words, true, Some(1.95), false)),
+        (Stale, LineReviewStatus::Stale)
+    );
+    assert_eq!(
+        bad(witness(&context, &context, &words, false, Some(1.95), true)),
+        (Inapplicable, LineReviewStatus::PronunciationRequired)
+    );
+    assert_eq!(
+        bad(witness(&context, &context, &words, true, None, true)),
+        (Inapplicable, LineReviewStatus::AmbiguousAlignment)
+    );
+    let wrong = [
+        ("Он не ответил".into(), 0.5, 1.2),
+        ("明天回来".into(), 1.4, 2.4),
+    ];
+    assert_eq!(
+        bad(witness(&context, &context, &wrong, true, Some(1.95), true)),
+        (Inapplicable, LineReviewStatus::LexicalMismatch)
+    );
+
+    use sha2::{Digest, Sha256};
+    let mut wav = std::io::Cursor::new(Vec::new());
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: sample.audio.sample_rate,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut writer = hound::WavWriter::new(&mut wav, spec).unwrap();
+    let mut hash = Sha256::new();
+    hash.update(b"pcm_s16le_mono\0");
+    hash.update(spec.sample_rate.to_le_bytes());
+    for i in 0..sample.audio.to {
+        writer.write_sample(i as i16).unwrap();
+        hash.update((i as i16).to_le_bytes());
+    }
+    writer.finalize().unwrap();
+    let mut sample = sample.clone();
+    sample.audio.hash = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    let mut context = context.clone();
+    context.audio = sample.audio.clone();
+    let real = |bytes: &[u8]| {
+        line::witness(WitnessInput {
+            projection: &p,
+            plan: &plan,
+            reading: &reading,
+            sample: &sample,
+            context: &context,
+            checked_context: &context,
+            checked: CheckedLine {
+                sample: &sample,
+                reading: &reading,
+                words: &words,
+                cut,
+            },
+            review: Review {
+                languages: &["ru", "zh-Hans"],
+                pronunciation_confirmed: true,
+                anchors: &[(13, Some(1.95))],
+                current_cut: cut,
+            },
+            wav: bytes,
+        })
+    };
+    let mut bytes = wav.into_inner();
+    assert_eq!(real(&bytes).unwrap().1.anchors[0].frame, 1950);
+    *bytes.last_mut().unwrap() ^= 1;
+    assert_eq!(bad(real(&bytes)), (Stale, LineReviewStatus::Stale));
 }
