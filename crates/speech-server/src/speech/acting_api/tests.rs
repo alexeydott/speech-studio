@@ -1811,6 +1811,7 @@ async fn prosody_http_checks_revealed_take_from_real_comparison_without_publishi
             qc: Some(crate::audio::qc::Check {
                 text_checked: true,
                 passed: true,
+                heard: "A short line.".into(),
                 timed: synthetic_timing.clone(),
                 timing_proof: crate::audio::qc::timing_proof(&sha, "en", &synthetic_timing),
                 ..Default::default()

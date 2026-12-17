@@ -221,6 +221,14 @@ fn observed_words(check: &qc::Check, duration: f64) -> bool {
         })
 }
 
+fn exact_observed_words(check: &qc::Check, spoken: &str, lang: &str) -> bool {
+    let expected = qc::normalize_in(spoken, lang);
+    let timed = check.timed.iter().map(|word| word.0.as_str()).collect::<Vec<_>>().join(" ");
+    !expected.is_empty()
+        && expected == qc::normalize_in(&check.heard, lang)
+        && expected == qc::normalize_in(&timed, lang)
+}
+
 fn exact_reading(
     p: &SpeechPaths,
     project: &SpeechProject,
@@ -287,7 +295,7 @@ fn run_bound(
     let Some(check) = take
         .qc
         .as_ref()
-        .filter(|check| check.ok() && check.text_checked && check.timing_proof.is_some())
+        .filter(|check| check.text_checked && check.timing_proof.is_some())
     else {
         return unavailable("freshTimingRequired");
     };
@@ -311,7 +319,11 @@ fn run_bound(
         return Err(changed());
     }
     let duration = pcm.len() as f64 / f64::from(rate);
+    // The purpose is to explain existing sound defects, not require an
+    // already-approved take. Neither sound flags nor similarity grant or
+    // revoke trust in the exact lexical evidence for this timing proof.
     if !observed_words(check, duration)
+        || !exact_observed_words(check, &take.spoken, &lang)
         || qc::timing_proof(&digest, &lang, &check.timed).as_ref() != check.timing_proof.as_ref()
     {
         return unavailable("freshTimingRequired");
@@ -418,7 +430,10 @@ mod tests {
         let proof = qc::timing_proof(&original, "en", &timings).unwrap();
         take.qc = Some(qc::Check {
             text_checked: true,
-            passed: true,
+            passed: false,
+            issues: vec!["gap".into()],
+            similar: Some(false),
+            heard: "A short line.".into(),
             timed: timings,
             ..Default::default()
         });
@@ -454,6 +469,16 @@ mod tests {
         assert_eq!(revision, rev());
         assert!(!p.workspace.join(pid).join("director-review").exists());
         assert!(run(&p, pid, &id, request(revision + 1)).is_err());
+
+        let mut mismatch = project.clone();
+        let mismatched_check = mismatch.chapters[0].blocks[0].takes[0].qc.as_mut().unwrap();
+        mismatched_check.heard = "A different line.".into();
+        mismatched_check.timed[1].0 = "different".into();
+        mismatched_check.timing_proof = qc::timing_proof(&original, "en", &mismatched_check.timed);
+        storage::save(&p.workspace, pid, &mismatch).unwrap();
+        assert_eq!(run(&p, pid, &id, request(rev())).unwrap()["reason"], "freshTimingRequired");
+        storage::save(&p.workspace, pid, &project).unwrap();
+        let revision = rev();
 
         // Shape of the only artifact the comparison writer creates. A
         // previous accept marker or frontend claim cannot authorize a report.
