@@ -19,7 +19,11 @@ it("requires opt-in capability, explicit rows and a trusted audition start", asy
     batch_plan_id:"preview",revision:7,rows:[{blockId:"a",staleHistory:true,outcome:{status:"ready",plan_id:"p",losses:["loss"],cost:1}}],
   })),start:vi.fn()};
   const draw = (actions?: BatchActions) => act_(() => mounted.render(createElement(BatchAuditions,{pid:"p",project,actions,visible:true,onJump:vi.fn()})));
-  const selected = (label: string) => [...el.querySelectorAll("label")].find(item => item.textContent?.includes(label))?.querySelector("input")!;
+  const selected = (label: string) => {
+    const input = [...el.querySelectorAll("label")].find(item => item.textContent?.includes(label))?.querySelector("input");
+    if (!input) throw new Error("Test checkbox missing: " + label);
+    return input;
+  };
   const button = (label: string) => [...el.querySelectorAll("button")].find(b => b.textContent === label)!;
   try {
     await draw();
