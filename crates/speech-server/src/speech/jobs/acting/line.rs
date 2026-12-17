@@ -16,6 +16,8 @@ pub(super) struct PauseMeasurement {
     pub inserted_ms: u32,
     pub final_ms: Option<u32>,
     #[serde(skip)]
+    dry_frames: usize,
+    #[serde(skip)]
     inserted_frames: Option<[usize; 2]>,
 }
 
@@ -26,6 +28,17 @@ const ASR_TOLERANCE_MS: f64 = 100.;
 fn gap_matches_target(actual_ms: f64, target_ms: u32) -> bool {
     // Seconds-to-ms conversion must not reject an exact boundary on roundoff.
     (actual_ms - f64::from(target_ms)).abs() <= ASR_TOLERANCE_MS + 1e-9
+}
+
+fn pause_frames_for_edit(dry_frames: usize, target_ms: u32) -> usize {
+    // A measured natural gap that already satisfies final QC does not
+    // need a splice point, and is still checked after any other edits.
+    let dry_ms = dry_frames as f64 * 1000. / f64::from(SR);
+    if dry_frames > 0 && gap_matches_target(dry_ms, target_ms) {
+        0
+    } else {
+        (target_ms as usize * SR as usize / 1000).saturating_sub(dry_frames)
+    }
 }
 
 /// A recognizer may give a comma its own duration. The comma remains in the
@@ -194,7 +207,8 @@ pub(super) fn apply(
             return Err(unsupported());
         }
         last = b;
-        let need = (goal.ms as usize * SR as usize / 1000).saturating_sub(b - a);
+        let dry_frames = b - a;
+        let need = pause_frames_for_edit(dry_frames, goal.ms);
         let inserted_frames = if need > 0 {
             // Refuse to cut breath/noise tails or fabricate a boundary using ASR alone.
             let quiet = SR as usize / 50;
@@ -221,9 +235,10 @@ pub(super) fn apply(
         measured.push(PauseMeasurement {
             after: goal.after,
             target_ms: goal.ms,
-            dry_ms: ms(b - a),
+            dry_ms: ms(dry_frames),
             inserted_ms: ms(need),
             final_ms: None,
+            dry_frames,
             inserted_frames,
         });
     }
@@ -481,23 +496,26 @@ impl Line {
                 || goal.ms != m.target_ms
                 || goal.ms == 0
                 || goal.ms > PAUSE_LIMIT_MS
-                || m.target_ms.saturating_sub(m.dry_ms).abs_diff(m.inserted_ms) > 1
                 || m.inserted_ms > PAUSE_LIMIT_MS
                 || m.final_ms.is_some()
             {
                 return Err(stale());
             }
+            let need = pause_frames_for_edit(m.dry_frames, goal.ms);
             match m.inserted_frames {
                 Some([a, b])
                     if a >= previous_end
                         && b > a
+                        && b - a == need
                         && b as f64 <= take.duration * f64::from(SR) + 0.5
                         && ((b - a) as f64 * 1000. / f64::from(SR)).round() as u32
                             == m.inserted_ms =>
                 {
                     previous_end = b;
                 }
-                None if m.inserted_ms == 0 => {}
+                // Unchanged gaps receive no edit authority; final_check
+                // still verifies every boundary against the exact reading.
+                None if m.inserted_ms == 0 && need == 0 => {}
                 _ => return Err(stale()),
             }
             total = total.checked_add(m.inserted_ms).ok_or_else(stale)?;
@@ -628,6 +646,29 @@ mod tests {
             0
         );
     }
+    #[test]
+    fn leaves_within_tolerance_dry_pause_unchanged_without_editing_sound() {
+        let (p, mut audio, words) = fixture();
+        audio.fill(0.01); // No acoustically safe splice point.
+        let original = audio.clone();
+        let under = PauseGoal { after: 3, ms: 350 }; // Measured gap 250 ms.
+        let exact = apply(&p, &[under], &mut audio, &words).unwrap();
+        assert_eq!((exact[0].dry_ms, exact[0].inserted_ms), (250, 0));
+        assert_eq!(audio, original);
+        let outside = PauseGoal { after: 3, ms: 351 };
+        assert!(apply(&p, &[outside], &mut audio, &words).is_err());
+        assert_eq!(audio, original);
+    }
+
+    #[test]
+    fn touching_word_times_are_not_a_natural_gap() {
+        let (p, mut audio, mut words) = fixture();
+        words[1].1 = words[0].2;
+        let before = audio.clone();
+        assert!(apply(&p, &[PauseGoal { after: 3, ms: 75 }], &mut audio, &words).is_err());
+        assert_eq!(audio, before);
+    }
+
     #[test]
     fn refuses_unquiet_missing_or_overlapping_words_without_editing() {
         let (p, mut audio, words) = fixture();
