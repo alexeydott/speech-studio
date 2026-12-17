@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { BASE, api, ApiError, JobCancelledError, type VoiceEntry } from "../../lib/api";
 import { comparisonPosition, comparisonStart, directorApi, type AcceptedTake, type CompareMode, type Comparison } from "../../lib/directorReview";
@@ -32,6 +32,7 @@ function blindOrder(sides: Side[]): Side[] {
 }
 
 type CompareProps = {
+  actingLeaseNotice?: ReactNode;
   controlPair?: AuditionPair; audition?: number; pid: string; block: Block; previous?: { block: string; take: number; text: string }; voices: VoiceEntry[]; language: string; engine: string; baselineChapter?: string; onClose: () => void;
   flush: () => Promise<void>; onAccepted: (take: AcceptedTake) => void; onRefresh: () => void;
 };
@@ -42,12 +43,12 @@ export default function DirectorCompare(props: CompareProps) {
 
 function CompareDialog(props: CompareProps) {
   const [reviewBook, setReviewBook] = useState(false);
-  if (props.controlPair && !reviewBook) return <ControlPair pid={props.pid} pair={props.controlPair} block={props.block}
+  if (props.controlPair && !reviewBook) return <ControlPair actingLeaseNotice={props.actingLeaseNotice} pid={props.pid} pair={props.controlPair} block={props.block}
     close={props.onClose} compare={() => setReviewBook(true)} />;
   return <Compare {...props} />;
 }
 
-function Compare({ controlPair, audition, pid, block, previous, voices, language, engine, baselineChapter, flush, onClose, onAccepted, onRefresh }: CompareProps) {
+function Compare({ actingLeaseNotice, controlPair, audition, pid, block, previous, voices, language, engine, baselineChapter, flush, onClose, onAccepted, onRefresh }: CompareProps) {
   const { t, i18n } = useTranslation();
   const help = useActingHelp("history","first","pair","approve","source");
   const jevHelp = useActingHelp("jev");
@@ -277,6 +278,7 @@ function Compare({ controlPair, audition, pid, block, previous, voices, language
         <div className="min-w-0 flex-1"><h2 id="director-compare-title" className="font-semibold">{t("directorReview.compareTitle")}</h2><p className="text-xs text-[var(--color-muted)] truncate">{block.speaker} · {block.text}</p></div>
         <button title={t("a11y.close")} className={reviewButton} onClick={onClose} disabled={busy}>{t("a11y.close")}</button>
       </header>
+      {actingLeaseNotice}
       {acting && <ActingHelpNotes help={help} visible={assisted ? undefined : first ? "first" : pair?.reattestCompare ? "history" : "approve"} />}
       {acting && !blind && <ActingSource source={acting.source} previous={acting.previous} masked={!!block.match_previous && !!block.own_ref?.file} reason={acting.unavailable} />}
       {previous && !blind && !assisted && !baselineChapter && <section className="space-y-1 rounded border border-[var(--color-border)] p-2 text-xs">

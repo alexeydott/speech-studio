@@ -1,6 +1,6 @@
 import type { VoiceEntry } from "../../lib/api";
 import { reviewedReferenceCard } from "../../lib/performance/referenceReview";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { AudioLines, X } from "lucide-react";
 import { named } from "../../lib/a11y";
@@ -17,8 +17,9 @@ import TagPalette from "./TagPalette";
 const field = "w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-2 text-sm focus:border-[var(--color-accent)]";
 const suggestions = ["calm", "tense", "warm", "low", "bright", "rough"] as const;
 
-export default function DeliveryDialog({ initialActingPane, proposal, pid, onCompare, block, engine, voice, voiceEntry, continuation, number, onApply, onClose }: {
+export default function DeliveryDialog({ initialActingPane, actingLeaseNotice, proposal, pid, onCompare, block, engine, voice, voiceEntry, continuation, number, onApply, onClose }: {
   initialActingPane?: "style" | "line";
+  actingLeaseNotice?: ReactNode;
   proposal?: Extract<ProposalDestination, {pane:"delivery"}>;
   pid: string; onCompare: (take: number, pair?: AuditionPair) => void;
   block?: Block; engine: string; voice: string | null; voiceEntry?: VoiceEntry; continuation?: boolean; number: number;
@@ -45,7 +46,8 @@ export default function DeliveryDialog({ initialActingPane, proposal, pid, onCom
   if (text !== start.block?.text) patch.text = text;
   if (direction !== start.block?.direction && allowsDirection) patch.direction = direction;
   if (fx !== (start.block?.fx ?? "")) patch.fx = fx;
-  const canApply = block?.review !== "approved" && !scope?.protectedBlock && !changed && text.trim().length > 0 && Object.keys(patch).length > 0;
+  const protectedBlock = !!scope?.protectedBlock || block?.review === "approved" || block?.approved_take != null;
+  const canApply = !protectedBlock && !changed && text.trim().length > 0 && Object.keys(patch).length > 0;
   useEscapeLayer(onClose);
   return (
     <div className="fixed inset-0 z-[80] grid place-items-center glass-scrim anim-fade">
@@ -58,7 +60,8 @@ export default function DeliveryDialog({ initialActingPane, proposal, pid, onCom
           <button type="button" onClick={onClose} className="p-1.5 rounded-md hover:bg-[var(--color-surface-2)]" {...named(t("a11y.close"))}><X size={16} /></button>
         </div>
         <div className="overflow-y-auto px-5 py-4 space-y-4 text-xs">
-          <fieldset className="space-y-4" disabled={scope?.protectedBlock || block?.review === "approved"}>
+          {actingLeaseNotice}
+          <fieldset className="space-y-4" disabled={protectedBlock}>
           <div className="space-y-1.5">
             <label className="font-medium" htmlFor="delivery-words">{t("speech.blockText", { n: index })}</label>
             <textarea id="delivery-words" ref={input} rows={3} autoFocus onChange={(e) => setText(e.target.value)}

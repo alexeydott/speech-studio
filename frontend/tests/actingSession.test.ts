@@ -3,8 +3,10 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { useActingSession } from "../src/lib/performance/session";
 import { actingTransport as defaultTransport, type ActingTransport } from "../src/lib/performance/transport";
-import { speechProject } from "./support/factories";
+import DeliveryDialog from "../src/components/speech/DeliveryDialog";
+import { block, speechProject } from "./support/factories";
 import { act_ } from "./support/mount";
+vi.mock("../src/lib/engines", () => ({ useEngines: () => [] }));
 
 it("keeps the editor lease across revision refresh and closes it once on pagehide", async () => {
   let revision = 1;
@@ -93,4 +95,33 @@ it.each(["command","reload"] as const)("expires a lease without keepalive or aut
     fetch.mockRestore();
     vi.useRealTimers();
   }
+});
+
+it("lets the person reset inside Delivery without discarding text or enabling a protected take", async () => {
+  const box = document.createElement("div"), root = createRoot(box);
+  const draft = block("b","Original words.");
+  const approved = block("c","Protected words.",{approved_take: 1});
+  const save = vi.fn(), reset = vi.fn();
+  const notice = createElement("button",{type:"button",onClick:reset},"New session");
+  const draw = (locked: boolean, show: boolean) => act_(() => root.render(createElement(DeliveryDialog,{
+    key:locked ? approved.id : draft.id,pid:"project",block:locked ? approved : draft,engine:"",voice:null,number:1,
+    actingLeaseNotice:show ? notice : undefined,onCompare:vi.fn(),onApply:save,onClose:vi.fn(),
+  })));
+  const words = () => box.querySelector<HTMLTextAreaElement>("#delivery-words")!;
+  try {
+    await draw(false,false);
+    await act_(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")?.set?.call(words(),"Uncommitted words.");
+      words().dispatchEvent(new Event("input",{bubbles:true}));
+    });
+    await draw(false,true);
+    const button = [...box.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(x => x.textContent === "New session")!;
+    expect(words().value).toBe("Uncommitted words.");
+    await act_(() => button.click());
+    expect(reset).toHaveBeenCalledOnce();
+    expect(save).not.toHaveBeenCalled();
+    await draw(true,true);
+    expect(words().closest("fieldset")?.disabled).toBe(true);
+    expect(box.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
+  } finally { await act_(() => root.unmount()); }
 });

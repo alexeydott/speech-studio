@@ -1743,17 +1743,18 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
   const waiting = !playing && queue.length > 0;
   const menuItem = "w-full inline-flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-[var(--color-surface-2)] text-left";
   const bar = "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--color-border)] text-[12px] font-medium hover:border-[var(--color-accent)] disabled:opacity-40 transition-colors";
+  const actingLeaseNotice = acting.expired ? <section className="space-y-1 rounded border border-[var(--color-border)] p-2 text-xs">
+    <p role="status">{t("styleEditor.leaseExpired")}</p>
+    <button type="button" className="rounded border border-[var(--color-border)] px-2 py-1"
+      title={t("styleEditor.leaseExpired")} {...PERSON_ONLY} disabled={!acting.canReset}
+      onClick={e => { if (byPerson(e)) acting.reset(); }}>{t("styleEditor.newLease")}</button>
+  </section> : null;
   return (
     <ActingContext.Provider value={acting.value}>
     <main className="flex-1 min-h-0 flex flex-col" data-mcp-page={`Speech: ${project.name}`}>
       {acting.styleUndo && <StyleUndoNotice notice={acting.styleUndo} />}
       <AgentProposals pid={pid} project={project} actions={acting.value?.proposals} canOpen={canOpenActingDestination} open={openActingDestination} />
-      {acting.expired && <section className="mx-5 my-2 space-y-1 rounded border border-[var(--color-border)] p-2 text-xs">
-        <p role="status">{t("styleEditor.leaseExpired")}</p>
-        <button type="button" className="rounded border border-[var(--color-border)] px-2 py-1"
-          title={t("styleEditor.leaseExpired")} {...PERSON_ONLY} disabled={!acting.canReset}
-          onClick={e => { if (byPerson(e)) acting.reset(); }}>{t("styleEditor.newLease")}</button>
-      </section>}
+      {!delivery && !directorCompare && actingLeaseNotice && <div className="mx-5 my-2">{actingLeaseNotice}</div>}
       {!acting.expired && acting.error && <p role="status" className="px-3 text-xs text-[var(--color-warn)]">{t("styleEditor.unavailable")}</p>}
       <div className="flex flex-wrap lg:flex-nowrap items-center gap-x-2 gap-y-2 px-3 md:px-5 py-2.5 border-b border-[var(--color-border)] bg-[var(--color-surface)]/60">
         <button onClick={onBack} className="grid place-items-center w-9 h-9 rounded-md text-[var(--color-muted)] hover:text-[var(--color-text)]" {...named(t("speech.allProjects"))}><ArrowLeft size={16} /></button>
@@ -2107,7 +2108,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
       )}
       {directorCompare && (() => {
         const block = blockList(project).find((b) => b.id === directorCompare.block);
-        return block && <DirectorCompare controlPair={directorCompare.pair} audition={directorCompare.audition} key={block.id} pid={pid} block={block} previous={previousForMatch(project, block.id)} voices={library?.voices ?? []} flush={flush}
+        return block && <DirectorCompare actingLeaseNotice={actingLeaseNotice} controlPair={directorCompare.pair} audition={directorCompare.audition} key={block.id} pid={pid} block={block} previous={previousForMatch(project, block.id)} voices={library?.voices ?? []} flush={flush}
           language={targetReferenceLanguage(reviewLanguage(project, block), project.settings.lang)} engine={engineOf(project, block)}
           baselineChapter={directorCompare.baselineChapter} onClose={() => setDirectorCompare(null)}
           onAccepted={(take: AcceptedTake) => edit((p) => { const at = locate(p, directorCompare.block); if (at) Object.assign(p.chapters[at[0]].blocks[at[1]], take); return p; })}
@@ -2116,7 +2117,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
       {quality && <QualityReport pid={pid} blocks={blocks} onClose={() => setQuality(false)} onChanged={reload} onJump={(id) => { setSelected([id]); revealBlock(id); }} />}
       {linting && <LintDialog pid={pid} blocks={blocks} onClose={() => setLinting(false)} onJump={(id) => { setSelected([id]); revealBlock(id); }} />}
       {exporting && <ExportDialog pid={pid} project={project} onChange={edit} flush={flush} onClose={() => setExporting(false)} onVoiceMissing={(ids) => { setExporting(false); void runSynth({ ids, force: true }); }} onDone={(file) => { setExported(true); pushActivity(t("speech.exported", { file }), "done"); }} />}
-      {delivery && <DeliveryDialog proposal={proposalDelivery} pid={pid} onCompare={(audition, pair) => { setProposalDelivery(undefined); setDelivery(null); setDirectorCompare({ block: delivery, audition, pair }); }} key={delivery} block={deliveryBlock} number={(blockIndex.get(delivery) ?? 0) + 1}
+      {delivery && <DeliveryDialog actingLeaseNotice={actingLeaseNotice} proposal={proposalDelivery} pid={pid} onCompare={(audition, pair) => { setProposalDelivery(undefined); setDelivery(null); setDirectorCompare({ block: delivery, audition, pair }); }} key={delivery} block={deliveryBlock} number={(blockIndex.get(delivery) ?? 0) + 1}
         engine={deliveryBlock ? engineOf(project, deliveryBlock) : ""} voice={deliveryBlock ? voiceOf(project, deliveryBlock) : null} continuation={project.settings.continuation}
         voiceEntry={deliveryBlock ? library?.voices.find(v => v.name === voiceOf(project, deliveryBlock)) : undefined}
         onClose={() => { setProposalDelivery(undefined); setDelivery(null); }} onApply={(change) => {

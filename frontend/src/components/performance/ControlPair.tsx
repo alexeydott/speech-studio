@@ -1,12 +1,13 @@
 import { useActingHelp } from "../../lib/performance/actingHelp";
 import { ActingHelpNotes } from "./ActingHelp";
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { AuditionPair } from "../../lib/performance/editor";
 import { speechApi, type Block } from "../../lib/speech";
 import { reviewButton } from "../speech/directorReviewUi";
 
-export default function ControlPair({ pid, block, pair, close, compare }: {
+export default function ControlPair({ actingLeaseNotice, pid, block, pair, close, compare }: {
+  actingLeaseNotice?: ReactNode;
   pid: string; block: Block; pair: AuditionPair; close: () => void; compare: () => void;
 }) {
   const help = useActingHelp("pair", "approve");
@@ -23,6 +24,7 @@ export default function ControlPair({ pid, block, pair, close, compare }: {
   return <div role="dialog" aria-modal="true" aria-labelledby="acting-pair-title" className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-3">
     <section className="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 space-y-3">
       <h2 id="acting-pair-title">{t("actingPair.title")}</h2>
+      {actingLeaseNotice}
     <ActingHelpNotes help={help} visible="pair" />
       <p>{t(`actingPair.${pair.mode}`)}</p>
       {!ready && <p role="status">{t("actingPair.wait")}</p>}
