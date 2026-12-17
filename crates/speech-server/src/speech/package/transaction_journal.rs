@@ -5,23 +5,23 @@ use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-pub(super) const SCHEMA: u32 = 1;
+pub(crate) const SCHEMA: u32 = 1;
 const MAX_RECORD: usize = 1024 * 1024;
 const MAX_VOICES: usize = 4096;
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 #[serde(transparent)]
-pub(super) struct Id(String);
+pub(crate) struct Id(String);
 
 impl Id {
-    pub(super) fn as_str(&self) -> &str {
+    pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self(uuid::Uuid::new_v4().simple().to_string())
     }
 
-    pub(super) fn validate(&self) -> io::Result<()> {
+    pub(crate) fn validate(&self) -> io::Result<()> {
         let id = uuid::Uuid::parse_str(&self.0).map_err(|_| invalid("invalid object ID"))?;
         if id.get_version_num() != 4
             || id.get_variant() != uuid::Variant::RFC4122
@@ -35,21 +35,21 @@ impl Id {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct ArtifactReceipt {
-    pub(super) id: Id,
-    pub(super) bytes: u64,
-    pub(super) sha256: [u8; 32],
+pub(crate) struct ArtifactReceipt {
+    pub(crate) id: Id,
+    pub(crate) bytes: u64,
+    pub(crate) sha256: [u8; 32],
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Manifest {
-    pub(super) schema: u32,
-    pub(super) tx: Id,
+pub(crate) struct Manifest {
+    pub(crate) schema: u32,
+    pub(crate) tx: Id,
     // These are store-relative object IDs; no journal input composes file paths
     // other than the validated transaction ID in the journal's own directory.
-    pub(super) workspace_project: ArtifactReceipt,
-    pub(super) library_voices: Vec<ArtifactReceipt>,
+    pub(crate) workspace_project: ArtifactReceipt,
+    pub(crate) library_voices: Vec<ArtifactReceipt>,
 }
 
 impl Manifest {
@@ -76,7 +76,7 @@ impl Manifest {
 }
 
 #[derive(Debug, Eq, PartialEq)]
-pub(super) enum Decision {
+pub(crate) enum Decision {
     Absent,
     Prepared(Manifest),
     Committed(Manifest),
@@ -99,14 +99,14 @@ fn reparse(metadata: &Metadata) -> bool {
     }
 }
 
-pub(super) struct Journal {
+pub(crate) struct Journal {
     root: PathBuf,
 }
 
 impl Journal {
     // Requires an already provisioned app-owned private directory; callers
     // must protect its ancestors and require a supported local filesystem.
-    pub(super) fn open(root: &Path) -> io::Result<Self> {
+    pub(crate) fn open(root: &Path) -> io::Result<Self> {
         let metadata = fs::symlink_metadata(root)?;
         if !metadata.is_dir() || reparse(&metadata) {
             return Err(invalid("journal root is not a private directory"));
@@ -181,7 +181,7 @@ impl Journal {
         }
     }
 
-    pub(super) fn decision(&self, tx: &Id) -> io::Result<Decision> {
+    pub(crate) fn decision(&self, tx: &Id) -> io::Result<Decision> {
         let _lock = self.lock(true)?;
         self.decision_locked(tx)
     }
@@ -202,7 +202,7 @@ impl Journal {
         )
     }
 
-    pub(super) fn prepare(&self, manifest: &Manifest) -> io::Result<()> {
+    pub(crate) fn prepare(&self, manifest: &Manifest) -> io::Result<()> {
         manifest.validate(&manifest.tx)?;
         let _lock = self.lock(false)?;
         match self.decision_locked(&manifest.tx)? {
@@ -219,7 +219,7 @@ impl Journal {
         }
     }
 
-    pub(super) fn commit(
+    pub(crate) fn commit(
         &self,
         tx: &Id,
         verify_seal: impl FnOnce(&Manifest) -> io::Result<()>,
@@ -241,7 +241,7 @@ impl Journal {
         }
     }
 
-    pub(super) fn recover(
+    pub(crate) fn recover(
         &self,
         tx: &Id,
         forward: impl FnOnce(&Manifest) -> io::Result<()>,
@@ -290,240 +290,245 @@ fn publish_record(source: tempfile::TempPath, target: &Path, _root: &Path) -> io
     }
 }
 
-fn receipt() -> ArtifactReceipt {
-    ArtifactReceipt {
-        id: Id::new(),
-        bytes: 42,
-        sha256: [0x42; 32],
-    }
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-fn fixture() -> Manifest {
-    Manifest {
-        schema: SCHEMA,
-        tx: Id::new(),
-        workspace_project: receipt(),
-        library_voices: vec![receipt()],
-    }
-}
-
-#[test]
-fn archive_journal_commit_survives_reopen_and_forward_is_retryable() {
-    let dir = tempfile::tempdir().unwrap();
-    let draft = fixture();
-    let journal = Journal::open(dir.path()).unwrap();
-    assert_eq!(journal.decision(&draft.tx).unwrap(), Decision::Absent);
-    journal.prepare(&draft).unwrap();
-    journal.prepare(&draft).unwrap();
-    assert!(journal
-        .commit(&draft.tx, |_| Err(invalid("injected stale seal")))
-        .is_err());
-    assert_eq!(
-        journal.recover(&draft.tx, |_| panic!("invisible")).unwrap(),
-        Decision::Prepared(draft.clone())
-    );
-    assert_eq!(
-        journal
-            .commit(&draft.tx, |candidate| {
-                assert_eq!(*candidate, draft);
-                Ok(())
-            })
-            .unwrap(),
-        draft
-    );
-    drop(journal);
-
-    let reopened = Journal::open(dir.path()).unwrap();
-    assert_eq!(
-        reopened
-            .commit(&draft.tx, |_| panic!("already committed"))
-            .unwrap(),
-        draft
-    );
-    assert!(reopened
-        .recover(&draft.tx, |_| Err(invalid(
-            "injected materialization failure"
-        )))
-        .is_err());
-    assert_eq!(
-        reopened.decision(&draft.tx).unwrap(),
-        Decision::Committed(draft.clone())
-    );
-    assert_eq!(
-        reopened
-            .recover(&draft.tx, |candidate| {
-                assert_eq!(*candidate, draft);
-                Ok(())
-            })
-            .unwrap(),
-        Decision::Committed(draft)
-    );
-}
-
-#[test]
-fn archive_journal_refuses_malformed_inconsistent_or_unowned_records() {
-    let dir = tempfile::tempdir().unwrap();
-    let journal = Journal::open(dir.path()).unwrap();
-    let mut draft = fixture();
-    let mut unsupported = draft.clone();
-    unsupported.schema += 1;
-    assert!(journal.prepare(&unsupported).is_err());
-    assert!(journal.decision(&Id("../external".into())).is_err());
-    let mut duplicate = draft.clone();
-    duplicate
-        .library_voices
-        .push(duplicate.library_voices[0].clone());
-    assert!(journal.prepare(&duplicate).is_err());
-    journal.prepare(&draft).unwrap();
-    draft.workspace_project.sha256 = [0x23; 32];
-    assert_eq!(
-        journal.prepare(&draft).unwrap_err().kind(),
-        io::ErrorKind::AlreadyExists
-    );
-    let path = journal.record_path(&draft.tx, true);
-    fs::write(&path, serde_json::to_vec(&draft).unwrap()).unwrap();
-    assert!(journal.decision(&draft.tx).is_err());
-    File::create(path)
-        .unwrap()
-        .set_len(MAX_RECORD as u64 + 1)
-        .unwrap();
-    assert!(journal.decision(&draft.tx).is_err());
-}
-
-#[test]
-fn archive_journal_immutable_publication_never_clobbers_a_receipt() {
-    let dir = tempfile::tempdir().unwrap();
-    let journal = Journal::open(dir.path()).unwrap();
-    let draft = fixture();
-    journal.write_record(&draft, false).unwrap();
-    let mut conflicting = draft.clone();
-    conflicting.library_voices.clear();
-    assert!(journal.write_record(&conflicting, false).is_err());
-    assert_eq!(journal.read_record(&draft.tx, false).unwrap(), Some(draft));
-}
-
-const CHILD_ROOT: &str = "SPEECH_TEST_ARCHIVE_JOURNAL_CHILD_ROOT";
-
-#[test]
-fn archive_journal_child_writer() {
-    let Some(root) = std::env::var_os(CHILD_ROOT) else {
-        return;
-    };
-    let root = PathBuf::from(root);
-    let journal = Journal::open(&root).unwrap();
-    fs::write(root.join("child-started"), b"starting").unwrap();
-    let _lock = journal.lock(false).unwrap();
-    fs::write(root.join("child-acquired"), b"acquired").unwrap();
-}
-
-#[test]
-fn archive_journal_lock_blocks_another_process() {
-    use std::{
-        process::{Command, Stdio},
-        time::{Duration, Instant},
-    };
-    let dir = tempfile::tempdir().unwrap();
-    let journal = Journal::open(dir.path()).unwrap();
-    let lock = journal.lock(false).unwrap();
-    let mut child = Command::new(std::env::current_exe().unwrap())
-        .arg("--exact")
-        .arg(
-            module_path!()
-                .strip_prefix("speech_server::")
-                .unwrap_or(module_path!())
-                .to_owned()
-                + "::archive_journal_child_writer",
-        )
-        .env(CHILD_ROOT, dir.path())
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap();
-    let until = Instant::now() + Duration::from_secs(8);
-    while !dir.path().join("child-started").exists() && Instant::now() < until {
-        if child.try_wait().unwrap().is_some() {
-            break;
+    fn receipt() -> ArtifactReceipt {
+        ArtifactReceipt {
+            id: Id::new(),
+            bytes: 42,
+            sha256: [0x42; 32],
         }
-        std::thread::sleep(Duration::from_millis(10));
     }
-    let started = dir.path().join("child-started").exists();
-    // Give the independent process time to attempt the held lock.
-    std::thread::sleep(Duration::from_millis(100));
-    let blocked =
-        !dir.path().join("child-acquired").exists() && child.try_wait().unwrap().is_none();
-    drop(lock);
-    let until = Instant::now() + Duration::from_secs(8);
-    while child.try_wait().unwrap().is_none() {
-        if Instant::now() >= until {
-            let _ = child.kill();
-            let _ = child.wait();
-            panic!("independent journal writer did not resume");
+
+    fn fixture() -> Manifest {
+        Manifest {
+            schema: SCHEMA,
+            tx: Id::new(),
+            workspace_project: receipt(),
+            library_voices: vec![receipt()],
         }
-        std::thread::sleep(Duration::from_millis(10));
     }
-    assert!(started && blocked && dir.path().join("child-acquired").exists());
-}
 
-/// Child deliberately remains alive immediately after commit. Parent kills it to
-/// exercise reopen recovery without relying on process destructors.
-#[test]
-fn archive_journal_child_commit() {
-    let Some(root) = std::env::var_os(CHILD_ROOT) else {
-        return;
-    };
-    let root = PathBuf::from(root);
-    let journal = Journal::open(&root).unwrap();
-    let tx = Id(fs::read_to_string(root.join("test-operation")).unwrap());
-    journal.commit(&tx, |_| Ok(())).unwrap();
-    fs::write(root.join("child-committed"), b"committed").unwrap();
-    std::thread::sleep(std::time::Duration::from_secs(30));
-    panic!("parent should kill child after durable commit");
-}
+    #[test]
+    fn archive_journal_commit_survives_reopen_and_forward_is_retryable() {
+        let dir = tempfile::tempdir().unwrap();
+        let draft = fixture();
+        let journal = Journal::open(dir.path()).unwrap();
+        assert_eq!(journal.decision(&draft.tx).unwrap(), Decision::Absent);
+        journal.prepare(&draft).unwrap();
+        journal.prepare(&draft).unwrap();
+        assert!(journal
+            .commit(&draft.tx, |_| Err(invalid("injected stale seal")))
+            .is_err());
+        assert_eq!(
+            journal.recover(&draft.tx, |_| panic!("invisible")).unwrap(),
+            Decision::Prepared(draft.clone())
+        );
+        assert_eq!(
+            journal
+                .commit(&draft.tx, |candidate| {
+                    assert_eq!(*candidate, draft);
+                    Ok(())
+                })
+                .unwrap(),
+            draft
+        );
+        drop(journal);
 
-#[test]
-fn archive_journal_recovers_after_committing_process_is_killed() {
-    use std::{
-        process::{Command, Stdio},
-        time::{Duration, Instant},
-    };
-    let dir = tempfile::tempdir().unwrap();
-    let journal = Journal::open(dir.path()).unwrap();
-    let draft = fixture();
-    journal.prepare(&draft).unwrap();
-    fs::write(dir.path().join("test-operation"), &draft.tx.0).unwrap();
-    let mut child = Command::new(std::env::current_exe().unwrap())
-        .arg("--exact")
-        .arg(
-            module_path!()
-                .strip_prefix("speech_server::")
-                .unwrap_or(module_path!())
-                .to_owned()
-                + "::archive_journal_child_commit",
-        )
-        .env(CHILD_ROOT, dir.path())
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap();
-    let until = Instant::now() + Duration::from_secs(8);
-    while !dir.path().join("child-committed").exists() && Instant::now() < until {
-        if child.try_wait().unwrap().is_some() {
-            break;
+        let reopened = Journal::open(dir.path()).unwrap();
+        assert_eq!(
+            reopened
+                .commit(&draft.tx, |_| panic!("already committed"))
+                .unwrap(),
+            draft
+        );
+        assert!(reopened
+            .recover(&draft.tx, |_| Err(invalid(
+                "injected materialization failure"
+            )))
+            .is_err());
+        assert_eq!(
+            reopened.decision(&draft.tx).unwrap(),
+            Decision::Committed(draft.clone())
+        );
+        assert_eq!(
+            reopened
+                .recover(&draft.tx, |candidate| {
+                    assert_eq!(*candidate, draft);
+                    Ok(())
+                })
+                .unwrap(),
+            Decision::Committed(draft)
+        );
+    }
+
+    #[test]
+    fn archive_journal_refuses_malformed_inconsistent_or_unowned_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = Journal::open(dir.path()).unwrap();
+        let mut draft = fixture();
+        let mut unsupported = draft.clone();
+        unsupported.schema += 1;
+        assert!(journal.prepare(&unsupported).is_err());
+        assert!(journal.decision(&Id("../external".into())).is_err());
+        let mut duplicate = draft.clone();
+        duplicate
+            .library_voices
+            .push(duplicate.library_voices[0].clone());
+        assert!(journal.prepare(&duplicate).is_err());
+        journal.prepare(&draft).unwrap();
+        draft.workspace_project.sha256 = [0x23; 32];
+        assert_eq!(
+            journal.prepare(&draft).unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        let path = journal.record_path(&draft.tx, true);
+        fs::write(&path, serde_json::to_vec(&draft).unwrap()).unwrap();
+        assert!(journal.decision(&draft.tx).is_err());
+        File::create(path)
+            .unwrap()
+            .set_len(MAX_RECORD as u64 + 1)
+            .unwrap();
+        assert!(journal.decision(&draft.tx).is_err());
+    }
+
+    #[test]
+    fn archive_journal_immutable_publication_never_clobbers_a_receipt() {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = Journal::open(dir.path()).unwrap();
+        let draft = fixture();
+        journal.write_record(&draft, false).unwrap();
+        let mut conflicting = draft.clone();
+        conflicting.library_voices.clear();
+        assert!(journal.write_record(&conflicting, false).is_err());
+        assert_eq!(journal.read_record(&draft.tx, false).unwrap(), Some(draft));
+    }
+
+    const CHILD_ROOT: &str = "SPEECH_TEST_ARCHIVE_JOURNAL_CHILD_ROOT";
+
+    #[test]
+    fn archive_journal_child_writer() {
+        let Some(root) = std::env::var_os(CHILD_ROOT) else {
+            return;
+        };
+        let root = PathBuf::from(root);
+        let journal = Journal::open(&root).unwrap();
+        fs::write(root.join("child-started"), b"starting").unwrap();
+        let _lock = journal.lock(false).unwrap();
+        fs::write(root.join("child-acquired"), b"acquired").unwrap();
+    }
+
+    #[test]
+    fn archive_journal_lock_blocks_another_process() {
+        use std::{
+            process::{Command, Stdio},
+            time::{Duration, Instant},
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let journal = Journal::open(dir.path()).unwrap();
+        let lock = journal.lock(false).unwrap();
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg(
+                module_path!()
+                    .strip_prefix("speech_server::")
+                    .unwrap_or(module_path!())
+                    .to_owned()
+                    + "::archive_journal_child_writer",
+            )
+            .env(CHILD_ROOT, dir.path())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let until = Instant::now() + Duration::from_secs(8);
+        while !dir.path().join("child-started").exists() && Instant::now() < until {
+            if child.try_wait().unwrap().is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
         }
-        std::thread::sleep(Duration::from_millis(10));
+        let started = dir.path().join("child-started").exists();
+        // Give the independent process time to attempt the held lock.
+        std::thread::sleep(Duration::from_millis(100));
+        let blocked =
+            !dir.path().join("child-acquired").exists() && child.try_wait().unwrap().is_none();
+        drop(lock);
+        let until = Instant::now() + Duration::from_secs(8);
+        while child.try_wait().unwrap().is_none() {
+            if Instant::now() >= until {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("independent journal writer did not resume");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(started && blocked && dir.path().join("child-acquired").exists());
     }
-    let committed = dir.path().join("child-committed").exists();
-    let killed = child.kill().is_ok();
-    let status = child.wait().unwrap();
-    assert!(committed && killed && !status.success());
-    drop(journal);
 
-    let reopened = Journal::open(dir.path()).unwrap();
-    assert_eq!(
-        reopened
-            .recover(&draft.tx, |candidate| {
-                assert_eq!(*candidate, draft);
-                Ok(())
-            })
-            .unwrap(),
-        Decision::Committed(draft)
-    );
+    /// Child deliberately remains alive immediately after commit. Parent kills it to
+    /// exercise reopen recovery without relying on process destructors.
+    #[test]
+    fn archive_journal_child_commit() {
+        let Some(root) = std::env::var_os(CHILD_ROOT) else {
+            return;
+        };
+        let root = PathBuf::from(root);
+        let journal = Journal::open(&root).unwrap();
+        let tx = Id(fs::read_to_string(root.join("test-operation")).unwrap());
+        journal.commit(&tx, |_| Ok(())).unwrap();
+        fs::write(root.join("child-committed"), b"committed").unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(30));
+        panic!("parent should kill child after durable commit");
+    }
+
+    #[test]
+    fn archive_journal_recovers_after_committing_process_is_killed() {
+        use std::{
+            process::{Command, Stdio},
+            time::{Duration, Instant},
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let journal = Journal::open(dir.path()).unwrap();
+        let draft = fixture();
+        journal.prepare(&draft).unwrap();
+        fs::write(dir.path().join("test-operation"), &draft.tx.0).unwrap();
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg(
+                module_path!()
+                    .strip_prefix("speech_server::")
+                    .unwrap_or(module_path!())
+                    .to_owned()
+                    + "::archive_journal_child_commit",
+            )
+            .env(CHILD_ROOT, dir.path())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let until = Instant::now() + Duration::from_secs(8);
+        while !dir.path().join("child-committed").exists() && Instant::now() < until {
+            if child.try_wait().unwrap().is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let committed = dir.path().join("child-committed").exists();
+        let killed = child.kill().is_ok();
+        let status = child.wait().unwrap();
+        assert!(committed && killed && !status.success());
+        drop(journal);
+
+        let reopened = Journal::open(dir.path()).unwrap();
+        assert_eq!(
+            reopened
+                .recover(&draft.tx, |candidate| {
+                    assert_eq!(*candidate, draft);
+                    Ok(())
+                })
+                .unwrap(),
+            Decision::Committed(draft)
+        );
+    }
 }

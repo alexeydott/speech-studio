@@ -23,7 +23,7 @@ mod preparation_stage;
 #[cfg(test)]
 mod paired_stage;
 #[cfg(test)]
-mod transaction_journal;
+use super::archive_import::journal as transaction_journal;
 #[cfg(test)]
 mod boundary_tests;
 #[cfg(test)]
