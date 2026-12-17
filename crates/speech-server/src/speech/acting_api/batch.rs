@@ -216,24 +216,26 @@ where
             out.stop = Stop::Cancelled;
             return out;
         }
-        let ready = match refresh(NextInput {
+        let refreshed = refresh(NextInput {
             pid: proof.pid.clone(),
             chapter: proof.chapter.clone(),
             block: row.block.clone(),
             revision: out.revision,
         })
-        .await
-        {
+        .await;
+        // The detached ticket and the supervisor share the cancellation flag.
+        // Cancellation during inspection is not a stale project error.
+        if cancel.requested() {
+            out.stop = Stop::Cancelled;
+            return out;
+        }
+        let ready = match refreshed {
             Ok(p) => p,
             Err(stop) => {
                 out.stop = stop;
                 return out;
             }
         };
-        if cancel.requested() {
-            out.stop = Stop::Cancelled;
-            return out;
-        }
         let b = ready.current;
         if b.scope_key() != proof.scope
             || b.revision != out.revision
@@ -436,6 +438,23 @@ mod tests {
         assert_eq!(out.published[0].block_id, "b1");
         assert_eq!(out.next_block.as_deref(), Some("b2"));
         assert_eq!(out.published.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn cancellation_during_inspection_remains_cancelled_without_dispatch() {
+        let cancel = Cancel::new();
+        let out = sequence(
+            proof(),
+            cancel.clone(),
+            |_| {
+                cancel.request();
+                std::future::ready(Err(Stop::Stale))
+            },
+            |_, _| std::future::ready(Err(Stop::Rejected)),
+        ).await;
+        assert_eq!(out.stop, Stop::Cancelled);
+        assert!(out.published.is_empty());
+        assert_eq!(out.next_block.as_deref(), Some("b1"));
     }
 
     #[tokio::test]
