@@ -11,6 +11,8 @@
     "noApproval": "As medições não aprovam a tomada."
   },
   "actingLine": {
+    "voiceConversionTitle": "Conversão de voz",
+    "voiceConversionUnavailable": "Não é possível alterar o timbre de uma gravação: esta versão não inclui um mecanismo local aprovado para conversão de voz. A síntese de voz não é usada como alternativa.",
     "lexicalCorrection": "Só se verificam variantes equivalentes: espaços repetidos, maiúsculas e minúsculas em russo ou ponto final. Outras mudanças exigem nova gravação.",
     "correctAndClear": "Verificar a transcrição e limpar as âncoras",
     "profile": "Perfil de leitura explícito",

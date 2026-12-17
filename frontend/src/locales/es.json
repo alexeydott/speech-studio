@@ -11,6 +11,8 @@
     "noApproval": "Las mediciones no aprueban la toma."
   },
   "actingLine": {
+    "voiceConversionTitle": "Conversión de voz",
+    "voiceConversionUnavailable": "No se puede cambiar el timbre de una grabación: esta versión no incluye un procesador local de conversión de voz aprobado. No se recurre a la síntesis de voz como alternativa.",
     "lexicalCorrection": "Solo se comprueban variantes equivalentes: espacios repetidos, mayúsculas en ruso o punto final. Los demás cambios requieren volver a grabar.",
     "correctAndClear": "Revisar la transcripción y borrar los anclajes",
     "profile": "Perfil de lectura explícito",

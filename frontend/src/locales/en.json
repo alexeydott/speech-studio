@@ -11,6 +11,8 @@
     "noApproval": "Evidence does not approve a take."
   },
   "actingLine": {
+    "voiceConversionTitle": "Voice conversion",
+    "voiceConversionUnavailable": "Changing the timbre of a recording is unavailable: this build has no approved local voice conversion handler. Speech synthesis is not used as a fallback.",
     "lexicalCorrection": "Only equivalent wording can be checked: repeated spaces, Russian letter case, or a final period. Other changes need a new recording.",
     "correctAndClear": "Recheck transcript and clear anchors",
     "profile": "Explicit reading profile",

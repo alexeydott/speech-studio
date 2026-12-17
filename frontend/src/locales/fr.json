@@ -11,6 +11,8 @@
     "noApproval": "Les mesures ne valident pas la prise."
   },
   "actingLine": {
+    "voiceConversionTitle": "Conversion de voix",
+    "voiceConversionUnavailable": "Le changement de timbre d’un enregistrement est indisponible : cette version n’intègre aucun moteur local de conversion de voix approuvé. La synthèse vocale n’est pas utilisée en remplacement.",
     "lexicalCorrection": "Seules les variantes équivalentes sont vérifiées : espaces répétés, casse des lettres russes ou point final. Tout autre changement exige une nouvelle prise.",
     "correctAndClear": "Revérifier la transcription et effacer les repères",
     "profile": "Profil de lecture explicite",

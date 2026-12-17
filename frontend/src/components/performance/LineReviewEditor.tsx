@@ -8,6 +8,7 @@ import { fromSelection } from "../../lib/performance/ranges";
 import { byPerson, PERSON_ONLY } from "../../lib/person";
 import { errorText } from "../../lib/voices";
 import SampleCapture from "./SampleCapture";
+import VoiceConversionUnavailable from "./VoiceConversionUnavailable";
 import { reviewButton } from "../speech/directorReviewUi";
 
 type Props = { pid: string; block: Block; scope: ActingScope; onCompare?: (take: number) => void };
@@ -19,7 +20,10 @@ export default function LineReviewEditor({ pid, block, scope, onCompare }: Props
   const [open, setOpen] = useState(false);
   return <section className="space-y-2 rounded border border-[var(--color-border)] p-2">
     <button type="button" className={reviewButton} aria-expanded={open} onClick={() => setOpen(!open)}>{t("actingLine.title")}</button>
-    {open && <LineSetup key={scope.key} pid={pid} block={block} scope={scope} onCompare={onCompare} />}
+    {open && <>
+      <VoiceConversionUnavailable />
+      <LineSetup key={scope.key} pid={pid} block={block} scope={scope} onCompare={onCompare} />
+    </>}
   </section>;
 }
 
