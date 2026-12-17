@@ -802,7 +802,7 @@ pub(super) fn dispatch(
             sample,
             audio: Arc::new(move |_, pid, actual| {
                 if pid != author || actual != &expected || !verified() {
-                    return Err("acting_conflict".into());
+                    return Err("performance: stale line source".into());
                 }
                 Ok(actual.audio.clone())
             }),
