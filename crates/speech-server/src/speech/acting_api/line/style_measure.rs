@@ -587,6 +587,12 @@ mod tests {
             assert!(editor.capture.listen(&scope, &asset).is_ok());
             let apply = json!({"expected_revision":rev,"request_id":Uuid::new_v4().to_string(),
                 "selected_ids":[other],"plan_id":plan["plan"]["id"],"accepted_losses":plan["plan"]["losses"]});
+            let mut rejected = apply.clone();
+            rejected["request_id"] = json!(Uuid::new_v4().to_string());
+            rejected["accepted_losses"] = json!(["unrelated-loss"]);
+            let result = post("apply", rejected).await.unwrap();
+            assert_eq!(result.status(), StatusCode::CONFLICT);
+            assert!(editor.capture.listen(&scope, &asset).is_ok());
             let receipt = success(post("apply", apply.clone()).await.unwrap()).await;
             assert!(editor.capture.listen(&scope, &asset).is_err());
             assert_eq!(success(post("apply", apply).await.unwrap()).await, receipt);
