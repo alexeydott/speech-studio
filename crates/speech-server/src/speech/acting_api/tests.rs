@@ -70,10 +70,26 @@ async fn project_capture_real_router_replay_consent_and_analysis() {
     let preview = call(
         &app,
         request("upload").header("content-type", "multipart/form-data; boundary=test"),
-        Body::from(data),
+        Body::from(data.clone()),
         StatusCode::OK,
     )
     .await;
+    let second = Uuid::new_v4().to_string();
+    let prior = upload["request_id"].as_str().unwrap().as_bytes();
+    let offset = data.windows(prior.len()).position(|v| v == prior).unwrap();
+    let mut next = data.clone();
+    next[offset..offset + prior.len()].copy_from_slice(second.as_bytes());
+    let multipart =
+        || request("upload").header("content-type", "multipart/form-data; boundary=test");
+    let b = call(&app, multipart(), Body::from(next), StatusCode::OK).await;
+    assert_ne!(preview["assetId"], b["assetId"]);
+    assert_eq!(
+        call(&app, multipart(), Body::from(data.clone()), StatusCode::OK).await,
+        preview
+    );
+    let mid = data.len() / 2;
+    data[mid] ^= 1;
+    call(&app, multipart(), Body::from(data), StatusCode::CONFLICT).await;
     let mut save = meta();
     save["asset"] = preview["assetId"].clone();
     save["trim"] = json!([0, 16000]);
@@ -205,4 +221,23 @@ async fn project_capture_real_router_replay_consent_and_analysis() {
         StatusCode::CONFLICT,
     )
     .await;
+}
+
+#[test]
+fn close_between_revision_check_and_device_admission_blocks_start() {
+    let editor = Arc::new(Editor::new(Capture::new()));
+    let (checked, wait) = std::sync::mpsc::channel();
+    let (resume, paused) = std::sync::mpsc::channel();
+    let task = editor.clone();
+    let driver = std::thread::spawn(move || {
+        task.check().unwrap();
+        checked.send(()).unwrap();
+        paused.recv().unwrap();
+        let _admission = task.live()?;
+        Ok::<_, Error>("device would start")
+    });
+    wait.recv().unwrap();
+    editor.revoke();
+    resume.send(()).unwrap();
+    assert!(matches!(driver.join().unwrap(), Err(Error::Conflict)));
 }

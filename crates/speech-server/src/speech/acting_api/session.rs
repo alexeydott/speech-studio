@@ -139,6 +139,13 @@ type Receipt = (blake3::Hash, Option<Result<Value, Error>>);
 #[derive(Default)]
 pub(super) struct Replay(Mutex<HashMap<(String, Uuid), Receipt>>);
 impl Replay {
+    pub fn known(&self, op: &str, id: Uuid) -> Result<bool, Error> {
+        Ok(self
+            .0
+            .lock()
+            .map_err(|_| Error::Busy)?
+            .contains_key(&(op.into(), id)))
+    }
     pub fn begin(&self, op: &str, id: Uuid, digest: blake3::Hash) -> Result<Option<Value>, Error> {
         let mut all = self.0.lock().map_err(|_| Error::Busy)?;
         let k = (op.to_owned(), id);

@@ -38,6 +38,7 @@ impl Drop for Editor {
 }
 struct Editor {
     closed: Arc<AtomicBool>,
+    lifecycle: Mutex<()>,
     capture: Capture,
     nonce: Uuid,
     replay: Replay,
@@ -53,8 +54,14 @@ struct Draft {
     style: Option<StyleRevision>,
 }
 impl Editor {
+    fn live(&self) -> Result<std::sync::MutexGuard<'_, ()>, Error> {
+        let guard = self.lifecycle.lock().map_err(|_| Error::Busy)?;
+        self.check()?;
+        Ok(guard)
+    }
     fn revoke(&self) {
         self.closed.store(true, Ordering::Release);
+        let _guard = self.lifecycle.lock().unwrap_or_else(|p| p.into_inner());
         self.capture.close_owner(self.nonce);
         if let Ok(mut d) = self.draft.try_lock() {
             *d = None
@@ -72,6 +79,7 @@ impl Editor {
             capture,
             nonce: Uuid::new_v4(),
             closed: Arc::default(),
+            lifecycle: Mutex::new(()),
             replay: Replay::default(),
             plans: Mutex::default(),
             ticket: Mutex::default(),
@@ -175,7 +183,7 @@ async fn open(
         for t in per.into_iter().flat_map(|x|x.takes.iter().flatten()){
             takes.entry(t.block_id.as_str()).or_insert_with(Vec::new).push(t);
         }
-        let mut last=None;
+
         let ticket=e.ticket.lock().map_err(|_|Error::Busy)?.clone();
         for b in p.blocks(){
             if b.hidden{continue}
@@ -185,9 +193,16 @@ async fn open(
             let mut row=json!({"key":format!("{}:{rev}:{}",e.nonce,b.id),"source":source});
             if let Some(r)=binding {row["binding"]=json!(r)}
             if let Some(style)=role.and_then(|c|c.default_style_rev.as_ref()){row["characterStyle"]=json!(style)}
-            if let Some(style)=binding.and_then(|r|r.style_rev.as_ref()).or_else(||role.and_then(|c|c.default_style_rev.as_ref())){row["effectiveStyle"]=json!(style)}
-            if b.match_previous {if let Some(v)=last.take(){row["previous"]=v}}
-            last=b.active.map(|n|json!({"block":b.id,"take":n}));
+            let effective=match binding.map(|r|r.mode){
+                Some(Mode::Off)=>None,
+                Some(Mode::Explicit)=>binding.and_then(|r|r.style_rev.as_ref()),
+                _=>role.and_then(|c|c.default_style_rev.as_ref())
+            };
+            if let Some(style)=effective{row["effectiveStyle"]=json!(style)}
+            if b.match_previous {
+                if let Some((prev,t))=project::previous_match(&p,b){row["previous"]=json!({"block":prev.id,"take":t.n})}
+                else{row["unavailable"]=json!("missing_source")}
+            }
             let pairs=takes.remove(b.id.as_str()).unwrap_or_default().into_iter().map(|r|render::present(&mut row,b,rev,r,ticket.as_ref())).collect::<Vec<_>>();
             row["pairs"]=json!(pairs);
             rows.insert(b.id.clone(),row);
@@ -259,8 +274,8 @@ async fn upload(
     let i = intent(&v)?;
     let (s, id) = scope(&e, pid, &v)?;
     rt.sessions.claim(&s.pid, "upload", id, &e)?;
-    let permit = rt.capture.admit(s.clone()).map_err(sample)?;
-    let file = form
+    let known = e.replay.known("upload", id)?;
+    let mut file = form
         .next_field()
         .await
         .map_err(|_| Error::Invalid)?
@@ -268,6 +283,38 @@ async fn upload(
     if file.name() != Some("file") {
         return Err(Error::Invalid);
     }
+    // A replay verifies the entire payload, but owns no additional preview slot.
+    if known {
+        let mut hash = blake3::Hasher::new();
+        hash.update(&raw);
+        let mut size = 0;
+        while let Some(chunk) = file.chunk().await.map_err(|_| Error::Invalid)? {
+            size += chunk.len();
+            if size > crate::performance::capture::MAX_BYTES {
+                return Err(Error::Invalid);
+            }
+            hash.update(&chunk);
+        }
+        drop(file);
+        if form
+            .next_field()
+            .await
+            .map_err(|_| Error::Invalid)?
+            .is_some()
+        {
+            return Err(Error::Invalid);
+        }
+        e.check()?;
+        return e
+            .replay
+            .begin("upload", id, hash.finalize())?
+            .map(Json)
+            .ok_or(Error::Conflict);
+    }
+    let permit = {
+        let _guard = e.live()?;
+        rt.capture.admit(s.clone()).map_err(sample)?
+    };
     let bytes = permit.upload(file).await.map_err(sample)?;
     if form
         .next_field()
@@ -284,7 +331,7 @@ async fn upload(
         if let Some(v) = e.replay.begin("upload", id, hash.finalize())? {
             return Ok(Json(v));
         }
-        e.check()?;
+        let _guard = e.live()?;
         let result = current(&st, &s)
             .and_then(|_| permit.stage(i, &bytes).map(|p| json!(p)).map_err(sample));
         e.replay.finish("upload".into(), id, result).map(Json)
@@ -361,6 +408,8 @@ fn dispatch(
     }
     e.check()?;
     let p = current(st, s)?;
+    // Keep admission and publication inside the same editor lifetime as close.
+    let _guard = e.live()?;
     Ok(match op {
         "plan" => plans::plan(st, e, s, v)?,
         "accept" => render::accept(st, e, s, v)?,
