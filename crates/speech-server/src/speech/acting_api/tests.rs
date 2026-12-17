@@ -612,7 +612,7 @@ async fn restored_routes_never_authorize_copied_identity_or_closed_editor() {
     let open = call(&app, request("GET", "", &a), Body::empty(), StatusCode::OK).await;
     let nonce = open["nonce"].as_str().unwrap();
     call(&app, request("GET", "", &b), Body::empty(), StatusCode::OK).await;
-    let req = json!({"request_id":Uuid::new_v4(),"expected_revision":before.1,
+    let req = json!({"request_id":Uuid::new_v4().to_string(),"expected_revision":before.1,
         "block":p.chapters[0].blocks[0].id,"candidate_take":1,"plan_id":"aaaaaaaaaa"});
     let post = |op: &str, e: &str| request("POST", op, e).header("x-acting-nonce", nonce);
     for op in ["/reattest", "/reattest/compare"] {
@@ -645,7 +645,7 @@ async fn restored_routes_never_authorize_copied_identity_or_closed_editor() {
     call(
         &app,
         post("/close", &a),
-        Body::from(json!({"request_id":Uuid::new_v4(),"expected_revision":before.1}).to_string()),
+        Body::from(json!({"request_id":Uuid::new_v4().to_string(),"expected_revision":before.1}).to_string()),
         StatusCode::OK,
     )
     .await;
@@ -697,7 +697,7 @@ async fn reattested_history_requires_fresh_private_neighbors_for_evidence_then_u
     let nonce = open["nonce"].as_str().unwrap();
     let other_nonce = other_view["nonce"].as_str().unwrap();
     let post = |op: &str| request("POST", op, &actor).header("x-acting-nonce", nonce);
-    let reattach = json!({"request_id":Uuid::new_v4(),"expected_revision":rev,
+    let reattach = json!({"request_id":Uuid::new_v4().to_string(),"expected_revision":rev,
         "block":"b17","candidate_take":n,"plan_id":plan});
     let result = call(
         &app,
@@ -708,7 +708,7 @@ async fn reattested_history_requires_fresh_private_neighbors_for_evidence_then_u
     .await;
     assert_eq!(result, json!({"plan_id":plan,"take":n,"restored":true}));
     let mut req = reattach.clone();
-    req["request_id"] = json!(Uuid::new_v4());
+    req["request_id"] = json!(Uuid::new_v4().to_string());
     let job = call(
         &app,
         post("/reattest/compare"),
@@ -723,7 +723,7 @@ async fn reattested_history_requires_fresh_private_neighbors_for_evidence_then_u
         .unwrap();
     let r = &done["result"];
     assert!(r["restored_proof"].is_string(), "{done}");
-    let accept = json!({"request_id":Uuid::new_v4(),"expected_revision":rev,"block":"b17","plan_id":plan,
+    let accept = json!({"request_id":Uuid::new_v4().to_string(),"expected_revision":rev,"block":"b17","plan_id":plan,
         "candidate_take":n,"approved_take":r["reference_take"],"mode":r["mode"],"fingerprint":r["fingerprint"],
         "comparison":r["comparison"],"selection":"approve","confirmed":true});
     call(
@@ -735,7 +735,7 @@ async fn reattested_history_requires_fresh_private_neighbors_for_evidence_then_u
     .await;
     let mut checked = accept;
     checked["restored_proof"] = r["restored_proof"].clone();
-    checked["request_id"] = json!(Uuid::new_v4());
+    checked["request_id"] = json!(Uuid::new_v4().to_string());
     call(
         &app,
         request("POST", "/evidence", &other).header("x-acting-nonce", other_nonce),
