@@ -360,6 +360,11 @@ impl Default for Settings {
 pub struct SpeechProject {
     pub kind: String,
     pub version: u32,
+    #[serde(default, deserialize_with = "crate::performance::types::present", skip_serializing_if = "crate::performance::types::omit_performance")]
+    pub performance: Option<crate::performance::types::Performance>,
+    /// Exact UTF-8 sources, never the normalized engine input. Key: id@revision.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub reading_revisions: BTreeMap<String, String>,
     pub name: String,
     pub created: u64,
     pub settings: Settings,
@@ -448,7 +453,7 @@ pub struct BookMeta {
 
 impl Default for SpeechProject {
     fn default() -> Self {
-        SpeechProject { kind: KIND.into(), version: 1, name: String::new(), created: 0, settings: Settings::default(), cast: BTreeMap::new(), cast_engines: BTreeMap::new(), cast_params: BTreeMap::new(), characters: BTreeMap::new(), cast_fx: BTreeMap::new(), chapters: Vec::new(), dictionary: Vec::new(), book: None, key: String::new(), tracks: Vec::new(), director_baselines: BTreeMap::new(), director_annotations: Default::default() }
+        SpeechProject { kind: KIND.into(), version: 1, performance: None, reading_revisions: BTreeMap::new(), name: String::new(), created: 0, settings: Settings::default(), cast: BTreeMap::new(), cast_engines: BTreeMap::new(), cast_params: BTreeMap::new(), characters: BTreeMap::new(), cast_fx: BTreeMap::new(), chapters: Vec::new(), dictionary: Vec::new(), book: None, key: String::new(), tracks: Vec::new(), director_baselines: BTreeMap::new(), director_annotations: Default::default() }
     }
 }
 
@@ -564,6 +569,7 @@ impl SpeechProject {
         if self.kind != KIND {
             return Err(format!("this is a {} project, not a speech one", self.kind));
         }
+        super::acting::validate(self)?;
         self.settings.params.checked()?;
         let mut seen_tracks = std::collections::HashSet::new();
         for track in &self.tracks {

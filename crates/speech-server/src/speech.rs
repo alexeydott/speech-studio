@@ -18,6 +18,7 @@ mod live;
 mod metrics;
 mod package;
 mod preparation;
+mod acting;
 mod project;
 mod read_along;
 mod review_montage;
@@ -32,7 +33,7 @@ pub(crate) use jobs::{ref_limit, rename_voice, SpeechPaths};
 pub(crate) use preparation::{dictionary_counts, prepare_text, unknown_words, PrepareText};
 
 mod naming;
-mod storage;
+pub(crate) mod storage;
 mod validation;
 #[cfg(test)]
 mod dictionary_lifecycle_tests;

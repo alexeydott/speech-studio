@@ -7,6 +7,9 @@ use super::project::{SpeechProject, KIND};
 use crate::platform::workspace::{is_pid, project_file as path};
 use crate::text::pron_dict::Entry;
 use serde_json::Value;
+mod acting;
+use acting::prepare_upgrade;
+pub(crate) use acting::{asset_path, check_wav, save_samples, delete_sample};
 
 /// Словарь проекта лежит отдельным файлом: он бывает в сотню тысяч записей, а проект.json читается на каждый показ,
 /// поэтому 40 МБ словаря внутри него превращали открытие проекта в десятки секунд.
@@ -216,6 +219,7 @@ fn load_unlocked(workspace: &Path, pid: &str) -> Result<SpeechProject, String> {
             block.approved_take_inferred = block.approved_take.is_some();
         }
     }
+    super::acting::validate(&project)?;
     Ok(project)
 }
 
@@ -268,6 +272,10 @@ pub fn attach_dictionary(workspace: &Path, pid: &str, project: &mut SpeechProjec
 
 /// Записать проект через ревизии (кто сохранил — окно, агент, задача — узнают все окна).
 pub fn save(workspace: &Path, pid: &str, project: &SpeechProject) -> Result<(), String> {
+    save_recordings(workspace, pid, project, &[], None)
+}
+
+fn save_recordings(workspace: &Path, pid: &str, project: &SpeechProject, staged: &[(&crate::performance::types::PerformanceSample, &[u8])], deleted: Option<&str>) -> Result<(), String> {
     super::validation::validate(project)?;
     if !is_pid(pid) {
         return Err(format!("bad project id {pid}"));
@@ -277,6 +285,7 @@ pub fn save(workspace: &Path, pid: &str, project: &SpeechProject) -> Result<(), 
     let dir = workspace.join(pid);
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     recover_publication(&dir)?;
+    prepare_upgrade(workspace, pid, project, staged, deleted)?;
     // в проект.json словарь не пишется: он уже в отдельном файле, а пустой массив оставляет поле для старых версий
     let mut thin = project.clone();
     thin.dictionary = Vec::new();

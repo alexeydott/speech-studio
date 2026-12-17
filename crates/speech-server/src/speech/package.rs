@@ -19,6 +19,8 @@ pub const VERSION: u32 = 1;
 
 #[cfg(test)]
 mod boundary_tests;
+#[cfg(test)]
+mod acting_tests;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct EngineNeed {
@@ -174,10 +176,33 @@ fn check_project_asset_names(assets: &BTreeMap<String, String>) -> Result<(), St
 
 /// Собрать `.speechproj` проекта в его папку экспорта; ответ — имя файла и размер.
 pub fn pack(p: &SpeechPaths, pid: &str, with_audio: bool) -> Result<(String, u64), String> {
+    pack_reviewed(p, pid, with_audio, &[], false)
+}
+
+/// Explicitly opt in to each recording by stable id; a legacy copy never includes recordings.
+pub fn pack_reviewed(p:&SpeechPaths,pid:&str,with_audio:bool,include:&[String],legacy:bool)->Result<(String,u64),String>{
     let mut project = crate::speech::load(&p.workspace, pid)?;
+    if legacy {
+        project.performance = None;
+        project.reading_revisions.clear();
+    }
     let voices: Vec<String> = voices_of(&project).into_iter().filter(|v| crate::voices::audio_path(&p.voices_dir, v).is_some()).collect();
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     let project_dir = p.workspace.join(pid);
+    for id in include {
+        let s = project.performance.iter().flat_map(|perf|perf.samples.iter().flatten()).find(|s|s.id==*id && s.consent)
+            .ok_or("performance: sample not authorized for export")?;
+        let file = super::storage::asset_path(&project_dir,s)?;
+        let bytes = std::fs::read(&file).map_err(|e|e.to_string())?;
+        super::storage::check_wav(s,&bytes)?;
+        let name = format!("performance/{}",file.file_name().unwrap().to_string_lossy());
+        if files.iter().any(|(n,_)|n==&name){return Err("performance: duplicate export selection".into());}
+        files.push((name,bytes));
+    }
+    if let Some(perf)=project.performance.as_mut() {
+        super::acting::detach(perf,include,crate::performance::types::Availability::Detached);
+        if !with_audio { perf.takes=None; perf.plans=None; }
+    }
     let assets = project_assets(&project);
     check_project_asset_names(&assets)?;
     for (archive_path, project_path) in assets {
@@ -256,10 +281,15 @@ pub fn pack(p: &SpeechPaths, pid: &str, with_audio: bool) -> Result<(String, u64
 
 /// Разобрать `.speechproj` в новый проект; ответ — его id и голоса, добавленные в библиотеку.
 pub fn unpack(p: &SpeechPaths, bytes: &[u8]) -> Result<(String, Vec<String>), String> {
+    unpack_reviewed(p,bytes,&[])
+}
+
+pub fn unpack_reviewed(p:&SpeechPaths,bytes:&[u8],include:&[String])->Result<(String,Vec<String>),String>{
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|_| t!("speechproj-not-a-package"))?;
+    let mut sample_budget = 128 * 1024 * 1024_u64;
     let mut entries: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     for i in 0..archive.len() {
-        let mut f = archive.by_index(i).map_err(|e| e.to_string())?;
+        let f = archive.by_index(i).map_err(|e| e.to_string())?;
         if f.is_dir() {
             continue;
         }
@@ -268,7 +298,15 @@ pub fn unpack(p: &SpeechPaths, bytes: &[u8]) -> Result<(String, Vec<String>), St
             return Err(t!("speechproj-bad-path", path = name));
         }
         let mut data = Vec::new();
-        f.read_to_end(&mut data).map_err(|e| e.to_string())?;
+        if entries.contains_key(&name) || name=="manifest.json" && f.size()>16*1024*1024 {
+            return Err("speechproj: duplicate entry or oversized manifest".into());
+        }
+        if name.starts_with("performance/") {
+            sample_budget=sample_budget.checked_sub(f.size()).ok_or("performance: archive too large")?;
+        }
+        let size=f.size();
+        f.take(size.saturating_add(1)).read_to_end(&mut data).map_err(|e| e.to_string())?;
+        if data.len() as u64 != size {return Err("speechproj: inconsistent entry size".into());}
         entries.insert(name, data);
     }
     let manifest: Manifest = entries
@@ -286,17 +324,33 @@ pub fn unpack(p: &SpeechPaths, bytes: &[u8]) -> Result<(String, Vec<String>), St
             return Err(t!("speechproj-engine-missing", engine = e.id.clone()));
         }
     }
+    let mut declared=BTreeSet::new();
     for a in &manifest.assets {
+        if !declared.insert(&a.path){return Err("speechproj: duplicate manifest entry".into());}
         let data = entries.get(&a.path).ok_or_else(|| t!("speechproj-asset-missing", path = a.path.clone()))?;
         if data.len() as u64 != a.size || sha(data) != a.sha256 {
             return Err(t!("speechproj-asset-damaged", path = a.path.clone()));
         }
     }
+    if entries.keys().any(|k|k!="manifest.json" && !declared.contains(k)){return Err("speechproj: unlisted archive entry".into());}
     let mut project: SpeechProject = serde_json::from_slice(entries.get("project.json").ok_or_else(|| t!("speechproj-asset-missing", path = "project.json".to_string()))?)
         .map_err(|e| t!("speechproj-bad-manifest", detail = e.to_string()))?;
     super::validate(&project)?;
     let assets = project_assets(&project);
     check_project_asset_names(&assets)?;
+    let mut recordings = BTreeMap::new();
+    for s in project.performance.iter().flat_map(|p|p.samples.iter().flatten()).filter(|s|s.asset_id.is_some()){
+        let path = format!("performance/sample-{}.wav",s.asset_id.as_ref().unwrap());
+        let wav = entries.get(&path).ok_or("performance: missing recording")?;
+        super::storage::check_wav(s,wav)?;
+        recordings.insert(s.id.clone(),wav.as_slice());
+    }
+    if recordings.len()!=entries.keys().filter(|k|k.starts_with("performance/")).count() || include.iter().any(|id|!recordings.contains_key(id)){
+        return Err("performance: unexpected sample".into());
+    }
+    if let Some(perf)=project.performance.as_mut() {
+        super::acting::detach(perf,include,crate::performance::types::Availability::Detached);
+    }
     let mut added = Vec::new();
     if let Some(zip) = entries.get("voices.zip") {
         let (mapped, _same) = crate::voices::http::import_zip_mapped(&p.voices_dir, zip)?;
@@ -328,7 +382,8 @@ pub fn unpack(p: &SpeechPaths, bytes: &[u8]) -> Result<(String, Vec<String>), St
         std::fs::create_dir_all(&takes).map_err(|e| format!("{}: {e}", takes.display()))?;
         std::fs::write(takes.join(file), data).map_err(|e| format!("{file}: {e}"))?;
     }
-    crate::speech::save(&p.workspace, &pid, &project)?;
+    let files:Vec<_>=project.performance.iter().flat_map(|p|p.samples.iter().flatten()).filter(|s|s.asset_id.is_some()).map(|s|(s,recordings[&s.id])).collect();
+    super::storage::save_samples(&p.workspace,&pid,&project,&files)?;
     Ok((pid, added))
 }
 

@@ -8,7 +8,7 @@ const LEGACY: &[u8] = br#"{
   }]}]
 }"#;
 
-fn paths(root: &std::path::Path) -> SpeechPaths {
+pub(super) fn paths(root: &std::path::Path) -> SpeechPaths {
     SpeechPaths {
         repo_root: root.into(),
         workspace: root.join("workspace"),
@@ -17,7 +17,7 @@ fn paths(root: &std::path::Path) -> SpeechPaths {
     }
 }
 
-fn legacy_package(project: &[u8], extra: &[(&str, &[u8])]) -> Vec<u8> {
+pub(super) fn legacy_package(project: &[u8], extra: &[(&str, &[u8])]) -> Vec<u8> {
     let mut files = vec![("project.json", project)];
     files.extend_from_slice(extra);
     let manifest = serde_json::json!({

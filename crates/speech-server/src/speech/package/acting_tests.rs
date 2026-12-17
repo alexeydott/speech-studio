@@ -1,0 +1,358 @@
+use super::boundary_tests::{legacy_package, paths};
+use super::*;
+use crate::performance::types::{Availability, Performance, Purpose, Route, Storage};
+use crate::speech::storage;
+
+fn fixture() -> (SpeechProject, Vec<u8>) {
+    let text = "Я же сказал, что вернусь";
+    let mut project = sp::from_text("Style", text, "A");
+    let b = &mut project.chapters[0].blocks[0];
+    b.id = "b17".into();
+    b.review = "approved".into();
+    b.active = Some(1);
+    b.approved_take = Some(1);
+    b.pinned = Some(1);
+    b.takes.push(sp::Take {
+        n: 1,
+        file: "take.flac".into(),
+        duration: 1.0,
+        ..Default::default()
+    });
+    let mut p: Performance = serde_json::from_str(include_str!(
+        "../../../../../contracts/performance-v1/example.json"
+    ))
+    .unwrap();
+    let sample = &mut p.samples.as_mut().unwrap()[0];
+    sample.purpose = Purpose::Style;
+    sample.reading = None;
+    sample.transcript.as_mut().unwrap().text = "PRIVATE_SAMPLE_TEXT".into();
+    sample.audio.from = 0;
+    sample.audio.to = 4;
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    let mut writer = hound::WavWriter::new(
+        &mut bytes,
+        hound::WavSpec {
+            channels: 1,
+            sample_rate: 24000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        },
+    )
+    .unwrap();
+    let mut hash = Sha256::new();
+    hash.update(b"pcm_s16le_mono\0");
+    hash.update(24000u32.to_le_bytes());
+    for x in [1i16, 2, 3, 4] {
+        writer.write_sample(x).unwrap();
+        hash.update(x.to_le_bytes());
+    }
+    writer.finalize().unwrap();
+    sample.audio.hash = format!("{:x}", hash.finalize());
+    let plan = &mut p.plans.as_mut().unwrap()[0];
+    plan.route = Route::TtsStyle;
+    plan.sample.as_mut().unwrap().purpose = Purpose::Style;
+    let binding = &mut p.bindings.as_mut().unwrap()[0];
+    binding.sample.as_mut().unwrap().purpose = Purpose::Style;
+    binding.reading = Some(plan.snapshot.reading.clone());
+    project
+        .reading_revisions
+        .insert("b17@1".into(), text.into());
+    project.performance = Some(p);
+    (project, bytes.into_inner())
+}
+
+fn sample(project: &SpeechProject) -> &crate::performance::types::PerformanceSample {
+    &project
+        .performance
+        .as_ref()
+        .unwrap()
+        .samples
+        .as_ref()
+        .unwrap()[0]
+}
+
+#[test]
+fn acting_legacy_exact_wire_and_batch_keys() {
+    let root = tempfile::tempdir().unwrap();
+    let p = paths(root.path());
+    let legacy = include_str!("../../../../../contracts/performance-v1/legacy.json").trim_end();
+    let mut project: SpeechProject = serde_json::from_str(legacy).unwrap();
+    for section in [
+        None,
+        Some(serde_json::from_str(r#"{"schema":1,"styles":[]}"#).unwrap()),
+    ] {
+        project.performance = section;
+        assert_eq!(serde_json::to_string(&project).unwrap(), legacy);
+        let keys = crate::speech::jobs::keys(&p, &project);
+        for (b, key) in project.blocks().zip([
+            "a3a6c59fdc009651d819",
+            "aa0857782cf038fc52e9",
+            "4064669c2b589bb63516",
+        ]) {
+            assert_eq!(keys[&b.id], key);
+            assert_eq!(
+                crate::speech::jobs::block_key(&p, &project, b).unwrap(),
+                key
+            );
+        }
+    }
+}
+
+#[test]
+fn acting_upgrade_undo_and_failed_publication() {
+    let root = tempfile::tempdir().unwrap();
+    let ws = root.path();
+    let (mut project, wav) = fixture();
+    let mut old = project.clone();
+    old.performance = None;
+    old.reading_revisions.clear();
+    storage::save(ws, "migrate", &old).unwrap();
+    storage::save_samples(ws, "migrate", &project, &[(sample(&project), &wav)]).unwrap();
+    let copy: SpeechProject = serde_json::from_slice(
+        &std::fs::read(ws.join("migrate/project.before-performance-v1.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(copy, old);
+    assert!(storage::save(ws, "migrate", &old).is_err());
+    let prior = storage::load_with_revision(ws, "migrate").unwrap();
+    assert_eq!(prior.0, project);
+    let mut changed = project.clone();
+    changed
+        .performance
+        .as_mut()
+        .unwrap()
+        .styles
+        .as_mut()
+        .unwrap()[0]
+        .name = "revision rewritten".into();
+    assert!(storage::save(ws, "migrate", &changed).is_err());
+    let mut lang = project.clone();
+    lang.performance
+        .as_mut()
+        .unwrap()
+        .characters
+        .as_mut()
+        .unwrap()[0]
+        .speech_lang = Some("zh".into());
+    storage::save(ws, "migrate", &lang).unwrap();
+    assert_eq!(storage::load(ws, "migrate").unwrap(), lang);
+    storage::save(ws, "migrate", &project).unwrap();
+    assert_eq!(storage::load(ws, "migrate").unwrap(), project);
+    let before = storage::load_with_revision(ws, "migrate").unwrap();
+    let file = storage::asset_path(&ws.join("migrate"), sample(&project)).unwrap();
+    let mut one = sample(&project).clone();
+    one.id = "second".into();
+    one.asset_id = Some("second".into());
+    let mut two = one.clone();
+    two.id = "third".into();
+    two.asset_id = Some("third".into());
+    project
+        .performance
+        .as_mut()
+        .unwrap()
+        .samples
+        .as_mut()
+        .unwrap()
+        .extend([one.clone(), two.clone()]);
+    let next_file = storage::asset_path(&ws.join("migrate"), &one).unwrap();
+    let taken = storage::asset_path(&ws.join("migrate"), &two).unwrap();
+    std::fs::write(&taken, b"prior").unwrap();
+    assert!(storage::save_samples(ws, "migrate", &project, &[(&one, &wav), (&two, &wav)]).is_err());
+    assert!(!next_file.exists());
+    assert_eq!(std::fs::read(taken).unwrap(), b"prior");
+    assert_eq!(std::fs::read(&file).unwrap(), wav);
+    assert_eq!(storage::load_with_revision(ws, "migrate").unwrap(), before);
+    assert!(storage::delete_sample(ws, "migrate", "demo-17", prior.1).is_err());
+    assert!(file.exists());
+    storage::delete_sample(ws, "migrate", "demo-17", before.1).unwrap();
+    let back = storage::load(ws, "migrate").unwrap();
+    assert!(!file.exists());
+    assert_eq!(sample(&back).availability, Availability::Deleted);
+    assert!(sample(&back).transcript.is_none());
+    assert_eq!(back.chapters, old.chapters);
+    assert!(!back.performance.unwrap().takes.unwrap()[0].reproducible);
+}
+
+#[test]
+fn acting_duplicate_ids_assets_sessions_and_damaged_packages_are_rejected() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    let (project, wav) = fixture();
+    for change_id in [false, true] {
+        let mut copy = project.clone();
+        let mut other = sample(&copy).clone();
+        if change_id {
+            other.id = "different".into();
+            other.asset_id = Some("LINE-ASSET".into());
+        } else {
+            other.asset_id = Some("different".into());
+        }
+        copy.performance
+            .as_mut()
+            .unwrap()
+            .samples
+            .as_mut()
+            .unwrap()
+            .push(other);
+        assert!(crate::speech::validate(&copy).is_err());
+    }
+    let mut temp = project.clone();
+    temp.performance.as_mut().unwrap().samples.as_mut().unwrap()[0].storage = Storage::Session;
+    assert!(storage::save(root.path(), "scratch", &temp).is_err());
+    let wire = serde_json::to_value(&project).unwrap();
+    for (path, value) in [
+        ("/performance/schema", serde_json::json!(2)),
+        ("/reading_revisions/b17@1", serde_json::json!("stale")),
+        (
+            "/performance/samples/0/audio/hash",
+            serde_json::json!("a".repeat(64)),
+        ),
+    ] {
+        let mut broken = wire.clone();
+        *broken.pointer_mut(path).unwrap() = value;
+        let bytes = legacy_package(
+            &serde_json::to_vec(&broken).unwrap(),
+            &[("performance/sample-line-asset.wav", &wav)],
+        );
+        assert!(unpack(&paths, &bytes).is_err());
+        assert!(!paths.workspace.exists());
+    }
+}
+
+#[test]
+fn acting_package_default_detaches_opt_in_checks_and_legacy_rolls_back() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    let (project, wav) = fixture();
+    let dir = paths.workspace.join("book");
+    std::fs::create_dir_all(dir.join("takes")).unwrap();
+    std::fs::write(dir.join("takes/take.flac"), b"approved").unwrap();
+    storage::save_samples(
+        &paths.workspace,
+        "book",
+        &project,
+        &[(sample(&project), &wav)],
+    )
+    .unwrap();
+    let selected = vec!["demo-17".to_string()];
+    for (include, legacy) in [(false, false), (true, false), (false, true)] {
+        let ids: &[String] = if include { &selected } else { &[] };
+        let (name, _) = pack_reviewed(&paths, "book", true, ids, legacy).unwrap();
+        let bytes = std::fs::read(dir.join("exports").join(name)).unwrap();
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+        assert_eq!(
+            zip.file_names().any(|n| n.starts_with("performance/")),
+            include
+        );
+        let mut data = String::new();
+        zip.by_name("project.json")
+            .unwrap()
+            .read_to_string(&mut data)
+            .unwrap();
+        assert_eq!(data.contains("PRIVATE_SAMPLE_TEXT"), include);
+        let (id, _) = unpack_reviewed(&paths, &bytes, ids).unwrap();
+        let back = storage::load(&paths.workspace, &id).unwrap();
+        assert_eq!(back.chapters, project.chapters);
+        assert_eq!(
+            std::fs::read(paths.workspace.join(&id).join("takes/take.flac")).unwrap(),
+            b"approved"
+        );
+        if legacy {
+            assert!(back.performance.is_none() && back.reading_revisions.is_empty());
+            continue;
+        }
+        assert_eq!(
+            back.performance.as_ref().unwrap().takes.as_ref().unwrap()[0].reproducible,
+            include
+        );
+        if include {
+            assert_eq!(
+                std::fs::read(
+                    storage::asset_path(&paths.workspace.join(&id), sample(&back)).unwrap()
+                )
+                .unwrap(),
+                wav
+            );
+            let (default_id, _) = unpack(&paths, &bytes).unwrap();
+            let detached = storage::load(&paths.workspace, &default_id).unwrap();
+            assert_eq!(sample(&detached).availability, Availability::Detached);
+            assert!(!paths
+                .workspace
+                .join(default_id)
+                .join("performance")
+                .exists());
+        } else {
+            assert_eq!(sample(&back).availability, Availability::Detached);
+            assert!(sample(&back).transcript.is_none());
+        }
+    }
+}
+
+#[test]
+fn acting_legacy_split_rename_conflict_and_detached_copy_preserve_approved_history() {
+    let root = tempfile::tempdir().unwrap();
+    let ws = root.path();
+    let (mut project, wav) = fixture();
+    let b = &mut project.chapters[0].blocks[0];
+    b.match_previous = true;
+    b.takes[0].alignment = Some(sp::Alignment {
+        block: "source".into(),
+        take: 3,
+        fingerprint: "historical".into(),
+        rate: 1.15,
+    });
+    b.takes.push(sp::Take {
+        n: 2,
+        file: "archive.flac".into(),
+        duration: 2.,
+        ..Default::default()
+    });
+    b.pinned = Some(2);
+    storage::save_samples(ws, "edit", &project, &[(sample(&project), &wav)]).unwrap();
+    let before = storage::load_with_revision(ws, "edit").unwrap();
+    let mut renamed = project.clone();
+    renamed.chapters[0].blocks[0].speaker = "B".into();
+    assert!(storage::save(ws, "edit", &renamed)
+        .unwrap_err()
+        .contains("conflict"));
+    let mut split = project.clone();
+    split.chapters[0].blocks[0].text = "Я же сказал,".into();
+    split.chapters[0].blocks.push(sp::Block {
+        id: "new".into(),
+        text: "что вернусь".into(),
+        speaker: "A".into(),
+        ..Default::default()
+    });
+    assert!(storage::save(ws, "edit", &split)
+        .unwrap_err()
+        .contains("conflict"));
+    assert_eq!(storage::load_with_revision(ws, "edit").unwrap(), before);
+    renamed
+        .performance
+        .as_mut()
+        .unwrap()
+        .characters
+        .as_mut()
+        .unwrap()[0]
+        .speaker = "B".into();
+    storage::save(ws, "edit", &renamed).unwrap();
+    assert_eq!(storage::load(ws, "edit").unwrap(), renamed);
+    storage::save(ws, "edit", &project).unwrap();
+    // Disable the old selection atomically; the second part gets no recording, take or live link.
+    split.performance.as_mut().unwrap().bindings = None;
+    storage::save(ws, "edit", &split).unwrap();
+    let reopened = storage::load(ws, "edit").unwrap();
+    assert_eq!(reopened, split);
+    let next = &reopened.chapters[0].blocks[1];
+    assert!(!next.match_previous && next.takes.is_empty() && next.approved_take.is_none());
+    assert_eq!(
+        reopened.chapters[0].blocks[0].takes,
+        project.chapters[0].blocks[0].takes
+    );
+    storage::save(ws, "edit", &project).unwrap();
+    assert_eq!(storage::load(ws, "edit").unwrap(), project);
+    assert_eq!(
+        std::fs::read(storage::asset_path(&ws.join("edit"), sample(&project)).unwrap()).unwrap(),
+        wav
+    );
+}
