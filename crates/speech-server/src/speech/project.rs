@@ -3,6 +3,7 @@
 //! синтеза (текст для синтеза, голос и его файлы, движок, квант, параметры, язык) сравнивается с ключом выбранного
 //! дубля — совпал `ready`, нет `stale`, дублей нет `pending`, последняя ошибка на этом ключе `failed`.
 
+pub(super) mod acting;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -627,6 +628,9 @@ impl SpeechProject {
                         return Err(format!("block {} points at take {n}, which it does not have", b.id));
                     }
                 }
+                if b.takes.iter().any(|t| t.source == "acting_candidate" && [b.active, b.pinned, b.approved_take].contains(&Some(t.n))) {
+                    return Err("performance: conflict: use the checked audition action".into());
+                }
                 if let Some(n) = b.approved_take {
                     if b.takes.iter().filter(|take| take.n == n).count() != 1 {
                         return Err(format!("block {} must have one saved take numbered {n} for approval", b.id));
@@ -1038,7 +1042,7 @@ fn match_pair<'a>(project: &'a SpeechProject, left: &'a Block, right: &Block) ->
         && project.engine_of(left) == crate::engines::models::DRAMA_TTS
         && take.engine == crate::engines::models::DRAMA_TTS
         && take.voice == voice
-        && same_review_language(project, left, right)
+        && if acting::binding(project, right).is_some() { acting::compatible(project, (left, take), right, true) } else { same_review_language(project, left, right) }
         && left.pause_ms.unwrap_or(project.settings.pause_same_ms) >= 0
         && !take.spoken.trim().is_empty()
         && take.cut.is_none()
@@ -1060,6 +1064,7 @@ pub fn continuation_source<'a>(project: &'a SpeechProject, b: &Block) -> Option<
         return None;
     }
     let voice = project.voice_of(b);
+    if acting::binding(project, b).is_some() { return acting::continuation(project, b); }
     let mut preceding = project.blocks().rev();
     preceding.find(|x| x.id == b.id)?;
     preceding.find_map(|src| {
@@ -1095,6 +1100,8 @@ pub(super) fn continuation_index(project: &SpeechProject) -> std::collections::H
                 if let Some(source) = previous.and_then(|left| match_pair(project, left, block)) {
                     sources.insert(block.id.as_str(), source);
                 }
+            } else if project.settings.continuation && acting::binding(project, block).is_some() {
+                if let Some(source) = acting::continuation(project, block) { sources.insert(block.id.as_str(), source); }
             } else if project.settings.continuation {
                 if let Some(&source) = last.get(&project.voice_of(block)) {
                     sources.insert(block.id.as_str(), source);
@@ -1192,6 +1199,7 @@ fn synth_key_with_version(project: &SpeechProject, b: &Block, voice_tag: &str, e
     if let (true, Some(a), Some(z)) = (project.settings.timeline, b.start, b.end) {
         h.update(format!("cue:{a:.3}:{z:.3}:{:.2}:{}\x1f", project.settings.max_stretch, project.settings.lead_into_silence).as_bytes());
     }
+    acting::update_key(&mut h, project, b, source);
     h.finalize().to_hex()[..20].to_string()
 }
 
@@ -1209,6 +1217,9 @@ pub fn reset_moved_checks(project: &mut SpeechProject, was: &SpeechProject) {
             for take in &mut block.takes {
                 if cuts.get(&(id.as_str(), take.n)).copied().flatten() != take.cut {
                     take.qc = None;
+                    if matches!(take.source.as_str(), "acting" | "acting_candidate") {
+                        take.alignment = None;
+                    }
                     if active == Some(take.n) {
                         active_moved = true;
                     }

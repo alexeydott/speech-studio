@@ -1,0 +1,857 @@
+//! K5-K7 style auditions. Prepared is a short-lived server capability, never
+//! reconstructed from request JSON or a plan found in an imported project.
+use super::*;
+use crate::performance::{alignment::Projection, compile, types::*};
+use crate::speech::storage;
+use sp::acting as ctx;
+mod render;
+mod source;
+#[cfg(test)]
+mod tests;
+
+fn failure(f: Failure) -> String {
+    format!(
+        "performance: {}",
+        serde_json::to_string(&f).expect("failure DTO")
+    )
+}
+fn fail(status: Status, reason: Reason) -> String {
+    failure(Failure {
+        schema: Version,
+        status,
+        reason,
+        block_id: None,
+        range: None,
+    })
+}
+fn stale() -> String {
+    fail(Status::Stale, Reason::StaleSource)
+}
+pub(super) fn unsupported() -> String {
+    fail(Status::Inapplicable, Reason::UnsupportedMode)
+}
+fn key(data: &impl serde::Serialize) -> Result<String, String> {
+    Ok(digest(
+        &serde_json::to_string(data).map_err(|_| unsupported())?,
+    ))
+}
+fn block<'a>(project: &'a SpeechProject, id: &str) -> Result<&'a Block, String> {
+    project
+        .blocks()
+        .find(|b| b.id == id && !b.hidden)
+        .ok_or_else(stale)
+}
+fn recognize(
+    p: &SpeechPaths,
+    file: &Path,
+    lang: &str,
+) -> Result<crate::app::recognition::Heard, String> {
+    crate::jobs::check_cancelled()?;
+    if !lang.bytes().all(|x| x.is_ascii_alphanumeric() || x == b'-') {
+        return Err(unsupported());
+    }
+    crate::app::recognition::transcribe(&p.repo_root, &p.models_root, file, lang, "performance")
+}
+
+/// Trusted adapter inputs. Evidence and version must come from the server.
+/// The binding is an overlay; even a protected block is unchanged until accept.
+pub(in crate::speech) struct Draft {
+    pub character: Option<CharacterProfile>,
+    pub style: Option<StyleRevision>,
+}
+
+fn section(project: &mut SpeechProject) -> &mut Performance {
+    project.performance.get_or_insert_with(|| Performance {
+        schema: Version,
+        characters: None,
+        styles: None,
+        samples: None,
+        scenes: None,
+        bindings: None,
+        plans: None,
+        takes: None,
+    })
+}
+
+/// Derive original bytes from the live block, never from the browser. A
+/// translation must already be a registered and approved revision.
+fn register(project: &mut SpeechProject, binding: &BlockBinding) -> Result<Option<String>, String> {
+    let text = block(project, &binding.block_id)?.text.clone();
+    let r = binding.reading.as_ref().ok_or_else(stale)?;
+    if digest(&text) != r.original.digest {
+        return Err(stale());
+    }
+    let id = format!("{}@{}", r.original.id, r.original.rev);
+    let added = if let std::collections::btree_map::Entry::Vacant(e) =
+        project.reading_revisions.entry(id.clone())
+    {
+        e.insert(text);
+        Some(id)
+    } else {
+        None
+    };
+    project.reading_text(&r.original)?;
+    project.reading_text(&r.selected)?;
+    Ok(added)
+}
+fn overlay(
+    project: &mut SpeechProject,
+    binding: &BlockBinding,
+    draft: Option<&Draft>,
+) -> Result<(), String> {
+    let Some(draft) = draft else { return Ok(()) };
+    let speaker = block(project, &binding.block_id)?.speaker.clone();
+    let perf = section(project);
+    if let Some(c) = &draft.character {
+        if c.speaker != speaker {
+            return Err(stale());
+        }
+        let chars = perf.characters.get_or_insert_with(Vec::new);
+        match chars
+            .iter()
+            .find(|old| old.id == c.id || old.speaker == speaker)
+        {
+            Some(old) if old != c => return Err(stale()),
+            Some(_) => (),
+            None => chars.push(c.clone()),
+        }
+    }
+    if let Some(s) = &draft.style {
+        if s.purpose != Purpose::Style
+            || binding.style_rev.as_deref() != Some(&format!("{}@{}", s.id, s.rev))
+        {
+            return Err(unsupported());
+        }
+        let styles = perf.styles.get_or_insert_with(Vec::new);
+        match styles.iter().find(|old| old.id == s.id && old.rev == s.rev) {
+            Some(old) if old != s => return Err(stale()),
+            Some(_) => (),
+            None => styles.push(s.clone()),
+        }
+    }
+    Ok(())
+}
+
+fn commit<T>(
+    p: &SpeechPaths,
+    pid: &str,
+    expected: u64,
+    edit: impl FnOnce(&mut SpeechProject) -> Result<T, String>,
+) -> Result<T, String> {
+    storage::with_writer(&p.workspace, pid, || {
+        let (mut project, rev) = storage::load_with_revision(&p.workspace, pid)?;
+        if rev != expected {
+            return Err(stale());
+        }
+        let out = edit(&mut project)?;
+        storage::save_checked_revision(&p.workspace, pid, &project, rev).map_err(|e| {
+            if e == "performance: stale project" {
+                stale()
+            } else {
+                e
+            }
+        })?;
+        Ok(out)
+    })
+}
+pub(in crate::speech) struct Options {
+    pub draft: Option<Draft>,
+    pub binding: BlockBinding,
+    pub previous: Option<MatchPrevious>,
+    pub evidence: compile::Evidence,
+    pub instruction_language_checked: bool,
+    pub version: String,
+    pub seed: Option<u64>,
+    pub variant: String,
+}
+pub(in crate::speech) struct Prepared {
+    pub plan: PerformancePlan,
+    pub input_key: String,
+    pub target_key: String,
+    binding: BlockBinding,
+    text: String,
+    spoken: String,
+    instruction: Option<String>,
+    clip: Option<source::Pinned>,
+    params: tts_host::Params,
+    models: RenderModels,
+    number: u32,
+    guard: String,
+    variant: String,
+    draft: Option<Draft>,
+    added: Option<String>,
+}
+
+fn bind(p: &mut SpeechProject, b: &BlockBinding, link: bool) -> Result<(), String> {
+    let bindings = p
+        .performance
+        .as_mut()
+        .ok_or_else(stale)?
+        .bindings
+        .get_or_insert_with(Vec::new);
+    bindings.retain(|x| x.block_id != b.block_id);
+    bindings.push(b.clone());
+    if link {
+        p.block_mut(&b.block_id).ok_or_else(stale)?.match_previous = true;
+    }
+    Ok(())
+}
+
+fn assets(
+    p: &SpeechPaths,
+    pid: &str,
+    project: &SpeechProject,
+    b: &Block,
+) -> Result<String, String> {
+    let mut files = vec![];
+    for n in [b.active, b.approved_take, b.pinned].into_iter().flatten() {
+        let take = b.takes.iter().find(|t| t.n == n).ok_or_else(stale)?;
+        files.push(source::hash(&crate::speech::review_montage::take_path(
+            p, pid, take,
+        )?)?);
+    }
+    if let Some(r) = ctx::binding(project, b).and_then(|x| x.sample.as_ref()) {
+        let sample = project
+            .performance
+            .as_ref()
+            .and_then(|x| x.samples.as_ref())
+            .and_then(|s| s.iter().find(|s| s.id == r.id))
+            .ok_or_else(stale)?;
+        if !sample.consent || sample.availability != Availability::Available {
+            return Err(fail(Status::Inapplicable, Reason::MissingConsent));
+        }
+        if sample.asset_id.is_some() {
+            let path = storage::asset_path(&p.workspace.join(pid), sample)?;
+            if std::fs::metadata(&path).map_err(|_| stale())?.len() > 128 * 1024 * 1024 {
+                return Err(unsupported());
+            }
+            storage::check_wav(sample, &std::fs::read(path).map_err(|_| stale())?)
+                .map_err(|_| stale())?;
+        }
+    }
+    key(&(
+        files,
+        crate::engines::models::load_selection(&p.models_root),
+        crate::engines::stress::omograph_model(&p.models_root),
+    ))
+}
+fn selection(project: &SpeechProject, b: &Block) -> Result<SelectionSnapshot, String> {
+    let selected = b
+        .takes
+        .iter()
+        .filter(|t| [b.active, b.approved_take, b.pinned].contains(&Some(t.n)))
+        .collect::<Vec<_>>();
+    Ok(SelectionSnapshot {
+        active: b.active,
+        approved: b.approved_take,
+        pinned: b.pinned,
+        review: (!b.review.is_empty()).then(|| b.review.clone()),
+        trim_hash: key(&selected.iter().map(|t| t.cut).collect::<Vec<_>>())?,
+        qc_hash: key(&selected)?,
+        cue_hash: key(&cue_boundary_snapshot(project, b))?,
+    })
+}
+
+pub(in crate::speech) fn preview(
+    p: &SpeechPaths,
+    pid: &str,
+    bid: &str,
+    expected_revision: u64,
+    mut o: Options,
+) -> Result<Prepared, String> {
+    let (mut project, revision) = storage::load_with_revision(&p.workspace, pid)?;
+    if revision != expected_revision || bid != o.binding.block_id {
+        return Err(stale());
+    }
+    let guard = guard_key(&project)?;
+    let added = register(&mut project, &o.binding)?;
+    overlay(&mut project, &o.binding, o.draft.as_ref())?;
+    let original = block(&project, bid)?;
+    if o.binding.mode == Mode::Off || o.variant.trim().is_empty() {
+        return Err(unsupported());
+    }
+    let original_key = block_key(p, &project, original)?;
+    let number = next_take_number(original)?;
+    let engine = project.engine_of(original).to_string();
+    let voice = project
+        .voice_of(original)
+        .or_else(|| original.own_ref.as_ref().map(|_| "own_ref".into()))
+        .ok_or_else(|| fail(Status::Inapplicable, Reason::MissingVoice))?;
+    let kind = if preset_of(&engine, Some(&voice)).is_some() {
+        VoiceKind::Preset
+    } else {
+        VoiceKind::Clone
+    };
+    let lang = o
+        .binding
+        .language_plan
+        .clone()
+        .ok_or_else(|| fail(Status::Inapplicable, Reason::MissingProfile))?;
+    let code = lang
+        .speech_lang
+        .engine_code
+        .as_deref()
+        .ok_or_else(unsupported)?;
+    let reading = o.binding.reading.as_mut().ok_or_else(stale)?;
+    if project.reading_text(&reading.original)? != original.text {
+        return Err(stale());
+    }
+    let text = project.reading_text(&reading.selected)?;
+    let entries = dictionary(p, &project);
+    let opts = prep_opts(
+        p,
+        &project,
+        code,
+        &engine,
+        Some(&voice),
+        &entries,
+        project.settings.auto_stress,
+    );
+    let prepared = preparation::prepare(text, &opts)?;
+    let rules = crate::text::prep::Opts {
+        lang: code,
+        engine: &engine,
+        voice: Some(&voice),
+        entries: &entries,
+        normalize: opts.normalize,
+        normalize_off: opts.normalize_off,
+    };
+    let projection = Projection::from_prepared(text, &rules, &prepared.text, &prepared.engine_text)
+        .map_err(|s| fail(s, Reason::AmbiguousRange))?;
+    // K1 selected S is immutable. Derive U on the server, never from a client hash.
+    reading.prepared_digest = digest(&prepared.text);
+    let reading = reading.clone();
+    if !matches!(stx::pieces(&prepared.text).as_slice(), [Piece::Say(_)]) {
+        return Err(unsupported());
+    }
+    bind(&mut project, &o.binding, o.previous.is_some())?;
+    crate::speech::acting::validate(&project)
+        .map_err(|_| fail(Status::Invalid, Reason::IncompatibleRecipe))?;
+    let b = block(&project, bid)?;
+    let perf = project.performance.as_ref().ok_or_else(stale)?;
+    let context = ctx::context(&project, b)
+        .ok_or_else(|| fail(Status::Inapplicable, Reason::MissingProfile))?;
+    let a = assets(p, pid, &project, b)?;
+    let models = RenderModels::capture(p, &[&engine]);
+    let tag = engine_tag(p, &project, &engine);
+    let selected = selection(&project, b)?;
+    let proposed_key = block_key(p, &project, b)?;
+    let mode = o.binding.reference_mode.unwrap_or(Requested::Auto);
+    let (voice_fingerprint, clip) =
+        source::pin(p, pid, &project, b, &voice, kind, number, mode, &lang)?;
+    let mut params = take_params(project.params_of(b), number);
+    params.seed = o.seed.unwrap_or_else(|| {
+        if params.seed_mode == "random" {
+            seed_for(bid, number) % tts_host::SEED_RANGE
+        } else {
+            params.seed
+        }
+    });
+    params.seed_mode = "fixed".into();
+    params
+        .checked()
+        .map_err(|_| fail(Status::Invalid, Reason::UnsupportedMode))?;
+    let snapshot = JobSnapshot {
+        project_id: pid.into(),
+        revision,
+        block_id: bid.into(),
+        reading,
+        language_plan: lang.clone(),
+        dictionary_hash: key(&entries)?,
+        settings_hash: a,
+        voice_fingerprint,
+        references: clip.iter().map(|x| x.audio.hash.clone()).collect(),
+        selected,
+        neighbors_hash: key(&project.chapters)?,
+        transition: TransitionSnapshot {
+            mode: LinkMode::Off,
+            source: Source::Library,
+            previous: None,
+            style_source: None,
+            unavailable: None,
+        },
+        reference_mode: mode,
+        map_version: projection.map.version.clone(),
+        original_key,
+        proposed_key,
+    };
+    let mut inherited = o.binding.clone();
+    inherited.style_rev = context.style.map(str::to_owned);
+    let locks = context
+        .character
+        .locks
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    let sample = o
+        .binding
+        .sample
+        .as_ref()
+        .and_then(|r| perf.samples.iter().flatten().find(|s| s.id == r.id));
+    let c = clip.as_ref();
+    let previous = c.and_then(|x| {
+        x.previous.as_ref().map(|take| compile::Previous {
+            take,
+            engine: &engine,
+            transcript: x.text.as_deref().unwrap_or_default(),
+            eligible: true,
+        })
+    });
+    let source = compile::Sources {
+        explicit: o.previous.as_ref(),
+        live: b.match_previous && o.previous.is_none(),
+        own: c.filter(|x| x.source == Source::OwnRef).map(|x| x.clip()),
+        continuation: project.settings.continuation,
+        library: c.filter(|x| x.source == Source::Library).map(|x| x.clip()),
+        previous,
+        character: &context.character.id,
+        scene: context.scene,
+        mood: context.mood,
+        fit_conflict: project.settings.timeline
+            || crate::text::markup::has_explicit_pause(&prepared.text),
+    };
+    let id = sp::new_id();
+    let output = compile::compile(compile::Input {
+        id: &id,
+        route: Route::TtsStyle,
+        engine: &engine,
+        version: &o.version,
+        kind,
+        voice: &voice,
+        synthesis: o.evidence,
+        instruction_language_checked: o.instruction_language_checked,
+        projection: &projection,
+        snapshot,
+        sources: source,
+        style: compile::Style {
+            layers: [None, None, None, Some(&inherited), None],
+            revisions: perf.styles.as_deref().unwrap_or_default(),
+            author_locks: &locks,
+            direction: (!b.direction.trim().is_empty()).then(|| b.direction.trim()),
+            locked_voice: Some(&voice),
+            sample,
+            ..Default::default()
+        },
+    })
+    .map_err(failure)?;
+    let mut plan = output.plan;
+    if output.clip.as_ref().map(|x| (x.audio, x.transcript))
+        != c.map(|x| (&x.audio, x.text.as_deref()))
+    {
+        return Err(stale());
+    }
+    if let Some(speed) = output.speed {
+        params.speed = speed;
+    }
+    if plan.targets.keys().any(|k| k.starts_with("pause:")) {
+        plan.provenance.insert("axis:pause".into(), "manual".into());
+        plan.losses.push("pause:unmeasured_boundary".into());
+    }
+    if b.own_ref.is_some() && b.match_previous {
+        plan.constraints.push("own_ref_overridden".into());
+    }
+    ctx::annotate(&context, &mut plan);
+    plan.provenance.insert("model".into(), tag.clone());
+    plan.provenance
+        .insert("seed".into(), params.seed.to_string());
+    plan.provenance.insert(
+        "params".into(),
+        serde_json::to_string(&params).map_err(|_| unsupported())?,
+    );
+    let actual_segments = lang
+        .segments
+        .iter()
+        .map(|s| {
+            (
+                s.from,
+                s.to,
+                &s.speech_lang.effective,
+                &s.speech_lang.engine_code,
+            )
+        })
+        .collect::<Vec<_>>();
+    let previous = plan
+        .snapshot
+        .transition
+        .previous
+        .as_ref()
+        .map(|x| (&x.block, x.take, &x.audio));
+    let input_key = key(&(
+        (
+            &engine,
+            &tag,
+            &o.version,
+            &voice,
+            &params,
+            &output.text,
+            &output.instruction,
+            code,
+            &lang.speech_lang.effective,
+            actual_segments,
+        ),
+        (
+            c.map(|x| (&x.audio, x.text.as_deref().map(digest))),
+            plan.reference_policy.as_ref().map(|x| x.effective),
+            previous,
+            &plan.snapshot.selected.cue_hash,
+            "fade-fit-v1",
+        ),
+    ))?;
+    let target_key = key(&(
+        &plan.targets,
+        &lang.profile,
+        &lang.segments,
+        &plan.snapshot.selected,
+        &plan.snapshot.voice_fingerprint,
+        plan.provenance.get("sample_hash"),
+        "k7-v1",
+    ))?;
+    plan.provenance
+        .insert("input_key".into(), input_key.clone());
+    plan.provenance
+        .insert("target_key".into(), target_key.clone());
+    let frozen = Prepared {
+        plan,
+        input_key,
+        target_key,
+        binding: o.binding,
+        text: output.text,
+        spoken: stx::visible(&prepared.engine_text),
+        instruction: output.instruction,
+        clip,
+        params,
+        models,
+        number,
+        guard,
+        variant: o.variant,
+        draft: o.draft,
+        added,
+    };
+    let (current, now) = storage::load_with_revision(&p.workspace, pid)?;
+    frozen.verify(p, pid, bid, &current, now)?;
+    Ok(frozen)
+}
+
+impl Prepared {
+    fn verify(
+        &self,
+        p: &SpeechPaths,
+        pid: &str,
+        bid: &str,
+        project: &SpeechProject,
+        revision: u64,
+    ) -> Result<SpeechProject, String> {
+        crate::jobs::check_cancelled()?;
+        let plan = &self.plan;
+        let snap = &plan.snapshot;
+        if revision != snap.revision
+            || pid != snap.project_id
+            || bid != snap.block_id
+            || guard_key(project)? != self.guard
+            || snap.original_key != block_key(p, project, block(project, bid)?)?
+            || snap.dictionary_hash != key(&dictionary(p, project))?
+        {
+            return Err(stale());
+        }
+        let mut proposed = project.clone();
+        register(&mut proposed, &self.binding)?;
+        overlay(&mut proposed, &self.binding, self.draft.as_ref())?;
+        bind(
+            &mut proposed,
+            &self.binding,
+            snap.transition.mode == LinkMode::Explicit,
+        )?;
+        let b = block(&proposed, bid)?;
+        if snap.proposed_key != block_key(p, &proposed, b)?
+            || assets(p, pid, &proposed, b)? != snap.settings_hash
+            || selection(&proposed, b)? != snap.selected
+            || source::fingerprint(
+                p,
+                pid,
+                b,
+                &plan.voice_id,
+                snap.transition.source,
+                plan.voice_kind,
+            )? != snap.voice_fingerprint
+            || plan.provenance.get("model") != Some(&engine_tag(p, &proposed, &plan.engine))
+        {
+            return Err(stale());
+        }
+        if let Some(c) = &self.clip {
+            c.verify()?;
+            if source::origin(p, pid, &proposed, b, &plan.voice_id, c.source)? != c.source_hash {
+                return Err(stale());
+            }
+            if let Some(link) = &c.matching {
+                if !alignment::current(p, pid, &proposed, b, &link.info)? {
+                    return Err(stale());
+                }
+            }
+        }
+        Ok(proposed)
+    }
+}
+
+/// One request = exactly one fixed-seed call. A12 owns aggregate budget and
+/// idempotency across variants, including concurrent/replayed requests.
+pub(in crate::speech) fn candidate(
+    p: &SpeechPaths,
+    pid: &str,
+    bid: &str,
+    d: &Prepared,
+    request: &Candidate,
+    accepted_losses: &[String],
+) -> Result<Value, String> {
+    execute(
+        p,
+        pid,
+        bid,
+        d,
+        request,
+        accepted_losses,
+        |req| render::native(p, d, req),
+        |project, b, t, path| {
+            render::check(p, d, project, b, t, path, request.check.unwrap_or(false))
+        },
+    )
+}
+
+fn execute(
+    p: &SpeechPaths,
+    pid: &str,
+    bid: &str,
+    d: &Prepared,
+    request: &Candidate,
+    accepted_losses: &[String],
+    run: impl FnOnce(&tts_host::Request) -> Result<tts_host::Synth, String>,
+    check: impl FnOnce(&SpeechProject, &Block, &Take, &Path) -> Result<crate::audio::qc::Check, String>,
+) -> Result<Value, String> {
+    request
+        .check(&d.plan)
+        .map_err(|s| fail(s, Reason::IncompatibleRecipe))?;
+    let c = &request.performance;
+    if !(1..=3).contains(&c.budget)
+        || c.variant != d.variant
+        || request.rate.is_some()
+        || c.seed
+            .as_ref()
+            .is_some_and(|s| s != &d.params.seed.to_string())
+        || d.plan.losses != accepted_losses
+    {
+        return Err(unsupported());
+    }
+    let (current, revision) = storage::load_with_revision(&p.workspace, pid)?;
+    let project = d.verify(p, pid, bid, &current, revision)?;
+    let b = block(&project, bid)?;
+    let (mut take, samples, fit) = render::synth(d, &project, b, run)?;
+    let work = tempfile::tempdir_in(p.workspace.join(pid)).map_err(|e| e.to_string())?;
+    let tmp = work.path().join("candidate.flac");
+    write_flac(&samples, &tmp)?;
+    let output = source::hash(&tmp)?;
+    take.bytes = std::fs::metadata(&tmp).map_err(|e| e.to_string())?.len();
+    let (now, rev) = storage::load_with_revision(&p.workspace, pid)?;
+    d.verify(p, pid, bid, &now, rev)?;
+    let checked = check(&project, b, &take, &tmp)?;
+    take.qc = marked(Some(checked), &take.flawed);
+    let qc = match &take.qc {
+        Some(q) if !q.ok() || take.fit_over || !take.flawed.is_empty() => Qc::Failed,
+        Some(q) if q.text_checked => Qc::Passed,
+        _ => Qc::Unavailable,
+    };
+    let mut plan = d.plan.clone();
+    plan.provenance
+        .insert("output_sha256".into(), output.clone());
+    plan.provenance.insert("take".into(), key(&take)?);
+    let matched_rate = take.alignment.as_ref().map(|a| a.rate);
+    let render_key = key(&(
+        &d.input_key,
+        take.seed,
+        take.temperature,
+        matched_rate,
+        take.fit_stretch,
+        take.fit_lead,
+        take.fit_over,
+        take.native_speed,
+    ))?;
+    let meta = TakePerformance {
+        block_id: bid.into(),
+        take: take.n,
+        plan_id: plan.id.clone(),
+        recipe_hash: key(&(&render_key, &output))?,
+        seed: Some(take.seed.to_string()),
+        render_key: render_key.clone(),
+        target_key: d.target_key.clone(),
+        alignment_id: take.alignment.as_ref().map(|x| x.fingerprint.clone()),
+        evaluator_version: "k7-v1".into(),
+        before: BTreeMap::new(),
+        after: BTreeMap::new(),
+        fit: Some(fit),
+        reasons: plan.losses.clone(),
+        qc,
+        reproducible: true,
+    };
+    let number = take.n;
+    let destination = takes_dir(p, pid).join(&take.file);
+    let mut moved = false;
+    let result = commit(p, pid, revision, |fresh| {
+        d.verify(p, pid, bid, fresh, crate::app::revision(pid))?;
+        if next_take_number(block(fresh, bid)?)? != number || source::hash(&tmp)? != output {
+            return Err(stale());
+        }
+        register(fresh, &d.binding)?;
+        let per = section(fresh);
+        per.plans.get_or_insert_with(Vec::new).push(plan);
+        per.takes.get_or_insert_with(Vec::new).push(meta);
+        fresh.block_mut(bid).ok_or_else(stale)?.takes.push(take);
+        std::fs::create_dir_all(takes_dir(p, pid)).map_err(|e| e.to_string())?;
+        if let Some(job) = crate::jobs::current() {
+            job.begin_commit()?
+        }
+        // Never overwrite an existing recording or leak a partial FLAC.
+        std::fs::hard_link(&tmp, &destination).map_err(|e| e.to_string())?;
+        moved = true;
+        Ok(())
+    });
+    if let Err(error) = result {
+        if moved {
+            std::fs::remove_file(&destination).map_err(|e| format!("{error}; rollback: {e}"))?
+        }
+        return Err(error);
+    }
+    let reference = b.approved_take.or(b.active);
+    Ok(
+        json!({"plan_id":d.plan.id,"candidate_take":number,"reference_take":reference,"approved_take":b.approved_take,
+        "first":reference.is_none(),"revision":revision+1,"render_key":render_key,"target_key":d.target_key,"matched_rate":matched_rate,"qc":qc}),
+    )
+}
+
+/// verify_pair must recheck the K7 fingerprint, comparison token, mode and
+/// cached comparison under this same writer. It is never used for a first take.
+pub(in crate::speech) fn accept(
+    p: &SpeechPaths,
+    pid: &str,
+    bid: &str,
+    d: &Prepared,
+    request: &Accept,
+    verify_pair: impl FnOnce(&SpeechProject, &Block, &Take, &Accept) -> Result<(), String>,
+) -> Result<Value, String> {
+    commit(p, pid, request.expected_revision, |project| {
+        let rev = crate::app::revision(pid);
+        if rev != request.expected_revision
+            || rev != d.plan.snapshot.revision + 1
+            || request.candidate_take != d.number
+            || request.plan_id != d.plan.id
+        {
+            return Err(stale());
+        }
+        let b = block(project, bid)?;
+        let take = b
+            .takes
+            .iter()
+            .find(|t| t.n == d.number && t.source == "acting_candidate")
+            .ok_or_else(stale)?;
+        let path = crate::speech::review_montage::take_path(p, pid, take)?;
+        let saved = ctx::frozen(project, bid, take.n).ok_or_else(stale)?;
+        let mut original = saved.clone();
+        if original.provenance.remove("output_sha256") != Some(source::hash(&path)?)
+            || original.provenance.remove("take") != Some(key(take)?)
+            || original != d.plan
+        {
+            return Err(stale());
+        }
+        let mut prior = project.clone();
+        if let Some(id) = &d.added {
+            prior.reading_revisions.remove(id);
+        }
+        prior
+            .block_mut(bid)
+            .ok_or_else(stale)?
+            .takes
+            .retain(|t| t.n != d.number);
+        let per = prior.performance.as_mut().ok_or_else(stale)?;
+        per.plans
+            .as_mut()
+            .ok_or_else(stale)?
+            .retain(|x| x.id != d.plan.id);
+        per.takes
+            .as_mut()
+            .ok_or_else(stale)?
+            .retain(|x| x.plan_id != d.plan.id);
+        let proposed = d.verify(p, pid, bid, &prior, rev - 1)?;
+        let first = b.active.is_none() && b.approved_take.is_none();
+        let safe = !take.fit_over
+            && take.cut.is_none()
+            && take.flawed.is_empty()
+            && take
+                .qc
+                .as_ref()
+                .is_some_and(|q| q.ok() && (take.alignment.is_none() || q.text_checked));
+        if !safe {
+            return Err(fail(Status::Inapplicable, Reason::FailedQc));
+        }
+        let mut rebased = d.plan.clone();
+        rebased.snapshot.revision = rev;
+        request
+            .check(&rebased, &rebased.snapshot, true)
+            .map_err(|s| fail(s, Reason::ProtectedBlock))?;
+        if first {
+            if b.pinned.is_some()
+                || b.review == "approved"
+                || request.mode.is_some()
+                || b.takes
+                    .iter()
+                    .any(|t| t.n != d.number && t.source != "acting_candidate")
+            {
+                return Err(fail(Status::Stale, Reason::ProtectedBlock));
+            }
+        } else {
+            verify_pair(project, b, take, request)?;
+        }
+        let applied = block(&proposed, bid)?;
+        let current = block_key(p, &proposed, applied)?;
+        if current != saved.snapshot.proposed_key {
+            return Err(stale());
+        }
+        crate::jobs::check_cancelled()?;
+        overlay(project, &d.binding, d.draft.as_ref())?;
+        bind(project, &d.binding, applied.match_previous)?;
+        let live = project.block_mut(bid).ok_or_else(stale)?;
+        let chosen = live
+            .takes
+            .iter_mut()
+            .find(|t| t.n == d.number)
+            .ok_or_else(stale)?;
+        chosen.key = current;
+        chosen.source = "acting".into();
+        live.active = Some(d.number);
+        live.error = None;
+        if !first {
+            live.approved_take = Some(d.number);
+            live.approved_take_inferred = false;
+            live.review = "approved".into();
+            live.pinned = live.pinned.map(|_| d.number);
+        }
+        if let Some(job) = crate::jobs::current() {
+            job.begin_commit()?
+        }
+        Ok(
+            json!({"active":d.number,"approved_take":live.approved_take,"revision":rev+1,"review":live.review,"pinned":live.pinned,"match_previous":live.match_previous}),
+        )
+    })
+}
+
+fn guard_key(project: &SpeechProject) -> Result<String, String> {
+    let mut project = project.clone();
+    if let Some(p) = &mut project.performance {
+        if p.plans.as_ref().is_some_and(Vec::is_empty) {
+            p.plans = None
+        }
+        if p.takes.as_ref().is_some_and(Vec::is_empty) {
+            p.takes = None
+        }
+    }
+    if omit_performance(&project.performance) {
+        project.performance = None
+    }
+    key(&project)
+}

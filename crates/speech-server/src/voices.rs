@@ -31,5 +31,4 @@ pub(crate) mod matching {
     pub(crate) use super::profiles::{forget, listing, matches, remember, Paths, Speaker, MAX_SECS, MIN_SECS};
 }
 
-#[cfg(test)]
 pub(crate) use library::{get, read_words};

@@ -110,6 +110,9 @@ pub(in crate::speech) fn can_accept(
     right: &Block,
     candidate: &Take,
 ) -> Result<bool, String> {
+    if matches!(candidate.source.as_str(), "acting_candidate" | "acting") || sp::acting::frozen(project, &right.id, candidate.n).is_some() {
+        return Ok(false);
+    }
     let Some(info) = &candidate.alignment else {
         return Ok(!right.match_previous);
     };
@@ -136,6 +139,10 @@ fn correction(before: Option<f64>, after: Option<f64>) -> f64 {
 }
 
 impl Reference {
+    pub(super) fn measurable(&self, samples: &[f32], spoken: &str, text: &str) -> bool {
+        self.pace.is_some() && pace(samples, spoken, text).is_some()
+    }
+
     pub(super) fn measure(&self, samples: &[f32], spoken: &str, text: &str) -> sp::Alignment {
         sp::Alignment {
             rate: correction(self.pace, pace(samples, spoken, text)),

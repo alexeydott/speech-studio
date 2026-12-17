@@ -4,6 +4,7 @@
 //! пресета в два прохода и кодирует в нужный формат; блоки без звука или устаревшие экспорт не пропускает.
 
 pub(super) mod alignment;
+pub(super) mod acting;
 
 use super::naming::{name_keys, sequence_width, EXPORT_NAME_KEYS};
 
@@ -295,7 +296,7 @@ fn remember_keys(cache: &mut Vec<(String, KeyCache)>, id: String, entry: KeyCach
 /// change of the settings, the model choice or the dictionary changes the inputs; a project that continues each block
 /// from the previous take keeps no cache.
 pub fn keys_cached(p: &SpeechPaths, project: &SpeechProject) -> BTreeMap<String, String> {
-    if project.settings.continuation || project.blocks().any(|b| b.match_previous) {
+    if project.settings.continuation || project.blocks().any(|b| b.match_previous || sp::acting::binding(project,b).is_some()) {
         return keys(p, project);
     }
     let limit = ref_limit(&p.models_root);
@@ -675,6 +676,8 @@ fn synth_block(p: &SpeechPaths, pid: &str, project: &SpeechProject, b: &Block, n
 }
 
 fn synth_block_input(p: &SpeechPaths, pid: &str, project: &SpeechProject, b: &Block, n: u32, compiled: &Compiled, spoken: Option<&str>, matching: Option<&alignment::Reference>, models: Option<&RenderModels>) -> Result<(Vec<f32>, Value, Take), String> {
+    // Never let a legacy batch or comparison silently ignore an acting binding.
+    if sp::acting::binding(project, b).is_some() { return Err(acting::unsupported()); }
     let linked = (b.match_previous && matching.is_none()).then(|| alignment::linked(p, pid, project, b)).transpose()?;
     let matching = matching.or(linked.as_ref());
     let own = project.engine_of(b);
@@ -1251,6 +1254,7 @@ fn voice_block(p: &SpeechPaths, pid: &str, id: &str, count: u32, source: &str, m
         }
         // the number seeds and caches the synthesis; the take it makes is numbered under the commit lock, where a
         // recording imported meanwhile is numbered too
+        if sp::acting::binding(project, b).is_some() { return Err(acting::unsupported()); }
         let attempt = next_take_number(b)?;
         let result = synth_block_input(p, pid, project, b, attempt, compiled, None, None, models);
         if let Err(e) = &result {
@@ -1323,6 +1327,7 @@ fn voice_block(p: &SpeechPaths, pid: &str, id: &str, count: u32, source: &str, m
 pub(super) fn director_candidate(p: &SpeechPaths, pid: &str, id: &str, check: bool, voice: Option<&str>, rate: Option<f64>, previous: Option<&alignment::Previous>, progress: &dyn Fn(Value)) -> Result<Value, String> {
     let source = crate::speech::load(&p.workspace, pid)?;
     let original = source.blocks().find(|b| b.id == id).ok_or_else(|| t!("speech-no-block", id = id.to_string()))?;
+    if sp::acting::binding(&source, original).is_some() { return Err(acting::unsupported()); }
     let approved = original.approved_take;
     let reference = approved.or(original.active).ok_or_else(|| t!("director-review-no-reference"))?;
     let number = next_take_number(original)?;
@@ -2197,6 +2202,8 @@ fn check_run(p: &SpeechPaths, pid: &str, made: &BTreeMap<String, Vec<u32>>, reco
         }
         let outcome = super::storage::edit_checked(&p.workspace, pid, |fresh| {
             let current = fresh.blocks().find(|b| &b.id == id).map(|b| block_key(p, fresh, b)).transpose()?;
+            let acting_numbers = fresh.performance.as_ref().into_iter().flat_map(|p| p.takes.iter().flatten())
+                .filter(|t| &t.block_id == id).map(|t| t.take).collect::<HashSet<_>>();
             let Some(block) = fresh.block_mut(id) else { return Ok((false, true)) };
             if *block != b || current.as_ref() != Some(&checked_key) {
                 return Ok((false, true));
@@ -2213,8 +2220,11 @@ fn check_run(p: &SpeechPaths, pid: &str, made: &BTreeMap<String, Vec<u32>>, reco
                     }
                 }
             }
+            if adopt {
+                saved.retain(|(n,_)| !acting_numbers.contains(n) && !block.takes.iter().any(|t| t.n == *n && matches!(t.source.as_str(), "acting_candidate" | "acting")));
+            }
             let Some(best) = best_checked(&saved) else { return Ok((false, true)) };
-            if adopt && may_adopt_check_result(block, b.active) {
+            if adopt && may_adopt_check_result(block, b.active) && !block.active.is_some_and(|n| acting_numbers.contains(&n)) {
                 block.active = Some(best.0);
             }
             if adopt && block.active == Some(best.0) && block.review != "approved" {
@@ -2376,6 +2386,10 @@ fn synth_scope(p: &SpeechPaths, pid: &str, scope: &Scope, progress: &dyn Fn(Valu
     let random_seed = project.settings.params.seed_mode != "fixed";
     let ordered = wanted(&project, scope);
     let wanted: HashSet<_> = ordered.iter().collect();
+    // Do not transcribe a managed x-vector voice or download components in the legacy path.
+    if project.blocks().any(|b| wanted.contains(&b.id) && !b.hidden && sp::acting::binding(&project,b).is_some() && should_render(&project,b,&block_key(p,&project,b).unwrap_or_default(),scope)) {
+        return Err(acting::unsupported());
+    }
     let mut used: Vec<&str> = vec![project.settings.engine.as_str()];
     for b in project.blocks().filter(|b| wanted.contains(&b.id)) {
         if !used.contains(&project.engine_of(b)) {
@@ -2416,7 +2430,7 @@ fn synth_scope(p: &SpeechPaths, pid: &str, scope: &Scope, progress: &dyn Fn(Valu
     }
     // a library voice without its reference text is heard once here, before the takes' keys are made of that text
     let mut heard = HashSet::new();
-    for b in project.blocks().filter(|b| wanted.contains(&b.id) && !b.hidden && !b.match_previous && b.own_ref.as_ref().is_none_or(|r| r.file.is_empty())) {
+    for b in project.blocks().filter(|b| wanted.contains(&b.id) && !b.hidden && sp::acting::binding(&project,b).is_none() && !b.match_previous && b.own_ref.as_ref().is_none_or(|r| r.file.is_empty())) {
         let Some(voice) = project.voice_of(b) else { continue };
         let clones = crate::engines::get(project.engine_of(b)).is_some_and(|e| e.clone != "none" && !e.presets.iter().any(|x| x.id == voice));
         if !clones || !heard.insert(voice.clone()) {

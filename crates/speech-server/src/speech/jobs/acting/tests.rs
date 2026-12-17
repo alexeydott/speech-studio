@@ -1,0 +1,589 @@
+use super::*;
+use std::fs;
+
+struct Setup {
+    _dir: tempfile::TempDir,
+    p: SpeechPaths,
+    pid: String,
+    opts: BlockBinding,
+}
+const TEXT: &str = "Я же сказал, что вернусь";
+const VOICE: &str = "Acting-test";
+fn wave(shift: f32) -> Vec<f32> {
+    (0..SR * 2)
+        .map(|i| (i as f32 * 0.03 + shift).sin() * 0.2)
+        .collect()
+}
+fn setup(engine: &str) -> Setup {
+    let dir = tempfile::tempdir().unwrap();
+    let p = SpeechPaths {
+        repo_root: dir.path().into(),
+        models_root: dir.path().join("models"),
+        voices_dir: dir.path().join("voices"),
+        workspace: dir.path().join("workspace"),
+    };
+    fs::create_dir_all(&p.voices_dir).unwrap();
+    crate::audio::wavio::write_mono_f32(&p.voices_dir.join(format!("{VOICE}.wav")), &wave(0.), SR)
+        .unwrap();
+    crate::voices::write_transcript(&p.voices_dir, VOICE, "Original words").unwrap();
+    let mut perf: Performance = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../contracts/performance-v1/example.json"
+    )))
+    .unwrap();
+    let plan = perf.plans.take().unwrap().remove(0);
+    let mut opts = perf.bindings.take().unwrap().remove(0);
+    opts.focus = None;
+    opts.pauses = None;
+    opts.sample = None;
+    opts.intent = None;
+    opts.reading = Some(plan.snapshot.reading);
+    opts.language_plan = Some(plan.snapshot.language_plan);
+    perf.scenes = None;
+    perf.styles.as_mut().unwrap()[0].features.clear();
+    perf.samples = None;
+    perf.takes = None;
+    let mut proj = sp::from_text("test", TEXT, "A");
+    proj.chapters[0].blocks[0].id = "b17".into();
+    proj.settings.auto_stress = false;
+    proj.settings.engine = engine.into();
+    proj.settings.voice = Some(VOICE.into());
+    proj.settings.lang = "ru".into();
+    proj.reading_revisions.insert("b17@1".into(), TEXT.into());
+    proj.performance = Some(perf);
+    let pid = sp::new_id();
+    storage::save(&p.workspace, &pid, &proj).unwrap();
+    Setup {
+        _dir: dir,
+        p,
+        pid,
+        opts,
+    }
+}
+impl Setup {
+    fn options(&self) -> Options {
+        Options {
+            draft: None,
+            binding: self.opts.clone(),
+            previous: None,
+            evidence: compile::Evidence::Checked,
+            instruction_language_checked: false,
+            version: "synthetic".into(),
+            seed: Some(23),
+            variant: "style".into(),
+        }
+    }
+    fn load(&self) -> SpeechProject {
+        storage::load(&self.p.workspace, &self.pid).unwrap()
+    }
+    fn preview(&self) -> Prepared {
+        preview(
+            &self.p,
+            &self.pid,
+            "b17",
+            crate::app::revision(&self.pid),
+            self.options(),
+        )
+        .unwrap()
+    }
+    fn run(
+        &self,
+        d: &Prepared,
+        run: impl FnOnce(&tts_host::Request) -> Result<tts_host::Synth, String>,
+    ) -> Result<Value, String> {
+        execute(
+            &self.p,
+            &self.pid,
+            "b17",
+            d,
+            &request(d),
+            &d.plan.losses,
+            run,
+            |_, _, _, _| {
+                Ok(crate::audio::qc::Check {
+                    passed: true,
+                    text_checked: true,
+                    ..Default::default()
+                })
+            },
+        )
+    }
+    fn use_first(&self, d: &Prepared) -> Result<Value, String> {
+        accept(&self.p, &self.pid, "b17", d, &first(d), |_, _, _, _| {
+            panic!("no fabricated pair")
+        })
+    }
+}
+fn request(d: &Prepared) -> Candidate {
+    Candidate {
+        request_id: "req".into(),
+        expected_revision: d.plan.snapshot.revision,
+        performance: CandidatePerformance {
+            plan_id: d.plan.id.clone(),
+            route: Route::TtsStyle,
+            variant: "style".into(),
+            seed: Some("23".into()),
+            budget: 1,
+        },
+        match_previous: None,
+        voice: None,
+        rate: None,
+        check: None,
+    }
+}
+fn first(d: &Prepared) -> Accept {
+    Accept {
+        request_id: "use".into(),
+        expected_revision: d.plan.snapshot.revision + 1,
+        plan_id: d.plan.id.clone(),
+        candidate_take: d.number,
+        approved_take: None,
+        fingerprint: None,
+        mode: None,
+        comparison: None,
+        selection: Selection::UseFirst,
+        confirmed: true,
+    }
+}
+fn backend(req: &tts_host::Request) -> Result<tts_host::Synth, String> {
+    assert_eq!(req.params.seed_mode, "fixed");
+    assert_eq!(req.params.seed, 23);
+    assert!(req.ref_wav.unwrap().is_file());
+    assert_eq!(req.lang, "ru");
+    assert_eq!(req.instruct, None);
+    Ok(tts_host::Synth {
+        samples: wave(1.),
+        sr: SR as i32,
+        seed: req.params.seed,
+        temperature: req.params.temperature,
+        defects: vec![],
+        seconds: 1.,
+        flawed: None,
+    })
+}
+
+#[test]
+fn actual_first_candidate_is_audition_until_checked_use() {
+    let s = setup("qwen3-tts");
+    let d = s.preview();
+    let response = s
+        .run(&d, |req| {
+            assert_eq!(req.ref_text, Some("Original words"));
+            backend(req)
+        })
+        .unwrap();
+    assert_eq!(response["first"], true);
+    let p = s.load();
+    let b = block(&p, "b17").unwrap();
+    assert_eq!(b.active, None);
+    for field in ["active", "pinned", "approved"] {
+        let mut forged = p.clone();
+        let changed = forged.block_mut("b17").unwrap();
+        match field {
+            "active" => changed.active = Some(1),
+            "pinned" => changed.pinned = Some(1),
+            _ => changed.approved_take = Some(1),
+        }
+        assert!(storage::save(&s.p.workspace, &s.pid, &forged).is_err());
+    }
+    assert!(judged_takes(b, &[1], &block_key(&s.p, &p, b).unwrap())
+        .next()
+        .is_none());
+    assert!(!alignment::can_accept(&s.p, &s.pid, &p, b, &b.takes[0]).unwrap());
+    let mut bad = first(&d);
+    bad.confirmed = false;
+    assert!(accept(&s.p, &s.pid, "b17", &d, &bad, |_, _, _, _| Ok(())).is_err());
+    let result = s.use_first(&d).unwrap();
+    assert_eq!(result["active"], 1);
+    assert!(result["approved_take"].is_null());
+    assert!(s.use_first(&d).is_err());
+    let p = s.load();
+    let b = block(&p, "b17").unwrap();
+    assert_eq!(b.takes[0].key, keys_cached(&s.p, &p)["b17"]);
+    assert_eq!(b.active, Some(1));
+    assert_eq!(b.approved_take, None);
+    assert_eq!(b.review, "");
+    assert!(b.pinned.is_none());
+    assert_eq!(b.text, TEXT);
+}
+#[test]
+fn same_excerpt_different_effective_policy_and_no_xvector_asr() {
+    let mut s = setup("qwen3-tts");
+    let a = s.preview();
+    s.opts.reference_mode = Some(Requested::XVectorOnly);
+    let b = s.preview();
+    assert_eq!(a.clip.unwrap().audio, b.clip.as_ref().unwrap().audio);
+    assert_ne!(a.input_key, b.input_key);
+    s.run(&b, |r| {
+        assert!(r.ref_text.is_none());
+        backend(r)
+    })
+    .unwrap();
+    assert_eq!(
+        crate::voices::read_transcript(&s.p.voices_dir, VOICE).as_deref(),
+        Some("Original words")
+    );
+    crate::voices::write_transcript(&s.p.voices_dir, VOICE, "").unwrap();
+    let c = s.preview(); // no ASR models
+    assert!(c.clip.unwrap().text.is_none())
+}
+#[test]
+fn rating_and_requested_seed_are_separate_keys() {
+    let mut s = setup("qwen3-tts");
+    let a = s.preview();
+    s.opts.axes = Some(BTreeMap::from([("energy".into(), 0.5)]));
+    let b = s.preview();
+    assert_eq!(a.input_key, b.input_key);
+    assert_ne!(a.target_key, b.target_key);
+    let mut o = s.options();
+    o.seed = Some(24);
+    let c = preview(&s.p, &s.pid, "b17", crate::app::revision(&s.pid), o).unwrap();
+    assert_ne!(c.input_key, b.input_key);
+    assert_eq!(c.target_key, b.target_key);
+}
+
+#[test]
+fn cancelled_failed_or_mutated_source_cannot_publish() {
+    let s = setup("qwen3-tts");
+    let d = s.preview();
+    for error in [crate::jobs::CANCELLED, "engine failed"] {
+        assert_eq!(s.run(&d, |_| Err(error.into())).unwrap_err(), error);
+    }
+    assert!(s
+        .run(&d, |r| {
+            crate::audio::wavio::write_mono_f32(
+                &s.p.voices_dir.join(format!("{VOICE}.wav")),
+                &wave(0.4),
+                SR,
+            )
+            .unwrap();
+            backend(r)
+        })
+        .is_err());
+    assert!(block(&s.load(), "b17").unwrap().takes.is_empty());
+}
+#[test]
+fn approval_or_ordinary_take_between_preview_and_accept_is_protected() {
+    let s = setup("qwen3-tts");
+    let a = s.preview();
+    s.run(&a, backend).unwrap();
+    storage::edit(&s.p.workspace, &s.pid, |p| {
+        let b = p.block_mut("b17").unwrap();
+        b.takes.push(Take {
+            n: 2,
+            source: "own".into(),
+            ..Default::default()
+        });
+        b.active = Some(2);
+        b.approved_take = Some(2);
+        b.review = "approved".into();
+    })
+    .unwrap();
+    assert!(s.use_first(&a).is_err());
+    assert_eq!(block(&s.load(), "b17").unwrap().approved_take, Some(2));
+}
+#[test]
+fn candidate_file_substitution_blocks_use() {
+    let s = setup("qwen3-tts");
+    let d = s.preview();
+    s.run(&d, backend).unwrap();
+    fs::write(
+        takes_dir(&s.p, &s.pid).join(&block(&s.load(), "b17").unwrap().takes[0].file),
+        b"replacement",
+    )
+    .unwrap();
+    assert!(s.use_first(&d).is_err());
+    assert_eq!(block(&s.load(), "b17").unwrap().active, None);
+}
+#[test]
+fn draft_for_a_legacy_project_registers_only_provenance_before_use() {
+    let mut s = setup("qwen3-tts");
+    let mut project = s.load();
+    let mut perf = project.performance.take().unwrap();
+    let mut o = s.options();
+    o.draft = Some(Draft {
+        character: Some(perf.characters.take().unwrap().remove(0)),
+        style: Some(perf.styles.take().unwrap().remove(0)),
+    });
+    project.reading_revisions.clear();
+    s.pid = sp::new_id();
+    storage::save(&s.p.workspace, &s.pid, &project).unwrap();
+    let d = preview(&s.p, &s.pid, "b17", crate::app::revision(&s.pid), o).unwrap();
+    assert!(s.load().performance.is_none());
+    s.run(&d, backend).unwrap();
+    let staged = s.load().performance.unwrap();
+    assert!(staged.characters.is_none() && staged.styles.is_none() && staged.bindings.is_none());
+    s.use_first(&d).unwrap();
+    let applied = s.load().performance.unwrap();
+    assert!(applied.characters.is_some() && applied.styles.is_some() && applied.bindings.is_some());
+}
+
+#[test]
+fn during_qc_a_concurrent_edit_survives_and_no_file_is_published() {
+    let s = setup("qwen3-tts");
+    let d = s.preview();
+    let res = execute(
+        &s.p,
+        &s.pid,
+        "b17",
+        &d,
+        &request(&d),
+        &d.plan.losses,
+        backend,
+        |_, _, _, _| {
+            storage::edit(&s.p.workspace, &s.pid, |p| {
+                p.block_mut("b17").unwrap().direction = "manual".into()
+            })?;
+            Ok(crate::audio::qc::Check {
+                passed: true,
+                ..Default::default()
+            })
+        },
+    );
+    assert!(res.unwrap_err().contains("409"));
+    let p = s.load();
+    assert_eq!(block(&p, "b17").unwrap().direction, "manual");
+    assert!(block(&p, "b17").unwrap().takes.is_empty());
+}
+
+#[test]
+fn checked_pair_needs_actual_comparison_and_preserves_pin() {
+    let s = setup("qwen3-tts");
+    let a = s.preview();
+    s.run(&a, backend).unwrap();
+    s.use_first(&a).unwrap();
+    storage::edit(&s.p.workspace, &s.pid, |p| {
+        p.block_mut("b17").unwrap().pinned = Some(1)
+    })
+    .unwrap();
+    let d = s.preview();
+    assert_eq!(s.run(&d, backend).unwrap()["first"], false);
+    assert!(s.use_first(&d).is_err());
+    let mut req = first(&d);
+    req.selection = Selection::Approve;
+    req.approved_take = Some(1);
+    req.comparison = Some("pair".into());
+    req.fingerprint = Some("fingerprint".into());
+    assert!(accept(&s.p, &s.pid, "b17", &d, &req, |_, _, _, _| Err(stale())).is_err());
+    assert_eq!(block(&s.load(), "b17").unwrap().active, Some(1));
+    accept(&s.p, &s.pid, "b17", &d, &req, |_, b, t, _| {
+        assert_eq!(b.active, Some(1));
+        assert_eq!(t.n, 2);
+        Ok(())
+    })
+    .unwrap();
+    let live = s.load();
+    let b = block(&live, "b17").unwrap();
+    assert_eq!(
+        (b.active, b.pinned, b.approved_take),
+        (Some(2), Some(2), Some(2))
+    );
+}
+
+fn linked(engine: &str) -> (Setup, SpeechProject) {
+    let s = setup(engine);
+    let d = s.preview();
+    s.run(&d, backend).unwrap();
+    s.use_first(&d).unwrap();
+    let mut p = s.load();
+    p.settings.continuation = true;
+    p.block_mut("b17").unwrap().pinned = Some(1);
+    let mut right = Block {
+        id: "right".into(),
+        text: TEXT.into(),
+        speaker: "A".into(),
+        ..Default::default()
+    };
+    right.match_previous = engine == "drama3";
+    p.chapters[0].blocks.push(right);
+    let mut r = d.binding.clone();
+    r.block_id = "right".into();
+    bind(&mut p, &r, false).unwrap();
+    (s, p)
+}
+
+#[test]
+fn higgs_has_one_resolver_for_direct_index_and_preview() {
+    let (s, p) = linked("higgs");
+    let verify = |p: &SpeechProject, allow: bool| {
+        let r = block(p, "right").unwrap();
+        assert_eq!(sp::continuation_source(p, r).is_some(), allow);
+        assert_eq!(sp::continuation_index(p).contains_key("right"), allow);
+        assert_eq!(
+            block_key(&s.p, p, r).unwrap(),
+            keys_cached(&s.p, p)["right"]
+        );
+    };
+    verify(&p, true);
+    for change in [
+        "voice",
+        "role",
+        "style",
+        "mood",
+        "scene",
+        "reset",
+        "own",
+        "off",
+        "unpin",
+        "profile",
+        "lang",
+        "return",
+        "narrator",
+        "trim",
+        "unconfirmed",
+    ] {
+        let mut q = p.clone();
+        fn binding(q: &mut SpeechProject) -> &mut BlockBinding {
+            q.performance
+                .as_mut()
+                .unwrap()
+                .bindings
+                .as_mut()
+                .unwrap()
+                .last_mut()
+                .unwrap()
+        }
+        match change {
+            "voice" => q.block_mut("right").unwrap().voice = Some("other".into()),
+            "role" => q.block_mut("right").unwrap().speaker = "B".into(),
+            "style" => binding(&mut q).style_rev = Some("contained@4".into()),
+            "mood" | "scene" | "reset" => {
+                let mut scene:ScenePlan=serde_json::from_value(json!({"id":"s2","chapter":q.chapters[0].id,"firstBlock":"right","lastBlock":"right","participants":["a"],"addressees":[],"intent":"calm","changes":[],"tempoMarks":[],"transitions":[],"reset":true,"origin":"user"})).unwrap();
+                if change != "scene" {
+                    scene.changes.push(StateChange {
+                        block_id: "right".into(),
+                        character_id: "a".into(),
+                        mood_id: (change == "mood").then(|| "calm".into()),
+                        reset: change == "reset",
+                        origin: Origin::User,
+                    })
+                }
+                q.performance.as_mut().unwrap().scenes = Some(vec![scene]);
+            }
+            "own" => {
+                q.block_mut("right").unwrap().own_ref = Some(sp::OwnRef {
+                    file: "other.wav".into(),
+                    text: "x".into(),
+                    whole: true,
+                })
+            }
+            "off" => q.settings.continuation = false,
+            "unpin" => q.block_mut("b17").unwrap().pinned = None,
+            "profile" => {
+                binding(&mut q)
+                    .language_plan
+                    .as_mut()
+                    .unwrap()
+                    .profile
+                    .version = "2".into()
+            }
+            "lang" | "unconfirmed" => {
+                binding(&mut q)
+                    .language_plan
+                    .as_mut()
+                    .unwrap()
+                    .speech_lang
+                    .effective = if change == "lang" {
+                    "en".into()
+                } else {
+                    "und".into()
+                }
+            }
+            "trim" => q.block_mut("b17").unwrap().takes[0].cut = Some([0.1, 1.]),
+            _ => q.chapters[0].blocks.insert(
+                1,
+                Block {
+                    id: "break".into(),
+                    speaker: if change == "return" {
+                        "A".into()
+                    } else {
+                        "Narrator".into()
+                    },
+                    text: TEXT.into(),
+                    ..Default::default()
+                },
+            ),
+        }
+        verify(&q, change == "narrator");
+    }
+    storage::save(&s.p.workspace, &s.pid, &p).unwrap();
+    let mut o = s.options();
+    o.binding = ctx::binding(&p, block(&p, "right").unwrap())
+        .unwrap()
+        .clone();
+    let d = preview(&s.p, &s.pid, "right", crate::app::revision(&s.pid), o).unwrap();
+    assert_eq!(d.plan.snapshot.transition.source, Source::Continuation);
+    assert_eq!(
+        d.plan.snapshot.transition.previous.as_ref().unwrap().block,
+        "b17"
+    );
+}
+
+#[test]
+fn drama_match_binds_the_immediate_visible_source_and_rejects_substitution() {
+    let (s, mut p) = linked("drama3");
+    p.settings.continuation = false;
+    storage::save(&s.p.workspace, &s.pid, &p).unwrap();
+    let mut o = s.options();
+    o.binding = ctx::binding(&p, block(&p, "right").unwrap())
+        .unwrap()
+        .clone();
+    let d = preview(&s.p, &s.pid, "right", crate::app::revision(&s.pid), o).unwrap();
+    assert_eq!(d.plan.snapshot.transition.source, Source::MatchPrevious);
+    let src = block(&p, "b17").unwrap();
+    fs::write(takes_dir(&s.p, &s.pid).join(&src.takes[0].file), b"other").unwrap();
+    assert!(d
+        .verify(&s.p, &s.pid, "right", &p, crate::app::revision(&s.pid))
+        .is_err());
+}
+
+#[test]
+fn rejected_confirmations_and_failed_qc_never_apply() {
+    let s = setup("qwen3-tts");
+    let d = s.preview();
+    let mut wrong = request(&d);
+    wrong.performance.seed = Some("24".into());
+    assert!(execute(
+        &s.p,
+        &s.pid,
+        "b17",
+        &d,
+        &wrong,
+        &d.plan.losses,
+        |_| panic!("must stop before host"),
+        |_, _, _, _| unreachable!()
+    )
+    .is_err());
+    let result = execute(
+        &s.p,
+        &s.pid,
+        "b17",
+        &d,
+        &request(&d),
+        &d.plan.losses,
+        backend,
+        |_, _, _, _| Ok(crate::audio::qc::Check::default()),
+    )
+    .unwrap();
+    assert_eq!(result["qc"], "failed");
+    assert!(s.use_first(&d).unwrap_err().contains("failed_qc"));
+    assert!(block(&s.load(), "b17").unwrap().active.is_none());
+}
+
+#[test]
+fn stale_trim_clears_qc_and_alignment_on_an_edited_recording() {
+    let (_s, mut p) = linked("drama3");
+    let t = &mut p.block_mut("b17").unwrap().takes[0];
+    t.alignment = Some(sp::Alignment {
+        block: "prev".into(),
+        take: 1,
+        fingerprint: "sample".into(),
+        rate: 1.,
+    });
+    let mut changed = p.clone();
+    changed.block_mut("b17").unwrap().takes[0].cut = Some([0.25, 1.5]);
+    sp::reset_moved_checks(&mut changed, &p);
+    let t = &block(&changed, "b17").unwrap().takes[0];
+    assert!(t.qc.is_none() && t.alignment.is_none());
+    assert!(sp::previous_match(&changed, block(&changed, "right").unwrap()).is_none());
+}
