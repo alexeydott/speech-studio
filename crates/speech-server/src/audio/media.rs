@@ -5,6 +5,8 @@ use serde_json::Value;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
+mod acting_process;
+
 #[cfg(windows)]
 const FFMPEG: &str = "ffmpeg.exe";
 #[cfg(windows)]
@@ -588,7 +590,151 @@ pub fn keep_audio_ranges(src: &Path, dst: &Path, keep: &[(f64, f64)]) -> Result<
 }
 
 /// Закодировать звук в формат экспорта с тегами; у M4B и M4A — ещё главы и обложка.
+/// Encode a studio-generated audition clip without waiting on inherited
+/// output pipes. The deadline bounds the child wait, not a synchronous disk
+/// operation such as opening the metadata file or renaming the result.
+pub(crate) fn encode_acting_flac_bounded(
+    src_wav: &Path,
+    dst_flac: &Path,
+    timeout: std::time::Duration,
+    live: impl Fn() -> Result<(), String>,
+) -> Result<(), String> {
+    use std::io::Read;
+    fn local_path(path: &Path) -> bool {
+        if !path.is_absolute() {
+            return false;
+        }
+        #[cfg(windows)]
+        {
+            use std::path::{Component, Prefix};
+            matches!(
+                path.components().next(),
+                Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+            )
+        }
+        #[cfg(not(windows))]
+        {
+            true
+        }
+    }
+
+    live()?;
+    // A bare ffmpeg fallback would search the current project and system
+    // directories; this route accepts only a tool already resolved from PATH.
+    let ffmpeg = dub_core::proc::ffmpeg();
+    if !ffmpeg.is_absolute() {
+        return Err("acting_encode_missing".into());
+    }
+    let exe = ffmpeg.canonicalize().map_err(|_| "acting_encode_missing")?;
+    let source = src_wav.canonicalize().map_err(|_| "acting_encode_input")?;
+    let target_parent = dst_flac
+        .parent()
+        .ok_or("acting_encode_output")?
+        .canonicalize()
+        .map_err(|_| "acting_encode_output")?;
+    let target = target_parent.join(dst_flac.file_name().ok_or("acting_encode_output")?);
+    if !local_path(&exe)
+        || !local_path(&source)
+        || !local_path(&target)
+        || !exe.is_file()
+        || !source.is_file()
+    {
+        return Err("acting_encode_path".into());
+    }
+    #[cfg(windows)]
+    if !exe
+        .extension()
+        .and_then(OsStr::to_str)
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+    {
+        return Err("acting_encode_missing".into());
+    }
+    encode_audio_meta_with(
+        &source,
+        &target,
+        "flac",
+        false,
+        &AudioMeta::default(),
+        &Quality::default(),
+        |args| {
+            let mut command = dub_core::proc::host_command(&exe);
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+            }
+            command.args(["-nostdin", "-hide_banner", "-loglevel", "error", "-xerror"]);
+            // Input options apply only to the next input. Restrict both the
+            // generated WAV and the generated ffmetadata file to file I/O.
+            for arg in args {
+                if *arg == OsStr::new("-i") {
+                    command.args(["-protocol_whitelist", "file"]);
+                }
+                command.arg(arg);
+            }
+            dub_core::proc::dies_with_parent(&mut command);
+            let since = std::time::Instant::now();
+            let pid = match acting_process::run(&mut command, timeout, &live, dub_core::proc::track) {
+                Ok(pid) => pid,
+                Err(failure) => {
+                    use acting_process::Cause::*;
+                    let (code, exit) = match failure.cause {
+                        Refused(error) => {
+                            if !failure.reaped {
+                                tracing::warn!(pid = ?failure.pid, "acting FLAC cancellation was requested but not yet reaped");
+                            }
+                            return Err(error);
+                        }
+                        Spawn => ("acting_encode_start", None),
+                        Exit(exit) => ("acting_encode_exit", exit),
+                        Wait => ("acting_encode_wait", None),
+                        Timeout => ("acting_encode_timeout", None),
+                    };
+                    tracing::warn!(
+                        code,
+                        pid = ?failure.pid,
+                        exit = ?exit,
+                        reaped = failure.reaped,
+                        elapsed_ms = since.elapsed().as_millis() as u64,
+                        "acting FLAC encode stopped before publication"
+                    );
+                    return Err(code.into());
+                }
+            };
+            live()?;
+            let staged = Path::new(args.last().ok_or("acting_encode_output")?);
+            let mut file = std::fs::File::open(staged).map_err(|_| "acting_encode_output")?;
+            let mut header = [0; 8];
+            if file.metadata().map_err(|_| "acting_encode_output")?.len() < 42
+                || file.read_exact(&mut header).is_err()
+                || &header[..4] != b"fLaC"
+                || header[4] & 0x7f != 0
+                || header[5..] != [0, 0, 34]
+            {
+                return Err("acting_encode_output".into());
+            }
+            drop(file);
+            tracing::debug!(pid, elapsed_ms = since.elapsed().as_millis() as u64, "acting FLAC ready for atomic rename");
+            // Last possible check before write_with publishes its staged file.
+            // Caller still checks lease/revision before any durable candidate.
+            live()
+        },
+    )
+}
+
 pub fn encode_audio_meta(src: &Path, dst: &Path, format: &str, acx: bool, meta: &AudioMeta, q: &Quality) -> Result<(), String> {
+    encode_audio_meta_with(src, dst, format, acx, meta, q, run_ff)
+}
+
+fn encode_audio_meta_with(
+    src: &Path,
+    dst: &Path,
+    format: &str,
+    acx: bool,
+    meta: &AudioMeta,
+    q: &Quality,
+    run: impl FnOnce(&[&OsStr]) -> Result<(), String>,
+) -> Result<(), String> {
     let kbps = q.kbps.map(|k| format!("{k}k"));
     let mut codec: Vec<String> = match format {
         "wav" => vec!["-c:a".into(), match q.bits { Some(24) => "pcm_s24le", Some(32) => "pcm_f32le", _ => "pcm_s16le" }.into()],
@@ -620,7 +766,7 @@ pub fn encode_audio_meta(src: &Path, dst: &Path, format: &str, acx: bool, meta: 
         args.extend(codec.iter().map(|c| OsStr::new(c.as_str())));
         args.extend([OsStr::new("-f"), OsStr::new(match format { "m4a" | "m4b" => "ipod", "ogg" => "ogg", f => f })]);
         args.push(tmp.as_os_str());
-        run_ff(&args)
+        run(&args)
     })
 }
 
