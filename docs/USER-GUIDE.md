@@ -22,9 +22,11 @@ On the Speech project home, open **More**, choose a **Phrase set**, then select
 **Test the engine on hard phrases**. The default is **Hard phrases (Russian)**.
 The two optional **Delivery practice** sets contain Russian or Mandarin Chinese
 lines. Choose an engine and voice that support the set’s language in **Text**
-first: creating the test keeps those selections and does not pick a library voice
-for you. The phrase set, not the ordinary project-language setting, determines
-the language of the test text.
+first. The test keeps your selections. If you leave the voice unset, the
+default hard-phrases test may choose a compatible library voice for an engine
+that needs one and has no presets. The two optional delivery practice sets do
+not auto-select a library voice. The phrase set, not the ordinary
+project-language setting, determines the language of the test text.
 
 Generate audio in the test project and open its quality report. Speech recognition
 checks which words were spoken; it does not judge tones, accent, or acting.

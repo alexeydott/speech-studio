@@ -111,6 +111,34 @@ it.each(["ru_acting", "zh_acting"] as const)("only submits %s on click and suppr
   expect(m.onOpen).not.toHaveBeenCalled();
 });
 
+it.each(["ru_acting", "zh_acting"] as const)("opens %s after a successful retry with the same set", async (corpus) => {
+  vi.spyOn(speechApi, "picker").mockResolvedValue({view:"picker",projects:cards});
+  const create = vi.spyOn(speechApi, "create")
+    .mockRejectedValueOnce(new Error("request failed"))
+    .mockResolvedValueOnce({project_id:"test-corpus",project:speechProject()});
+  const m = await mount();
+  try {
+    await act_(() => m.card("speech.way_more")!.click());
+    const set = m.box.querySelector("select")!;
+    await act_(() => {
+      set.value = corpus;
+      set.dispatchEvent(new Event("change", {bubbles:true}));
+    });
+    const action = m.card("speech.corpus")!;
+    await act_(() => action.click());
+    expect(m.box.querySelector('[role="alert"]')?.textContent).toBe("request failed");
+    expect(m.onOpen).not.toHaveBeenCalled();
+    expect(set.value).toBe(corpus);
+    expect(action.disabled).toBe(false);
+    await act_(() => action.click());
+    expect(create.mock.calls.map(([body]) => body)).toEqual(
+      Array.from({length:2}, () => ({text:"", corpus, name:`speech.corpusSets.${corpus}`, voice:null, engine:"higgs"})),
+    );
+    expect(m.box.querySelector('[role="alert"]')).toBeNull();
+    expect(m.onOpen).toHaveBeenCalledExactlyOnceWith("test-corpus");
+  } finally { await m.close(); }
+});
+
 it("offers retry after initial failure without falling back to detailed cards, and cancels on unmount", async () => {
   let fail!: (e:Error) => void;
   const quick = vi.spyOn(speechApi,"picker").mockImplementationOnce(() => new Promise((_resolve,reject) => {fail = reject;}))
