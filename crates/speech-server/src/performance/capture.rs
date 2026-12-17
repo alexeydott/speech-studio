@@ -293,6 +293,18 @@ impl Capture {
         }
     }
 
+    /// At most the editor's existing capture leases; no WAV copies or new grants.
+    pub(crate) fn active_tokens(&self, owner: Uuid) -> Result<std::collections::HashSet<String>, String> {
+        let state = self.state()?;
+        Ok(state.assets.iter()
+            .filter(|(_, asset)| asset.scope.owner == owner)
+            .map(|(token, _)| token.clone())
+            .chain(state.mic.iter()
+                .filter(|mic| mic.scope.owner == owner)
+                .map(|mic| mic.session.clone()))
+            .collect())
+    }
+
     pub fn cancel(&self, scope: &Scope, token: &str) -> Result<(), String> {
         let mut state = self.state()?;
         if state.recording(scope, token).is_ok() {

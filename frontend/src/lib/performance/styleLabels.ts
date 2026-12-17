@@ -2,6 +2,13 @@ import type { TFunction } from "i18next";
 
 const axes = {
   pace_ratio: "styleEditor.axisPace", tempo: "styleEditor.axisPace", pace: "styleEditor.axisPace", rate: "styleEditor.axisPace",
+  rhythm_full_pace_ratio: "actingStyleMeasure.fullPace",
+  rhythm_word_quiet_fraction: "actingStyleMeasure.between_words",
+  rhythm_clause_quiet_fraction: "actingStyleMeasure.clause",
+  rhythm_sentence_quiet_fraction: "actingStyleMeasure.sentence",
+  rhythm_word_pause_ratio: "actingStyleMeasure.wordRatio",
+  rhythm_clause_pause_ratio: "actingStyleMeasure.clauseRatio",
+  rhythm_sentence_pause_ratio: "actingStyleMeasure.sentenceRatio",
   contrast_db: "styleEditor.axisContrast",
   span_st: "styleEditor.axisPitch",
   final_st_per_s: "styleEditor.axisEnding",
@@ -38,6 +45,10 @@ const reasons = {
   failed_qc: "styleEditor.checkRequired", unverified_trial: "styleEditor.checkRequired",
   unmeasured_boundary: "styleEditor.unmeasuredPause", unconfirmed_feature: "styleEditor.checkRequired",
   no_gradation: "styleEditor.noGradation", no_direct_control: "styleEditor.rankOnly",
+  style_rhythm_unverified: "actingStyleMeasure.rhythmUnverified",
+  no_verified_rhythm_control: "actingStyleMeasure.noVerifiedControl",
+  manual_review_required: "actingStyleMeasure.manualReviewRequired",
+  pace_requires_language_calibration: "actingStyleMeasure.needsLanguageCalibration",
   rank_only: "styleEditor.rankOnly",
 } as const;
 

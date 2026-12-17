@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { actingTransport } from "../src/lib/performance/transport";
 import { api, projectRev, WINDOW_ID } from "../src/lib/api";
 import { followJob } from "../src/lib/followJob";
+import i18n from "../src/lib/i18n";
 
 vi.mock("../src/lib/followJob", () => ({ followJob: vi.fn() }));
 const initial = { pid: "book", editor: "editor", nonce: "nonce", revision: 4 };
@@ -364,4 +365,108 @@ it("sends the author's explicit Russian-language confirmation only on the curren
   expect(body(1)).toMatchObject({plan_id:"p",expected_revision:4});
   expect(body(1)).not.toHaveProperty("instruction_language");
   expect(body(2)).not.toHaveProperty("instruction_language");
+});
+
+it("sends the keyed prosody cancellation on the same lease, and ignores a late successful receipt", async () => {
+  const indicator = {
+    fingerprint:"fingerprint",comparison:"a".repeat(64),approved_take:1,candidate_take:2,reference_take:1,
+    mode:"line" as const,approved_inferred:false,duration_delta:0,text_changed:false,can_accept:true,baseline_chapter:null,
+    prosody_ready:true as const,sides:[{take:1,audio_url:"",duration:1,playback_duration:1,anchor:0,qc:null,reference:true}],
+  };
+  let complete!: (value:Response)=>void;
+  const request=vi.spyOn(globalThis,"fetch")
+    .mockReturnValueOnce(new Promise(resolve => { complete=resolve; }))
+    .mockResolvedValueOnce(json({}));
+  const controller=new AbortController();
+  const s=make();
+  const pending=s.checkProsody!(1,indicator,controller.signal);
+  const denied=expect(pending).rejects.toThrow();
+  controller.abort();
+  const [check,cancel]=request.mock.calls;
+  const id=JSON.parse(String(check[1]?.body)).request_id;
+  expect(String(check[0])).toMatch(/\/prosody\/check$/);
+  expect(check[1]?.signal).toBeUndefined();
+  expect(String(cancel[0])).toMatch(/\/prosody\/cancel$/);
+  expect(cancel[1]?.keepalive).toBe(true);
+  expect(new Headers(cancel[1]?.headers).get("x-acting-nonce")).toBe(initial.nonce);
+  expect(JSON.parse(String(cancel[1]?.body))).toEqual({request_id:expect.any(String),target_request_id:id,expected_revision:4});
+  complete(json({schema:1,status:"ready",snapshot:{projectId:"book",blockId:"b",take:1,revision:4}}));
+  await denied;
+});
+
+it("sends prosody only for the indicated comparison and keeps its receipt out of global jobs",async () => {
+  const s=make();
+  const comparison = {
+    fingerprint:"comparison fingerprint",comparison:"a".repeat(64),approved_take:1,candidate_take:2,reference_take:1,
+    mode:"line" as const,approved_inferred:false,duration_delta:0,text_changed:false,can_accept:true,baseline_chapter:null,
+    prosody_ready:true as const,sides:[{take:2,audio_url:"",duration:1,playback_duration:1,anchor:0,qc:null,reference:false}],
+  };
+  const receipt = {schema:1,status:"unavailable",reason:"freshTimingRequired",
+    snapshot:{projectId:"book",blockId:"b",take:2,revision:4}};
+  const request=vi.spyOn(globalThis,"fetch").mockResolvedValueOnce(json(receipt))
+    .mockResolvedValueOnce(json({...receipt,snapshot:{...receipt.snapshot,revision:3}}));
+  const signal=new AbortController().signal;
+  await expect(s.checkProsody!(2,{...comparison,prosody_ready:undefined},signal)).rejects.toThrow();
+  await expect(s.checkProsody!(3,comparison,signal)).rejects.toThrow();
+  expect(request).not.toHaveBeenCalled();
+  const jobs=vi.mocked(followJob).mock.calls.length;
+  await expect(s.checkProsody!(2,comparison,signal)).resolves.toEqual(receipt);
+  await expect(s.checkProsody!(2,comparison,signal)).rejects.toThrow();
+  const [url,init]=request.mock.calls[0];
+  expect(url).toMatch(/\/projects\/book\/performance\/prosody\/check$/);
+  expect(new Headers(init?.headers).get("x-acting-nonce")).toBe(initial.nonce);
+  expect(JSON.parse(String(init?.body))).toEqual({block:"b",take:2,comparison:comparison.comparison,
+    request_id:expect.any(String),expected_revision:4});
+  expect(followJob).toHaveBeenCalledTimes(jobs);
+});
+
+it("requests an exact quiet-gap preview without timings or adoption and rejects a late WAV", async () => {
+  const comparison = {
+    fingerprint:"fp",comparison:"a".repeat(64),approved_take:1,candidate_take:2,reference_take:1,
+    mode:"line" as const,approved_inferred:false,duration_delta:0,text_changed:false,can_accept:true,baseline_chapter:null,
+    prosody_ready:true as const,sides:[{take:2,audio_url:"",duration:1,playback_duration:1,anchor:0,qc:null,reference:false}],
+  };
+  const wav = () => new Response("fake wav",{headers:{"content-type":"audio/wav","cache-control":"no-store"}});
+  let complete!: (response:Response)=>void;
+  const request = vi.spyOn(globalThis,"fetch").mockResolvedValueOnce(wav())
+    .mockResolvedValueOnce(wav()).mockReturnValueOnce(new Promise(resolve => { complete=resolve; }))
+    .mockResolvedValueOnce(json({}));
+  const refresh = vi.fn();
+  const s = actingTransport.bind(initial,"b",dto,[],vi.fn(),refresh,false);
+  const controller = new AbortController(), key = "d".repeat(64);
+  await expect(s.previewProsody!(2,{...comparison,mode:"neighbors"},13,key,"shortened",controller.signal)).rejects.toThrow();
+  await expect(s.previewProsody!(2,comparison,13,"wrong","original",controller.signal)).rejects.toThrow();
+  await expect(s.previewProsody!(2,comparison,13,key,"other" as "original",controller.signal)).rejects.toThrow();
+  expect(request).not.toHaveBeenCalled();
+  await expect(s.previewProsody!(2,comparison,13,key,"original",controller.signal)).resolves.toBeInstanceOf(Blob);
+  await expect(s.previewProsody!(2,comparison,13,key,"shortened",controller.signal)).resolves.toBeInstanceOf(Blob);
+  const pending = s.previewProsody!(2,comparison,13,key,"shortened",controller.signal);
+  const denied = expect(pending).rejects.toThrow();
+  controller.abort();
+  const [success, shortened, late, cancel] = request.mock.calls;
+  expect(String(success[0])).toMatch(/\/projects\/book\/performance\/prosody\/preview$/);
+  expect(success[1]?.signal).toBe(controller.signal);
+  expect(late[1]?.signal).toBe(controller.signal);
+  expect(new Headers(success[1]?.headers).get("x-acting-nonce")).toBe(initial.nonce);
+  expect(JSON.parse(String(success[1]?.body))).toEqual({
+    block:"b",take:2,comparison:comparison.comparison,seam_after:13,preview_key:key,side:"original",
+    expected_revision:4,request_id:expect.any(String),
+  });
+  expect(shortened[0]).toBe(success[0]);
+  expect(JSON.parse(String(shortened[1]?.body))).toEqual({
+    block:"b",take:2,comparison:comparison.comparison,seam_after:13,preview_key:key,side:"shortened",
+    expected_revision:4,request_id:expect.any(String),
+  });
+  expect(String(cancel[0])).toMatch(/\/prosody\/cancel$/);
+  expect(cancel[1]?.signal).toBeUndefined();
+  expect(JSON.parse(String(cancel[1]?.body)).target_request_id).toBe(JSON.parse(String(late[1]?.body)).request_id);
+  complete(wav());
+  await denied;
+  expect(request).toHaveBeenCalledTimes(4);
+  request.mockResolvedValueOnce(json({error:"prosody_preview_unavailable"},503))
+    .mockResolvedValueOnce(json({error:"stale_comparison"},409));
+  const next = new AbortController().signal;
+  await expect(s.previewProsody!(2,comparison,13,key,"shortened",next)).rejects.toThrow(i18n.t("directorProsody.gapUnavailable"));
+  await expect(s.previewProsody!(2,comparison,13,key,"shortened",next)).rejects.toThrow(i18n.t("speech.deliveryChanged"));
+  expect(refresh).not.toHaveBeenCalled();
 });

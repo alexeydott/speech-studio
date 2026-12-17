@@ -29,6 +29,7 @@ mod batch;
 mod batch_route;
 mod line;
 mod plans;
+mod prosody_cancel;
 mod reading;
 mod reattest;
 mod render;
@@ -54,6 +55,7 @@ struct Editor {
     replay: Replay,
     plans: Mutex<plans::Plans>,
     reading: Mutex<reading::Slot>,
+    prosody: prosody_cancel::ProsodyRequests,
     batch: Mutex<batch_route::Slot>,
     ticket: Mutex<Option<render::Ticket>>,
     restored_proof: Mutex<Option<reattest::Proof>>,
@@ -72,6 +74,24 @@ struct Draft {
     style: Option<StyleRevision>,
 }
 impl Editor {
+    fn replace_capture_draft(&self, scope: &Scope, draft: Draft) -> Result<(), String> {
+        let old = self.draft.lock().map_err(|_| "sample_state")?.replace(draft);
+        self.release_capture_draft(scope, old);
+        Ok(())
+    }
+
+    fn release_capture_draft(&self, scope: &Scope, old: Option<Draft>) {
+        if let Some(old) = old.filter(|d| d.sample.storage == Storage::Session) {
+            if let Some(token) = old.sample.asset_id {
+                // The previous confirmed source is no longer reachable from
+                // this editor's draft. Release only its exact scoped lease;
+                // an already expired asset is harmless.
+                let old_scope = Scope { expected_revision: old.revision, ..scope.clone() };
+                let _ = self.capture.cancel(&old_scope, &token);
+            }
+        }
+    }
+
     fn live(&self) -> Result<std::sync::MutexGuard<'_, ()>, Error> {
         let guard = self.lifecycle.lock().map_err(|_| Error::Busy)?;
         self.check()?;
@@ -129,6 +149,7 @@ impl Editor {
             replay: Replay::default(),
             plans: Mutex::default(),
             reading: Mutex::default(),
+            prosody: prosody_cancel::ProsodyRequests::default(),
             batch: Mutex::default(),
             ticket: Mutex::default(),
             restored_proof: Mutex::default(),
@@ -182,11 +203,11 @@ fn sample(e: String) -> Error {
     }
 }
 pub(crate) fn available() -> bool {
-    std::env::var("SPEECH_STUDIO_ACTING").as_deref() == Ok("1")
+    crate::app::acting_settings::startup().acting
 }
-pub(crate) fn routes() -> Router<AppState> {
-    if available() {
-        enabled()
+pub(crate) fn routes(activation: crate::app::acting_settings::Activation) -> Router<AppState> {
+    if activation.acting {
+        configured(activation.line)
     } else {
         disabled_routes()
     }
@@ -203,8 +224,9 @@ fn disabled_routes() -> Router<AppState> {
 async fn disabled() -> StatusCode {
     StatusCode::NOT_FOUND
 }
+#[cfg(test)]
 fn enabled() -> Router<AppState> {
-    configured(line::enabled())
+    configured(crate::app::acting_settings::startup().line)
 }
 fn configured(line_enabled: bool) -> Router<AppState> {
     let capture = Capture::new();
@@ -617,6 +639,10 @@ fn envelope<'a>(op: &'a str, v: &Value) -> Result<Option<&'a str>, Error> {
         "record/pulse" => &["session"],
         "record/stop" => &["session", "target_block"],
         "line/reading" => &["block", "profile"],
+        "line/rhythm-proposals" => &["block", "style_rev"],
+        "prosody/check" => &["block", "take", "comparison"],
+        "prosody/preview" => &["block", "take", "comparison", "seam_after", "preview_key", "side"],
+        "prosody/cancel" => &["target_request_id"],
         "reading/view" => &["block"],
         "reading/preview" => &["block", "text", "profile", "translation_confirmed", "annotation_only", "segments"],
         "reading/apply" => &["block", "plan_id", "confirmed"],
@@ -632,13 +658,14 @@ fn envelope<'a>(op: &'a str, v: &Value) -> Result<Option<&'a str>, Error> {
         "line/recheck" => &["block", "review", "transcript", "timings", "anchors"],
         "line/retain" => &["block", "review", "language", "pronunciation", "confirmed"],
         "line/plan" => &["block", "review", "language", "pronunciation"],
+        "line/style-measure" => &["block", "review", "language", "pronunciation", "role", "same_speaker"],
         "record/cancel" => &["token"],
         "listen" => &["asset"],
         "stage" => &["intent", "block", "take", "target_block"],
         "samples" => &["asset", "trim", "consent", "target_block"],
         "suggest" => &["chapter", "block"],
         "plan" if v.get("scenes").is_some() => &["chapter", "scenes"],
-        "plan" => &["block", "edit", "variant", "budget", "instruction_language", "reference_mode", "reference_review"],
+        "plan" => &["block", "edit", "variant", "budget", "instruction_language", "reference_mode", "reference_review", "rhythm_trial"],
         "candidate" => &["block", "plan_id", "accepted_losses", "variant", "budget"],
         "apply" if v.get("undo_id").is_some() => &["undo_id"],
         "apply" => &["plan_id", "selected_ids", "accepted_losses"],
@@ -782,6 +809,61 @@ async fn command(
     if matches!(op.as_str(), "reference/review" | "reference/audio") {
         return blocking(move || reference_for_editor(&st, &e, &s, &v, op == "reference/audio")).await;
     }
+    if op == "prosody/cancel" {
+        e.check()?;
+        let target = Uuid::parse_str(field(&v,"target_request_id")?).map_err(|_| Error::Invalid)?;
+        if target.is_nil() || target == id {
+            return Err(Error::Invalid);
+        }
+        // A cancellation may arrive after a revision changed. Its exact old
+        // revision can cancel only that old operation, never current work.
+        e.prosody.cancel(s.expected_revision,target)?;
+        return Ok(Json(json!({})).into_response());
+    }
+    if matches!(op.as_str(), "prosody/check" | "prosody/preview") {
+        use super::director_review::prosody::{self, EditorAction, Output, PreviewSide};
+        let active = e.prosody.begin(s.expected_revision,id)?;
+        let listen = op == "prosody/preview";
+        let out = blocking(move || {
+            e.check()?;
+            let bid = field(&v, "block")?;
+            let take = v["take"].as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| *n != 0).ok_or(Error::Invalid)?;
+            let proof = field(&v, "comparison")?;
+            let action = if listen {
+                let after = v["seam_after"].as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| *n != 0).ok_or(Error::Invalid)?;
+                let key = field(&v, "preview_key")?;
+                if key.len() != 64 || !key.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+                    return Err(Error::Invalid);
+                }
+                let side = match field(&v, "side")? {
+                    "original" => PreviewSide::Original,
+                    "shortened" => PreviewSide::Shortened,
+                    _ => return Err(Error::Invalid),
+                };
+                EditorAction::Preview { after, key, side }
+            } else {
+                EditorAction::Observe
+            };
+            let paths = api::paths(&st);
+            let report = prosody::run_editor(
+                &paths, &s.pid, bid, s.expected_revision, take, proof, e.nonce, action,
+                || active.is_cancelled() || e.check().is_err(),
+            ).map_err(|error| match error.as_str() {
+                "prosody_busy" => Error::Busy,
+                prosody::PREVIEW_UNAVAILABLE => Error::Unavailable(prosody::PREVIEW_UNAVAILABLE),
+                _ => Error::Conflict,
+            })?;
+            if active.is_cancelled() {
+                return Err(Error::Conflict);
+            }
+            e.check()?;
+            Ok(report)
+        }).await?;
+        return Ok(match out {
+            Output::Report(out) => ([( "cache-control", "no-store")], Json(out)).into_response(),
+            Output::Wav(wav) => ([( "cache-control", "no-store"), ("content-type", "audio/wav")], wav).into_response(),
+        });
+    }
     if op == "line/audition/listen" {
         let bytes = blocking(move || audition::listen(&st, &e, &s, &v)).await?;
         return Ok(([("content-type", "audio/flac")], bytes).into_response());
@@ -790,7 +872,7 @@ async fn command(
         let bytes = blocking(move || line::listen(&st, &e, &s, &v)).await?;
         return Ok(([("content-type", "audio/wav")], bytes).into_response());
     }
-    if matches!(op.as_str(), "line/reading" | "line/result" | "agent/list" | "reading/view" | "reading/preview") {
+    if matches!(op.as_str(), "line/reading" | "line/rhythm-proposals" | "line/result" | "agent/list" | "reading/view" | "reading/preview") {
         let result = blocking(move || dispatch(&st, &rt, &e, &s, &op, &v, &h)).await?;
         return Ok(Json(result).into_response());
     }
@@ -836,13 +918,14 @@ async fn command(
             .await?;
             return Ok(Json(r).into_response());
         }
-        if op == "line/recheck" {
-            // Reconstruct only the still-current checked view; replay is not
-            // authority to hear a superseded recording or retrieve its words.
-            let request = json!({"block":v["block"],"review":r["review"]});
-            let view =
-                blocking(move || dispatch(&st, &rt, &e, &s, "line/result", &request, &h)).await?;
-            return Ok(Json(view).into_response());
+        if op == "line/style-measure" {
+            let result = r.clone();
+            blocking(move || line::check_style_replay(&st, &e, &s, &v, &result)).await?;
+            return Ok(Json(r).into_response());
+        }
+        if matches!(op.as_str(), "line/plan" | "line/recheck") {
+            let result = blocking(move || line::replay(&st, &e, &s, &op, &v, r)).await?;
+            return Ok(Json(result).into_response());
         }
         return Ok(Json(r).into_response());
     }
@@ -992,16 +1075,16 @@ fn dispatch(
                     }
                     let mut line = e.line.lock().map_err(|_| "sample_state")?;
                     e.clear_audition();
-                    line.draft = target.as_ref().map(|b| (b.clone(), sample.id.clone()));
+                    line.draft = target.as_ref().map(|b| (s.expected_revision, b.clone(), sample.id.clone()));
                     line.pending = None;
-                    *e.draft.lock().map_err(|_| "sample_state")? = Some(Draft {
+                    e.replace_capture_draft(s, Draft {
                         target,
                         revision: s.expected_revision,
                         sample: sample.clone(),
                         wav: wav.to_owned(),
                         signal: Some(signal.to_owned()),
                         style: None,
-                    });
+                    })?;
                     Ok(json!({"sample_id":sample.id}))
                 },
             )
@@ -1043,9 +1126,20 @@ fn analysis(st: AppState, s: Scope, e: Arc<Editor>, id: String) -> jobs::JobFn {
             jobs::cancelled() || e.closed.load(Ordering::Acquire)
         });
         jobs::check_cancelled()?;
-        let report = a
-            .and_then(|a| a.style(&id, tone, true))
-            .map_err(|_| "sample_analysis")?;
+        let a = a.map_err(|_| "sample_analysis")?;
+        let report = a.style(&id, tone, true).map_err(|_| "sample_analysis")?;
+        let (rhythm, rhythm_unavailable) = match a.rhythm_preview() {
+            Ok(preview) => (Some(preview), None),
+            Err(reason) => (None, Some(reason)),
+        };
+        let analysis_report = json!({
+            "unavailable": report.unavailable,
+            "pitchMissing": report.pitch_missing,
+            "rhythmPreview": rhythm,
+            "rhythmUnavailable": rhythm_unavailable,
+            "tempo": "requires_reviewed_reading_and_neutral",
+            "pauseCharacter": "requires_reviewed_phrase_boundaries"
+        });
         if report.features.is_empty() {
             return Err("sample_analysis".into());
         }
@@ -1067,7 +1161,7 @@ fn analysis(st: AppState, s: Scope, e: Arc<Editor>, id: String) -> jobs::JobFn {
         jobs::check_cancelled()?;
         e.check().map_err(|_| "acting_conflict")?;
         d.style = Some(style.clone());
-        Ok(json!({"style":style}))
+        Ok(json!({"style":style,"analysis":analysis_report}))
     })
 }
 #[cfg(test)]

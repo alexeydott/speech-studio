@@ -502,13 +502,28 @@ engine; the POST answers when that job is done, and a failed keep answers `bad_r
 | GET, POST | /voices/photo | router.rs |
 | POST | /voices/ref-apply | Accepts `{name,start,end,source_hash?,source_revision?,audio_revision?}` in seconds. Pass both source fields from the selection to detect changed audio, word timings, text or card. For manual trimming pass the displayed voice’s `audio_revision`. Out-of-range or stale edits fail without replacing the recording. |
 | POST | /voices/ref-candidates | router.rs |
-| POST | /voices/ref-select | Starts an analyze job from `{name,source?:"auto"|"original"|"current",jev?:boolean}`. The result includes actual `source`, `source_hash` (audio SHA-256), `source_revision` (opaque selection token), candidate ranges, transcripts, `selected` (a zero-based index or null), `method`, and `jev.status` plus per-candidate evidence. `auto` (default) uses the current audio for cleaned voices and otherwise prefers the preserved original. Uses Jev when installed. |
+| POST | /voices/ref-select | Starts an analyze job from `{name,source?:"auto"|"original"|"current",jev?:boolean,asr?}`. The result includes actual `source`, `source_hash` (audio SHA-256), `source_revision` (opaque selection token), candidate ranges, transcripts, `selected` (a zero-based index or null), `method`, and `jev.status` plus per-candidate evidence. `auto` (default) uses the current audio for cleaned voices and otherwise prefers the preserved original. Uses Jev when installed. |
 | POST | /voices/ref-keep | Saves a new voice variant from `{job_id,name,index?}`. It uses the recommended index when omitted, verifies that the recording still matches the selection, and returns `{voice}`. |
 | POST | /voices/rename | router.rs |
 | POST | /voices/restore | router.rs |
 | GET | /voices/sample | Exact library name, optional `original=1`. Use `profile=1` for at most 12 seconds of 16 kHz mono PCM WAV. Normal playback supports Range, `Cache-Control: no-store`. `GET /voices` exposes `audio_revision` for refreshing players after equal-size edits. |
-| POST | /voices/transcribe | router.rs |
+| GET | /voices/asr-options?name=… | Returns `{language,models:[{id,label}],preferred}` with installed compatible models for the card language. `language` and `preferred` can be null. |
+| POST | /voices/transcribe | Starts local recognition for `{name,asr?}` using the spoken language from the voice card or installed language detection. |
 | POST | /voices/transcript | Requires `{name,text}` with a string. An empty string clears the transcript, including voice-pack aliases. |
+
+Voice reference transcription and candidate analysis (when they need fresh
+recognition) prefer the selected local recognizer if it supports the voice
+card's language and is installed, otherwise an installed compatible local
+recognizer. For Chinese, the installed alternatives are Nemotron or CrisperWhisper.
+Omit `asr` or use `"auto"` for that policy; use a model ID from `asr-options` for an
+exact local choice. An explicit choice is not replaced by an alternate and
+requests fresh candidate analysis, not reuse of saved words. Results report
+`asr:{id,label,language}` only when recognition actually ran successfully.
+These operations do not download ASR components, use a cloud recognizer, or
+change global settings.
+If the recording's language cannot be detected locally, set it on the voice
+card. Automatic detection ranks all languages independently of the project
+language or recognizer and declines an ambiguous result.
 
 # Signed component catalogue
 
@@ -572,12 +587,45 @@ Bundled release news and GitHub updates do not use this API.
 
 ## Acting editor (opt-in, local, v1)
 
-Set `SPEECH_STUDIO_ACTING=1` before starting the server. Otherwise the reserved editor namespace returns 404, not the desktop HTML fallback.
+The tools are off by default. `GET /settings/acting` returns
+`{enabled, partial, active, lineActive, restartRequired, canWrite}` (booleans).
+`enabled` means both experimental gates are configured for the next start;
+`partial` means legacy launch settings configure only the basic editor.
+`active` and `lineActive` report the running editor and line tools, separately.
+`canWrite` describes whether the service supports desktop writes, not whether
+the requesting client is authorized. The desktop main window reads and writes
+only its own origin. `PUT /settings/acting` accepts exactly `{enabled: boolean}`
+and returns the same status; it is restricted to the owning desktop window,
+not agents or MCP. A saved choice takes effect only after restart and overrides
+the legacy launch flags. Without a saved choice, `SPEECH_STUDIO_ACTING=1` enables
+the basic editor. When disabled, reserved editor paths return 404, not the
+desktop HTML fallback.
 This is a trial UI, not a quality certification. Saved performance metadata and checked-take guards remain
 in force when disabled. An incompatible client must refresh or open a separate compatible copy, never strip metadata.
 
-`POST /projects` also accepts the embedded spoken-only corpora `ru_acting` (24 blocks) and `zh_acting` (18).
-No private voice is auto-selected for those fixtures. Unknown nonempty IDs return 400; `ru_hard` is unchanged.
+`POST /projects` also accepts the embedded spoken-only corpora `ru_acting` (24 blocks), `zh_acting` (18),
+and `ru_prosody` (five Russian listening prompts, one per block).
+The prosody prompts are fixed literal text, with server-owned case IDs remaining outside project output.
+Registered corpora ignore caller `text` and `files`. The corpus supplies the default project language
+and the GUI uses it; an explicit API `lang` keeps its existing override behavior and does not change the embedded text.
+The sets enable the ordinary word check; they do not change the app's recognizer. An explicitly
+selected GigaAM v4 is not replaced for `zh`: choose an installed compatible recognizer in Settings.
+In `/projects/{pid}/quality`, manual approval can count as passed and a sound or voice-similarity
+defect can count as failed without checked words. Inspect each take's recognition fields (`text_checked`,
+`heard`, `wer`) separately from `issues`, `notes` and manual review. A green summary is not a finding
+about tones, stress, accent, intended pauses, or delivery.
+The optional fixtures do not auto-select a library voice. The unchanged `ru_hard` can use the
+legacy `default_voice` for engines that require a voice and have no presets. A language match
+and a reference transcript if needed are ranking preferences, not prerequisites for selection;
+set `voice` explicitly when a particular voice is needed. Unknown nonempty IDs return 400.
+
+The desktop's opt-in **Compare recognized text** section reads only saved substitution
+examples from actively selected, current takes that passed. It uses the already loaded
+acknowledged project snapshot and status, hides examples during a refresh, and does not
+independently reverify the audio bytes. A known connection gap withholds earlier observations
+until an existing project read begun after the gap returns. No new response field, request,
+API, MCP tool, or additional recognition is involved. It does not modify the standard quality
+result or any review state.
 
 Let P be `/projects/{pid}/performance`. Enabled editor responses are no-store. The existing origin guard applies.
 Only the local editor opens a lease with GET P, the window UUID header `x-speech-window` and a fresh
@@ -714,8 +762,10 @@ obtain a fresh grant. No batch route changes active takes or approves them.
 
 ### Experimental line review (separately opt-in)
 
-Both `SPEECH_STUDIO_ACTING=1` and `SPEECH_STUDIO_ACTING_LINE=1` must be present at server
-startup. GET P adds `lineEnabled:true` only then. Every command below uses POST relative to P,
+An enabled desktop setting enables line review as well. For the older startup
+path with no saved choice, set both `SPEECH_STUDIO_ACTING=1` and
+`SPEECH_STUDIO_ACTING_LINE=1`. GET P adds `lineEnabled:true` when that part is
+available. Every command below uses POST relative to P,
 the existing local editor lease, UUID request ID and expected revision. A line is a demonstration
 of timing, not a new character voice or a voice conversion input. A listening-quality pass is
 not implied; these trials do not enable automatic adoption.
@@ -756,6 +806,62 @@ not implied; these trials do not enable automatic adoption.
    Returns {plan,limitations,canAudition}. Only after review, send /candidate with block, plan_id,
    accepted_losses, variant:line and budget:1. The same K7 comparison and separate /accept rules
    apply. Missing models, unsupported profiles or ambiguous anchors cannot trigger another route.
+
+### Measuring delivery and suggesting pauses (local editor only)
+
+When /line/reading returns `styleMeasureEnabled:true`, the operator can review
+two distinct Session recordings of the same selected words, spoken by the same
+person: a neutral reading and the preferred delivery. POST /line/style-measure
+with `block`, `review`, `language:true`, `pronunciation:true`,
+`same_speaker:true`, and `role:"neutral"` for the first review. It responds with
+`status:"neutral_ready"`. Make and verify the second recording under the same editor
+scope and project revision before using `role:"demonstrated"`. The reply
+`{status:"measured",style,analysis}` is a draft for explicit preview and apply.
+It represents relative pace and pause classes, not recorded audio, absolute
+timestamps or the actor's pitch. It does not replace the assigned voice or approve a take.
+
+POST /line/rhythm-proposals with `block` and `style_rev` to request pause suggestions
+for a target line in the current editor. The server uses verified timing of a current
+neutral target take when available and returns either `{status:"ready",suggestions}`
+or `{status:"unavailable",suggestions:[],reason}`. A suggestion never modifies
+audio or project state. Preview the changes separately; the editor can add selected
+suggestions to the draft before any explicit apply. Do not reuse suggestions from
+another project revision, style choice, or target block.
+
+For Russian Supertonic presets only, a row can also carry an opaque editor-local
+`trial` token. A person may select **one** such row to audition a longer pause.
+Only a profile measured in this local editor on different words can authorize
+the trial. Reopening or importing a profile alone does not restore that authority.
+Keep the ordinary block edit free of pause markers and pass the one-use
+`rhythm_trial: {format: "target-quiet-v1", token: "<row token>"}` on `/plan`.
+This authorizes trying a new take, not changing the current take or saving
+the edit with `/apply`. Neither a duration supplied by a caller nor an ordinary
+pause marker is evidence. Pair auditions, translations, Mandarin, cloned
+voices and shortening are not supported by this control.
+
+With voice-similarity QC enabled the preset has no suitable reference: eligible
+suggestions remain readable but have no token, and the response reports
+`trialReason: "acting_similarity_reference_required"`. No settings are changed.
+A long quiet can trigger ordinary pause QC and may require two distinct installed
+recognizers to confirm the same text; a stubbed-PCM fixture is not a live proof
+of that condition. No acoustic or recognition threshold is relaxed.
+
+The baseline is the target character’s current neutral take at that word
+boundary, not a timestamp, pitch or voice from the demonstration. A successful
+candidate returns `style_quiet_result` with neutral target, requested, new dry
+and final measured durations plus the number of inserted samples. The
+post-choice evidence for this exact locally witnessed take includes
+`measuredQuiet`; neither choosing the take nor reopening it writes an ordinary
+block pause. Chapter audio, subtitle placement and per-clip exports keep that
+verified quiet instead of shortening it with the default cleanup. Only
+the checked new take records `status: "applied"`. Ambiguous timing, breath,
+an unverified word, a failed ordinary quality check or a changed baseline
+stops the audition without publishing it. Compare and choose the take manually.
+No microphone, audition or acceptance authority is granted to MCP.
+
+These are editor routes. Agents can propose opening an editor but cannot use it as
+a route to private recordings, substitute human attestations or apply/generate on a
+person's behalf. The agent does not receive the underlying recordings or timing data.
 
 ### Private session line audition (when advertised)
 
@@ -808,3 +914,36 @@ with the same shape and a new UUID. Its job rechecks the saved snapshot, compute
 neighbors comparison and issues restored_proof only on verified current inputs. After explicit
 listening choice, send this token alongside the exact comparison fields to /evidence and/or
 /accept. Ordinary comparison receipts, other leases and superseded comparisons do not qualify.
+
+### Private compound-gap audition
+
+For a current same-wording Director line comparison, the authenticated editor's
+read-only `POST /projects/{pid}/performance/prosody/check` can report
+`compound.seams[].preview = {key, fromMs, toMs}` for a single eligible seam.
+The millisecond coordinates are the cut endpoints in the original untrimmed
+take, not positions in a stitched A/B montage. Samples before the cut keep
+that clock in the temporary copy; later samples move earlier. The surrounding
+punctuation pause is not a seam candidate. A missing descriptor means a preview
+is unavailable, including protected, clipped or ambiguous takes, stereo, or source
+precision beyond exact mono f32 WAV / <=24-bit integer WAV or FLAC. Native-band
+peak and short-window energy must both stay safely below their audition-deletion
+limits across the cut and its guard windows; the native splice jump is capped.
+Activity hidden by resampling vetoes the copy. These are conservative abstention
+checks, not pause/stress grading, loudness gain, or automatic editing. Outside the
+exclusive cut, the preview preserves the native decoded f32 mono frames (not the
+original container encoding); the source file stays unchanged.
+
+The editor can explicitly request `POST /projects/{pid}/performance/prosody/preview`
+with the same live editor headers, `request_id`, `expected_revision`,
+`block`, `take` and `comparison`, plus the seam's `seam_after` and
+`preview_key` and explicit `side` (`original` or `shortened`). It must not send
+coordinates or file references. Each side is encoded from the same authenticated
+native PCM: the original keeps all frames and the shorter one removes only the
+checked range. Both requests use the same preview key. The comparison, source
+and exact local timing proof are rechecked for each response. No recognizer,
+remote model, or new job is run. The service returns a bounded native-rate mono
+WAV (`audio/wav`, `Cache-Control: no-store`, maximum 8 MiB) only to that editor.
+A changed source or stale scope gives a conflict, not a fallback to an ordinary
+take URL; unsupported evidence gives an unavailable response. The existing `prosody/cancel` targets the request
+ID in the same scope. No preview is persisted or presented as a take, an
+adoption receipt, an export, or an MCP/legacy audio asset.

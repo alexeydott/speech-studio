@@ -29,6 +29,11 @@ pub struct Projection {
     pub engine: String,
     pub map: RangeMap,
     boundaries: Vec<bool>,
+    // Only a confirmed Chinese reading permits the recognizer's comma-width variant.
+    zh_clause_comma: bool,
+    protected_pause_seams: Vec<u32>,
+    prepared_pause_seams: [Vec<u32>; 3],
+    pub(crate) protected_compounds: Vec<ProtectedCompound>,
 }
 
 static ATOM: LazyLock<Regex> = LazyLock::new(|| {
@@ -36,6 +41,67 @@ static ATOM: LazyLock<Regex> = LazyLock::new(|| {
     r"<[^<>]*>|\[\[[^\]]*\]\]|\[[^\]]*\]|\p{N}+(?:[.,:/–-]\p{N}+)*|[\p{Latin}\p{Cyrillic}][\p{Latin}\p{Cyrillic}\p{M}]*(?:[+'’‐-][\p{Latin}\p{Cyrillic}\p{M}]+)*"
 ).expect("reading groups")
 });
+
+// Hyphenated Russian lexical words remain continuous even if ASR assigns
+// their components separate timestamps. Keep this pause policy separate from
+// the general text/focus map and from lexical comparison.
+static RU_HYPHENATED: LazyLock<Regex> = LazyLock::new(|| {
+    // Start on a letter; + belongs to the first part only after the explicit
+    // stress/token-boundary check below (otherwise x+слово-часть could match +).
+    Regex::new(r"\b\p{Cyrillic}\p{M}*(?:\+?\p{Cyrillic}\p{M}*)*(?:[-\x{2010}\x{2011}\x{00AD}](?:\+?\p{Cyrillic}\p{M}*)+)+\b")
+        .expect("hyphenated Russian reading")
+});
+
+#[derive(Debug)]
+pub(crate) struct ProtectedCompound {
+    pub(crate) source: Span,
+    pub(crate) seams: Vec<u32>,
+}
+
+/// A word-boundary regex begins at the first letter, not the non-word +.
+/// Widen only actual Russian stress spelling at a new token (not a+b or ++).
+fn leading_compound_stress(text: &str, letter: usize) -> Option<usize> {
+    let plus = letter.checked_sub(1)?;
+    if text.as_bytes().get(plus) != Some(&b'+') {
+        return None;
+    }
+    let first = text[letter..].chars().next()?;
+    if !"аеёиоуыэюяАЕЁИОУЫЭЮЯ".contains(first)
+        || !text[..plus].chars().next_back().is_none_or(|c| {
+            c.is_whitespace() || matches!(c, '«' | '“' | '„' | '"' | '(' | '—' | '–')
+        })
+    {
+        return None;
+    }
+    speech_text::markup::STRESS.find_at(text, plus)
+        .filter(|m| m.start() == plus)
+        .map(|_| plus)
+}
+
+fn protected_compounds(text: &str, ru: bool) -> Vec<ProtectedCompound> {
+    let mut compounds = Vec::new();
+    if !ru {
+        return compounds;
+    }
+    let (mut byte, mut scalar) = (0, 0);
+    for m in RU_HYPHENATED.find_iter(text) {
+        let begin = leading_compound_stress(text, m.start())
+            .filter(|&plus| byte <= plus)
+            .unwrap_or(m.start());
+        scalar += len(&text[byte..begin]);
+        let start = scalar;
+        let mut seams = Vec::new();
+        for ch in text[begin..m.end()].chars() {
+            if matches!(ch, '-' | '\u{2010}' | '\u{2011}' | '\u{00ad}') {
+                seams.push(scalar);
+            }
+            scalar += 1;
+        }
+        byte = m.end();
+        compounds.push(ProtectedCompound { source: [start, scalar], seams });
+    }
+    compounds
+}
 
 fn boundaries(text: &str, ru: bool) -> Vec<bool> {
     let mut allowed = vec![false; text.len() + 1];
@@ -361,8 +427,8 @@ pub fn prepare(
 ) -> Result<Projection, String> {
     let (mut d, sn) = draft(source, opts);
     let normalized = d.prepared.text.clone();
-    let ru = language(opts) == "ru";
-    if ru {
+    let lang = language(opts);
+    if lang == "ru" {
         d.prepared.text = annotate(&normalized)?;
     }
 
@@ -373,7 +439,7 @@ pub fn prepare(
         &p.text,
         &p.engine_text,
         sn.map_err(|e| format!("normalization: {e:?}"))?,
-        ru,
+        lang,
     )
     .map_err(|e| format!("reading projection: {e:?}"))
 }
@@ -392,7 +458,7 @@ impl Projection {
             pronounced,
             engine,
             sn?,
-            language(opts) == "ru",
+            language(opts),
         )
     }
 
@@ -402,8 +468,9 @@ impl Projection {
         u: &str,
         e: &str,
         sn: TextMap,
-        ru: bool,
+        lang: &str,
     ) -> Result<Self, Status> {
+        let ru = lang == "ru";
         sn.check(source, n)?;
         let nu = pronunciation(n, u, ru)?;
         let ue = adaptation(u, e, ru)?;
@@ -415,6 +482,12 @@ impl Projection {
                 boundaries[step.src[0] as usize + 1..step.src[1] as usize].fill(false);
             }
         }
+        let seams = |compounds: &[ProtectedCompound]| -> Vec<u32> {
+            compounds.iter().flat_map(|c| c.seams.iter().flat_map(|&i| [i, i + 1])).collect()
+        };
+        let prepared_pause_seams = [n, u, e].map(|text| seams(&protected_compounds(text, ru)));
+        let protected_compounds = protected_compounds(source, ru);
+        let protected_pause_seams = seams(&protected_compounds);
         Ok(Self {
             source: source.into(),
             normalized: n.into(),
@@ -427,6 +500,10 @@ impl Projection {
                 ue,
             },
             boundaries,
+            zh_clause_comma: lang == "zh",
+            protected_pause_seams,
+            prepared_pause_seams,
+            protected_compounds,
         })
     }
 
@@ -466,11 +543,41 @@ impl Projection {
         }
         Ok(ranges)
     }
-    pub fn pause(&self, mut after: u32) -> Result<u32, Status> {
-        if !self.permitted(after) || after == 0 {
+    /// The source and the actually pronounced reading must both contain one
+    /// phrase. A dictionary can turn one source word into two clauses.
+    pub(crate) fn checked_line_focus(&self, f: &Focus) -> Result<(), Status> {
+        let [_, pronounced, _] = self.focus(f)?;
+        if self.protected_compounds.iter().any(|c| {
+            c.source[0] < f.to && f.from < c.source[1]
+                && !(f.from <= c.source[0] && c.source[1] <= f.to)
+        }) {
             return Err(Inapplicable);
         }
-        for (src, dst, map) in self.stages() {
+        let phrase = super::types::scalar_slice(&self.pronounced, pronounced)?;
+        let chars: Vec<_> = phrase.chars().collect();
+        for (i, &ch) in chars.iter().enumerate() {
+            if ch.is_alphanumeric() || unicode_normalization::char::is_combining_mark(ch)
+                || matches!(ch, ' ' | '\t' | '\u{a0}' | '\u{202f}' | '\u{3000}' | '+'
+                    | '-' | '\u{2010}' | '\u{2011}' | '\u{ad}')
+            {
+                continue;
+            }
+            // A number from the existing atomic map is not a clause mark.
+            if matches!(ch, '.' | ',' | ':' | '/')
+                && i.checked_sub(1).and_then(|j| chars.get(j)).is_some_and(|c| c.is_numeric())
+                && chars.get(i + 1).is_some_and(|c| c.is_numeric())
+            {
+                continue;
+            }
+            return Err(Inapplicable);
+        }
+        Ok(())
+    }
+    pub fn pause(&self, mut after: u32) -> Result<u32, Status> {
+        if !self.permitted(after) || after == 0 || self.protected_pause_seams.binary_search(&after).is_ok() {
+            return Err(Inapplicable);
+        }
+        for ((src, dst, map), seams) in self.stages().into_iter().zip(&self.prepared_pause_seams) {
             map.check(src, dst)?;
             let edge = map
                 .steps
@@ -495,6 +602,9 @@ impl Projection {
                         target = s.dst[1];
                     }
                 }
+            }
+            if seams.binary_search(&target).is_ok() {
+                return Err(Inapplicable);
             }
             after = target;
         }

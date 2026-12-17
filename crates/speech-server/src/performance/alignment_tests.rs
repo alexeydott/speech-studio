@@ -3,6 +3,73 @@ use super::*;
 use serde_json::Value;
 use speech_text::pron_dict::Entry;
 
+#[test]
+fn recorded_pause_matches_standalone_clause_mark_in_both_readings_only() {
+    for (lang, text, words, mark) in [
+        ("ru", "Слушай, Андрей.", ["Слушай", "Андрей"], ","),
+        ("zh", "一样，如果。", ["一样", "如果"], "，"),
+        ("zh", "一样,如果。", ["一样", "如果"], ","),
+    ] {
+        let p = Projection::from_prepared(text, &opts(lang, &[]), text, text).unwrap();
+        let after = words[0].chars().count() as u32;
+        for probe in [",", "，", ";", "；", "、", "!", "…", "-", "，，"] {
+            let asr = vec![
+                (words[0].into(), 0.03, 0.2),
+                (probe.into(), 0.22, 0.28),
+                (words[1].into(), 0.4, 0.6),
+            ];
+            let c = line::compare(&p, &asr, Some([0., 0.7]), Some([0., 0.7])).unwrap();
+            assert_eq!(
+                c.pause_word_frames(&p, &asr, after, 16000).is_some(),
+                probe == mark || (lang == "zh" && matches!(probe, "," | "，")),
+                "{lang} expected {mark:?}; recognized {probe:?}"
+            );
+            assert!(
+                c.observe_punctuation_words(after).is_none(),
+                "compound observations stay strict"
+            );
+        }
+    }
+}
+
+#[test]
+fn chinese_recognizer_comma_width_does_not_override_a_different_prepared_surface() {
+    let text = "一样，如果。";
+    let entries = [entry("，", ",")];
+    let p = prepare(text, &opts("zh", &entries), PLAIN, |s| Ok(s.into())).unwrap();
+    assert_eq!(p.pronounced, "一样,如果。");
+    for mark in [",", "，"] {
+        let rows = [
+            ("一样".into(), 0.03, 0.2),
+            (mark.into(), 0.22, 0.28),
+            ("如果".into(), 0.4, 0.6),
+        ];
+        let c = line::compare(&p, &rows, Some([0., 0.7]), Some([0., 0.7])).unwrap();
+        assert!(c.exact());
+        assert!(c.pause_word_frames(&p, &rows, 2, 16000).is_none());
+    }
+}
+
+#[test]
+fn pause_cannot_split_a_compound_that_a_dictionary_creates() {
+    let original = "где то дальше";
+    let entries = [entry(" то", "-то")];
+    let p = prepare(original, &opts("ru", &entries), PLAIN, |s| Ok(s.into())).unwrap();
+    assert_eq!(p.pronounced, "где-то дальше");
+    assert!(p.protected_compounds.is_empty());
+    assert_eq!(p.pause(3), Err(Inapplicable));
+    assert_eq!(p.pause(6), Ok(6));
+    let rows = [
+        ("где".into(), 0., 0.2),
+        ("то".into(), 0.4, 0.6),
+        ("дальше".into(), 0.8, 1.),
+    ];
+    let c = line::compare(&p, &rows, Some([0., 1.]), Some([0., 1.])).unwrap();
+    assert!(c.exact());
+    assert!(c.pause_word_frames(&p, &rows, 3, 16000).is_none());
+    assert!(c.pause_word_frames(&p, &rows, 6, 16000).is_some());
+}
+
 fn opts<'a>(lang: &'a str, entries: &'a [Entry]) -> Opts<'a> {
     Opts {
         lang,
@@ -17,6 +84,51 @@ const PLAIN: Adapter = Adapter::Plain {
     acute: true,
     own: &[],
 };
+
+#[test]
+fn phrase_focus_requires_whole_exact_groups_and_a_lexical_audio_frame() {
+    let check = |lang: &str, text: &str, words: &[(&str, f64, f64)],
+                 range: Span, clicked: u32| {
+        let p = prepare(text, &opts(lang, &[]), PLAIN, |s| Ok(s.into())).unwrap();
+        let expected = scalar_slice(text, range).unwrap().into();
+        let f = Focus { from: range[0], to: range[1], expected };
+        let heard = words.iter().map(|&(s,a,b)| (s.into(),a,b)).collect::<Vec<_>>();
+        let cut = Some([0., 4.]);
+        let cmp = line::compare(&p, &heard, cut, cut).unwrap();
+        p.checked_line_focus(&f).is_ok() && cmp.contains_focus(&f, 1000, clicked)
+    };
+    let ru = [("да",0.,0.2),("какая",0.2,0.6),("разница",0.8,1.2)];
+    assert!(check("ru", "Да какая разница?", &ru, [3,16], 800));
+    assert!(check("ru", "Да какая разница?", &ru, [3,16], 200));
+    for f in [199,600,799,1200] {
+        assert!(!check("ru", "Да какая разница?", &ru, [3,16], f));
+    }
+    let repeated = [("не",0.,0.2),("надо",0.2,0.6),("не",0.8,1.),("надо",1.,1.2)];
+    assert!(check("ru","Не надо, не надо.",&repeated,[9,16],850));
+    assert!(!check("ru","Не надо, не надо.",&repeated,[9,16],50));
+    assert!(!check("ru","Не надо, не надо.",&repeated,[0,16],850));
+    assert!(!check("ru","Не надо, не надо.",&repeated[1..],[9,16],850));
+    assert!(!check("ru","Да, какая разница?",&ru,[0,9],300));
+    let punct = [("да",0.,0.15),(",",0.15,0.2),("какая",0.2,0.6),("разница",0.8,1.2)];
+    assert!(!check("ru","Да какая разница?",&punct,[0,8],300));
+    // Exact wording, two joined Han words and one separate word.
+    let zh = [("把信",0.,0.3),("放在",0.4,0.7),("桌上",0.75,1.)];
+    assert!(check("zh","把信放在桌上。",&zh,[0,4],450));
+    assert!(!check("zh","把信放在桌上。",&zh,[1,4],450));
+    assert!(!check("zh","把信放在桌上。",&zh,[0,3],450));
+    assert!(!check("zh","把信放在桌上。",&zh,[0,4],300));
+    assert!(!check("zh","把心放在桌上。",&zh,[0,4],450));
+    let compound=[("в",0.,0.1),("общем",0.1,0.4),("то",0.5,0.7)];
+    assert!(check("ru","В общем-то.",&compound,[0,10],550));
+    assert!(check("ru","В общем-то.",&compound,[2,10],200));
+    assert!(!check("ru","В общем-то.",&compound,[8,10],550));
+    assert!(!check("ru","В общем-то.",&compound,[0,10],460));
+    let p=prepare("Ник",&opts("ru",&[entry("Ник","стой, Андрей")]),PLAIN,|s| Ok(s.into())).unwrap();
+    assert!(p.pronounced.contains(','),"dictionary fixture must really contain clause mark");
+    let f=Focus{from:0,to:3,expected:"Ник".into()};
+    assert!(p.focus(&f).is_ok());
+    assert!(p.checked_line_focus(&f).is_err(),"expanded clauses do not form one focus");
+}
 
 fn entry(from: &str, to: &str) -> Entry {
     Entry {
@@ -103,6 +215,25 @@ fn a02_alignment_checks() {
         }
     }
     assert_eq!(n, 12);
+}
+
+
+#[test]
+fn compounds_include_only_a_licensed_leading_russian_stress_marker() {
+    for (text, expected, seam) in [
+        ("в +общем-то", [2, 11], 8),
+        ("«+общем-то»", [1, 10], 7),
+        ("x+общем-то", [2, 10], 7),
+        ("2+общем-то", [2, 10], 7),
+        ("++общем-то", [2, 10], 7),
+        ("+кто-нибудь", [1, 11], 4),
+    ] {
+        let compound = protected_compounds(text, true);
+        assert_eq!(compound.len(), 1, "{text}");
+        assert_eq!(compound[0].source, expected, "{text}");
+        assert_eq!(compound[0].seams, [seam], "{text}");
+        assert!(protected_compounds(text, false).is_empty(), "{text}");
+    }
 }
 
 #[test]
@@ -322,6 +453,73 @@ fn u03_negation_repetition_and_numbers() {
     assert!(c.ambiguous);
     assert!(c.changes.iter().any(|x| x.edit == Edit::Repeat));
     assert_eq!(c.boundary(1, None, None), Err(Inapplicable));
+}
+
+#[test]
+fn russian_hyphenated_clitic_is_exact_but_never_an_internal_pause_anchor() {
+    use line::compare;
+    for hyphen in ['-', '\u{2010}', '\u{2011}', '\u{00ad}'] {
+        let text = format!("Да какая разница, в общем{hyphen}то, что я надену?");
+        let p = Projection::from_prepared(&text, &opts("ru", &[]), &text, &text).unwrap();
+        let words = |tokens: &[(&str, f64, f64)]| {
+            tokens.iter().map(|&(w, a, b)| (w.to_owned(), a, b)).collect::<Vec<_>>()
+        };
+        let mut prefix = words(&[("Да", 0., 0.1), ("какая", 0.11, 0.45),
+            ("разница", 0.46, 0.8), ("в", 0.9, 1.)]);
+        let suffix = words(&[("что", 1.8, 1.9), ("я", 1.91, 2.), ("надену", 2.01, 2.4)]);
+        let mut split = prefix.clone();
+        split.extend(words(&[("общем", 1., 1.15), ("то", 1.4, 1.5)]));
+        split.extend(suffix.clone());
+        // One ASR word can cover both lexical components, and may spell the
+        // hyphen differently than the source, without inventing timestamps.
+        prefix.push(("общем-то".into(), 1., 1.5));
+        prefix.extend(suffix);
+        for timed in [split, prefix] {
+            let c = compare(&p, &timed, None, None).unwrap();
+            assert!(c.exact());
+            for offset in [25, 26] {
+                assert_eq!(p.pause(offset), Err(Inapplicable));
+                assert_eq!(c.gap(offset), Err(Inapplicable));
+                assert_eq!(c.adjacent_gap_index(offset), Err(Inapplicable));
+                assert_eq!(c.boundary(offset, None, None), Err(Inapplicable));
+                assert_eq!(c.boundary(offset, Some(1.3), None), Err(Inapplicable));
+            }
+            assert_eq!(p.pause(28), Ok(28));
+            assert_eq!(c.gap(28), Ok([1.5, 1.8]));
+            assert!(c.adjacent_gap_index(28).is_ok());
+            assert_eq!(c.boundary(28, Some(1.65), None), Ok(1.65));
+        }
+    }
+}
+
+#[test]
+fn russian_pause_seam_policy_does_not_reclassify_spaced_dashes_or_other_scripts() {
+    use line::compare;
+    for (lang, text, left, right, seam) in [
+        ("ru", "общем - то", "общем", "то", 5),
+        ("ru", "общем — то", "общем", "то", 5),
+        ("en", "общем\u{2011}то", "общем", "то", 5),
+        ("ru", "well\u{2011}known", "well", "known", 4),
+    ] {
+        let p = Projection::from_prepared(text, &opts(lang, &[]), text, text).unwrap();
+        let timed = [(left.into(), 0., 0.3), (right.into(), 0.55, 0.8)];
+        assert!(p.pause(seam).is_ok(), "{lang}: {text}");
+        let c = compare(&p, &timed, None, None).unwrap();
+        assert!(c.exact(), "{lang}: {text}");
+        assert_eq!(c.gap(seam), Ok([0.3, 0.55]), "{lang}: {text}");
+    }
+
+    // U+2010 was already a general atomic text boundary for Latin. The
+    // Russian pause mask neither claims that seam nor opens the old guard.
+    let text = "well\u{2010}known";
+    let p = Projection::from_prepared(text, &opts("ru", &[]), text, text).unwrap();
+    assert!(p.protected_pause_seams.is_empty());
+    assert_eq!(p.pause(4), Err(Inapplicable));
+    let timed = [("well".into(), 0., 0.3), ("known".into(), 0.55, 0.8)];
+    let c = compare(&p, &timed, None, None).unwrap();
+    assert!(c.exact());
+    assert_eq!(c.gap(4), Err(Inapplicable));
+
 }
 
 #[test]

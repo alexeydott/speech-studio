@@ -17,6 +17,7 @@ import JevReview from "../performance/JevReview";
 import { jevComparison } from "../../lib/performance/jev";
 import TakeEvidence from "../performance/TakeEvidence";
 import DirectorPronunciation from "./DirectorPronunciation";
+import DirectorProsody from "./DirectorProsody";
 import { reviewButton } from "./directorReviewUi";
 
 type CandidateResult = { candidate_take: number; approved_take: number | null; qc_error?: string | null };
@@ -48,7 +49,7 @@ function CompareDialog(props: CompareProps) {
   return <Compare {...props} />;
 }
 
-function Compare({ actingLeaseNotice, controlPair, audition, pid, block, previous, voices, language, engine, baselineChapter, flush, onClose, onAccepted, onRefresh }: CompareProps) {
+function Compare({ actingLeaseNotice, controlPair, audition, pid, block, previous, voices, language, engine, baselineChapter, flush, onClose: close, onAccepted, onRefresh }: CompareProps) {
   const { t, i18n } = useTranslation();
   const help = useActingHelp("history","first","pair","approve","source");
   const jevHelp = useActingHelp("jev");
@@ -80,6 +81,15 @@ function Compare({ actingLeaseNotice, controlPair, audition, pid, block, previou
   const [voice, setVoice] = useState("");
   const [rate, setRate] = useState(1);
   const audio = useRef<HTMLAudioElement | null>(null);
+  const discardGap = useRef<(() => void) | null>(null);
+  const claimGap = useCallback((discard: () => void) => {
+    discardGap.current?.();
+    discardGap.current = discard;
+    audio.current?.pause();
+    setPlaying(null);
+    return () => { if (discardGap.current === discard) discardGap.current = null; };
+  }, []);
+  const onClose = () => { discardGap.current?.(); close(); };
   const lastSide = useRef<Side | null>(null);
   const pendingSeek = useRef<number | null>(null);
   const operation = useRef(0);
@@ -116,6 +126,7 @@ function Compare({ actingLeaseNotice, controlPair, audition, pid, block, previou
 
   const resetComparison = useCallback(() => {
     scopedReview.current = false;
+    discardGap.current?.();
     audio.current?.pause();
     lastSide.current = null;
     pendingSeek.current = null;
@@ -199,6 +210,7 @@ function Compare({ actingLeaseNotice, controlPair, audition, pid, block, previou
     }
   }
   const playSide = (side: Side, sideIndex: number) => {
+    discardGap.current?.();
     const player = audio.current;
     if (!player) return;
     if (playing === sideIndex) { player.pause(); setPlaying(null); return; }
@@ -222,12 +234,16 @@ function Compare({ actingLeaseNotice, controlPair, audition, pid, block, previou
   const needsPlan = candidate != null && !!managed(candidate);
   const canAssist = !!pair?.advisory && !isNeutral && !baselineChapter && (block.approved_take ?? block.active) != null;
   const assisted = assist && canAssist;
-  const blind = needsPlan && !!comparison && !revealed && !assisted;
+  const prosodyPair = !!acting?.checkProsody && comparison?.prosody_ready === true &&
+    !comparison.text_changed && !comparison.baseline_chapter;
+  const blind = (needsPlan || prosodyPair) && !!comparison && !revealed && !assisted;
+  const personOnlyReveal = canAssist || prosodyPair;
   const showIdentity = revealed || assisted;
   const allowAccept = !assisted && !isNeutral && comparison?.can_accept === true && candidate === comparison.candidate_take &&
     (!needsPlan || (!!pair?.approve && (pair.reattestCompare ? comparison === restoredComparison : !pair.reason) && comparison.mode === mode && !comparison.text_changed && preferred === candidate));
   const accept = async () => {
     if (!comparison || !candidate || !revealed || !allowAccept || acceptRequest.current) return;
+    discardGap.current?.();
     const op = new AbortController();
     acceptRequest.current = op;
     setBusy(true); setError("");
@@ -350,13 +366,28 @@ function Compare({ actingLeaseNotice, controlPair, audition, pid, block, previou
               {showIdentity && <span className="text-xs text-[var(--color-muted)]">{t(side.reference ? (comparison.approved_take ? "directorReview.approved" : "directorReview.currentTake") : "directorReview.candidate")}</span>}
             </div>
             {!blind && side.qc && <p className="text-xs text-[var(--color-muted)]">{t("directorReview.qcSummary", { wer: Math.round(side.qc.wer * 100), passed: side.qc.passed ? t("directorReview.qcPassed") : t("directorReview.qcFailed") })}</p>}
-            {revealed && !assisted && !(side.reference && (comparison.baseline_chapter || comparison.text_changed)) && <DirectorPronunciation pid={pid} bid={block.id} take={side.take} flush={flush} />}
+            {revealed && !assisted && !(side.reference && (comparison.baseline_chapter || comparison.text_changed)) && <>
+              <DirectorPronunciation pid={pid} bid={block.id} take={side.take} flush={flush} />
+              {acting?.checkProsody && prosodyPair && (() => {
+                const takeFile = block.takes.find(take => take.n === side.take)?.file;
+                const listenToGap = acting.previewProsody;
+                return <DirectorProsody key={JSON.stringify([acting.key,acting.revision,comparison.comparison,takeFile])}
+                  pid={pid} bid={block.id} take={side.take} revision={acting.revision} sourceText={block.text} flush={flush}
+                  inspect={signal => acting.checkProsody!(side.take,comparison,signal)}
+                  gapAudition={takeFile && listenToGap && !acting.protectedBlock && comparison.approved_take !== side.take &&
+                      comparison.mode === "line" && !comparison.text_changed && !comparison.baseline_chapter ? {
+                    claim:claimGap,
+                    listen:(after,key,kind,signal) => listenToGap(side.take,comparison,after,key,kind,signal),
+                  } : undefined} />;
+              })()}
+            </>}
           </section>)}
         </div>
         {seekStart < seekEnd && <label className="flex items-center gap-2 text-xs">
           {seekLabel}
           <input type="range" className="flex-1" title={seekLabel} min={seekStart} max={seekEnd} step={0.01}
             value={Math.min(seekEnd, Math.max(seekStart, position))} onChange={event => {
+              discardGap.current?.();
               const offset = Number(event.target.value);
               setPosition(offset);
               if (audio.current && lastSide.current) {
@@ -387,12 +418,12 @@ function Compare({ actingLeaseNotice, controlPair, audition, pid, block, previou
             : <p role="status">{t("actingJev.needComparison")}</p>)}
         <div className="flex flex-wrap items-center gap-2">
           {blind && <>
-            {sides.map((side,index) => <button key={index} {...help.control("pair")} className={reviewButton} {...(canAssist ? PERSON_ONLY : {})} onClick={e => {
-              if (canAssist && !byPerson(e)) return;
+            {sides.map((side,index) => <button key={index} {...help.control("pair")} className={reviewButton} {...(personOnlyReveal ? PERSON_ONLY : {})} onClick={e => {
+              if (personOnlyReveal && !byPerson(e)) return;
               setPreferred(side.take); setRevealed(true); audio.current?.pause(); setPlaying(null);
             }}>{t("styleEditor.prefer", { side: t(index === 0 ? "directorReview.sideA" : "directorReview.sideB") })}</button>)}
-            <button {...(acting ? help.control("pair") : {})} className={reviewButton} {...(canAssist ? PERSON_ONLY : {})} onClick={e => { if (canAssist && !byPerson(e)) return; setRevealed(true); audio.current?.pause(); setPlaying(null); }}>{t("directorReview.equivalent")}</button>
-            <button {...(acting ? help.control("pair") : {})} className={reviewButton} {...(canAssist ? PERSON_ONLY : {})} onClick={e => { if (canAssist && !byPerson(e)) return; setRevealed(true); audio.current?.pause(); setPlaying(null); }}>{t("styleEditor.bothBad")}</button>
+            <button {...(acting ? help.control("pair") : {})} className={reviewButton} {...(personOnlyReveal ? PERSON_ONLY : {})} onClick={e => { if (personOnlyReveal && !byPerson(e)) return; setRevealed(true); audio.current?.pause(); setPlaying(null); }}>{t("directorReview.equivalent")}</button>
+            <button {...(acting ? help.control("pair") : {})} className={reviewButton} {...(personOnlyReveal ? PERSON_ONLY : {})} onClick={e => { if (personOnlyReveal && !byPerson(e)) return; setRevealed(true); audio.current?.pause(); setPlaying(null); }}>{t("styleEditor.bothBad")}</button>
           </>}
           {!assisted && !blind && (!revealed ? <button title={t("hint.directorReveal")} className={reviewButton} onClick={() => { setRevealed(true); audio.current?.pause(); setPlaying(null); }}>{t("directorReview.reveal")}</button> : <>
             <button title={t("hint.directorKeep")} {...(acting ? help.control("pair") : {})} className={reviewButton} onClick={() => { audio.current?.pause(); setPlaying(null); onClose(); }}>{t(comparison.approved_take ? "directorReview.keepApproved" : "directorReview.keepCurrent")}</button>

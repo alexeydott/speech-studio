@@ -5,11 +5,13 @@ use crate::performance::{alignment::Projection, compile, types::*};
 use crate::speech::storage;
 use sp::acting as ctx;
 mod line;
+pub(in crate::speech) mod target_rhythm;
 pub(in crate::speech) use line::{LineProof, SessionLineProof};
 mod attestation;
 mod pair;
 pub(in crate::speech) use attestation::{reattest, available as reattest_available};
 mod render;
+mod replay_dictionary;
 mod source;
 pub(in crate::speech) use source::{proof_format, reviewed_reference, ReferenceReview};
 #[cfg(test)]
@@ -140,7 +142,7 @@ pub(in crate::speech) fn line_words(
     }
     crate::app::recognition::choice_of(&p.repo_root, &p.models_root, lang, "performance", "")
         .map_err(|_| fail(Status::Inapplicable, Reason::MissingModel))?;
-    let mut heard = recognize(p, cut_wav, lang).map_err(|e| {
+    let heard = recognize(p, cut_wav, lang).map_err(|e| {
         if e == crate::jobs::CANCELLED || e.starts_with("performance: {") {
             e
         } else {
@@ -150,12 +152,20 @@ pub(in crate::speech) fn line_words(
     if heard.words.is_empty() {
         return Err(fail(Status::Inapplicable, Reason::MissingText));
     }
-    let take = Take {
-        cut: Some(cut),
-        ..Default::default()
-    };
-    place_checked_words(&take, &mut heard.words);
-    Ok((heard.text, checked_timings(&take, &heard.words)))
+    Ok((heard.text, source_line_times(heard.words, cut)?))
+}
+
+/// Only the line proof uses raw recognition seconds. Millisecond formatting
+/// in ordinary project QC remains unchanged; never round to ms then to frames.
+fn source_line_times(mut words: Vec<crate::voices::ref_pick::Word>, cut: [f64;2]) -> Result<Vec<(String,f64,f64)>,String> {
+    if !cut[0].is_finite() || !cut[1].is_finite() || cut[0]<0. || cut[0]>=cut[1]
+        || words.iter().any(|w| !w.start.is_finite() || !w.end.is_finite() || w.start>=w.end)
+    { return Err(fail(Status::Inapplicable,Reason::AmbiguousRange)); }
+    place_checked_words(&Take {cut:Some(cut),..Default::default()}, &mut words);
+    if words.iter().any(|w| w.start>=w.end) {
+        return Err(fail(Status::Inapplicable,Reason::AmbiguousRange));
+    }
+    Ok(words.into_iter().map(|w|(w.word,w.start,w.end)).collect())
 }
 
 /// Trusted adapter inputs. Evidence and version must come from the server.
@@ -277,6 +287,8 @@ pub(in crate::speech) struct Options {
 pub(in crate::speech) struct Prepared {
     neutral: Option<Box<Prepared>>,
     line: Option<line::Line>,
+    rhythm: Option<target_rhythm::Goal>,
+    replay_dictionary: Option<replay_dictionary::Pinned>,
     restored: bool,
     restored_source: Option<attestation::SourceProof>,
     consumed: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -327,6 +339,7 @@ fn assets(
     pid: &str,
     project: &SpeechProject,
     b: &Block,
+    sample_checked_by_line_proof: Option<&str>,
 ) -> Result<String, String> {
     let mut files = vec![];
     for n in [b.active, b.approved_take, b.pinned].into_iter().flatten() {
@@ -345,7 +358,7 @@ fn assets(
         if !sample.consent || sample.availability != Availability::Available {
             return Err(fail(Status::Inapplicable, Reason::MissingConsent));
         }
-        if sample.asset_id.is_some() {
+        if sample.asset_id.is_some() && sample_checked_by_line_proof != Some(sample.id.as_str()) {
             let path = storage::asset_path(&p.workspace.join(pid), sample)?;
             if std::fs::metadata(&path).map_err(|_| stale())?.len() > 128 * 1024 * 1024 {
                 return Err(unsupported());
@@ -627,15 +640,111 @@ pub(in crate::speech) fn author_projection(
     lang: &str,
 ) -> Result<Projection, String> {
     let entries = dictionary(p, project);
+    author_projection_inner(p, project, block, text, lang, &entries, None)
+}
+
+pub(in crate::speech) fn author_projection_bounded(
+    p: &SpeechPaths,
+    project: &SpeechProject,
+    block: &Block,
+    text: &str,
+    lang: &str,
+    byte_limit: usize,
+) -> Result<(Projection, String), String> {
+    let refused = || "prosody_preparation_budget".to_owned();
+    if text.len() > byte_limit || project.dictionary.len() > 2048
+        || project.dictionary.iter().fold(0usize, |n,e| n.saturating_add(e.find.len()).saturating_add(e.say.len())) > 256*1024
+    {
+        return Err(refused());
+    }
+    let mut entries = project.dictionary.clone();
+    let global = pron_dict::load_global_bounded(&p.repo_root, 1024*1024).map_err(|_| refused())?;
+    // Ordinary key compilation validates every global regex, even one that
+    // would not apply to this line. Abstain rather than compile one here.
+    if entries.len().saturating_add(global.len()) > 2048
+        || entries.iter().chain(&global).any(|e| e.kind == "regex")
+    {
+        return Err(refused());
+    }
+    if pron_dict::validate(&global).is_err() {
+        return Err(refused());
+    }
+    entries.extend(global);
+    let projection = author_projection_inner(p, project, block, text, lang, &entries, Some(byte_limit))?;
+    // Same ordered local/global rows as ordinary block_key, no second file
+    // read. Borrow this bounded snapshot for the original key calculator.
+    let compiled = pron_dict::compiled(&entries);
+    Ok((projection, block_key_with(p, project, block, &compiled)))
+}
+
+// Review-only upper bound. Dictionary replacement segments are frozen by
+// apply_compiled: later rules may consume untouched text, not earlier output.
+// Charge every input scalar the largest applicable literal replacement.
+// Scoped regex is not admitted: even a literal replacement may backtrack.
+fn admit_review_dictionary(
+    text: &str,
+    entries: &[crate::text::pron_dict::Entry],
+    scope: &crate::text::pron_dict::Scope<'_>,
+    limit: usize,
+) -> bool {
+    const MAX_ROWS: usize = 2048;
+    const MAX_FIELD: usize = 512;
+    const MAX_WORK: usize = 512 * 1024;
+    if text.len() > limit || text.contains(['<', '[']) || entries.len() > MAX_ROWS {
+        return false;
+    }
+    let mut max_replacement = 0usize;
+    let mut rows = 0usize;
+    for entry in entries.iter().filter(|e| e.applies(scope)) {
+        rows += 1;
+        if entry.find.len() > MAX_FIELD || entry.say.len() > MAX_FIELD
+            || entry.kind == "regex"
+        {
+            return false;
+        }
+        max_replacement = max_replacement.max(entry.say.len() + if entry.kind == "phonemes" { 4 } else { 0 });
+    }
+    // Captured word boundaries are reused input bytes, not new text. Empty
+    // regex matches are ignored by the dictionary implementation.
+    text.len().checked_add(text.chars().count().saturating_mul(max_replacement))
+        .is_some_and(|bound| bound <= limit)
+        && rows.saturating_mul(text.len()) <= MAX_WORK
+}
+
+fn author_projection_inner(
+    p: &SpeechPaths,
+    project: &SpeechProject,
+    block: &Block,
+    text: &str,
+    lang: &str,
+    entries: &[crate::text::pron_dict::Entry],
+    byte_limit: Option<usize>,
+) -> Result<Projection, String> {
+    if byte_limit.is_some_and(|limit| text.len() > limit) {
+        return Err(unsupported());
+    }
     let voice = project.voice_of(block);
     let engine = project.engine_of(block);
-    let opts = prep_opts(p, project, lang, engine, voice.as_deref(), &entries, false);
+    let opts = prep_opts(p, project, lang, engine, voice.as_deref(), entries, false);
+    if let Some(limit) = byte_limit {
+        let language = crate::text::prep::block_lang(text, lang);
+        let scope = crate::text::pron_dict::Scope { lang: &language, voice: voice.as_deref(), engine };
+        if !admit_review_dictionary(text, entries, &scope, limit) {
+            return Err("prosody_preparation_budget".into());
+        }
+    }
     let prepared = preparation::prepare(text, &opts)?;
+    if byte_limit.is_some_and(|limit| {
+        prepared.text.len() > limit || prepared.engine_text.len() > limit
+            || prepared.steps.iter().any(|step| step.from.len() > limit || step.to.len() > limit)
+    }) {
+        return Err(unsupported());
+    }
     let rules = crate::text::prep::Opts {
         lang,
         engine,
         voice: voice.as_deref(),
-        entries: &entries,
+        entries,
         normalize: opts.normalize,
         normalize_off: opts.normalize_off,
     };
@@ -713,7 +822,16 @@ fn preview_impl(
     if project.reading_text(&reading.original)? != original.text {
         return Err(stale());
     }
-    let entries = dictionary(p, &project);
+    let (entries, replay_dictionary) = if review.is_some() && session.is_none() {
+        match replay_dictionary::Pinned::capture(p, pid, &project.dictionary) {
+            Ok((entries, pinned)) => (entries, Some(pinned)),
+            // A valid fresh preview still follows the normal narration path
+            // if its dictionaries can't be pinned within the replay budget.
+            Err(_) => (dictionary(p, &project), None),
+        }
+    } else {
+        (dictionary(p, &project), None)
+    };
     let projection = project_reading(p, &project, reading, code, &engine, &voice, &entries)?;
     let reading = reading.clone();
     let mut effective = o.binding.clone();
@@ -727,7 +845,7 @@ fn preview_impl(
     let perf = project.performance.as_ref().ok_or_else(stale)?;
     let context = ctx::context(&project, b)
         .ok_or_else(|| fail(Status::Inapplicable, Reason::MissingProfile))?;
-    let a = assets(p, pid, &project, b)?;
+    let a = assets(p, pid, &project, b, None)?;
     let models = RenderModels::capture(p, &[&engine]);
     let tag = engine_tag(p, &project, &engine);
     let artifact = artifacts(p, &engine, kind)?;
@@ -778,6 +896,12 @@ fn preview_impl(
         proposed_key,
     };
     let mut inherited = o.binding.clone();
+    // Keep the retained reference in the binding that Accept will write, but
+    // it is not a sample for an ordinary style render. In particular, it must
+    // not enter the compiled style plan or its voice conditioning.
+    if review.is_none() && inherited.sample.as_ref().is_some_and(|r| r.purpose == Purpose::Line) {
+        inherited.sample = None;
+    }
     if reference_review.is_some() {
         inherited.reference_mode = Some(mode);
         inherited.language_plan = Some(lang.clone());
@@ -793,8 +917,7 @@ fn preview_impl(
         .map(String::as_str)
         .collect::<Vec<_>>();
     let sample = session.as_deref().or_else(|| {
-        o.binding
-            .sample
+        inherited.sample
             .as_ref()
             .and_then(|r| perf.samples.iter().flatten().find(|s| s.id == r.id))
     });
@@ -831,6 +954,7 @@ fn preview_impl(
         },
         engine: &engine,
         version: &o.version,
+        base_speed: params.speed,
         kind,
         voice: &voice,
         synthesis: o.evidence,
@@ -944,6 +1068,8 @@ fn preview_impl(
     let mut frozen = Prepared {
         neutral: None,
         line: None,
+        rhythm: None,
+        replay_dictionary,
         restored: false,
         restored_source: None,
         consumed: Default::default(),
@@ -1009,6 +1135,27 @@ impl Prepared {
         self.verify(p, pid, bid, &current, rev)?;
         self.live()
     }
+    /// The receipt is not a new preview. Verify its existing ticket and local
+    /// inputs using the same proof as a render, without staging or running it.
+    pub(in crate::speech) fn verify_retained_line_replay(
+        &self,
+        p: &SpeechPaths,
+        pid: &str,
+        bid: &str,
+        project: &SpeechProject,
+        revision: u64,
+    ) -> Result<(), String> {
+        if self.plan.route != Route::TtsLine
+            || self.line.is_none()
+            || self.is_private_session()
+            || self.is_reattested()
+            || self.lease.is_none()
+        {
+            return Err(stale());
+        }
+        self.verify_inputs(p, pid, bid, project, revision, true)?;
+        self.live()
+    }
     fn live(&self) -> Result<(), String> {
         if self
             .lease
@@ -1027,6 +1174,18 @@ impl Prepared {
         project: &SpeechProject,
         revision: u64,
     ) -> Result<SpeechProject, String> {
+        self.verify_inputs(p, pid, bid, project, revision, false)
+    }
+
+    fn verify_inputs(
+        &self,
+        p: &SpeechPaths,
+        pid: &str,
+        bid: &str,
+        project: &SpeechProject,
+        revision: u64,
+        retained_replay: bool,
+    ) -> Result<SpeechProject, String> {
         self.live()?;
         let plan = &self.plan;
         let snap = &plan.snapshot;
@@ -1034,8 +1193,28 @@ impl Prepared {
             || pid != snap.project_id
             || bid != snap.block_id
             || guard_key(project)? != self.guard
-            || snap.original_key != block_key(p, project, block(project, bid)?)?
-            || snap.dictionary_hash != key(&dictionary(p, project))?
+        {
+            return Err(stale());
+        }
+        // On retry, only exact bounded reads of the same two dictionary
+        // files permit using the rules pinned at preparation. The project
+        // guard above also binds its effective local/legacy inline entries.
+        let rules = if retained_replay {
+            Some(
+                self.replay_dictionary
+                    .as_ref()
+                    .ok_or_else(stale)?
+                    .verify(p, pid, &|| self.live().is_err())?,
+            )
+        } else {
+            None
+        };
+        let current_key = |book: &SpeechProject, b: &Block| match rules.as_deref() {
+            Some(rules) => Ok(block_key_with(p, book, b, rules)),
+            None => block_key(p, book, b),
+        };
+        if snap.original_key != current_key(project, block(project, bid)?)?
+            || (rules.is_none() && snap.dictionary_hash != key(&dictionary(p, project))?)
         {
             return Err(stale());
         }
@@ -1052,17 +1231,46 @@ impl Prepared {
             snap.transition.mode == LinkMode::Explicit,
         )?;
         let b = block(&proposed, bid)?;
-        if snap.proposed_key != block_key(p, &proposed, b)?
-            || assets(p, pid, &proposed, b)? != snap.settings_hash
+        let line_proof = self.line.as_ref();
+        let sample_checked_by_line_proof = match (retained_replay, line_proof, plan.sample.as_ref())
+        {
+            // Line's proof below reads and verifies this exact retained WAV.
+            // Asset checks still validate its metadata and all selected takes.
+            (true, Some(_), Some(sample)) => Some(sample.id.as_str()),
+            (true, _, _) => return Err(stale()),
+            (false, _, _) => None,
+        };
+        if snap.proposed_key != current_key(&proposed, b)?
+            || assets(p, pid, &proposed, b, sample_checked_by_line_proof)? != snap.settings_hash
             || selection(&proposed, b)? != snap.selected
-            || source::fingerprint(
+        {
+            return Err(stale());
+        }
+        let library_ids = if retained_replay
+            && plan.voice_kind == VoiceKind::Clone
+            && snap.transition.source == Source::Library
+            && self
+                .clip
+                .as_ref()
+                .is_some_and(|clip| clip.source == Source::Library)
+        {
+            Some(source::library_identities(p, &plan.voice_id)?)
+        } else {
+            None
+        };
+        let fingerprint = if let Some((fingerprint, _)) = &library_ids {
+            fingerprint.clone()
+        } else {
+            source::fingerprint(
                 p,
                 pid,
                 b,
                 &plan.voice_id,
                 snap.transition.source,
                 plan.voice_kind,
-            )? != snap.voice_fingerprint
+            )?
+        };
+        if fingerprint != snap.voice_fingerprint
             || plan.provenance.get("artifacts")
                 != Some(&artifacts(p, &plan.engine, plan.voice_kind)?)
             || plan.provenance.get("model") != Some(&engine_tag(p, &proposed, &plan.engine))
@@ -1078,7 +1286,12 @@ impl Prepared {
         }
         if let Some(c) = &self.clip {
             c.verify()?;
-            if source::origin(p, pid, &proposed, b, &plan.voice_id, c.source)? != c.source_hash {
+            let origin = if let Some((_, origin)) = &library_ids {
+                origin.clone()
+            } else {
+                source::origin(p, pid, &proposed, b, &plan.voice_id, c.source, rules.as_deref())?
+            };
+            if origin != c.source_hash {
                 return Err(stale());
             }
             if let Some(link) = &c.matching {
@@ -1087,12 +1300,14 @@ impl Prepared {
                 }
             }
         }
-        if let Some(line) = &self.line {
+        if let Some(line) = line_proof {
             line.recheck(p, plan, &proposed)?;
         }
+        target_rhythm::recheck(p, self, project)?;
         if let Some(s) = &self.restored_source {
             if s.source != snap.transition.source
-                || source::origin(p, pid, &proposed, b, &plan.voice_id, s.source)? != s.hash
+                || source::origin(p, pid, &proposed, b, &plan.voice_id, s.source, rules.as_deref())?
+                    != s.hash
             {
                 return Err(stale());
             }
@@ -1119,7 +1334,7 @@ pub(in crate::speech) fn candidate(
     if d.is_private_session() {
         return Err(unsupported());
     }
-    if d.line.is_some() {
+    if d.line.is_some() || d.rhythm.is_some() {
         let lang = d
             .plan
             .snapshot
@@ -1147,7 +1362,7 @@ pub(in crate::speech) fn candidate(
                 b,
                 t,
                 path,
-                d.line.is_some() || request.check.unwrap_or(false),
+                d.line.is_some() || d.rhythm.is_some() || request.check.unwrap_or(false),
                 reviewed,
             )
         },
@@ -1228,7 +1443,7 @@ fn execute_session(
         .tempdir()
         .map_err(|_| "acting_store_failed")?;
     let b = block(&project, bid)?;
-    let (take, _, path, _) = render_arm(
+    let (take, _, path, line_evidence) = render_arm(
         p,
         pid,
         bid,
@@ -1240,10 +1455,19 @@ fn execute_session(
         &mut run,
         &mut check,
     )?;
-    let safe = !take.fit_over
-        && take.flawed.is_empty()
-        && take.qc.as_ref().is_some_and(|q| q.ok() && q.text_checked);
-    if !safe {
+    let qc = take.qc.as_ref();
+    let qc_ok = qc.is_some_and(|q| q.ok());
+    let text_checked = qc.is_some_and(|q| q.text_checked);
+    if take.fit_over || !take.flawed.is_empty() || !qc_ok || !text_checked {
+        // Only bounded categories: no reading, transcript, filename or reference IDs.
+        tracing::warn!(
+            stage = "private_audition_eligibility",
+            fit_over = take.fit_over,
+            render_flawed = !take.flawed.is_empty(),
+            qc_ok,
+            text_checked,
+            "acting candidate rejected"
+        );
         return Err(fail(Status::Inapplicable, Reason::FailedQc));
     }
     let mut bytes = Vec::new();
@@ -1259,6 +1483,13 @@ fn execute_session(
         || take.duration > SESSION_MAX_SECONDS as f64
     {
         return Err(unsupported());
+    }
+    if let Some(hash) = line_evidence.and_then(|receipt| receipt.verified_output) {
+        use sha2::{Digest, Sha256};
+        let actual: String = Sha256::digest(&bytes).iter().map(|byte| format!("{byte:02x}")).collect();
+        if actual != hash {
+            return Err(stale());
+        }
     }
     // Both authorization and physical evidence must still be live after readback.
     d.verify_session_audition(p, pid, bid)?;
@@ -1300,6 +1531,11 @@ fn write_acting_flac(d: &Prepared, samples: &[f32], dst: &Path) -> Result<(), St
     )
 }
 
+struct TimingReceipt {
+    json: String,
+    verified_output: Option<String>,
+}
+
 fn render_arm(
     p: &SpeechPaths,
     pid: &str,
@@ -1317,7 +1553,7 @@ fn render_arm(
         &Path,
         Option<&line::CheckedPause<'_>>,
     ) -> Result<crate::audio::qc::Check, String>,
-) -> Result<(Take, Fit, PathBuf, Option<String>), String> {
+) -> Result<(Take, Fit, PathBuf, Option<TimingReceipt>), String> {
     d.live()?;
     let (mut take, mut samples, mut fit) = render::synth(arm, project, b, run)?;
     if d.is_private_session() && samples.len() > SESSION_MAX_SECONDS * SR as usize {
@@ -1328,11 +1564,65 @@ fn render_arm(
     take.bytes = std::fs::metadata(&tmp).map_err(|e| e.to_string())?.len();
     let (now, rev) = storage::load_with_revision(&p.workspace, pid)?;
     d.verify(p, pid, bid, &now, rev)?;
-    let mut checked = check(project, b, &take, &tmp, None)?;
+    let dry_digest=arm.rhythm.as_ref().map(|_|source::hash(&tmp)).transpose()?;
+    let line_input_hash = arm.line.as_ref().filter(|l| l.has_pauses()).map(|_| source::hash(&tmp)).transpose()?;
+    let mut checked = check(project, b, &take, &tmp, None).inspect_err(|_| {
+        if arm.line.is_some() {
+            tracing::warn!(stage = "line_dry_check", "acting candidate rejected");
+        }
+    })?;
     let mut timing = None;
+    if let Some(goal) = &arm.rhythm {
+        if arm.line.is_some() || !std::ptr::eq(arm,d) || take.fit_stretch != 1.
+            || take.fit_over || take.alignment.is_some() || take.fit_lead != 0.
+            || !take.flawed.is_empty() { return Err(unsupported()); }
+        let (dry_pcm,dry_sr)=crate::speech::acting::raw_take::staged_mono_flac(&tmp,&take,dry_digest.as_deref().ok_or_else(stale)?,&|| d.live().is_err())?;
+        if dry_sr!=SR || dry_pcm.len()!=samples.len() || dry_digest!=Some(source::hash(&tmp)?) { return Err(stale()); }
+        let edit=goal.extend(&mut samples,&checked)?;
+        let (now,rev)=storage::load_with_revision(&p.workspace,pid)?;
+        d.verify(p,pid,bid,&now,rev)?;
+        let path=work.join("checked-target-rhythm.flac");
+        write_acting_flac(d,&samples,&path).map_err(|e|render::stage(e,"acting_store_failed"))?;
+        let duration=samples.len() as f64/f64::from(SR);
+        let added=duration-take.duration;
+        take.duration=duration;
+        take.inserted_silence=Some(added);
+        take.inserted_silence_inner=Some(added);
+        fit.after_ms=(1000.*duration).round() as u32;
+        take.bytes=std::fs::metadata(&path).map_err(|e|e.to_string())?.len();
+        let hash=source::hash(&path)?;
+        // No line-edit exemption: a suspect elsewhere or excessive pause still rejects the take.
+        checked=check(project,b,&take,&path,None)?;
+        let (decoded,sr)=crate::speech::acting::raw_take::staged_mono_flac(&path,&take,&hash,&|| d.live().is_err())?;
+        if sr!=SR || decoded.len()!=samples.len() || source::hash(&path)?!=hash { return Err(stale()); }
+        edit.verify_untouched_speech(&dry_pcm,&decoded)?;
+        timing=Some(TimingReceipt{json:goal.verify_final(&decoded,&checked,&edit)?,verified_output:Some(hash)});
+        let (now,rev)=storage::load_with_revision(&p.workspace,pid)?;
+        d.verify(p,pid,bid,&now,rev)?;
+        let kept=crate::audio::trim::tidy_keeping_pauses(&decoded,SR).samples.len() as f64/f64::from(SR);
+        take.tidy=Some(kept);
+        take.tidy_pauses=Some(kept);
+        take.qc=marked(Some(checked),&take.flawed);
+        return Ok((take,fit,path,timing));
+    }
     if let Some(line) = &arm.line {
         let original = samples.len();
-        let mut measurements = line.render(&mut samples, &checked)?;
+        // Read the actual staged bytes for both recognition and acoustic verification.
+        // Marking just a focus is currently listen-only; the line render has at least one verified pause.
+        let mut evidence = line_input_hash.as_ref().map(|hash| {
+            line::staged_pause_evidence(&tmp, &take, samples.len(), hash, &|| d.live().is_err())
+        }).transpose()?;
+        let mut published_hash = line_input_hash;
+        let mut measurements = line.render(&mut samples, &checked, evidence.as_ref()).inspect_err(|_| {
+            tracing::warn!(
+                stage = "line_pause_edit",
+                text_checked = checked.text_checked,
+                text_passed = checked.passed,
+                acoustic_rejected = !checked.issues.is_empty(),
+                voice_rejected = checked.similar == Some(false),
+                "acting candidate rejected"
+            );
+        })?;
         if samples.len() != original {
             let (now, rev) = storage::load_with_revision(&p.workspace, pid)?;
             d.verify(p, pid, bid, &now, rev)?;
@@ -1355,9 +1645,14 @@ fn render_arm(
             }
             let (now, rev) = storage::load_with_revision(&p.workspace, pid)?;
             d.verify(p, pid, bid, &now, rev)?;
-            let reviewed = line.checked_pause(&take, &final_wav, &measurements, &checked)?;
-            checked = check(project, b, &take, &final_wav, Some(&reviewed))?;
+            let hash=source::hash(&final_wav)?;
+            evidence=Some(line::staged_pause_evidence(&final_wav,&take,samples.len(),&hash,&|| d.live().is_err())?);
+            let reviewed = line.checked_pause(&take,&final_wav,&measurements,&checked,evidence.as_ref().ok_or_else(stale)?,&hash)?;
+            checked = check(project, b, &take, &final_wav, Some(&reviewed)).inspect_err(|_| {
+                tracing::warn!(stage = "line_edited_check", "acting candidate rejected");
+            })?;
             reviewed.verify_output(&take, &final_wav)?;
+            published_hash=Some(hash);
             let (now, rev) = storage::load_with_revision(&p.workspace, pid)?;
             d.verify(p, pid, bid, &now, rev)?;
             std::fs::remove_file(&tmp)
@@ -1371,8 +1666,16 @@ fn render_arm(
             / f64::from(SR);
         take.tidy = Some(kept);
         take.tidy_pauses = Some(kept);
-        line.final_check(take.duration, &checked, &mut measurements)?;
-        timing = Some(serde_json::to_string(&measurements).map_err(|_| unsupported())?);
+        let hash=published_hash.ok_or_else(stale)?;
+        if source::hash(&tmp)?!=hash{return Err(stale());}
+        line.final_check(take.duration, &checked, &mut measurements, evidence.as_ref())
+            .inspect_err(|_| {
+                tracing::warn!(stage = "line_pause_verification", "acting candidate rejected");
+            })?;
+        // Private comparison used the unchanged ASR punctuation. Public/exported
+        // take timing remains lexical: never make a comma a third spoken word.
+        line::stored_line_timings(&mut checked.timed);
+        timing = Some(TimingReceipt { json: serde_json::to_string(&measurements).map_err(|_| unsupported())?, verified_output: Some(hash) });
     }
 
     take.qc = marked(Some(checked), &take.flawed);
@@ -1423,15 +1726,32 @@ fn execute(
             &mut run,
             &mut check,
         )?;
-        let output = source::hash(&tmp)?;
+        let output = if let Some(hash) = timing.as_ref().and_then(|receipt| receipt.verified_output.as_ref()) {
+            if source::hash(&tmp)?!=*hash{return Err(stale());}
+            hash.clone()
+        } else {source::hash(&tmp)?};
         let qc = match &take.qc {
             Some(q) if !q.ok() || take.fit_over || !take.flawed.is_empty() => Qc::Failed,
             Some(q) if q.text_checked => Qc::Passed,
             _ => Qc::Unavailable,
         };
         let mut plan = arm.plan.clone();
+        if plan.engine=="supertonic" {
+            // The ongoing QC pass must use the speed actually sent on this
+            // generation, not a new block setting or a ratio applied twice.
+            plan.provenance.insert("rendered_native_speed".into(),arm.params.speed.to_string());
+        }
+        let timing_key = if arm.rhythm.is_some() { "style_quiet_result" } else { "line_timing" };
         if let Some(timing) = timing {
-            plan.provenance.insert("line_timing".into(), timing);
+            if timing.verified_output.as_ref().is_some_and(|checked|checked!=&output) {return Err(stale());}
+            plan.provenance.insert(timing_key.into(), timing.json);
+            if arm.rhythm.is_some() {
+                plan.provenance.insert("axis:pause".into(),"timing".into());
+                plan.losses.retain(|s|s!="pause:unmeasured_boundary");
+            }
+            if arm.line.is_some() {
+                plan.provenance.insert("line_pause_measurement".into(), "native_flac_neighbor_core_v2".into());
+            }
         }
         plan.provenance
             .insert("output_sha256".into(), output.clone());
@@ -1447,7 +1767,7 @@ fn execute(
             take.fit_over,
             take.native_speed,
         ))?;
-        let render_key = if let Some(timing) = plan.provenance.get("line_timing") {
+        let render_key = if let Some(timing) = plan.provenance.get(timing_key) {
             key(&(&render_key, timing))?
         } else {
             render_key
@@ -1477,6 +1797,9 @@ fn execute(
     let (plan, meta, take, _, _) = &staged[0];
     let mut response = json!({"plan_id":plan.id,"candidate_take":take.n,"reference_take":b.approved_take.or(b.active),"approved_take":b.approved_take,
         "first":b.approved_take.or(b.active).is_none(),"revision":revision+1,"render_key":meta.render_key,"target_key":meta.target_key,"matched_rate":take.alignment.as_ref().map(|a|a.rate),"qc":meta.qc});
+    if let Some(result)=plan.provenance.get("style_quiet_result") {
+        response["style_quiet_result"]=serde_json::from_str(result).map_err(|_|stale())?;
+    }
     if d.variant == "pair" {
         response["renders"] = json!(staged.len());
         response["style_pair_mode"] = json!(plan.provenance["style_pair_mode"]);
@@ -1493,11 +1816,14 @@ fn execute(
         register(fresh, &d.binding)?;
         std::fs::create_dir_all(takes_dir(p, pid)).map_err(|e| e.to_string())?;
         let mut receipts = Vec::new();
+        let mut outputs = Vec::new();
         for (plan, meta, take, tmp, output) in staged {
             if source::hash(&tmp)? != output {
                 return Err(stale());
             }
+            let native_line=plan.provenance.contains_key("line_pause_measurement");
             receipts.push(key(&(&plan, &meta, &take))?);
+            outputs.push(attestation::measured_output(&plan,&meta,&take)?);
             let destination = takes_dir(p, pid).join(&take.file);
             let per = section(fresh);
             per.plans.get_or_insert_with(Vec::new).push(plan);
@@ -1511,10 +1837,13 @@ fn execute(
             }
             std::fs::hard_link(&tmp, &destination).map_err(|e| e.to_string())?;
             moved.push(destination);
+            // The rollback list now owns this newly linked file; compare with the
+            // measured digest, not with a fresh authority from the staging path.
+            if (native_line || d.rhythm.is_some()) && source::hash(moved.last().ok_or_else(stale)?)?!=output {return Err(stale());}
         }
         // Same rollback list as the kept audio; commit failure leaves no witness.
         if d.plan.route == Route::TtsStyle {
-            moved.push(attestation::store(p, d, &receipts)?);
+            moved.push(attestation::store(p, d, &receipts,&outputs)?);
         }
         Ok(receipts)
     });
@@ -1708,4 +2037,46 @@ fn guard_key(project: &SpeechProject) -> Result<String, String> {
         project.performance = None
     }
     key(&project)
+}
+
+#[cfg(test)]
+mod author_review_budget_tests {
+    use super::*;
+    #[test]
+    fn legitimate_large_literal_refuses_diagnostic_without_expanding_narration() {
+        let entry = crate::text::pron_dict::Entry {
+            id: "review-budget-fixture".into(), kind: "word".into(), find: "Слово".into(), say: "а".repeat(100), ..Default::default()
+        };
+        let scope = crate::text::pron_dict::Scope { lang:"ru", voice:None, engine:"qwen3-tts" };
+        let text = "Слово ".repeat(220);
+        assert!(crate::text::pron_dict::validate(std::slice::from_ref(&entry)).is_ok());
+        assert!(!admit_review_dictionary(&text, std::slice::from_ref(&entry), &scope, 16*1024));
+        assert!(admit_review_dictionary("Слово.", std::slice::from_ref(&entry), &scope, 16*1024));
+        let rendered = crate::text::pron_dict::apply("Слово.", &[entry], &scope, false);
+        assert!(rendered.text.starts_with(&"а".repeat(100)));
+    }
+    #[test]
+    fn bounded_snapshot_derives_the_ordinary_key_and_not_a_previous_dictionary_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = SpeechPaths { workspace: dir.path().join("ws"), voices_dir: dir.path().join("voices"),
+            repo_root: dir.path().to_owned(), models_root: dir.path().join("models") };
+        let mut project = crate::speech::project::from_text("Test", "Привет.", "А");
+        project.settings.lang = "ru".into();
+        project.settings.auto_stress = false;
+        project.settings.engine = "qwen3-tts".into();
+        let block = project.blocks().next().unwrap();
+        let snapshot = || author_projection_bounded(&p,&project,block,&block.text,"ru",16*1024);
+        let (_, previous) = snapshot().unwrap();
+        assert_eq!(previous, block_key(&p,&project,block).unwrap());
+        let literal = pron_dict::Entry { id:"one".into(), find:"Привет".into(), say:"Здравствуй".into(), ..Default::default() };
+        pron_dict::save_global(&p.repo_root, &[literal.clone()]).unwrap();
+        let (projection, next) = snapshot().unwrap();
+        assert_eq!(next, block_key(&p,&project,block).unwrap());
+        assert_ne!(next,previous);
+        assert_eq!(projection.engine,"Здравствуй.");
+        let regex = pron_dict::Entry { kind:"regex".into(), ..literal };
+        pron_dict::save_global(&p.repo_root, &[regex]).unwrap();
+        assert_eq!(snapshot().unwrap_err(),"prosody_preparation_budget");
+    }
+
 }

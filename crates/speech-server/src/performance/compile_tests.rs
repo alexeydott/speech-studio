@@ -62,6 +62,7 @@ impl Fixture {
             id: "test",
             route: Route::TtsStyle,
             engine,
+            base_speed: crate::engines::supertonic::DEFAULT_SPEED,
             version: "request-test",
             kind: VoiceKind::Clone,
             voice: "voice",
@@ -403,4 +404,60 @@ fn sample_is_never_the_target_clip_and_mode_is_resolved_before_asr() {
     let mut r = f.input("qwen3-tts");
     r.style.sample = Some(&sample);
     assert_eq!(compile(r).err().unwrap().reason, ManualConflict);
+}
+
+#[test]
+fn reviewed_relative_pace_requires_language_calibration_and_never_sets_pause_offsets() {
+    let mut fixture = Fixture::new();
+    fixture.binding.style_rev = Some("rhythm@1".into());
+    let feature = |value| Feature {
+        low: value, high: value, confidence: 0.65, origin: Origin::Measured,
+        observations: vec!["demonstrated".into(), "neutral".into()],
+    };
+    for (qualified, ratio, base) in [
+        (true, 1.25, crate::engines::supertonic::DEFAULT_SPEED),
+        (true, 1.25, 1.2),
+        (true, 1.0, 1.2),
+        (true, 2.0, 1.5), // Result exceeds the adapter's speed range.
+        (false, 1.25, 1.2),
+    ] {
+        let revisions = [StyleRevision {
+            id: "rhythm".into(),
+            name: "Rhythm".into(),
+            rev: 1,
+            sample_lang: if qualified { fixture.snapshot.language_plan.speech_lang.effective.clone() } else { "zh-Hans".into() },
+            purpose: Purpose::Style,
+            features: BTreeMap::from([
+                ("pace_ratio".into(), ratio),
+                ("rhythm_clause_quiet_fraction".into(), 0.17_f64),
+            ]).into_iter().map(|(axis, value)| (axis, feature(value))).collect(),
+            analyzer_version: "acting-relative-rhythm-v1".into(),
+        }];
+        let mut req = fixture.input("supertonic");
+        req.kind = VoiceKind::Preset;
+        req.voice = "F1";
+        req.base_speed = base;
+        req.sources.library = None;
+        req.style.revisions = &revisions;
+        let got = compile(req).unwrap();
+        match got.speed {
+            Some(speed) if qualified && ratio < 2. => {
+                assert!((speed - base * ratio.powf(0.65)).abs() < 1e-12);
+            }
+            None if !qualified => assert!(got.plan.losses.iter().any(|loss| loss.contains("pace_requires_language_calibration"))),
+            None if ratio == 2. => assert!(got.plan.losses.iter().any(|loss| loss.starts_with("pace_ratio:"))),
+            _ => panic!("unexpected measured pace {:?}", got.speed),
+        }
+        if qualified {
+            let mut req = fixture.input("supertonic");
+            req.kind = VoiceKind::Preset;
+            req.voice = "F1";
+            req.base_speed = base;
+            req.sources.library = None;
+            req.style.revisions = &revisions;
+            req.style.author_locks = &["rate"];
+            assert_eq!(compile(req).err().unwrap().reason, ManualConflict);
+        }
+        assert!(!got.plan.targets.keys().any(|axis| axis.starts_with("pause:")));
+    }
 }

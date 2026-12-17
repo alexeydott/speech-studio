@@ -23,6 +23,36 @@ export type Pronunciation = {
   audio_seconds: number; duration: number; qc: QcCheck | null; model_error: string | null;
   jev: Record<"accent" | "clarity", { decision?: { choice: string; probabilities: Record<string, number> }; error?: string }> | null;
 };
+export type CompoundEvidence = {
+  asrFromMs: number; asrToMs: number; quietFromMs?: number; quietToMs?: number;
+};
+export type QuietGapPreview = {key: string; fromMs: number; toMs: number};
+export type QuietGapSide = "original" | "shortened";
+export type CompoundCheck = {
+  schema: 1;
+  seams: { after: number; compound: [number, number]; status: "quietBreak" | "noExtendedQuiet" | "unverified"; evidence?: CompoundEvidence; preview?: QuietGapPreview }[];
+  punctuation: { after: number; evidence?: CompoundEvidence }[];
+};
+export type ProsodySpan = {start_sample: number; end_sample: number};
+export type ProsodyAcoustic = {
+  version: "prosody-qc-relative-v1" | "prosody-qc-relative-v2"; sample_rate: 16000; sample_count: number; time_basis: "kept_pcm";
+  pitch: {voiced_coverage: number | null} & (
+    | {status: "unknown"; reason: string}
+    | {status: "measured"; metrics: {span_p10_p90_st: number; local_movement: {
+      jump_count: number; jumps: {span: ProsodySpan; delta_st: number}[];
+    } | null}}
+  );
+  rhythm:
+    | {status: "unknown"; reason: string}
+    | {status: "measured"; metrics: {active_span: ProsodySpan | null; stable_quiet_count: number;
+      stable_quiet: {span: ProsodySpan}[]; thresholds_disagree: boolean}};
+  linguistic_evidence: "not_assessed";
+};
+export type ProsodySnapshot = {projectId: string; blockId: string; revision: number; take: number};
+export type TakeProsody = {schema: 1; snapshot: ProsodySnapshot} & (
+  | {status: "unavailable"; reason: "freshTimingRequired" | "ineligibleTake"}
+  | {status: "ready"; language: string; checkedWords: number; compound: CompoundCheck | null; acoustic: ProsodyAcoustic | null}
+);
 export type DirectorReport = {
   schema: number; stale?: boolean; status?: "not_analyzed"; duration?: number;
   blocks?: TempoRow[]; joins?: Join[];
@@ -34,7 +64,7 @@ export type Comparison = {
   fingerprint: string; comparison: string; approved_take: number | null; candidate_take: number; reference_take: number; mode: CompareMode;
   identical_audio?: boolean; approved_inferred: boolean; duration_delta: number; text_changed: boolean;
   sides: { take: number; audio_url: string; duration: number; playback_duration: number; anchor: number; qc: QcCheck | null; reference: boolean }[];
-  can_accept: boolean; baseline_chapter: string | null;
+  can_accept: boolean; baseline_chapter: string | null; prosody_ready?: true;
 };
 export type AcceptedTake = { match_previous?: boolean; active: number; approved_take: number; review: "approved"; pinned: number | null };
 const path = (pid: string) => `/projects/${encodeURIComponent(pid)}`;

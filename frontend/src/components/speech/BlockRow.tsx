@@ -298,6 +298,11 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
           <button onClick={() => a.panel(false)} className={`${icon} ml-auto`} {...named(t("a11y.close"))}><X size={14} /></button>
         </div>
       )}
+      {a.delivery && <button type="button" {...(acting ? actingHelp.control("style") : {})}
+        className="rounded-md border border-[var(--color-border)] px-2 py-1 text-xs hover:border-[var(--color-accent)] disabled:opacity-50"
+        disabled={block.review === "approved" && !acting} onClick={a.delivery}>
+        {t("speech.deliveryMenu")}
+      </button>}
       <div className="grid gap-2 @md:grid-cols-2 @2xl:grid-cols-4">
         <label className="text-[11px] text-[var(--color-muted)]">{t("speech.blockVoice")}
           <VoicePicker engine={engine} value={block.voice} onChange={(v) => a.patch({ voice: v })} inherit={t("speech.voiceAsCast")} label={t("speech.blockVoice")} roleStyles={a.roleStyles ? { speaker: block.speaker, open: a.roleStyles } : undefined}
@@ -389,9 +394,7 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
       <WordNoteField block={block} a={a} text={text} />
       {acting && <>
         <ActingHelpNotes help={actingHelp} visible={block.match_previous ? "source" : undefined} />
-        <button type="button" {...actingHelp.control("style")} className="text-xs underline" onClick={a.delivery} disabled={!a.delivery}>
-          {t("styleEditor.title")} · {acting.effectiveStyle ?? t("styleEditor.off")}
-        </button>
+        <p className="text-xs">{t("styleEditor.title")} · {acting.effectiveStyle ?? t("styleEditor.off")}</p>
         <ActingSource source={acting.source} previous={acting.previous} masked={!!block.match_previous && !!block.own_ref?.file} reason={acting.unavailable} />
         {block.match_previous && <p className="text-xs">{t("styleEditor.unlinkHint")}</p>}
       </>}

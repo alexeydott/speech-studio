@@ -7,10 +7,10 @@ use crate::speech::{
 };
 use std::{
     fs::{self, File},
-    io::{BufReader, Read, Seek, SeekFrom},
+    io::{BufReader, Read, Seek, SeekFrom, Write},
     ops::Range,
     path::Path,
-    process::Stdio,
+    process::{Child, Stdio},
     time::{Duration, Instant},
 };
 
@@ -19,6 +19,14 @@ const MAX_SAMPLE_SECS: f64 = 120.;
 const LIMIT: &str = "sample_limit";
 const FORMAT: &str = "sample_format";
 const DECODE: &str = "sample_decode";
+
+fn still_live(cancelled: &dyn Fn() -> bool) -> Result<(), String> {
+    if cancelled() {
+        Err(crate::jobs::CANCELLED.into())
+    } else {
+        Ok(())
+    }
+}
 
 fn metadata(path: &Path) -> Result<fs::Metadata, String> {
     let m = fs::symlink_metadata(path).map_err(|_| DECODE)?;
@@ -91,7 +99,8 @@ pub(crate) fn decode_kept_take(
     take: &Take,
 ) -> Result<(Vec<f32>, u32), String> {
     let (file, bytes, format) = open_take(paths, pid, take, MAX_BYTES as u64)?;
-    decode(file, bytes, &format, take)
+    let (pcm, rate, _) = decode(file, bytes, &format, take, &|| false)?;
+    Ok((pcm, rate))
 }
 
 fn open_take(
@@ -119,6 +128,11 @@ fn open_take(
     if !matches!(format.as_deref(), Some("wav" | "flac")) {
         return Err(FORMAT.into());
     }
+    let (file, bytes) = open_audio_file(&path, take.bytes, max_bytes)?;
+    Ok((file, bytes, format.ok_or(FORMAT)?))
+}
+
+fn open_audio_file(path: &Path, declared_bytes: u64, max_bytes: u64) -> Result<(File, u64), String> {
     let mut open = fs::OpenOptions::new();
     open.read(true);
     #[cfg(windows)]
@@ -128,7 +142,7 @@ fn open_take(
         // while reading the original source.
         open.custom_flags(0x00200000).share_mode(1);
     }
-    let file = open.open(&path).map_err(|_| DECODE)?;
+    let file = open.open(path).map_err(|_| DECODE)?;
     let m = file.metadata().map_err(|_| DECODE)?;
     #[cfg(windows)]
     {
@@ -138,63 +152,229 @@ fn open_take(
         }
     }
     let bytes = m.len();
-    if !m.is_file() || bytes == 0 || (take.bytes != 0 && take.bytes != bytes) {
+    if !m.is_file() || bytes == 0 || (declared_bytes != 0 && declared_bytes != bytes) {
         return Err(FORMAT.into());
     }
     if bytes > max_bytes {
         return Err(LIMIT.into());
     }
-    Ok((file, bytes, format.ok_or(FORMAT)?))
+    Ok((file, bytes))
 }
 
-pub(super) fn decode_kept_take_hashed(
+/// Open a server-generated line-candidate FLAC, not a user path or a kept take.
+pub(in crate::speech) fn staged_line_pcm(
+    path: &Path,
+    take: &Take,
+    expected_frames: usize,
+    expected_rate: u32,
+    expected_hash: &str,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Vec<f32>, String> {
+    let cap = crate::performance::prosody_qc::MAX_SECONDS;
+    let name = path.file_name().and_then(|f| f.to_str()).ok_or(FORMAT)?;
+    let candidate = name
+        .strip_prefix("candidate-")
+        .and_then(|n| n.strip_suffix(".flac"))
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()));
+    if !(candidate || name == "checked-line.flac")
+        || take.source != "acting_candidate"
+        || take.cut.is_some()
+        || take.bytes == 0
+        || take.duration > cap as f64
+        || expected_frames > cap * expected_rate as usize
+        || !dub_core::proc::ffmpeg().is_absolute()
+        || !metadata(path)?.is_file()
+    {
+        return Err(FORMAT.into());
+    }
+    declared(take)?;
+    let (mut file, bytes) = open_audio_file(path, take.bytes, MAX_BYTES as u64)?;
+    if hash_open_take(&mut file, bytes, cancelled)? != expected_hash {
+        return Err(DECODE.into());
+    }
+    let (samples, rate, quality) = flac(
+        file.try_clone().map_err(|_| DECODE)?,
+        bytes,
+        take,
+        cancelled,
+        Some(expected_hash),
+    )?;
+    if !quality.acoustic
+        || rate != expected_rate
+        || samples.len() != expected_frames
+        || hash_open_take(&mut file, bytes, cancelled)? != expected_hash
+    {
+        return Err(DECODE.into());
+    }
+    Ok(samples)
+}
+
+pub(in crate::speech) fn decode_kept_take_hashed(
     paths: &SpeechPaths,
     pid: &str,
     take: &Take,
     max_bytes: u64,
 ) -> Result<(Vec<f32>, u32, String), String> {
-    use sha2::{Digest, Sha256};
+    let source = decode_kept_take_with_native_evidence(paths, pid, take, max_bytes, &|| false)?;
+    Ok((source.pcm, source.rate, source.digest))
+}
+
+#[derive(Debug)]
+struct NativeQuality {
+    channels: u16,
+    acoustic: bool,
+    exact_mono: bool,
+}
+
+pub(in crate::speech) struct ObservedSource {
+    pub pcm: Vec<f32>,
+    pub rate: u32,
+    pub digest: String,
+    /// Separate from clipping: an unclipped stereo downmix can cancel two audible signals.
+    pub native_channels: u16,
+    /// Checked before losing channel-specific evidence to mono averaging.
+    /// For stereo FLAC the existing decoder only exposes the mix, so abstain.
+    pub native_channels_admissible: bool,
+    pub exact_native_mono: bool,
+}
+
+pub(in crate::speech) fn decode_kept_take_with_native_evidence(
+    paths: &SpeechPaths,
+    pid: &str,
+    take: &Take,
+    max_bytes: u64,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<ObservedSource, String> {
+    still_live(cancelled)?;
     let (mut file, bytes, format) = open_take(paths, pid, take, max_bytes)?;
-    let hash = |f: &mut File| -> Result<String, String> {
-        f.rewind().map_err(|_| DECODE)?;
-        let mut hash = Sha256::new();
-        let mut buf = [0u8; 65536];
-        let mut seen = 0u64;
-        loop {
-            crate::jobs::check_cancelled()?;
-            let n = f.read(&mut buf).map_err(|_| DECODE)?;
-            if n == 0 {
-                break;
-            }
-            seen += n as u64;
-            if seen > bytes {
-                return Err(DECODE.into());
-            }
-            hash.update(&buf[..n]);
-        }
-        if seen != bytes {
-            return Err(DECODE.into());
-        }
-        f.rewind().map_err(|_| DECODE)?;
-        Ok(hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
-    };
-    let before = hash(&mut file)?;
-    // Only use sequentially: duplicate handles share a cursor, and hash() rewinds.
-    let (pcm, rate) = decode(file.try_clone().map_err(|_| DECODE)?, bytes, &format, take)?;
-    if before != hash(&mut file)? {
+    let before = hash_open_take(&mut file, bytes, cancelled)?;
+    // Only use sequentially: duplicate handles share a cursor, and hash_open_take rewinds.
+    let (pcm, rate, quality) =
+        decode(file.try_clone().map_err(|_| DECODE)?, bytes, &format, take, cancelled)?;
+    if before != hash_open_take(&mut file, bytes, cancelled)? {
         return Err(DECODE.into());
     }
-    Ok((pcm, rate, before))
+    Ok(ObservedSource {
+        pcm,
+        rate,
+        digest: before,
+        native_channels: quality.channels,
+        native_channels_admissible: quality.acoustic,
+        exact_native_mono: quality.exact_mono,
+    })
 }
 
-fn decode(file: File, bytes: u64, format: &str, take: &Take) -> Result<(Vec<f32>, u32), String> {
-    if format == "wav" {
-        return wav(BufReader::new(file), bytes, take);
+/// Reopen and verify a take through the same bounded handle checks without decoding it again.
+pub(in crate::speech) fn hash_kept_take_source(
+    paths: &SpeechPaths,
+    pid: &str,
+    take: &Take,
+    max_bytes: u64,
+) -> Result<String, String> {
+    hash_kept_take_source_until(paths, pid, take, max_bytes, &|| false)
+}
+
+pub(in crate::speech) fn hash_kept_take_source_until(
+    paths: &SpeechPaths,
+    pid: &str,
+    take: &Take,
+    max_bytes: u64,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<String, String> {
+    still_live(cancelled)?;
+    let (mut file, bytes, _) = open_take(paths, pid, take, max_bytes)?;
+    hash_open_take(&mut file, bytes, cancelled)
+}
+
+fn hash_open_take(file: &mut File, bytes: u64, cancelled: &dyn Fn() -> bool) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    file.rewind().map_err(|_| DECODE)?;
+    let mut hash = Sha256::new();
+    let mut buf = [0u8; 65536];
+    let mut seen = 0u64;
+    loop {
+        still_live(cancelled)?;
+        crate::jobs::check_cancelled()?;
+        let n = file.read(&mut buf).map_err(|_| DECODE)?;
+        if n == 0 {
+            break;
+        }
+        seen += n as u64;
+        if seen > bytes {
+            return Err(DECODE.into());
+        }
+        hash.update(&buf[..n]);
     }
-    flac(file, bytes, take)
+    still_live(cancelled)?;
+    if seen != bytes {
+        return Err(DECODE.into());
+    }
+    file.rewind().map_err(|_| DECODE)?;
+    Ok(hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
-fn wav<T: Read + Seek>(reader: T, bytes: u64, take: &Take) -> Result<(Vec<f32>, u32), String> {
+pub(in crate::speech) fn timing_candidate(take: &Take) -> bool {
+    take.source == "synth" && plain_timing_waveform(take)
+}
+
+pub(in crate::speech) fn plain_timing_waveform(take: &Take) -> bool {
+    take.direction.trim().is_empty()
+        && take.cut.is_none()
+        && take.alignment.is_none()
+        && (0.1..=30.).contains(&take.duration)
+        && !take.fit_over
+        && take.fit_stretch == 1.
+        && take.fit_lead == 0.
+        && take.native_speed == 1.
+        && take.flawed.is_empty()
+        && take.inserted_silence.unwrap_or_default() == 0.
+        && take.inserted_silence_inner.unwrap_or_default() == 0.
+}
+
+/// Stage the exact bytes that the existing queued ASR check will hear.
+pub(in crate::speech) fn stage_timing_input(paths: &SpeechPaths, pid: &str, take: &Take, dir: &Path) -> Result<(std::path::PathBuf, String), String> {
+    if !timing_candidate(take) {
+        return Err(FORMAT.into());
+    }
+    stage_exact_timing_bytes(paths, pid, take, dir)
+}
+
+pub(in crate::speech) fn stage_exact_timing_bytes(paths: &SpeechPaths, pid: &str, take: &Take, dir: &Path) -> Result<(std::path::PathBuf, String), String> {
+    let (file, bytes, format) = open_take(paths, pid, take, 8 * 1024 * 1024)?;
+    let mut input = Vec::with_capacity(bytes as usize);
+    file.take(bytes + 1).read_to_end(&mut input).map_err(|_| DECODE)?;
+    if input.len() as u64 != bytes { return Err(DECODE.into()); }
+    let path = dir.join(format!("source.{format}"));
+    fs::write(&path, &input).map_err(|_| DECODE)?;
+    use sha2::{Digest, Sha256};
+    let hash = Sha256::digest(&input).iter().map(|byte| format!("{byte:02x}")).collect();
+    Ok((path, hash))
+}
+
+fn decode(
+    file: File, bytes: u64, format: &str, take: &Take, cancelled: &dyn Fn() -> bool,
+) -> Result<(Vec<f32>, u32, NativeQuality), String> {
+    still_live(cancelled)?;
+    if format == "wav" {
+        return wav(BufReader::new(file), bytes, take, cancelled);
+    }
+    flac(file, bytes, take, cancelled,None)
+}
+
+/// Read back an internally staged, bounded mono round-trip, before publication.
+pub(in crate::speech) fn staged_mono_flac(path: &Path, take: &Take, expected:&str,cancelled: &dyn Fn() -> bool) -> Result<(Vec<f32>, u32), String> {
+    let f = File::open(path).map_err(|_| DECODE)?;
+    let n = f.metadata().map_err(|_| DECODE)?.len();
+    if n == 0 || n > 8*1024*1024 || take.cut.is_some() || !(0.1..=30.).contains(&take.duration) { return Err(LIMIT.into()); }
+    let (samples, rate, quality) = flac(f, n, take, cancelled, Some(expected))?;
+    if quality.channels != 1 || !quality.acoustic { return Err(FORMAT.into()); }
+    Ok((samples,rate))
+}
+
+fn wav<T: Read + Seek>(
+    reader: T, bytes: u64, take: &Take, cancelled: &dyn Fn() -> bool,
+) -> Result<(Vec<f32>, u32, NativeQuality), String> {
+    still_live(cancelled)?;
     let mut reader = hound::WavReader::new(reader).map_err(|_| FORMAT)?;
     let spec = reader.spec();
     let rate = spec.sample_rate;
@@ -215,27 +395,35 @@ fn wav<T: Read + Seek>(reader: T, bytes: u64, take: &Take) -> Result<(Vec<f32>, 
         frames: usize,
         channels: u16,
         to_f64: impl Fn(T) -> f64,
-    ) -> Result<(), String> {
-        for _ in 0..frames {
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<bool, String> {
+        let mut native_channels_admissible = true;
+        for i in 0..frames {
+            if i % 4096 == 0 {
+                still_live(cancelled)?;
+            }
             let mut frame = 0.;
             for _ in 0..channels {
                 let v = to_f64(input.next().ok_or(DECODE)?.map_err(|_| DECODE)?);
                 if !v.is_finite() {
                     return Err(DECODE.into());
                 }
+                native_channels_admissible &=
+                    !crate::performance::features::native_sample_clipped(v as f32);
                 frame += v;
             }
             out.push((frame / f64::from(channels)) as f32);
         }
-        Ok(())
+        Ok(native_channels_admissible)
     }
-    match spec.sample_format {
+    let native_channels_admissible = match spec.sample_format {
         hound::SampleFormat::Float => mono(
             &mut out,
             reader.samples::<f32>(),
             kept.len(),
             channels,
             f64::from,
+            cancelled,
         )?,
         hound::SampleFormat::Int => mono(
             &mut out,
@@ -243,14 +431,50 @@ fn wav<T: Read + Seek>(reader: T, bytes: u64, take: &Take) -> Result<(Vec<f32>, 
             kept.len(),
             channels,
             |x| f64::from(x) / scale,
+            cancelled,
         )?,
-    }
-    Ok((out, rate))
+    };
+    still_live(cancelled)?;
+    Ok((out, rate, NativeQuality {
+        channels,
+        acoustic: native_channels_admissible,
+        exact_mono: channels == 1 && (spec.bits_per_sample <= 24 || spec.sample_format == hound::SampleFormat::Float) && take.cut.is_none(),
+    }))
 }
 
-fn flac(mut file: File, bytes: u64, take: &Take) -> Result<(Vec<f32>, u32), String> {
+// Preserve the same byte cap and exact-length check while allowing an editor
+// request to stop across bounded reads. A single kernel I/O call is synchronous.
+fn copy_until(
+    input: impl Read, mut output: impl Write, cap: u64, cancelled: &dyn Fn() -> bool,mut digest:Option<&mut sha2::Sha256>,
+) -> Result<u64, String> {
+    use sha2::Digest;
+    let mut input = input.take(cap);
+    let mut buf = [0u8; 65536];
+    let mut copied = 0;
+    loop {
+        still_live(cancelled)?;
+        let n = match input.read(&mut buf) {
+            Ok(n) => n,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return Err(DECODE.into()),
+        };
+        if n == 0 {
+            return Ok(copied);
+        }
+        output.write_all(&buf[..n]).map_err(|_| DECODE)?;
+        if let Some(h)=digest.as_deref_mut(){h.update(&buf[..n]);}
+        copied += n as u64;
+    }
+}
+
+pub(in crate::speech) fn flac_streaminfo(input: impl Read) -> Result<(u32, u16, u64), String> {
+    let (rate, channels, _, total) = flac_streaminfo_exact(input)?;
+    Ok((rate, channels, total))
+}
+
+fn flac_streaminfo_exact(mut input: impl Read) -> Result<(u32, u16, u64, u64), String> {
     let mut header = [0u8; 42];
-    file.read_exact(&mut header).map_err(|_| FORMAT)?;
+    input.read_exact(&mut header).map_err(|_| FORMAT)?;
     // First FLAC metadata block must be STREAMINFO (type 0, 34 bytes).
     if &header[..4] != b"fLaC" || header[4] & 0x7f != 0 || header[5..8] != [0, 0, 34] {
         return Err(FORMAT.into());
@@ -258,7 +482,16 @@ fn flac(mut file: File, bytes: u64, take: &Take) -> Result<(Vec<f32>, u32), Stri
     let info = u64::from_be_bytes(header[18..26].try_into().map_err(|_| FORMAT)?);
     let rate = (info >> 44) as u32;
     let channels = (((info >> 41) & 7) + 1) as u16;
+    let bits = ((info >> 36) & 31) + 1;
     let total = info & ((1u64 << 36) - 1);
+    Ok((rate, channels, bits, total))
+}
+
+fn flac(
+    mut file: File, bytes: u64, take: &Take, cancelled: &dyn Fn() -> bool,expected:Option<&str>,
+) -> Result<(Vec<f32>, u32, NativeQuality), String> {
+    use sha2::Digest;
+    let (rate, channels, bits, total) = flac_streaminfo_exact(&mut file)?;
     let kept = window(take, rate, channels, total)?;
     let work = tempfile::tempdir().map_err(|_| DECODE)?;
     let input = work.path().join("input.flac");
@@ -267,7 +500,10 @@ fn flac(mut file: File, bytes: u64, take: &Take) -> Result<(Vec<f32>, u32), Stri
     // admitted compressed byte count, never decode a whole take to an intermediate WAV.
     file.seek(SeekFrom::Start(0)).map_err(|_| DECODE)?;
     let mut snapshot = File::create_new(&input).map_err(|_| DECODE)?;
-    if std::io::copy(&mut file.take(bytes + 1), &mut snapshot).map_err(|_| DECODE)? != bytes {
+    let mut digest=expected.map(|_|sha2::Sha256::new());
+    if copy_until(file, &mut snapshot, bytes + 1, cancelled,digest.as_mut())? != bytes
+        || expected.zip(digest).is_some_and(|(expected,actual)|actual.finalize().iter()
+            .map(|b|format!("{b:02x}")).collect::<String>()!=expected) {
         return Err(FORMAT.into());
     }
     drop(snapshot);
@@ -306,6 +542,7 @@ fn flac(mut file: File, bytes: u64, take: &Take) -> Result<(Vec<f32>, u32), Stri
     if channels == 2 {
         command.args(["-af", "pan=mono|c0=0.5*c0+0.5*c1"]);
     }
+    still_live(cancelled)?;
     let mut child = dub_core::proc::dies_with_parent(&mut command)
         .arg(&output)
         .stdin(Stdio::null())
@@ -314,37 +551,47 @@ fn flac(mut file: File, bytes: u64, take: &Take) -> Result<(Vec<f32>, u32), Stri
         .spawn()
         .map_err(|_| DECODE)?;
     let _guard = dub_core::proc::track(child.id());
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => break,
-            Ok(Some(_)) => return Err(DECODE.into()),
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(DECODE.into());
-            }
-        }
-    }
+    wait_decoder(&mut child, Instant::now() + Duration::from_secs(20), cancelled)?;
     let mut raw = Vec::with_capacity(want as usize);
-    File::open(output)
-        .map_err(|_| DECODE)?
-        .take(want + 1)
-        .read_to_end(&mut raw)
-        .map_err(|_| DECODE)?;
-    if raw.len() as u64 != want {
+    if copy_until(File::open(output).map_err(|_| DECODE)?, &mut raw, want + 1, cancelled,None)? != want {
         return Err(DECODE.into());
     }
     let mut result = Vec::with_capacity(kept.len());
-    for frame in raw.chunks_exact(4) {
+    let mut native_channels_admissible = channels == 1;
+    for (i, frame) in raw.chunks_exact(4).enumerate() {
+        if i % 4096 == 0 {
+            still_live(cancelled)?;
+        }
         let value = f32::from_le_bytes(frame.try_into().map_err(|_| DECODE)?);
         if !value.is_finite() {
             return Err(DECODE.into());
         }
+        native_channels_admissible &= !crate::performance::features::native_sample_clipped(value);
         result.push(value);
     }
-    Ok((result, rate))
+    still_live(cancelled)?;
+    Ok((result, rate, NativeQuality {
+        channels,
+        acoustic: native_channels_admissible,
+        exact_mono: channels == 1 && bits <= 24 && take.cut.is_none(),
+    }))
+}
+
+fn wait_decoder(child: &mut Child, deadline: Instant, cancelled: &dyn Fn() -> bool) -> Result<(), String> {
+    let failure = loop {
+        if let Err(error) = still_live(cancelled) {
+            break error;
+        }
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return still_live(cancelled),
+            Ok(Some(_)) => return Err(DECODE.into()), // Already reaped by try_wait.
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            _ => break DECODE.into(),
+        }
+    };
+    let _ = child.kill();
+    let _ = child.wait();
+    Err(failure)
 }
 
 #[cfg(test)]
@@ -372,6 +619,24 @@ mod tests {
                 }
             })
             .collect()
+    }
+
+    #[test]
+    fn rhythm_asr_snapshot_and_checked_playback_match_exact_bytes_not_duration() {
+        let (_tmp, paths) = fixture();
+        let name = "neutral.wav";
+        let file = jobs::takes_dir(&paths, "a03raw").join(name);
+        crate::audio::wavio::write_mono_f32(&file, &signal(24_000), 24_000).unwrap();
+        let take = Take { file: name.into(), source: "synth".into(), duration: 1.,
+            fit_stretch: 1., native_speed: 1., ..Default::default() };
+        let scratch = tempfile::tempdir().unwrap();
+        let (snapshot, original_hash) = stage_timing_input(&paths, "a03raw", &take, scratch.path()).unwrap();
+        let reference = fs::read(&snapshot).unwrap();
+        assert_eq!(reference, fs::read(&file).unwrap());
+        assert_eq!(decode_kept_take_hashed(&paths, "a03raw", &take, 8 * 1024 * 1024).unwrap().2, original_hash);
+        crate::audio::wavio::write_mono_f32(&file, &vec![0.25; 24_000], 24_000).unwrap();
+        assert_ne!(decode_kept_take_hashed(&paths, "a03raw", &take, 8 * 1024 * 1024).unwrap().2, original_hash);
+        assert_eq!(fs::read(snapshot).unwrap(), reference);
     }
 
     #[test]
@@ -411,6 +676,21 @@ mod tests {
                 .2,
             expected
         );
+    }
+
+    #[test]
+    fn target_quiet_cannot_use_destructive_stereo_interference_as_silence() {
+        let (_tmp,paths)=fixture();
+        let file="antiphase.wav";
+        let path=jobs::takes_dir(&paths,"a03raw").join(file);
+        let mut writer=hound::WavWriter::create(&path,hound::WavSpec{channels:2,sample_rate:24000,bits_per_sample:16,sample_format:hound::SampleFormat::Int}).unwrap();
+        for _ in 0..24000 { writer.write_sample(12000i16).unwrap(); writer.write_sample(-12000i16).unwrap(); }
+        writer.finalize().unwrap();
+        let take=Take{file:file.into(),duration:1.,..Default::default()};
+        let src=decode_kept_take_with_native_evidence(&paths,"a03raw",&take,8*1024*1024,&||false).unwrap();
+        assert!(src.pcm.iter().all(|&v| v==0.));
+        assert!(src.native_channels_admissible);
+        assert_eq!(src.native_channels,2);
     }
 
     #[test]
@@ -489,7 +769,7 @@ mod tests {
         cursor.set_position(0);
         let bytes = cursor.get_ref().len() as u64;
         let count = Cell::new(0);
-        let (samples, _) = wav(
+        let (samples, _, _) = wav(
             Counted {
                 cursor,
                 reads: &count,
@@ -500,10 +780,73 @@ mod tests {
                 cut: Some([8., 8.001]),
                 ..Default::default()
             },
+            &|| false,
         )
         .unwrap();
         assert_eq!(samples, vec![1234. / 32768.; 24]);
         assert!(count.get() < 256);
+    }
+
+    #[test]
+    fn editor_cancel_interrupts_bounded_hash_and_wav_processing() {
+        let (_tmp, paths) = fixture();
+        let name = "cancel.wav";
+        let path = jobs::takes_dir(&paths, "a03raw").join(name);
+        crate::audio::wavio::write_mono_f32(&path, &signal(24_000), 24_000).unwrap();
+        let snapshot = fs::read(&path).unwrap();
+        let bytes = snapshot.len() as u64;
+        let take = Take { file: name.into(), duration: 1., bytes, ..Default::default() };
+        let polls = Cell::new(0);
+        let cancel_on_third_poll = || {
+            polls.set(polls.get() + 1);
+            polls.get() >= 3
+        };
+        assert_eq!(
+            hash_kept_take_source_until(&paths, "a03raw", &take, bytes, &cancel_on_third_poll).unwrap_err(),
+            crate::jobs::CANCELLED
+        );
+        assert_eq!(polls.get(), 3);
+
+        polls.set(0);
+        let read = Cell::new(0);
+        assert_eq!(
+            wav(Counted { cursor: Cursor::new(snapshot.clone()), reads: &read },
+                bytes, &take, &cancel_on_third_poll).unwrap_err(),
+            crate::jobs::CANCELLED
+        );
+        assert!(read.get() > 4096 && (read.get() as u64) < bytes);
+        assert_eq!(fs::read(path).unwrap(), snapshot);
+    }
+
+    #[test]
+    fn editor_cancel_reaps_the_owned_decoder_child() {
+        // Use this exact test binary as a stalled decoder stand-in. There is
+        // no FFmpeg, model, shell, machine-global state or external target.
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "speech::acting::raw_take::tests::decoder_stall_child"])
+            .env("SPEECH_RAW_TAKE_STALL_FIXTURE", "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let polls = Cell::new(0);
+        let stop = || {
+            polls.set(polls.get() + 1);
+            polls.get() >= 3
+        };
+        let outcome = wait_decoder(&mut child, Instant::now() + Duration::from_secs(2), &stop);
+        assert_eq!(outcome.unwrap_err(), crate::jobs::CANCELLED);
+        assert_eq!(polls.get(), 3); // Polled a running child before cancelling.
+        assert!(child.try_wait().unwrap().is_some_and(|status| !status.success()));
+    }
+
+    #[test]
+    #[ignore = "owned decoder child fixture"]
+    fn decoder_stall_child() {
+        if std::env::var_os("SPEECH_RAW_TAKE_STALL_FIXTURE").is_some() {
+            std::thread::sleep(Duration::from_secs(3));
+        }
     }
 
     #[test]

@@ -27,8 +27,22 @@ pub struct Comparison {
     times: Vec<[f64; 2]>,
     cut: Option<[f64; 2]>,
     boundaries: Vec<bool>,
+    protected_pause_seams: Vec<u32>,
     source_hash: String,
     pronounced_hash: String,
+}
+
+/// Whole WAV frames lying inside an ASR-reported [start,end) interval. Snap
+/// machine roundoff only at an integer frame; never widen for ASR uncertainty.
+pub(crate) fn reported_frames([start, end]: [f64; 2], rate: u32) -> Option<[u32; 2]> {
+    let snap = |s: f64| {
+        let x = s * f64::from(rate);
+        if (x - x.round()).abs() <= 4. * f64::EPSILON * x.abs().max(1.) { x.round() } else { x }
+    };
+    let from = snap(start).ceil();
+    let to = snap(end).floor();
+    (rate > 0 && start >= 0. && start < end && from < to && to <= f64::from(u32::MAX))
+        .then_some([from as u32, to as u32])
 }
 
 static UNIT: LazyLock<Regex> = LazyLock::new(|| {
@@ -50,6 +64,22 @@ fn units(s: &str) -> Vec<(Span, String)> {
         offset = m.end();
     }
     out
+}
+
+fn lexical_units(input:&str,russian_stress_marks:bool)->Vec<(Span,String)>{
+    let mut result=units(input);
+    if russian_stress_marks {
+        for (_,word) in &mut result {
+            if word.chars().any(|c|matches!(c,'а'..='я'|'ё')){word.retain(|c|c!='\u{0301}');}
+        }
+    }
+    result
+}
+/// Text-only transport captions, not performance control. Use the same lexical
+/// units as the line matcher; preserve Russian ё, numbers and word boundaries.
+pub(crate) fn caption_units(s:&str)->Vec<String>{
+    use unicode_normalization::UnicodeNormalization;
+    lexical_units(&s.nfc().collect::<String>(),true).into_iter().map(|(_,word)|word).collect()
 }
 
 // Reverse a lexical unit to all contributing source scalars. A word inside
@@ -78,6 +108,54 @@ pub fn compare(
     checked_cut: Option<[f64; 2]>,
     current_cut: Option<[f64; 2]>,
 ) -> Result<Comparison, Status> {
+    compare_until(p, checked, checked_cut, current_cut, false, &|| false)
+}
+
+/// Read-only observation can tolerate a handwritten Russian stress mark in ASR.
+/// The mutable M2 line path continues to use compare with its original strict policy.
+pub(crate) fn compare_observation_until(
+    p: &Projection,
+    checked: &[(String, f64, f64)],
+    checked_cut: Option<[f64; 2]>,
+    current_cut: Option<[f64; 2]>,
+    language: &str,
+    cancelled: &impl Fn() -> bool,
+) -> Result<Comparison, Status> {
+    compare_until(p, checked, checked_cut, current_cut, language == "ru", cancelled)
+}
+
+/// Written Russian stress alone is not audible as a separate character. This
+/// freeze check keeps all other scalars, including ё and non-Russian marks.
+pub(crate) fn same_frozen_reading(a: &str, b: &str, language: &str) -> bool {
+    if language == "ru" {
+        fn stressless(s: &str) -> impl Iterator<Item = char> + '_ {
+            let mut russian_base = false;
+            s.chars().filter(move |&c| {
+                if unicode_normalization::char::is_combining_mark(c) {
+                    return c != '\u{0301}' || !russian_base;
+                }
+                russian_base = matches!(c, 'а'..='я' | 'А'..='Я' | 'ё' | 'Ё');
+                true
+            })
+        }
+        stressless(a).eq(stressless(b))
+    } else {
+        a == b
+    }
+}
+
+fn compare_until(
+    p: &Projection,
+    checked: &[(String, f64, f64)],
+    checked_cut: Option<[f64; 2]>,
+    current_cut: Option<[f64; 2]>,
+    russian_stress_marks: bool,
+    cancelled: &impl Fn() -> bool,
+) -> Result<Comparison, Status> {
+    let lexical_units=|input:&str|lexical_units(input,russian_stress_marks);
+    if cancelled() {
+        return Err(Stale);
+    }
     if checked_cut != current_cut {
         return Err(Stale);
     }
@@ -94,6 +172,9 @@ pub fn compare(
     let mut got = Vec::new();
     let mut prev = start;
     for (i, (s, a, b)) in checked.iter().enumerate() {
+        if cancelled() {
+            return Err(Stale);
+        }
         if !a.is_finite() || !b.is_finite() || *a < prev || b <= a || *b > end {
             return Err(Invalid);
         }
@@ -101,10 +182,10 @@ pub fn compare(
             return Err(Inapplicable);
         }
         times.push([*a, *b]);
-        got.extend(units(s).into_iter().map(|(_, u)| (i, u)));
+        got.extend(lexical_units(s).into_iter().map(|(_, u)| (i, u)));
         prev = *b;
     }
-    let want = units(&p.pronounced);
+    let want = lexical_units(&p.pronounced);
     let (mut i, mut j) = (want.len(), got.len());
     let width = j + 1;
     let size = (i + 1)
@@ -113,6 +194,9 @@ pub fn compare(
         .ok_or(Inapplicable)?;
     let mut cost = vec![0usize; size];
     for r in 0..=i {
+        if cancelled() {
+            return Err(Stale);
+        }
         for c in 0..=j {
             let k = r * width + c;
             cost[k] = if r == 0 || c == 0 {
@@ -127,6 +211,9 @@ pub fn compare(
     let mut changes = Vec::new();
     let mut ambiguous = false;
     while i > 0 || j > 0 {
+        if cancelled() {
+            return Err(Stale);
+        }
         let k = i * width + j;
         let equal = i > 0 && j > 0 && want[i - 1].1 == got[j - 1].1;
         let both = i > 0 && j > 0 && cost[k] == cost[k - width - 1] + usize::from(!equal);
@@ -176,6 +263,7 @@ pub fn compare(
         times,
         cut: checked_cut,
         boundaries: p.boundaries.clone(),
+        protected_pause_seams: p.protected_pause_seams.clone(),
         source_hash: digest(&p.source),
         pronounced_hash: digest(&p.pronounced),
     })
@@ -194,6 +282,20 @@ impl Comparison {
         !self.ambiguous
             && !self.changes.is_empty()
             && self.changes.iter().all(|c| c.edit == Edit::Match)
+    }
+
+    /// Source spans and clicked samples have different coordinate systems.
+    /// Freeze the same native-frame groups here as in the sealed receipt.
+    pub(crate) fn contains_focus(&self, f: &Focus, rate: u32, clicked: u32) -> bool {
+        self.exact() && rate != 0 && super::super::focus_range::covers(
+            self.changes.iter().filter_map(|c| {
+                let word = c.word?;
+                let frames = reported_frames(*self.times.get(word)?, rate).unwrap_or([0, 0]);
+                Some((c.source?, frames, word))
+            }),
+            f,
+            Some(clicked),
+        )
     }
 
     /// This only licenses presentation edits to an already exact timed reading.
@@ -298,16 +400,126 @@ impl Comparison {
         Ok(result)
     }
 
+    fn pause_permitted(&self, after: u32) -> bool {
+        self.boundaries.get(after as usize) == Some(&true)
+            && self.protected_pause_seams.binary_search(&after).is_err()
+    }
+
     /// Gap at two distinct adjacent recognized words. An ASR word may cover
     /// multiple lexical units; that does not establish an internal gap.
     fn gap_words(&self, after: u32) -> Result<(usize, usize), Status> {
-        if !self.exact() || self.boundaries.get(after as usize) != Some(&true) {
+        if !self.exact() || !self.pause_permitted(after) {
             return Err(Inapplicable);
         }
         let i = self.changes.iter().rposition(|c| c.source.is_some_and(|s| s[1] == after)).ok_or(Inapplicable)?;
         let left = self.changes[i].word.ok_or(Invalid)?;
         let right = self.changes.get(i + 1).and_then(|c| c.word).filter(|&x| x != left).ok_or(Inapplicable)?;
         Ok((left, right))
+    }
+
+    /// Read-only observation between the exact components of a protected
+    /// compound. This never grants an authored pause boundary or allowance.
+    pub(crate) fn observe_compound_words(&self, after: u32, compound: Span) -> Option<[[f64; 2]; 2]> {
+        if !self.exact() || self.protected_pause_seams.binary_search(&after).is_err() {
+            return None;
+        }
+        let mut ends = self.changes.iter().enumerate()
+            .filter(|(_, c)| c.source.is_some_and(|s| s[1] == after));
+        let (i, left) = ends.next()?;
+        if ends.next().is_some() {
+            return None;
+        }
+        let right = self.changes.get(i + 1)?;
+        let [left_from, _] = left.source?;
+        let [right_from, right_to] = right.source?;
+        if left_from < compound[0] || right_from != after.checked_add(1)? || right_to > compound[1] {
+            return None;
+        }
+        self.observed_adjacent(left.word?, right.word?)
+    }
+
+    /// Punctuation is a separate observation at a permitted lexical edge.
+    pub(crate) fn observe_punctuation_words(&self, after: u32) -> Option<[[f64; 2]; 2]> {
+        let (left, right) = self.gap_words(after).ok()?;
+        self.observed_adjacent(left, right)
+    }
+
+    /// Exact lexical neighbors. An independently timed clause mark is not an
+    /// additional word, but it may be skipped only when the very same marks
+    /// exist in both saved and pronounced text, at this one source position.
+    pub(crate) fn pause_word_frames(
+        &self,
+        p: &Projection,
+        rows: &[(String, f64, f64)],
+        after: u32,
+        rate: u32,
+    ) -> Option<([u32; 2], [u32; 2], [u32; 2])> {
+        p.pause(after).ok()?;
+        let (l, r) = self.gap_words(after).ok()?;
+        if rows.len() != self.times.len() || r <= l {
+            return None;
+        }
+        if r != l + 1 {
+            let marks = rows
+                .get(l + 1..r)?
+                .iter()
+                .map(|(s, _, _)| match s.trim() {
+                    "," => Some(','),
+                    ";" => Some(';'),
+                    "，" => Some('，'),
+                    "、" => Some('、'),
+                    "；" => Some('；'),
+                    _ => None,
+                })
+                .collect::<Option<String>>()?;
+            let i = self.changes.iter().rposition(|c| c.word == Some(l))?;
+            let left = self.changes.get(i)?.source?;
+            let right = self.changes.get(i + 1)?.source?;
+            if left[1] != after || right[0] < after {
+                return None;
+            }
+            let pronounced = |span: Span| -> Option<Span> {
+                let f = Focus {
+                    from: span[0],
+                    to: span[1],
+                    expected: super::super::types::scalar_slice(&p.source, span)
+                        .ok()?
+                        .into(),
+                };
+                Some(p.focus(&f).ok()?[1])
+            };
+            let observed = |text: &str, span: Span| -> Option<String> {
+                Some(
+                    super::super::types::scalar_slice(text, span)
+                        .ok()?
+                        .chars()
+                        .filter(|c| !matches!(c, ' ' | '\t' | '\u{a0}' | '\u{202f}' | '\u{3000}'))
+                        .collect(),
+                )
+            };
+            let saved = observed(&p.source, [after, right[0]])?;
+            let spoken = observed(&p.pronounced, [pronounced(left)?[1], pronounced(right)?[0]])?;
+            // A Mandarin recognizer may return one ASCII comma for one full-width
+            // comma (or vice versa). Never normalize text, another mark, a compound,
+            // repeated punctuation, or a difference between saved and spoken text.
+            let same_comma = p.zh_clause_comma
+                && matches!((saved.as_str(), marks.as_str()), ("，", ",") | (",", "，"));
+            if saved != spoken || (saved != marks && !same_comma) {
+                return None;
+            }
+        }
+        Some((
+            reported_frames(self.times[l], rate)?,
+            reported_frames(self.times[r], rate)?,
+            reported_frames([self.times[l][1], self.times[r][0]], rate)?,
+        ))
+    }
+
+    fn observed_adjacent(&self, left: usize, right: usize) -> Option<[[f64; 2]; 2]> {
+        if left.checked_add(1)? != right {
+            return None;
+        }
+        Some([*self.times.get(left)?, *self.times.get(right)?])
     }
 
     /// A timing allowance can change only one actual adjacent ASR word gap.
@@ -338,7 +550,7 @@ impl Comparison {
         if current_cut != self.cut {
             return Err(Stale);
         }
-        if !self.exact() || self.boundaries.get(after as usize) != Some(&true) {
+        if !self.exact() || !self.pause_permitted(after) {
             return Err(Inapplicable);
         }
         let k = self
@@ -620,6 +832,8 @@ pub(super) fn witness_checked(
         }
         Ok(n as u32)
     };
+    let word_groups = comparison.changes.iter().map(|c| c.word.ok_or_else(|| unavailable(Invalid)))
+        .collect::<Result<Vec<_>, _>>()?;
     let units = comparison
         .changes
         .into_iter()
@@ -630,7 +844,8 @@ pub(super) fn witness_checked(
             Ok(LineLexicalUnit {
                 source,
                 transcript,
-                frames: [to_frame(a)?, to_frame(b)?],
+                frames: reported_frames([a,b], sample.audio.sample_rate)
+                    .ok_or_else(|| unavailable(Inapplicable))?,
                 speech_lang: plan.speech_at(source[0]).effective.clone(),
             })
         })
@@ -652,6 +867,7 @@ pub(super) fn witness_checked(
         pronunciation_confirmed: true,
         anchors,
     };
-    let evidence = LineReviewEvidence::from_server_review(receipt.clone()).map_err(unavailable)?;
+    let evidence = LineReviewEvidence::from_recognized_review(receipt.clone(), word_groups)
+        .map_err(unavailable)?;
     Ok((evidence, receipt))
 }

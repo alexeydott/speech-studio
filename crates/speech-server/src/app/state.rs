@@ -18,6 +18,8 @@ pub struct AppState {
     pub web_root: Option<PathBuf>,
     pub opts: Arc<EngineOpts>,
     pub jobs: JobQueue,
+    pub(crate) acting_at_startup: super::acting_settings::Activation,
+    pub(crate) desktop_acting_settings: Option<super::DesktopActingSettings>,
     pub(crate) performance_requests: crate::speech::acting_api::Proposals,
     pub(crate) book_operations: crate::speech::book_operations::BookOperations,
     /// Путь к модели диаризации (Nemotron 3 Diarization .onnx). Env SPEECH_STUDIO_SORTFORMER, иначе
@@ -93,7 +95,10 @@ impl AppState {
         }
         let downloads = Downloads::open(&repo_root);
         let fetches = Fetches::open(&repo_root, &workspace);
+        let acting_at_startup = super::acting_settings::Activation::load(&repo_root);
         AppState {
+            acting_at_startup,
+            desktop_acting_settings: None,
             repo_root,
             workspace,
             web_root,

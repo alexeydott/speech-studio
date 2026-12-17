@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AudioLines, Camera, Crop, Loader2, Pause, Play, RotateCcw, ScanText, Scissors, Sparkles, Star, Trash2, Volume2, X } from "lucide-react";
-import { api, JobCancelledError, slot, type RefCandidate, type RefSelection, type RefSource, type VoiceAge, type VoiceCard, type VoiceConsent, type VoiceEntry, type VoiceGender } from "../../lib/api";
+import { api, JobCancelledError, slot, type RefCandidate, type RefSelection, type RefSource, type VoiceAge, type VoiceAsrModel, type VoiceAsrOptions, type VoiceAsrUsed, type VoiceCard, type VoiceConsent, type VoiceEntry, type VoiceGender } from "../../lib/api";
 import { named } from "../../lib/a11y";
 import { useEscapeLayer } from "../../lib/escape";
+import { SETTINGS_CHANGED, useChanged } from "../../lib/mcpBridge";
+import { openSettings } from "../../lib/settingsNav";
 import { errorText, voiceLabel } from "../../lib/voices";
 import { followJob } from "../../lib/followJob";
 import ConfirmDialog from "../ConfirmDialog";
@@ -60,6 +62,28 @@ export default function VoiceEditor({ voice, all, onClose, onChanged, onReload, 
   const [refJob, setRefJob] = useState<string | null>(null);
   const [trimming, setTrimming] = useState(false);
   const [refLimit, setRefLimit] = useState(12);
+  const [asr, setAsr] = useState<VoiceAsrModel>();
+  const [asrOptions, setAsrOptions] = useState<{ forVoice: string; options?: VoiceAsrOptions }>();
+  const [asrUsed, setAsrUsed] = useState<VoiceAsrUsed | "saved">();
+  const asrQuery = useRef<AbortController | null>(null);
+  const asrKey = JSON.stringify([voice.name, voice.card.lang]);
+  const reloadAsr = useCallback(() => {
+    asrQuery.current?.abort();
+    const query = new AbortController();
+    asrQuery.current = query;
+    api.voiceAsrOptions(voice.name, query.signal).then(
+      options => { if (!query.signal.aborted) setAsrOptions({forVoice: asrKey, options}); },
+      () => { if (!query.signal.aborted) setAsrOptions({forVoice: asrKey}); },
+    );
+  }, [asrKey, voice.name]);
+  useEffect(() => {
+    reloadAsr();
+    return () => asrQuery.current?.abort();
+  }, [reloadAsr]);
+  useChanged(SETTINGS_CHANGED, reloadAsr);
+  const currentAsr = asrOptions?.forVoice === asrKey ? asrOptions : undefined;
+  const installedAsr = currentAsr?.options?.models ?? [];
+  const asrBlocked = !!asr && !installedAsr.some(model => model.id === asr.id);
   useEffect(() => { api.capabilities().then((c) => setRefLimit(Number(slot(c.selection, "higgs_ref_secs") || "12")), (e: unknown) => setError(errorText(e))); }, []);
   const [playingPiece, setPlayingPiece] = useState<number | null>(null);
   const piecePlayer = useRef<HTMLAudioElement | null>(null);
@@ -92,9 +116,12 @@ export default function VoiceEditor({ voice, all, onClose, onChanged, onReload, 
     }
   });
   const transcribe = () => run("transcribe", async () => {
-    const { job_id } = await api.voiceTranscribe(voice.name);
-    const r = (await followJob(job_id, "voice_transcript")) as { transcript?: string };
+    if (asrBlocked) return;
+    setAsrUsed(undefined);
+    const { job_id } = await api.voiceTranscribe(voice.name, asr?.id);
+    const r = (await followJob(job_id, "voice_transcript")) as { transcript?: string; asr?: VoiceAsrUsed };
     if (r?.transcript) setTranscript(r.transcript);
+    if (r?.asr) setAsrUsed(r.asr);
   });
   const processVoice = (kind: "clean" | "denoise") => run(kind, async () => {
     preview.current?.pause();
@@ -106,11 +133,18 @@ export default function VoiceEditor({ voice, all, onClose, onChanged, onReload, 
     onReload();
   });
   const findPieces = () => run("pieces", async () => {
+    if (asrBlocked) return;
     resetPieces();
+    setAsrUsed(undefined);
     preview.current?.pause();
-    const { job_id } = await api.voiceRefSelect(voice.name, refSource);
+    const { job_id } = await api.voiceRefSelect(voice.name, refSource, asr?.id);
     setRefJob(job_id);
-    try { setPieces({ ...await followJob(job_id, "analyze") as RefSelection, jobId: job_id, revision }); }
+    try {
+      const result = await followJob(job_id, "analyze") as RefSelection & { asr?: VoiceAsrUsed };
+      setPieces({ ...result, jobId: job_id, revision });
+      if (result?.asr) setAsrUsed(result.asr);
+      else if (result && !asr && currentAsr?.options) setAsrUsed("saved");
+    }
     catch (error) { if (!(error instanceof JobCancelledError)) throw error; }
     finally { setRefJob(null); }
   });
@@ -259,7 +293,29 @@ export default function VoiceEditor({ voice, all, onClose, onChanged, onReload, 
             <span className="text-[10px] text-[var(--color-muted)]">{voice.transcript ? (voice.card.transcript_auto ? t("voices.transcriptAuto") : t("voices.transcriptManual")) : t("voices.transcriptNoneShort")}</span>
           </div>
           <textarea id="ve-text" value={transcript} onChange={(e) => setTranscript(e.target.value)} rows={4} placeholder={t("voices.transcriptHint")} className={`${field} resize-y leading-relaxed`} />
-          <button onClick={transcribe} disabled={!!busy} className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[var(--color-border)] text-[12px] text-[var(--color-accent-2)] hover:border-[var(--color-accent)] disabled:opacity-40">
+          <div className="mt-2 grid gap-1.5">
+            <label className={label + " mb-0"} htmlFor="ve-asr">{t("voiceAsr.model")} <Hint text={t("voiceAsr.hint")} /></label>
+            <select id="ve-asr" value={asr?.id ?? ""} disabled={!!busy} className={field} onChange={e => {
+              setAsr(installedAsr.find(model => model.id === e.target.value));
+              setAsrUsed(undefined);
+              setError(null);
+            }}>
+              <option value="">{t("voiceAsr.auto")}</option>
+              {asrBlocked && <option value={asr?.id} disabled>{asr?.label}</option>}
+              {installedAsr.map(model => <option key={model.id} value={model.id}>{model.label}</option>)}
+            </select>
+            {asrBlocked && <p className="text-xs text-[var(--color-warn)]" role="status">{t("voiceAsr.selectionUnavailable")}</p>}
+            {currentAsr && !currentAsr.options && <p className="text-xs text-[var(--color-muted)]" role="status">{t("voiceAsr.optionsUnavailable")}
+              {" "}<button type="button" onClick={reloadAsr} className="underline">{t("voiceAsr.retry")}</button>
+            </p>}
+            {currentAsr?.options && currentAsr.options.language === null && <p className="text-xs text-[var(--color-muted)]">{t("voiceAsr.setLanguage")}</p>}
+            {currentAsr?.options?.language && !installedAsr.length && <p className="text-xs text-[var(--color-muted)]">
+              {t("voiceAsr.noCompatible")} {" "}<button type="button" onClick={() => openSettings("models")} className="underline">{t("voiceAsr.openModels")}</button>
+            </p>}
+            {asrUsed && <p role="status" className="text-xs text-[var(--color-muted)]">{asrUsed === "saved"
+              ? t("voiceAsr.usedSaved") : t("voiceAsr.used", { model: asrUsed.label })}</p>}
+          </div>
+          <button onClick={transcribe} disabled={!!busy || asrBlocked} className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[var(--color-border)] text-[12px] text-[var(--color-accent-2)] hover:border-[var(--color-accent)] disabled:opacity-40">
             {busy === "transcribe" ? <Loader2 size={12} className="animate-spin" /> : <ScanText size={12} />}{t("voices.transcribe")}
           </button>
         </div>
@@ -267,7 +323,7 @@ export default function VoiceEditor({ voice, all, onClose, onChanged, onReload, 
         <div>
           <div className="flex items-center justify-between mb-1">
             <span className={label + " mb-0"}>{t("voices.pieces")} <Hint text={t("hint.voiceFindReference")} /></span>
-            <button title={t("hint.voiceFindReference")} onClick={findPieces} disabled={!!busy}
+            <button title={t("hint.voiceFindReference")} onClick={findPieces} disabled={!!busy || asrBlocked}
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[var(--color-border)] text-[12px] text-[var(--color-accent-2)] hover:border-[var(--color-accent)] disabled:opacity-40">
               {busy === "pieces" ? <Loader2 size={12} className="animate-spin" /> : <Crop size={12} />}{t("voices.findPieces")}
             </button>

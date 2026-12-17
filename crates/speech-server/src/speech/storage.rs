@@ -15,7 +15,7 @@ pub(crate) use acting::{asset_path, check_wav, save_samples, save_samples_checke
 /// поэтому 40 МБ словаря внутри него превращали открытие проекта в десятки секунд.
 const DICTIONARY_FILE: &str = "dictionary.json";
 
-fn dictionary_file(dir: &Path) -> PathBuf {
+pub(super) fn dictionary_file(dir: &Path) -> PathBuf {
     dir.join(DICTIONARY_FILE)
 }
 
@@ -340,6 +340,17 @@ pub(super) fn write_private_import(
 
 pub fn save(workspace: &Path, pid: &str, project: &SpeechProject) -> Result<(), String> {
     save_recordings(workspace, pid, project, &[], None, None)
+}
+
+/// Publish only a completely prepared new project. The caller supplies an
+/// atomic no-replace directory move; no partial audio is ever a live project.
+pub(super) fn publish_new_import(workspace:&Path,pid:&str,publish:impl FnOnce()->Result<(),String>)->Result<(),String>{
+    if !is_pid(pid){return Err("invalid imported project id".into());}
+    let _slot=crate::speech::archive_import::lock_project_publication(workspace,pid)?;
+    let _publishing=PUBLISH.lock().unwrap_or_else(|p|p.into_inner());
+    let dir=workspace.join(pid);
+    if dir.try_exists().map_err(|e|e.to_string())? {return Err("import destination already exists".into());}
+    crate::app::save_with_revision(&dir,publish)
 }
 
 pub(super) fn save_checked_revision(workspace: &Path, pid: &str, project: &SpeechProject, expected: u64) -> Result<(), String> {

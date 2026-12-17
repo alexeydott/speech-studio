@@ -57,6 +57,14 @@ export default function HelpModal({ onClose }: { onClose: () => void }) {
           </ol>
         </HelpSection>
 
+        <HelpSection title={t("actingHelpEntry.title")}>
+          <div className="space-y-1.5 text-[13px] leading-relaxed">
+            <p>{t("actingHelpEntry.enable",{setting:t("actingModeSetting.title"),interface:t("prefs.sections.interface")})}</p>
+            <p>{t("actingHelpEntry.route",{menu:t("speech.deliveryMenu")})}</p>
+            <p>{t("actingHelpEntry.modes",{style:t("styleEditor.title"),line:t("actingLine.title")})}</p>
+          </div>
+        </HelpSection>
+
         <HelpSection title={t("help.featuresTitle")}>
           <ul className="grid sm:grid-cols-2 gap-x-4 gap-y-1.5">
             {features.map((f, i) => (

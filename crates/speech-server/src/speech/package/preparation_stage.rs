@@ -95,6 +95,7 @@ pub(super) fn stage_workspace<R: Read + Seek>(
     let project_directory = private.path().join(pid);
     std::fs::create_dir(&project_directory).map_err(|e| e.to_string())?;
     materialize_assets(&project_directory, &plan.assets, &plan.archive)?;
+    quiet_playback::import(&project_directory,&plan.project,&plan.manifest)?;
     before_project_metadata()?;
     let recordings = plan.recording_bytes();
     super::super::storage::write_private_import(private.path(), pid, &plan.project, &recordings)?;

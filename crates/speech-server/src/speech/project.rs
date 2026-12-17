@@ -79,6 +79,10 @@ pub struct Take {
     /// beside the retained audio.
     #[serde(default = "speed_default", skip_serializing_if = "native_speed_is_one")]
     pub native_speed: f64,
+    /// This take records a measured relative multiplier, including slowdown. Older
+    /// files recorded only acceleration; their repair semantics stay unchanged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub native_speed_relative: bool,
     /// Цена облачного дубля из ответа провайдера (USD), если он её назвал.
     pub cost: Option<f64>,
     /// Оценка цены облачного дубля до запуска (USD).
@@ -123,6 +127,14 @@ fn speed_default() -> f64 {
 
 fn native_speed_is_one(n: &f64) -> bool {
     (*n - 1.0).abs() < 1e-9
+}
+
+impl Take {
+    pub(super) fn repair_pace(&self) -> f64 {
+        if self.native_speed_relative && self.native_speed.is_finite() && self.native_speed>0. {
+            self.native_speed
+        } else { self.native_speed.max(1.) }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]

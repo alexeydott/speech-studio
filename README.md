@@ -27,6 +27,14 @@ Everything runs **locally on your machine** — no cloud, no subscription; your 
 
 It's a **fully native app**: no embeddable Python, no torch, no CUDA wheels. The whole studio is **Rust + native C++ engines (GGUF/ONNX) on CUDA, Vulkan or Metal**. Models, engines, the CUDA and VC++ runtimes and ffmpeg are **downloaded by the app itself** on first run, and a model another of the author's studios already has is taken from it instead of downloaded again. **An NVIDIA GPU is what the app is built and tested for**; see *What runs where* for the rest.
 
+### Experimental acting tools
+
+In a Speech project, right-click an empty part of a block row or the speaker name and choose **How to speak…**. The sliders open block settings; the book menu is not the acting editor. In **Delivery for block**, **Acting style** is for general delivery; **Perform this line** reviews the same line (Russian or Mandarin Chinese). Voice conversion is separate and not available.
+
+In builds with the new setting, enable **Settings → Language & sounds → Experimental acting mode** and restart; it is off by default. The published preview.8 still uses the [startup flags](docs/USER-GUIDE.md#experimental-acting-tools).
+
+**Engine test:** In builds with the [phrase-set selector](docs/USER-GUIDE.md#test-an-engine-on-hard-phrases), the default Russian list stays available alongside additional Russian and Mandarin sets. For a Mandarin word check, select an installed compatible recognizer such as CrisperWhisper in Settings; the test will not switch away from GigaAM v4 automatically. **Compare recognized text** in the quality report shows saved substitutions even in takes that passed. Listen to check pronunciation and delivery.
+
 ## For AI agents
 
 While Speech Studio is open it serves MCP at `http://127.0.0.1:8797/mcp`: an agent such as Claude Code, Claude Desktop, Cursor or Codex does everything the window does, through the same code — voices a text into a file in one call, makes and edits projects block by block, casts voices to characters, designs a voice from a description, transcribes and checks recordings, exports audiobooks with chapters and subtitles. Settings, **Agent (MCP)** shows whether an agent is connected and what to paste into the client. The one thing an agent cannot do is turn the microphone on: Live, a recording and the microphone test start only on your own click or key.
@@ -230,11 +238,11 @@ On an NVIDIA machine the only thing you install by hand is a recent **[NVIDIA dr
 
 ## Experimental acting tools
 
-In builds that include the acting editor, start the local server with `SPEECH_STUDIO_ACTING=1`. It is off by default. **How to speak…** opens style trials; **Director review** opens scene and chapter audition tools. A style example is not a voice clone or replacement text. Session audio is temporary, and keeping a recording in the project requires a separate checked action.
+The acting editor is off by default. Follow the [setup for your version](docs/USER-GUIDE.md#experimental-acting-tools). **How to speak…** opens style trials. **Director review** opens scene and chapter audition tools. A style example is not a voice clone or replacement text. Session audio is temporary, and keeping a recording in the project requires a separate checked action.
 
 Chapter batches accept up to 32 selected blocks. Preview constraints and losses, then explicitly start the checked rows. Cancelling stops later candidates; saved trials remain available for listening. Neither batches nor blind comparisons approve a take automatically.
 
-Experimental **Perform this line** also requires `SPEECH_STUDIO_ACTING_LINE=1` in a build containing that pilot. Explicitly select a Russian or Chinese reading profile. Session samples can be reviewed and, where enabled, auditioned privately without saving a take. A project sample must be explicitly retained and reopened before generating a saved candidate. This is not voice conversion. See the [acting guide](docs/USER-GUIDE.md#experimental-acting-tools) for storage, approvals and model limits.
+**Perform this line** is available in builds that include the experimental line tools. Explicitly select a Russian or Chinese reading profile. Session samples can be reviewed and, where enabled, auditioned privately without saving a take. A project sample must be explicitly retained and reopened before generating a saved candidate. This is not voice conversion. See the [acting guide](docs/USER-GUIDE.md#experimental-acting-tools) for storage, approvals and model limits.
 
 > On Windows, the portable build keeps data next to the EXE and needs a writable folder. The installer also uses the app folder when writable; otherwise it uses `%LOCALAPPDATA%\Speech Studio`. On Linux the data folder is `~/.local/share/speech-studio`; on macOS it is `~/Library/Application Support/Speech Studio`.
 

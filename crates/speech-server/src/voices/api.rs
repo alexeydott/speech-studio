@@ -334,6 +334,13 @@ async fn cleaning_source(p: &VoicePaths, name: &str) -> Result<String, Response>
 }
 
 pub(crate) async fn enqueue(p: VoicePaths, queue: &jobs::JobQueue, kind: jobs::JobKind, name: String, then_transcribe: bool) -> Response {
+    enqueue_recognition(p, queue, kind, name, then_transcribe, None).await
+}
+
+async fn enqueue_recognition(
+    p: VoicePaths, queue: &jobs::JobQueue, kind: jobs::JobKind, name: String,
+    then_transcribe: bool, asr: Option<&'static str>,
+) -> Response {
     if lib::audio_path(&p.voices_dir, &name).is_none() {
         return missing(&name);
     }
@@ -357,11 +364,11 @@ pub(crate) async fn enqueue(p: VoicePaths, queue: &jobs::JobQueue, kind: jobs::J
                 }
                 source.audio = p.voices_dir.join(format!("{name}.wav"));
                 source.hash = hash;
-                voice_jobs::transcribe_snapshot(&p, &name, "", &source, &cb)
+                voice_jobs::transcribe_snapshot(&p, &name, &source, asr, &cb)
                     .map(|t| json!({ "cleaned": cleaned, "transcript": t }))
             })
         } else {
-            voice_jobs::transcribe_snapshot(&p, &name, "", &source, &cb)
+            voice_jobs::transcribe_snapshot(&p, &name, &source, asr, &cb)
         };
         crate::app::publish(json!({ "changed": "voices" }));
         res
@@ -374,9 +381,30 @@ pub(crate) async fn enqueue(p: VoicePaths, queue: &jobs::JobQueue, kind: jobs::J
 
 /// POST /voices/transcribe {name} — распознать транскрипт рефа задачей.
 pub async fn transcribe(State(st): State<AppState>, Json(body): Json<Value>) -> Response {
-    match exact_name(&body, "name") {
-        Ok(name) => enqueue(paths(&st), &st.jobs, jobs::JobKind::VoiceTranscript, name, false).await,
-        Err(e) => bad(e),
+    let name = match exact_name(&body, "name") { Ok(name) => name, Err(e) => return bad(e) };
+    let asr = match crate::app::recognition::parse_reference_asr(body.get("asr")) {
+        Ok(asr) => asr,
+        Err(e) => return bad(e),
+    };
+    enqueue_recognition(paths(&st), &st.jobs, jobs::JobKind::VoiceTranscript, name, false, asr).await
+}
+
+pub async fn asr_options(State(st): State<AppState>, Query(query): Query<std::collections::HashMap<String, String>>) -> Response {
+    let name = match lib::check_name(query.get("name").map(String::as_str).unwrap_or("")) {
+        Ok(name) => name,
+        Err(e) => return bad(e),
+    };
+    let p = paths(&st);
+    let key = name.clone();
+    match joined(tokio::task::spawn_blocking(move || {
+        lib::require_visible_voice(&p.voices_dir, &key)?;
+        let card = lib::read_card(&p.voices_dir, &key)?;
+        let lang = voice_jobs::reference_card_language(&card.lang);
+        Ok::<_, String>(crate::app::recognition::reference_asr_options(&p.repo_root, &p.models_root, lang.as_deref()))
+    }).await) {
+        Ok(Ok(result)) => Json(result).into_response(),
+        Ok(Err(_)) => missing(&name),
+        Err(response) => response,
     }
 }
 
@@ -843,8 +871,12 @@ pub async fn ref_select(State(st): State<AppState>, Json(body): Json<Value>) -> 
         Err(error) => return bad(error.to_string()),
     };
     let use_jev = body.get("jev").and_then(Value::as_bool).unwrap_or(true);
+    let asr = match crate::app::recognition::parse_reference_asr(body.get("asr")) {
+        Ok(asr) => asr,
+        Err(e) => return bad(e),
+    };
     let key = format!("voice:{name}");
-    let job: jobs::JobFn = Box::new(move |progress| ref_selection::select(&p, &name, source, use_jev, progress.as_ref()));
+    let job: jobs::JobFn = Box::new(move |progress| ref_selection::select(&p, &name, source, use_jev, asr, progress.as_ref()));
     match st.jobs.enqueue(jobs::JobMeta::new(jobs::JobKind::Analyze, Some(&key)), job).await {
         Ok(id) => Json(json!({"job_id":id})).into_response(),
         Err(error) => crate::app::enqueue_error(error),

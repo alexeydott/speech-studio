@@ -4,7 +4,7 @@ import type { LineProfile, LineScope } from "./lineEditor";
 import type { ProposalActions } from "./proposals";
 import type { BatchActions } from "./batch";
 import type { JevMode, JevReport } from "./jev";
-import type { Comparison } from "../directorReview";
+import type { Comparison, QuietGapSide, TakeProsody } from "../directorReview";
 import { createContext, useContext } from "react";
 import type { CaptureDriver } from "../../components/performance/SampleCapture";
 import type { BlockBinding, Focus, Mode, Pause, PerformancePlan, SceneAction, ScenePlan, Source, StyleRevision } from "./types";
@@ -38,7 +38,9 @@ export interface StylePreview {
 
 export interface TakeEvidence {
   status: "unmatchedControls" | "manualReview";
-  sides: { take: number; contrastDb: number | null; spanSt: number | null; audioStatus: "measured" | "unavailable" | "overBudget" }[];
+  sides: { take: number; contrastDb: number | null; spanSt: number | null; audioStatus: "measured" | "unavailable" | "overBudget";
+    measuredQuiet?: { format:"target-quiet-v1"; status:"applied"; baselineQuietMs:number; requestedQuietMs:number; dryQuietMs:number; finalQuietMs:number; insertedFrames:number; sampleRate:number };
+  }[];
   authorizesAdoption: false;
 }
 
@@ -50,6 +52,8 @@ export interface ActingScope {
   protectedBlock?: boolean;
   personOnly?: boolean;
   referenceReviewEnabled?: boolean;
+  checkProsody?(take: number, comparison: Comparison, signal: AbortSignal): Promise<TakeProsody>;
+  previewProsody?(take: number, comparison: Comparison, seamAfter: number, previewKey: string, side: QuietGapSide, signal: AbortSignal): Promise<Blob>;
   reviewReference?(mode: Exclude<ReferenceMode,"auto">, expected: Pick<ReferenceWitness,"audioRevision"|"voice"|"language"|"transcript">, signal: AbortSignal): Promise<ReferenceWitness>;
   revision: number;
   binding?: BlockBinding;
@@ -64,11 +68,22 @@ export interface ActingScope {
   capture?: CaptureDriver;
   line?: LineScope;
   openLine?(profile: LineProfile, signal: AbortSignal): Promise<LineScope>;
+  proposeRhythmPauses?(styleRev: string, signal: AbortSignal): Promise<RhythmPauseResult>;
   analyze(signal: AbortSignal): Promise<StyleRevision>;
-  preview(edit: StyleEdit, signal: AbortSignal, pair?: true, instructionLanguage?: "ru", reference?: ReferenceReview): Promise<StylePreview>;
+  preview(edit: StyleEdit, signal: AbortSignal, pair?: true, instructionLanguage?: "ru", reference?: ReferenceReview, rhythmTrial?: RhythmPauseSuggestion): Promise<StylePreview>;
   apply(planId: string, acceptedLosses: string[], signal: AbortSignal): Promise<void>;
   audition(planId: string, acceptedLosses: string[], signal: AbortSignal): Promise<number | AuditionPair>;
 }
+
+export interface RhythmPauseSuggestion {
+  after: number;
+  ms: number;
+  kind: "clause" | "sentence";
+  baselineMs: number;
+  trial?: string;
+}
+export type RhythmPauseResult = {status:"ready";suggestions:RhythmPauseSuggestion[];trialReason?:"acting_similarity_reference_required"} |
+  {status:"unavailable";suggestions:[];reason:"style_required"|"baseline_required"|"wrong_language"|"no_verified_boundary"|"timing_unverified"|"author_constraint"};
 
 export interface ScenePreview {
   plan_id: string;
@@ -99,7 +114,15 @@ export interface SceneActions {
   undo(receipt: string): Promise<void>;
 }
 
-export const ActingContext = createContext<{ pid: string; blocks: ReadonlyMap<string, ActingScope>; scenes?: SceneActions; batch?: BatchActions; proposals?: ProposalActions } | null>(null);
+export const ActingContext = createContext<{
+  pid: string; blocks: ReadonlyMap<string, ActingScope>; scenes?: SceneActions; batch?: BatchActions; proposals?: ProposalActions;
+  measuredStyle?: StyleRevision; setMeasuredStyle?: (style?: StyleRevision) => void;
+} | null>(null);
+
+export function useMeasuredActingStyle(pid: string) {
+  const editor = useContext(ActingContext);
+  return editor?.pid === pid ? { style: editor.measuredStyle, set: editor.setMeasuredStyle } : undefined;
+}
 
 export function useActing(pid: string, blockId: string) {
   const editor = useContext(ActingContext);

@@ -104,8 +104,12 @@ pub(super) fn plan(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<Va
         drop(draft);
         let mut blocked = preview.blocked.clone();
         let character = v["edit"]["target"] == "character";
-        if character && sample.is_some() {
-            blocked.push("project_sample_requires_block".into())
+        if sample.is_some() {
+            if character {
+                blocked.push("project_sample_requires_block".into())
+            } else if preview.has_retained_line() {
+                blocked.push("manual_conflict".into())
+            }
         }
         let mut losses = preview.losses.clone();
         let axes = preview
@@ -120,12 +124,15 @@ pub(super) fn plan(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<Va
             && preview.binding.mode != Mode::Off
             && sample.is_none()
             && losses.is_empty();
+        let rhythm_trial=v.get("rhythm_trial").is_some();
+        if rhythm_trial && (!can_try || !e.line_enabled || variant!="style" || reference.is_some()) { return Err(Error::Invalid); }
         if reference.is_some() && (!can_try || variant != "style" || instruction_language.is_some()) {
             return Err(Error::Sample("unsupported_mode".into()));
         }
         if can_try {
             match render::prepare(st, e, s, &preview, variant, instruction_language, mode, reference) {
-                Ok(ticket) => {
+                Ok(mut ticket) => {
+                    if rhythm_trial { line::prepare_trial(st,e,s,v,&mut ticket)?; }
                     if protected {
                         blocked.clear()
                     }
@@ -141,7 +148,7 @@ pub(super) fn plan(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<Va
                     }
                     prepared = Some(ticket);
                 }
-                Err(error) if reference.is_some() => return Err(error),
+                Err(error) if reference.is_some() || rhythm_trial => return Err(error),
                 Err(Error::Conflict) => return Err(Error::Conflict),
                 Err(Error::Sample(code)) => reason = code,
                 Err(Error::Unavailable(render::MISSING_WESPEAKER)) => {
@@ -158,6 +165,7 @@ pub(super) fn plan(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<Va
         } else {
             json!({"manual":true,"id":id,"losses":losses,"blockId":bid,"projectId":pid,"revision":rev,"reason":reason})
         };
+        if rhythm_trial { preview.can_apply=false; }
         let mut reply = json!({"plan":plan,"affected":preview.affected,"axes":axes,"blocked":blocked,"canApply":preview.can_apply&&blocked.is_empty(),"canAudition":prepared.is_some()});
         if !preview.affected_scene_ids.is_empty() {
             reply["affectedSceneIds"] = json!(preview.affected_scene_ids);
@@ -200,6 +208,7 @@ pub(super) fn apply(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<V
         .as_ref()
         .filter(|(id, _)| id == &request.plan_id)
         .ok_or(Error::Conflict)?;
+    let mut draft = e.draft.lock().map_err(|_| Error::Busy)?;
     let receipt = match pending {
         Pending::Scene(chapter, view) => {
             if !request.accepted_losses.is_empty() {
@@ -214,7 +223,6 @@ pub(super) fn apply(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<V
             if request.accepted_losses != *losses {
                 return Err(Error::Conflict);
             }
-            let draft = e.draft.lock().map_err(|_| Error::Busy)?;
             let material = if let Some(id) = sample {
                 let d = draft
                     .as_ref()
@@ -233,6 +241,8 @@ pub(super) fn apply(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<V
     let id = Uuid::new_v4().simple().to_string();
     plans.pending = None;
     plans.undo = Some((id.clone(), receipt));
-    *e.draft.lock().map_err(|_| Error::Busy)? = None;
+    let old = draft.take();
+    drop(draft);
+    e.release_capture_draft(s, old);
     Ok(json!({"revision":rev+1,"undo_id":id}))
 }

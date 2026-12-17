@@ -464,7 +464,7 @@ pub(super) fn dispatch(
     let bid = field(v, "block")?;
     let b = p.blocks().find(|b| b.id == bid).ok_or(Error::Missing)?;
     let before = eligible(p, b)?;
-    if e.line.lock().map_err(|_| Error::Busy)?.affects(bid) {
+    if e.line.lock().map_err(|_| Error::Busy)?.affects(bid, s.expected_revision) {
         return Err(reason("reading_has_anchors"));
     }
     let mut slot = e.reading.lock().map_err(|_| Error::Busy)?;
@@ -691,6 +691,17 @@ mod tests {
         assert_eq!(output["engineCode"], "ru");
         assert_eq!(output["annotationOnly"], false);
         assert!(accepted.next.reading.unwrap().requires_translation);
+    }
+
+    #[tokio::test]
+    async fn a_saved_author_direction_still_protects_the_reading() {
+        let (_dir, _st, _pid, _, mut p) = setup();
+        assert!(eligible(&p, &p.chapters[0].blocks[0]).is_ok());
+        p.chapters[0].blocks[0].direction = "Keep the pause".into();
+        assert!(matches!(
+            eligible(&p, &p.chapters[0].blocks[0]),
+            Err(Error::Sample(reason)) if reason == "reading_has_anchors"
+        ));
     }
 
     #[tokio::test]

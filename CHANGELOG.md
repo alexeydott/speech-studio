@@ -6,6 +6,11 @@ release notes on GitHub are taken from the release's section.
 
 ## Unreleased
 
+### Added
+
+- **Hard-phrase engine test** keeps its default Russian list and now offers a short listening check for pauses and sentence stress, plus Russian and Mandarin delivery practice. It explains how to choose a compatible recognizer for Mandarin without switching settings automatically, and separates the word check from audio warnings and manual approvals. Pronunciation, pauses and delivery still need listening.
+- **Compare recognized text** in the quality report shows saved substitutions even in current takes that passed the ordinary word check. It is an optional listening aid and does not run new checks or change a take's result.
+
 ## 0.6.1-preview.8 — 2026-12-17
 
 ### Added

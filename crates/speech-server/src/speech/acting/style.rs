@@ -200,7 +200,8 @@ pub(crate) fn preview(
     let previous_binding = get_binding(&project, bid).cloned();
     let previous_character = get_character(&project, &b.speaker).cloned();
     // An Off binding is preserved for undo and history, but its reading,
-    // sample and offsets must not be reused on a new active assignment.
+    // Style samples and offsets must not be reused on a new active assignment.
+    // A separately retained Line source is dormant while Off, not detached.
     let live_binding = previous_binding.as_ref().filter(|b| b.mode != Mode::Off);
     let mut binding = live_binding.cloned().unwrap_or_else(|| empty_binding(bid));
     let mut character = previous_character
@@ -280,7 +281,15 @@ pub(crate) fn preview(
                     blocked.push("missing_live_link".into());
                 }
             }
-            if binding.style_rev != style_ref || edit.mode != Mode::Explicit {
+            if let Some(prior) = previous_binding.as_ref().filter(|prior| {
+                prior.sample.as_ref().is_some_and(|sample| sample.purpose == Purpose::Line)
+            }) {
+                // The style and retained Line lifecycles are independent.
+                // Only the current block's existing reference is carried over.
+                binding.sample = prior.sample.clone();
+                binding.reading = prior.reading.clone();
+                binding.language_plan = prior.language_plan.clone();
+            } else if binding.style_rev != style_ref || edit.mode != Mode::Explicit {
                 binding.sample = None;
             }
             binding.mode = edit.mode;
@@ -383,6 +392,13 @@ pub(crate) fn preview(
 }
 
 impl Preview {
+    pub(crate) fn has_retained_line(&self) -> bool {
+        self.edit.target == Target::Block
+            && self.previous_binding.as_ref()
+                .and_then(|binding| binding.sample.as_ref())
+                .is_some_and(|sample| sample.purpose == Purpose::Line)
+    }
+
     /// An ordinary, editor-accepted Inherit assignment can retain the exact
     /// reading already prepared by its checked local plan. Never infer a
     /// source, transfer instruction-language consent, or repair a stale pin.
@@ -454,6 +470,7 @@ pub(crate) fn apply(
         if let Some((s, _)) = sample {
             if preview.edit.target != Target::Block
                 || preview.edit.mode != Mode::Explicit
+                || preview.has_retained_line()
                 || s.purpose != Purpose::Style
                 || s.storage != Storage::Project
                 || s.availability != Availability::Available

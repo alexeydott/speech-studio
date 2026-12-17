@@ -48,6 +48,16 @@ const ACTING_REGISTRY: &str = include_str!("../../data/acting/speech-studio-acti
 const ACTING_RU: &str = include_str!("../../data/acting/speech-studio-ru-acting.json");
 const ACTING_ZH: &str = include_str!("../../data/acting/speech-studio-zh-acting.json");
 
+/// Fixed listening prompts, in review order. Their IDs identify the fixture
+/// cases, not a project's editable blocks or any ASR score.
+pub(super) const RU_PROSODY: [(&str, &str); 5] = [
+    ("parenthetical", "Да какая разница, в общем-то, что я надену?"),
+    ("concession", "Мы всё-таки дошли до станции, хотя дождь не стихал."),
+    ("indefinite", "Если кто-нибудь спросит, скажи, что я скоро вернусь."),
+    ("speaker-contrast", "Это я оставила письмо, а не ты."),
+    ("object-contrast", "Я оставила письмо, а не ключи."),
+];
+
 #[derive(serde::Deserialize)]
 struct Registry {
     schema: u32,
@@ -126,21 +136,26 @@ fn acting() -> &'static [Pilot] {
 }
 
 pub(crate) fn ids() -> Vec<&'static str> {
-    std::iter::once("ru_hard").chain(acting().iter().map(|p| p.corpus.as_str())).collect()
+    std::iter::once("ru_hard").chain(acting().iter().map(|p| p.corpus.as_str())).chain(["ru_prosody"]).collect()
 }
 
-pub(super) fn acting_project(id: &str, name: &str, narrator: &str) -> Option<crate::speech::project::SpeechProject> {
-    let pilot = acting().iter().find(|p| p.corpus == id)?;
+pub(super) fn optional_project(id: &str, name: &str, narrator: &str) -> Option<crate::speech::project::SpeechProject> {
+    let (lang, texts): (&str, Vec<&str>) = if id == "ru_prosody" {
+        ("ru", RU_PROSODY.iter().map(|(_, text)| *text).collect())
+    } else {
+        let pilot = acting().iter().find(|p| p.corpus == id)?;
+        (&pilot.lang, pilot.cases.iter().map(|case| case.text.as_str()).collect())
+    };
     let mut p = crate::speech::project::from_text(name, "", narrator);
-    p.chapters[0].blocks = pilot.cases.iter().map(|case| crate::speech::project::Block {
+    p.chapters[0].blocks = texts.into_iter().map(|text| crate::speech::project::Block {
         id: crate::speech::project::new_id(),
         speaker: narrator.to_string(),
-        text: case.text.clone(),
+        text: text.to_owned(),
         ..Default::default()
     }).collect();
-    p.settings.lang = pilot.lang.clone();
+    p.settings.lang = lang.to_owned();
     p.settings.normalize = true;
-    p.settings.auto_stress = pilot.lang == "ru";
+    p.settings.auto_stress = lang == "ru";
     p.settings.qc.asr_check = true;
     Some(p)
 }
@@ -170,7 +185,7 @@ mod tests {
 
     #[test]
     fn acting_catalog_checks_the_embedded_registry_before_publishing_entries() {
-        assert_eq!(ids(), ["ru_hard", "ru_acting", "zh_acting"]);
+        assert_eq!(ids(), ["ru_hard", "ru_acting", "zh_acting", "ru_prosody"]);
         let mut raw: serde_json::Value = serde_json::from_str(ACTING_REGISTRY).unwrap();
         let original = raw.clone();
         raw["corpora"][0]["file"] = serde_json::json!("../speech-studio-ru-acting.json");

@@ -42,14 +42,16 @@ import ErrorNote from "../ErrorNote";
 import RecastDialog from "./RecastDialog";
 import { CLOUD_ENGINE_NAMES, askCloud, askDirector } from "../../lib/cloudConsent";
 import { JOBS_CHANGED, bridgeError, isMine, useChanged } from "../../lib/mcpBridge";
-import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors, type Announcements, type DragEndEvent, type UniqueIdentifier } from "@dnd-kit/core";
+import { closestCenter, getClientRect, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors, type Announcements, type DragEndEvent, type DragStartEvent, type UniqueIdentifier } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import BlockRow, { type BlockActions } from "./BlockRow";
 import LazyBlock from "./LazyBlock";
 
 /** Where the settings mend what keeps voicing from starting, by the studio's code for it. */
 const NOT_READY_SETTINGS: Record<string, string> = { no_key: "cloud:key", model_missing: "models", no_device: "models" };
-import { LAZY_FROM, showBlockRow } from "./blockRows";
+import { LAZY_FROM, rowId, showBlockRow } from "./blockRows";
+import { createDragNeighborhood, dragNeighborhood } from "./dragNeighborhood";
+import { applyBlockDrop, currentPointerDrop } from "./blockDrop";
 import { playableOrder, timelineOf, pauseAfter, pausePosition, seekProject } from "../../lib/transportTimeline";
 import { runCovers } from "../../lib/synthRun";
 import { playbackModel, stepTarget } from "../../lib/playbackSession";
@@ -134,7 +136,8 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
   // job's reload never passes through the local edit path.
   const localChange = useRef<((before: SpeechProject, after: SpeechProject) => void) | null>(null);
   const onLocalChange = useCallback((before: SpeechProject, after: SpeechProject) => { localChange.current?.(before, after); }, []);
-  const { project, revision, error, saving, pending, conflict, edit, undo, redo, canUndo, canRedo, flush, flushStrict, reload, refresh, replace } = useSpeechProject(pid, onLocalChange);
+  const { project, revision, error, saving, pending, conflict, edit, undo, redo, canUndo, canRedo, flush, flushStrict, reload, refresh,
+    replace, snapshotActivity, isAcknowledged } = useSpeechProject(pid, onLocalChange);
   const acting = useActingSession({ pid, project, revision, disabled: saving || !!conflict, isPending: pending, refresh: reload });
   const [job, setJob] = useState<{ id: string; ids: string[] | null; suffix?: string[] | null; forced?: boolean } | null>(null);
   const latestProject = useRef(project);
@@ -657,7 +660,16 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     () => visibleBlocks(blocks, (b) => project?.status?.[b.id]?.state ?? "pending", shownState, shownReview, filterQuery, keptIds),
     [blocks, project, shownState, shownReview, filterQuery, keptIds],
   );
-  const shownIds = useMemo(() => new Set(shownBlocks.map((b) => b.id)), [shownBlocks]);
+  const shownOrder = useMemo(() => shownBlocks.map((b) => b.id), [shownBlocks]);
+  const shownIndex = useMemo(() => new Map(shownOrder.map((id, at) => [id, at])), [shownOrder]);
+  const shownIds = useMemo(() => new Set(shownOrder), [shownOrder]);
+  const [dragRows] = useState(createDragNeighborhood);
+  const keepDragRows = (active: UniqueIdentifier, over?: UniqueIdentifier) => {
+    if (blocks.length >= LAZY_FROM) {
+      dragRows.set(dragNeighborhood(shownOrder, String(active), over === undefined ? null : String(over), shownIndex));
+    }
+  };
+  const releaseDragRows = () => dragRows.set(new Set());
   // A jump asked for from outside the list — the search bar, the quality report, the timeline, another window — must
   // reach a block the filter hides: the filters that hide it are cleared, and the row is shown once the list has it.
   const [revealNonce, setRevealNonce] = useState(0);
@@ -1454,32 +1466,49 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     else setSelected([id]);
     setAnchor(id);
   };
-  /** Move blocks (in their order) next to `target`: after it when dragged down, before it when dragged up; across chapters too. */
-  const moveTo = useCallback((ids: string[], target: string, after: boolean) => {
-    if (ids.includes(target)) return;
-    edit((p) => {
-      const moving: Block[] = [];
-      for (const c of p.chapters) {
-        c.blocks = c.blocks.filter((b) => { if (ids.includes(b.id)) { moving.push(b); return false; } return true; });
+  const pointerRelease = useRef<PointerEvent | null>(null);
+  const pointerGrab = useRef<{ pointerId: number; offsetY: number } | null>(null);
+  const startDrag = ({ active, activatorEvent }: DragStartEvent) => {
+    pointerRelease.current = null;
+    pointerGrab.current = null;
+    if (blocks.length >= LAZY_FROM && activatorEvent instanceof PointerEvent) {
+      const row = document.getElementById(rowId(String(active.id)));
+      if (row) {
+        // Only measure once. dnd-kit's initial rect ref can subsequently
+        // follow a remeasurement when offscreen rows activate and reflow.
+        const rect = getClientRect(row, { ignoreTransform: true });
+        pointerGrab.current = { pointerId: activatorEvent.pointerId, offsetY: rect.top + rect.height / 2 - activatorEvent.clientY };
       }
-      moving.sort((x, y) => ids.indexOf(x.id) - ids.indexOf(y.id));
-      const at = locate(p, target);
-      if (!at) return p;
-      p.chapters[at[0]].blocks.splice(at[1] + (after ? 1 : 0), 0, ...moving);
-      return p;
-    });
-  }, [edit]);
+    }
+    keepDragRows(active.id);
+  };
+  const clearDrag = () => {
+    pointerRelease.current = null;
+    pointerGrab.current = null;
+    releaseDragRows();
+  };
+  useEffect(() => {
+    const remember = (event: PointerEvent) => { pointerRelease.current = event; };
+    document.addEventListener("pointerup", remember, true);
+    return () => document.removeEventListener("pointerup", remember, true);
+  }, []);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
+  const cancelDrop = ({ active, over, activatorEvent }: DragEndEvent) => {
+    if (!over || !shownIds.has(String(active.id)) || !shownIds.has(String(over.id))) return true;
+    if (blocks.length < LAZY_FROM || !(activatorEvent instanceof PointerEvent)) return false;
+    const event = pointerRelease.current, grab = pointerGrab.current;
+    if (!event || !grab || event.pointerId !== grab.pointerId) return true;
+    const intendedY = event.clientY + grab.offsetY;
+    return !currentPointerDrop(document, String(active.id), String(over.id), { x: event.clientX, y: event.clientY }, intendedY);
+  };
   const onDragEnd = ({ active, over }: DragEndEvent) => {
     if (!over || active.id === over.id) return;
-    const order = blocks.map((x) => x.id);
-    const from = order.indexOf(String(active.id));
-    const to = order.indexOf(String(over.id));
-    const ids = selected.includes(String(active.id)) ? order.filter((id) => selected.includes(id)) : [String(active.id)];
-    moveTo(ids, String(over.id), from < to);
+    const from = String(active.id), to = String(over.id);
+    if (!shownIds.has(from) || !shownIds.has(to)) return;
+    edit((p) => applyBlockDrop(p, from, to, selected));
   };
   const blockLabel = (id: UniqueIdentifier) => {
     const i = blocks.findIndex((x) => x.id === id);
@@ -1710,6 +1739,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
       if (destination.section === "reading") return !scope.protectedBlock && !!scope.reading;
       return destination.section === "style" || !!scope.openLine;
     }
+    if (destination.pane === "prosody") return acting.value.blocks.has(destination.bid);
     if (destination.pane === "compare") return !!acting.value.blocks.get(destination.bid)?.pairs?.has(destination.take);
     return destination.batch ? !!acting.value.batch : !!acting.value.scenes;
   }
@@ -1718,6 +1748,9 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     if (destination.pane === "delivery") {
       setProposalDelivery(destination);
       setDelivery(destination.bid);
+    } else if (destination.pane === "prosody") {
+      setDirectorOpen(true);
+      setDirectorCompare({block:destination.bid});
     } else if (destination.pane === "compare") {
       setDirectorOpen(true);
       setDirectorCompare({block:destination.bid,audition:destination.take});
@@ -1965,7 +1998,11 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
             </div>
           )}
           <datalist id="speech-speakers">{speakers.map((s) => <option key={s} value={s} />)}</datalist>
-          <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}
+          <DndContext sensors={sensors} collisionDetection={closestCenter} cancelDrop={cancelDrop}
+            onDragStart={startDrag}
+            onDragOver={({ active, over }) => keepDragRows(active.id, over?.id)}
+            onDragCancel={clearDrag}
+            onDragEnd={(event) => { try { onDragEnd(event); } finally { clearDrag(); } }}
             accessibility={{ announcements, screenReaderInstructions: { draggable: t("speech.dragInstructions") } }}>
           {project.chapters.map((c) => {
             const shown = c.blocks.filter((b) => shownIds.has(b.id));
@@ -1999,7 +2036,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
                     selected={selected.includes(b.id)} selecting={selected.length > 0} open={panel === b.id} side={wide ? side : null} a={actions(b)}
                     found={found.re} foundHere={found.current === b.id} />;
                   if (blocks.length < LAZY_FROM) return row();
-                  return <LazyBlock key={b.id} id={b.id} chars={b.text.length} keep={panel === b.id || playing === b.id || found.current === b.id || keptIds.has(b.id)} label={t("speech.blockN", { n: index + 1 })}>{row}</LazyBlock>;
+                  return <LazyBlock key={b.id} id={b.id} drag={dragRows} chars={b.text.length} keep={panel === b.id || playing === b.id || found.current === b.id || keptIds.has(b.id)} label={t("speech.blockN", { n: index + 1 })}>{row}</LazyBlock>;
                 })}
               </ol>
             </section>
@@ -2117,7 +2154,10 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
           onAccepted={(take: AcceptedTake) => edit((p) => { const at = locate(p, directorCompare.block); if (at) Object.assign(p.chapters[at[0]].blocks[at[1]], take); return p; })}
           onRefresh={() => { reload(); refreshDirector(); }} />;
       })()}
-      {quality && <QualityReport pid={pid} blocks={blocks} onClose={() => setQuality(false)} onChanged={reload} onJump={(id) => { setSelected([id]); revealBlock(id); }} />}
+      {quality && <QualityReport key={pid} pid={pid} blocks={blocks}
+        diagnosticStatus={saving || pending() || error || conflict ? undefined : project.status}
+        diagnosticActivity={snapshotActivity} isDiagnosticCurrent={() => isAcknowledged(project)}
+        onClose={() => setQuality(false)} onChanged={reload} onJump={(id) => { setSelected([id]); revealBlock(id); }} />}
       {linting && <LintDialog pid={pid} blocks={blocks} onClose={() => setLinting(false)} onJump={(id) => { setSelected([id]); revealBlock(id); }} />}
       {exporting && <ExportDialog pid={pid} project={project} onChange={edit} flush={flush} onClose={() => setExporting(false)} onVoiceMissing={(ids) => { setExporting(false); void runSynth({ ids, force: true }); }} onDone={(file) => { setExported(true); pushActivity(t("speech.exported", { file }), "done"); }} />}
       {delivery && <DeliveryDialog actingLeaseNotice={actingLeaseNotice} proposal={proposalDelivery} roleManners={project.performance?.characters} pid={pid} onCompare={(audition, pair) => { setProposalDelivery(undefined); setDelivery(null); setDirectorCompare({ block: delivery, audition, pair }); }} key={delivery} block={deliveryBlock} number={(blockIndex.get(delivery) ?? 0) + 1}

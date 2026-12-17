@@ -81,6 +81,7 @@ Call `settings_set` with `{"key":"higgs_model","value":"D:/voices/Demo"}`, subst
   Drama 3 clones only a reference with its text; the others take the text as a help. `engines_list` says it per
   engine (`ref_text_required`, `ref_max_secs`).
 - **Create a reference from a recording**. If needed, import the original with `voice_import`. Call `voice_ref_select` with `{"name":"Narrator","source":"auto","jev":true}` and wait with `studio_wait`. `auto` uses the current recording after cleanup or denoising. Otherwise it prefers the preserved original when available. Use `original` to require it or `current` to select from the edited reference. The job uses the chosen source's word timings, or recognizes that source if timings are missing, and shortlists up to five clips. Jev Tiny listens for a clear single voice and signs of background music, noise or overlapping voices when installed. Read `jev.status`, `method`, `selected` and candidate evidence. If Jev is absent or the evaluation is incomplete, the report states that the choice comes from audio measurements. Clips with clipping are excluded from the automatic recommendation. Play the selected range of the corresponding `voice_sample` when reviewing it manually.
+  Voice reference transcription and any necessary fresh candidate analysis use compatible installed local models. `voice_asr_options` with `{name}` lists the available choices for the voice card's language. Omit `asr` or set `"auto"` to use automatic selection; an explicit returned ID requests only that model and fresh recognition for `voice_ref_select`. No installer runs. A fresh job result identifies the model used in `asr`; reused timings do not. If language detection cannot determine the language, set the voice card's spoken language before retrying.
   Call `voice_ref_keep` with `{"job_id":"selection-job","name":"Narrator — reference"}` to save the recommended clip as a separate library variant. Pass `index` to choose a different returned candidate explicitly. If the recording, transcript or word timings changed, run `voice_ref_select` again before keeping a clip. If `selected` is null, review the candidates. The saved variant keeps the trimmed audio and matching transcript and word timings. Then use the variant as a clone reference and, when appropriate, compare the generated takes with `select_cloned_take_with_jev`.
 - **By link**: `url_probe` (title, length, qualities, the site's subtitles; `url_probe_cookies_text` with a cookies.txt
   given as text), `project_create_from_url` (downloads into a new Listening recording in the background),
@@ -123,6 +124,13 @@ Call `settings_set` with `{"key":"higgs_model","value":"D:/voices/Demo"}`, subst
 
 
 ## Speech: voicing
+
+In the hard-phrase workflow a green `project_quality` summary does not rule out
+substitutions in the saved recognition result. Use the per-take `qc` data already
+available from `project_get` under existing permissions, and report substitutions
+as what the recognizer heard, not confirmed pronunciation errors. A person can open
+**Compare recognized text** in the desktop quality report without starting any new
+check. This view adds no MCP data or permission to edit or approve a take.
 
 ### Acting editor boundary
 
@@ -196,7 +204,7 @@ settings edits, audio, paths, consent or approval flags:
 
 | Mode | Required fields inside `target` besides `mode` |
 |---|---|
-| `style`, `role`, `paired_style` | `bid` |
+| `style`, `role`, `paired_style`, `reading`, `prosody` | `bid` |
 | `scenes` | `chapter` |
 | `cue` | `chapter`, `bid` in that chapter |
 | `line`, `line_private` | `bid`, explicit `profile:"ru@1"` or `"zh@1"` |
@@ -205,16 +213,37 @@ settings edits, audio, paths, consent or approval flags:
 
 For example, to prepare a Russian same-line rehearsal of «Я не вернусь», preview
 `{"pid":"book17","expected_revision":12,"target":{"mode":"line_private","bid":"b17","profile":"ru@1"}}`
-only if `line_private` was advertised. The person reviews the negation in the
-editor. Use `line` instead only for an already consented **Project**-retained
-eligible recording with the requested profile. Do not substitute private mode
-to salvage a retained-source approval or offer either as a voice conversion.
+only if `line_private` was advertised for that exact block (include `bid` in
+capabilities). The person reviews the negation in the editor. A block bound to
+a retained Line source can only reopen it; private audition is unavailable
+(`line_private_retained_source`), even if the saved source no longer passes its
+checks. For an already consented **Project**-retained eligible recording with
+the requested profile, use `line`. Do not substitute private mode to salvage
+a retained-source approval or offer either as a voice conversion.
+
+For `prosody`, ask only for the advertised block-scoped handoff. Its destination
+is an unselected comparison, not a take, report, job or recording. The person
+chooses the takes, listens before revealing them, and invokes the read-only
+check. Do not call an undocumented route, reuse a comparison token as editor
+authority, or infer readiness from an `opened` proposal. The agent does not
+receive the prosody observations or the optional temporary audio copy. Preparing
+or playing that copy is a person-only action, not an MCP tool or audio resource.
+See the [six-language review guide](acting-prosody.md).
+
+When the operator wants to compare two recordings of the same words to capture
+pace and pauses, open the delivery tools with a `style` or `line_private`
+proposal only if the needed mode is advertised. The person records, listens to,
+and confirms both readings in the editor. A measured style and any suggested
+pauses are drafts, not edits or accepted takes. Do not equate `paired_style`
+with measuring recordings: it selects the paired style comparison workflow.
+There is no MCP call to collect recordings, calculate these measurements,
+confirm pronunciation, or choose a take for the person.
 
 On `acting_conflict`, reread the project and discuss changes before proposing
 again. `acting_missing` means the feature or target is unavailable in that
 scope. `acting_invalid` means the input shape or IDs need correction;
 `acting_busy` is not permission to bypass the queue. A result such as
-`line_retention_required`, `missing_profile`, `unsupported_mode` or
+`line_retention_required`, `line_private_retained_source`, `missing_profile`, `unsupported_mode` or
 `comparison_unavailable` should be explained, not converted to another action.
 
 An acting request, when supported, queues a **proposal** for the local editor. It
@@ -238,7 +267,7 @@ agent cannot submit that confirmation or the cue on the person's behalf.
 | Chapter batch | Propose an explicit chapter and set of blocks. | Verify exact ready rows, costs and losses; grant start, stop or review a fresh resume. Batch results do not choose the active take. |
 | Restored history and evidence | Target an eligible local saved candidate for review. | Verify and compare fresh neighbors, then choose. No old token, imported archive or private preview restores authority. Evidence is never acceptance. |
 | Jev listening assistance | Propose the existing `evidence` workflow when advertised. No agent tool runs this advisory. | In the separate assisted view, after any blind vote, explicitly run local Jev on the same current saved candidate and neighbors context. |
-| R1 voice conversion | No working conversion should be inferred from line timing, Qwen cloning or informational UI. | Report unavailable unless the live build separately advertises the approved conversion handler. No substitution. |
+| Change the voice in a recording | No working conversion should be inferred from line timing, Qwen cloning or informational UI. | Report unavailable unless the live build separately advertises the approved conversion handler. No substitution. |
 
 **Negative authority examples:** “approve take 3” does not justify calling legacy
 `block_director_accept`, setting `active` or `approved_take` with `project_update`,
@@ -371,10 +400,10 @@ For a delegated selection and activation use the same call with `"apply":"true"`
   The voice the person chose in Live (`say_voice`, set with `say_voice_set`) is what `say_start` speaks with when you
   give no engine or voice: leave them out unless the person asks for another.
 - **Voice gate** (Live starts a conversation only on the owner's own voice, and, when set, a wake word; off by default): `voice_gate` reads the settings and whether the owner has enrolled a voice; `voice_gate_set` turns it on and sets the threshold, the wake word (or none) and autostart; `voice_gate_enroll` learns the owner's voice from the last microphone test recording (run the mic test first); `voice_gate_forget` drops it; `voice_gate_test` turns the live voice check on or off, `voice_gate_score` reads its live match against the enrolled voice, and `voice_gate_wake_score` reads how strongly the configured wake phrase was recognised in the same check (say the phrase and watch). While the gate is on, only the owner's phrases reach you from `voice_listen`.
-- **Projects**: `projects_list`, `project_create` (paragraphs become blocks; "Anna: ..." lines become a dialogue; `corpus` ru_hard instead of a text makes the engine check - hard Russian phrases with the recognition check on, voiced and read through `project_quality`; `ru_acting` and `zh_acting` create synthetic Russian and Mandarin acting pilot projects containing only the spoken text, without auto-selecting a library voice),
+- **Projects**: `projects_list`, `project_create` (paragraphs become blocks; "Anna: ..." lines become a dialogue; use `corpus: "ru_hard"` instead of text for the default engine check, `ru_acting` or `zh_acting` for synthetic Russian or Mandarin spoken lines, or `ru_prosody` for five Russian listening prompts about pauses and sentence stress. Omit `lang` to keep the corpus default and choose a compatible engine and voice explicitly. Supplying `lang` changes the project language, not the stock text. Optional sets do not auto-select a library voice. `ru_hard` may pick one if the engine needs one and has no presets; a matching language and the needed reference transcript are preferences, not guarantees. With `zh_acting`, an active GigaAM v4 will not recognize Mandarin or fall back. Ask the user to select an installed Mandarin recognizer such as CrisperWhisper in **Settings → Models → Speech · ASR**; do not change the app-wide selection just to test a set. For `zh_acting`, listen for the tones in 买 (*mǎi*) and 卖 (*mài*); for `ru_prosody`, listen for unbroken hyphenated words, pauses around the aside, and whether the focus moves between speaker and object),
   `project_restore` (take back a project deleted to the recycle bin, as the window's Undo), `project_get` (a project comes without its pronunciation dictionary: `project_dictionary_get` reads its rules), `project_update` (send the whole project back with your edits, its dictionary untouched - those rules are changed with `project_dictionary_set`; changed blocks go stale; a block's `lang` marks a passage in another language, and `settings.lang_voices` gives each such language a voice; `settings.normalize_off` leaves groups of normalisation as written; `settings.one_voice` voices every block with the project's engine, voice and sampling, the cast kept; `characters` gives each character a gender and age; a take's `cut` [start, end] in seconds is the part of it the project plays and exports, the file staying whole; a block's `fx` and a character's `cast_fx` set a voice effect carried over from Game Dub - radio, phone or loudspeaker (`none` on a block takes its character's off) - applied at export and when the window plays the take, the take itself staying raw; a block's `mix` is its clip's montage from the track editor - `gain_db` (-40..24), `fade_in` and `fade_out` in seconds over the part of the take its `cut` keeps - applied after the effect and the even level at export and when the window plays the take; `settings.export_name` and `settings.clip_name` name the export's files and the per-block files by a template - {project}, {chapter}, {n}, {date}, and for blocks also {speaker}, {text}, {block}; empty keeps the studio's names, and several files need {n} or {chapter}; `settings.level_pieces` (on by default) brings every take to one loudness before the mix, as Dub levels its phrases, so quiet and loud pieces and voices sound alike, the export preset then setting the whole file's loudness; `settings.qc.heuristics` lists the checks of each new take's sound carried over from Game Dub - defect, clipping, length, edge, long_pause, little_speech, loudness, pause_noise (on by default), audio_repeat, whistle (costly, off): a defect redoes the take, a suspect is recognised by Parakeet and Whisper and redone on a repeat or mush, the rest are notes on the take's qc), `project_auto_cast` (library voices for the characters without one, by gender, age and language),
   `project_synth` (new and stale blocks, or `ids`, `force`, `from`), `project_export_check` (what keeps the export back:
-  missing, stale, failed, a take file changed after voicing, a take longer than its cue), `project_quality` (how the voicing sounds by the check of the active takes: passed, failed, unchecked, a green/amber/red light by the share of checked takes that passed, and the failed takes worst first with expected and heard), `block_fix` (mend a failed take in place: the sentences gone wrong voiced again alone and spliced in, a tail or a long gap cut; a whole-sound defect or a one-sentence block voiced again whole; the new take wins only if it checks better), `project_block_fragment` (voice again only the words of a char range of one block and splice them over those words of its active take), `block_ab` (a blind comparison of two local engines on a block: a take each, the active one kept; the pick is a `project_update` of the block's engine, voice, active take and its `ab` votes), `project_check_takes` (check ready takes by recognition now - the unchecked ones or `ids` - whatever the project's settings), `project_enrich` (the director suggests expression tags by meaning, or with `mode` punctuation the punctuation for reading aloud, words kept; apply the after texts with `project_update`), `block_ref_set` (a block's own reference clip and its text instead of a voice; `whole` continues that clip's speech), `project_export` (one file
+  missing, stale, failed, a take file changed after voicing, a take longer than its cue), `project_quality` (active take summary: passed includes manual approvals; acoustic or voice-similarity failures can appear without a word check. Read `text_checked`, `heard` and `wer` on the take in `project_get` separately from `issues` and `notes`, including listening requests. The summary light cannot verify stress, tones, accent, intended pauses, or acting), `block_fix` (mend a failed take in place: the sentences gone wrong voiced again alone and spliced in, a tail or a long gap cut; a whole-sound defect or a one-sentence block voiced again whole; the new take wins only if it checks better), `project_block_fragment` (voice again only the words of a char range of one block and splice them over those words of its active take), `block_ab` (a blind comparison of two local engines on a block: a take each, the active one kept; the pick is a `project_update` of the block's engine, voice, active take and its `ab` votes), `project_check_takes` (check ready takes by recognition now - the unchecked ones or `ids` - whatever the project's settings), `project_enrich` (the director suggests expression tags by meaning, or with `mode` punctuation the punctuation for reading aloud, words kept; apply the after texts with `project_update`), `block_ref_set` (a block's own reference clip and its text instead of a voice; `whole` continues that clip's speech), `project_export` (one file
   with subtitles in SRT, VTT, ASS and LRC and a table of its lines in CSV (result `table`: time, chapter, speaker, text, take, engine, voice) and a `sha256sum` manifest of every file it built (result `manifest`), M4B with chapters, `part_minutes` for long books, `per_chapter` for a file per chapter levelled as one book (the chapters keep their levels against each other), `stems` for a ZIP beside it with a FLAC track per speaker that add up to the file (result `stems`), or `per_block`; `allow_duration` lets only the
   too-long takes through), `project_lint` (before voicing: what would go wrong block by block, errors and warnings), `project_exports`, `project_exports_all` (every built audio file of every project, newest first, with its recipe: how it was made), `project_timeline` (blocks on the export's time scale with overlaps; a
   block's `cut_previous` cuts the reply it interrupts, a previous block's `pause_ms` of 0 joins them), `project_delete`.

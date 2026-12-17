@@ -467,10 +467,16 @@ pub(super) fn tools() -> &'static [Tool] {
                 call: |args| post("/voices/transcript".into(), json!({ "name": text(args, "name")?, "text": args.get("text").and_then(Value::as_str).unwrap_or("") })),
             },
             Tool {
-                name: "voice_transcribe",
-                description: "Recognise the text spoken in a voice's reference with the recognition engine chosen in the settings: a job, follow it with studio_wait.",
+                name: "voice_asr_options",
+                description: "Find installed local recognizers for one voice card's spoken language. Unknown card language returns no choices; Auto can use installed detection. No audio or download.",
                 schema: || id_only("name", "voice name from voices_list"),
-                call: |args| post("/voices/transcribe".into(), json!({ "name": text(args, "name")? })),
+                call: |args| get(format!("/voices/asr-options{}", query(&[("name", Some(text(args, "name")?))]))),
+            },
+            Tool {
+                name: "voice_transcribe",
+                description: "Recognise the text spoken in a voice's reference using a local model. Omit asr or use auto for language-aware selection; an ID from voice_asr_options selects that model only. Follow the job with studio_wait; the result identifies the model used. No model download.",
+                schema: || object(json!({"name":{"type":"string"},"asr":{"type":"string","description":"auto or an installed ID from voice_asr_options"}}), &["name"]),
+                call: |args| post("/voices/transcribe".into(), args.clone()),
             },
             Tool {
                 name: "voice_clean",
@@ -523,7 +529,7 @@ pub(super) fn tools() -> &'static [Tool] {
             Tool {
                 name: "voice_ref_select",
                 description: "Find up to five timed reference clips from a library voice. Auto uses the current recording after cleaning or denoising, otherwise preferring the preserved original. Jev Tiny, when installed, listens for a clear single foreground voice, music, noise and overlapping speech. Returns a job ID for studio_wait, ranked clips with transcripts, the recommended index or null, and the grading method. Example: {name:'Narrator',source:'original',jev:true}.",
-                schema: || object(json!({"name":{"type":"string"},"source":{"type":"string","enum":["auto","original","current"]},"jev":{"type":"boolean"}}), &["name"]),
+                schema: || object(json!({"name":{"type":"string"},"source":{"type":"string","enum":["auto","original","current"]},"jev":{"type":"boolean"},"asr":{"type":"string","description":"auto or an installed ID from voice_asr_options; an explicit model requests fresh analysis"}}), &["name"]),
                 call: |args| post("/voices/ref-select".into(), args.clone()),
             },
             Tool {

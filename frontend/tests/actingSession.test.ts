@@ -125,3 +125,28 @@ it("lets the person reset inside Delivery without discarding text or enabling a 
     expect(box.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
   } finally { await act_(() => root.unmount()); }
 });
+
+it("keeps a measured style across block views in the same editor, never across project revisions", async () => {
+  let revision = 1;
+  const read = vi.fn<ActingTransport["read"]>(async () => ({revision,nonce:"editor-lease",styles:[],blocks:{}}));
+  const transport: ActingTransport = { ...defaultTransport, read, close: vi.fn(async () => {}) };
+  const root = createRoot(document.createElement("div"));
+  const stable = speechProject();
+  let editor!: ReturnType<typeof useActingSession>;
+  function Bound({ rev, currentBlock }: { rev: number; currentBlock: string }) {
+    editor = useActingSession({ pid:"p", project:stable,revision:rev,disabled:false,isPending:() => false,refresh:() => {} },transport);
+    return createElement("div",null,currentBlock);
+  }
+  const draft = {id:"style-1",rev:1,name:"Measured",sampleLang:"ru",purpose:"style" as const,features:{},analyzerVersion:"rhythm"};
+  try {
+    await act_(() => root.render(createElement(Bound,{rev:1,currentBlock:"reference"})));
+    await act_(() => editor.value?.setMeasuredStyle?.(draft));
+    expect(editor.value?.measuredStyle).toEqual(draft);
+    await act_(() => root.render(createElement(Bound,{rev:1,currentBlock:"destination"})));
+    expect(editor.value?.measuredStyle).toEqual(draft);
+    expect(read).toHaveBeenCalledTimes(1);
+    revision = 2;
+    await act_(() => root.render(createElement(Bound,{rev:2,currentBlock:"destination"})));
+    expect(editor.value?.measuredStyle).toBeUndefined();
+  } finally { await act_(() => root.unmount()); }
+});

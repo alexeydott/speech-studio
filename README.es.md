@@ -27,6 +27,14 @@ Todo funciona **en tu equipo**: sin nube ni suscripción; tus textos, grabacione
 
 Es una **aplicación totalmente nativa**: sin Python embebido, sin torch, sin wheels de CUDA. Todo el estudio es **Rust + motores nativos C++ (GGUF/ONNX) sobre CUDA, Vulkan o Metal**. Los modelos, los motores, las bibliotecas de CUDA y VC++ y ffmpeg **los descarga la propia aplicación** en el primer inicio, y un modelo que ya tiene otro estudio del autor se toma de él en lugar de descargarlo otra vez. **La aplicación está hecha y probada para tarjetas NVIDIA**; para lo demás, mira *Qué se ejecuta dónde*.
 
+### Herramientas de interpretación experimentales
+
+En un proyecto de Voz, pulsa con el botón derecho en una parte libre de la fila del bloque o en el nombre del hablante y elige **Cómo leer…**. Los deslizadores abren los parámetros del bloque. En la ventana de interpretación, el estilo sirve para la manera general de hablar y la prueba de frase exacta revisa esa misma frase (ruso o chino mandarín). La conversión de voz es una función aparte y no está disponible.
+
+En las compilaciones con el nuevo ajuste, activa **Ajustes → Idioma y sonidos → Modo de interpretación experimental** y reinicia. Está desactivado por defecto. La preview.8 publicada aún usa [opciones de arranque](docs/USER-GUIDE.md#experimental-acting-tools).
+
+**Prueba del motor:** En las compilaciones con [selector de conjuntos de frases](docs/USER-GUIDE.md#test-an-engine-on-hard-phrases), la lista rusa de siempre sigue disponible junto con conjuntos adicionales en ruso y mandarín. Para comprobar las palabras en mandarín, elige en Ajustes un modelo instalado que lo admita, como CrisperWhisper; la prueba no cambiará de modelo automáticamente si está seleccionado GigaAM v4. **Comparar el texto reconocido**, en el informe de calidad, muestra sustituciones guardadas incluso en tomas que pasaron la comprobación. Escucha para comprobar la pronunciación y la interpretación.
+
 ## Para agentes de IA
 
 Mientras Speech Studio está abierto, sirve MCP en `http://127.0.0.1:8797/mcp`: un agente como Claude Code, Claude Desktop, Cursor o Codex hace todo lo que hace la ventana con el mismo código: pone voz a un texto en un archivo con una sola llamada, crea y edita proyectos bloque a bloque, asigna voces a personajes, diseña una voz a partir de una descripción, transcribe y comprueba grabaciones y exporta audiolibros con capítulos y subtítulos. En Ajustes, **Agente (MCP)** muestra si hay un agente conectado y qué pegar en el cliente. Lo único que un agente no puede hacer es encender el micrófono: Live, una grabación y la prueba del micrófono solo empiezan con tu propio clic o tecla.
@@ -225,11 +233,11 @@ En un equipo con NVIDIA solo instalas a mano un **[controlador NVIDIA](https://w
 
 ## Herramientas experimentales de interpretación
 
-En una compilación que incluya el editor de interpretación, inicia el servidor local con `SPEECH_STUDIO_ACTING=1`. Está desactivado por defecto. **Cómo hablar…** permite probar estilos; **Revisión de dirección** reúne escenas y pruebas por capítulo. Una muestra de estilo no clona la voz ni sustituye el texto. El audio de sesión es temporal; conservarlo en el proyecto requiere una acción independiente y verificada.
+El modo de interpretación está desactivado por defecto. Consulta [cómo activarlo en tu versión](docs/USER-GUIDE.md#experimental-acting-tools). **Cómo leer…** permite probar estilos. **Revisión de dirección** reúne escenas y pruebas por capítulo. Una muestra de estilo no clona la voz ni sustituye el texto. El audio de sesión es temporal; conservarlo en el proyecto requiere una acción independiente y verificada.
 
 El lote admite hasta 32 bloques seleccionados. Revisa los límites y las pérdidas, y después inicia expresamente las filas marcadas. Cancelar detiene las pruebas siguientes; el audio ya guardado se puede escuchar. Ni el lote ni la comparación ciega aprueban una toma automáticamente.
 
-La opción experimental **Interpretar esta réplica** requiere además `SPEECH_STUDIO_ACTING_LINE=1` y una compilación con esta función piloto. Selecciona de forma explícita un perfil de lectura ruso o chino. Las muestras de sesión se pueden revisar y, cuando esté disponible, escuchar en privado sin guardar la toma. Para generar una toma candidata guardada, conserva y vuelve a abrir la grabación del proyecto. Esto no convierte la voz. Consulta la [guía de interpretación](docs/USER-GUIDE.md#experimental-acting-tools) para el almacenamiento, la aprobación y los límites de los modelos.
+**Interpretar esta réplica** está disponible en las versiones con las herramientas experimentales de frase. Selecciona de forma explícita un perfil de lectura ruso o chino. Las muestras de sesión se pueden revisar y, cuando esté disponible, escuchar en privado sin guardar la toma. Para generar una toma candidata guardada, conserva y vuelve a abrir la grabación del proyecto. Esto no convierte la voz. Consulta la [guía de interpretación](docs/USER-GUIDE.md#experimental-acting-tools) para el almacenamiento, la aprobación y los límites de los modelos.
 
 > En Windows, la versión portátil guarda los datos junto al EXE y necesita una carpeta con permiso de escritura. La versión instalada también usa la carpeta de la aplicación si se puede escribir en ella; si no, usa `%LOCALAPPDATA%\Speech Studio`. En Linux los datos están en `~/.local/share/speech-studio`; en macOS, en `~/Library/Application Support/Speech Studio`.
 

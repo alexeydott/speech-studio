@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import AgentProposals from "../src/components/performance/AgentProposals";
 import { proposalDestination, proposalFrom, type ProposalActions } from "../src/lib/performance/proposals";
 import { PERFORMANCE_REQUESTS_CHANGED } from "../src/lib/mcpBridge";
-import { speechProject,chapter,block } from "./support/factories";
+import { speechProject,chapter,block,take } from "./support/factories";
 import { act_ } from "./support/mount";
 
 vi.mock("react-i18next", async original => ({
@@ -18,12 +18,12 @@ const row = {proposal_id:"9d1527f4-d24b-47cc-8701-afdfa0677895",mode:"style" as 
 const project = speechProject({chapters:[chapter("c",[block("b","private manuscript")])]});
 const cleanups: (()=>Promise<void>)[] = [];
 afterEach(async () => {for(const cleanup of cleanups.splice(0)) await cleanup(); vi.restoreAllMocks();});
-async function mount(actions: ProposalActions, canOpen?: () => boolean) {
+async function mount(actions: ProposalActions, canOpen?: () => boolean, shownProject = project) {
   vi.spyOn(document,"hasFocus").mockReturnValue(true);
   const el = document.createElement("div"), root = createRoot(el);
   document.body.append(el);
   const open = vi.fn(() => true);
-  const draw = (actions?: ProposalActions) => act_(() => root.render(createElement(AgentProposals,{pid:"p",project,actions,canOpen,open})));
+  const draw = (actions?: ProposalActions) => act_(() => root.render(createElement(AgentProposals,{pid:"p",project:shownProject,actions,canOpen,open})));
   cleanups.push(async () => {await act_(() => root.unmount());el.remove();});
   await draw(actions);
   const button = (key: string) => [...el.querySelectorAll("button")].find(b => b.textContent === key)!;
@@ -70,6 +70,23 @@ it("opens only the exact Reading navigation target and keeps reading details out
   expect(proposalDestination(project,{...reading,bid:"missing"})).toBeUndefined();
   const locked = speechProject({chapters:[chapter("c",[block("b","protected",{review:"approved"})])]});
   expect(proposalDestination(locked,reading)).toBeUndefined();
+});
+
+it("opens only an unselected comparison for a prosody handoff; it never chooses a take", async () => {
+  const prosody={...row,mode:"prosody" as const};
+  const show=speechProject({chapters:[chapter("c",[block("b","one",{active:1,takes:[take(1),take(2)]})])]});
+  const actions: ProposalActions={list:vi.fn(async()=>[prosody]),respond:vi.fn(async()=>prosody),
+    acknowledgeOpen:vi.fn(async()=>{})};
+  const m=await mount(actions,undefined,show);
+  expect(m.el.textContent).toContain("actingProposal.prosody");
+  expect(m.el.textContent).not.toContain("actingProposal.take");
+  expect(m.el.textContent).not.toContain("directorProsody.check");
+  await m.click("actingProposal.open",false);
+  expect(m.open).not.toHaveBeenCalled();
+  await m.click("actingProposal.open",true);
+  expect(m.open).toHaveBeenCalledExactlyOnceWith({pane:"prosody",bid:"b"});
+  expect(proposalFrom({...prosody,take:2})).toBeUndefined();
+  expect(proposalDestination(project,prosody)).toBeUndefined();
 });
 
 it("leaves a prepared proposal pending when local navigation fails", async () => {

@@ -5,6 +5,10 @@
 
 pub(super) mod alignment;
 pub(super) mod acting;
+mod director_timing;
+pub(super) use director_timing::director_candidate_timing;
+#[cfg(test)]
+pub(super) use director_timing::observe_with;
 mod qc_shared;
 
 use super::naming::{name_keys, sequence_width, EXPORT_NAME_KEYS};
@@ -1336,7 +1340,7 @@ fn voice_block(p: &SpeechPaths, pid: &str, id: &str, count: u32, source: &str, m
     Ok(made)
 }
 
-pub(super) fn director_candidate(p: &SpeechPaths, pid: &str, id: &str, check: bool, voice: Option<&str>, rate: Option<f64>, previous: Option<&alignment::Previous>, progress: &dyn Fn(Value)) -> Result<Value, String> {
+pub(super) fn director_candidate(p: &SpeechPaths, pid: &str, id: &str, check: bool, observe_prosody: bool, voice: Option<&str>, rate: Option<f64>, previous: Option<&alignment::Previous>, progress: &dyn Fn(Value)) -> Result<Value, String> {
     let source = crate::speech::load(&p.workspace, pid)?;
     let original = source.blocks().find(|b| b.id == id).ok_or_else(|| t!("speech-no-block", id = id.to_string()))?;
     if sp::acting::binding(&source, original).is_some() { return Err(acting::unsupported()); }
@@ -1376,6 +1380,14 @@ pub(super) fn director_candidate(p: &SpeechPaths, pid: &str, id: &str, check: bo
     let tmp = file.path().join("take.flac");
     write_flac(&samples, &tmp)?;
     take.bytes = std::fs::metadata(&tmp).map_err(|e| e.to_string())?.len();
+    let observation_hash = if observe_prosody && check && director_timing::plain_request(&source, original, &take,
+        voice.is_some(), rate.is_some(), matching.is_some(), &key, &render_key) && take.bytes <= 8 * 1024 * 1024
+    {
+        crate::setup::sha256_file(&tmp, &crate::jobs::cancelled).ok().flatten()
+    } else {
+        None
+    };
+    let candidate_file = take.file.clone();
     let mut moved = false;
     let number = super::storage::edit_checked(&p.workspace, pid, |fresh| {
         crate::jobs::check_cancelled()?;
@@ -1413,7 +1425,22 @@ pub(super) fn director_candidate(p: &SpeechPaths, pid: &str, id: &str, check: bo
     };
     drop(file);
     let qc_error = if check || matching.is_some() {
-        check_takes(p, pid, &BTreeMap::from([(id.to_string(), vec![number])]), true, false, progress).err()
+        let made = BTreeMap::from([(id.to_string(), vec![number])]);
+        if let Some(hash) = observation_hash.as_deref() {
+            (|| -> Result<CheckOutcome, String> {
+                let project = crate::speech::load(&p.workspace, pid)?;
+                let mut expected = project.blocks().filter(|b| &b.id == id).map(|b| (b.id.clone(), b.clone())).collect();
+                let mut observation = director_timing::Observation { bid:id, n:number, file:&candidate_file,
+                    key:&key, digest:hash, heard:None };
+                let result = check_run_observing(p, pid, &made, true, false, &mut expected, progress, Some(&mut observation));
+                if result.as_ref().is_ok_and(|outcome| !outcome.skipped.iter().any(|b| b == id)) {
+                    if let Some(block) = expected.get(id) { observation.seal(p, pid, block); }
+                }
+                result
+            })().err()
+        } else {
+            check_takes(p, pid, &made, true, false, progress).err()
+        }
     } else {
         None
     };
@@ -1493,6 +1520,18 @@ fn marked(qc: Option<crate::audio::qc::Check>, flawed: &[String]) -> Option<crat
 fn asked_pace(project: &SpeechProject, b: &Block) -> f64 {
     let speeds = crate::engines::get(project.engine_of(b)).is_some_and(|m| m.params.iter().any(|s| s.key == "speed"));
     if speeds { tts_host::pace_of(project.params_of(b).speed) } else { 1.0 }
+}
+
+fn take_check_pace(project:&SpeechProject,b:&Block,t:&Take)->f64{
+    if t.native_speed_relative && matches!(t.source.as_str(),"acting"|"acting_candidate") {
+        if let Some(plan)=sp::acting::frozen(project,&b.id,t.n).filter(|plan|plan.engine=="supertonic") {
+            let speed=plan.provenance.get("rendered_native_speed").and_then(|x|x.parse::<f64>().ok())
+                .or_else(|| (plan.provenance.get("axis:pace_ratio").map(String::as_str)==Some("native"))
+                    .then(||plan.targets.get("pace_ratio").copied()).flatten());
+            if let Some(speed)=speed.filter(|s|s.is_finite()&&*s>0.) {return tts_host::pace_of(speed);}
+        }
+    }
+    asked_pace(project,b)
 }
 
 /// Whether a take's sound is measured: the flags of `want` are read from it, and recognition judges the tail by where
@@ -1995,6 +2034,13 @@ fn check_batches<T>(group: &[T], limit: usize, mut run: impl FnMut(&[T]) -> Resu
 
 fn check_run(p: &SpeechPaths, pid: &str, made: &BTreeMap<String, Vec<u32>>, recognise: bool, adopt: bool,
     expected: &mut BTreeMap<String, Block>, progress: &dyn Fn(Value)) -> Result<CheckOutcome, String> {
+    check_run_observing(p, pid, made, recognise, adopt, expected, progress, None)
+}
+
+fn check_run_observing(p: &SpeechPaths, pid: &str, made: &BTreeMap<String, Vec<u32>>, recognise: bool, adopt: bool,
+    expected: &mut BTreeMap<String, Block>, progress: &dyn Fn(Value),
+    mut observe: Option<&mut director_timing::Observation<'_>>) -> Result<CheckOutcome, String> {
+    if adopt { observe = None; }
     let initial = crate::speech::load(&p.workspace, pid)?;
     if !initial.blocks().any(|b| made.contains_key(&b.id) && expected.get(&b.id) == Some(b)) {
         return Ok(CheckOutcome { failed: Vec::new(), skipped: made.keys().cloned().collect(), checked: BTreeMap::new() });
@@ -2038,15 +2084,41 @@ fn check_run(p: &SpeechPaths, pid: &str, made: &BTreeMap<String, Vec<u32>>, reco
                 let mut files = Vec::new();
                 for &(id, take) in batch {
                     crate::jobs::check_cancelled()?;
-                    let input = CheckAudio::prepare(takes_dir(p, pid).join(&take.file), take)?;
+                    let candidate = observe.as_ref().filter(|o| o.matches(id, take, &lang));
+                    let ordinary = super::acting::raw_take::timing_candidate(take);
+                    let snapshot = if ordinary || candidate.is_some() {
+                        tempfile::Builder::new().prefix("qc-timing-").tempdir().ok().and_then(|dir| {
+                            let (path, hash) = if ordinary {
+                                super::acting::raw_take::stage_timing_input(p, pid, take, dir.path()).ok()?
+                            } else {
+                                let (path, hash) = super::acting::raw_take::stage_exact_timing_bytes(p, pid, take, dir.path()).ok()?;
+                                if candidate?.digest != hash { return None; }
+                                (path,hash)
+                            };
+                            Some((CheckAudio { path, _work: Some(dir) }, Some(hash), ordinary))
+                        })
+                    } else { None };
+                    let (input, hash, ordinary) = match snapshot {
+                        Some(snapshot) => snapshot,
+                        None => (CheckAudio::prepare(takes_dir(p, pid).join(&take.file), take)?, None, false),
+                    };
                     files.push((input.path.clone(), lang.clone(), id.clone()));
-                    inputs.push(input);
+                    inputs.push((input, hash, ordinary));
+
                 }
                 crate::jobs::check_cancelled()?;
                 let mut results = crate::app::recognition::transcribe_many(&p.repo_root, &p.models_root, &files)?;
-                for (&(id, take), input) in batch.iter().zip(inputs) {
+                for (&(id, take), (input, hash, ordinary)) in batch.iter().zip(inputs) {
                     let heard = results.remove(&input.path).ok_or_else(|| format!("{}: not recognised", input.path.display()))?;
-                    heard_all.insert((id.clone(), take.n), (lang.clone(), heard));
+                    let hash = hash.filter(|expected| {
+                        crate::setup::sha256_file(&input.path, &|| false).ok().flatten().as_ref() == Some(expected)
+                    });
+                    if !ordinary {
+                        if let (Some(o), Some(sha), Ok(original)) = (observe.as_deref_mut(),hash.as_deref(),&heard) {
+                            o.record(id, take, &lang, sha, original);
+                        }
+                    }
+                    heard_all.insert((id.clone(), take.n), (lang.clone(), heard, hash.filter(|_| ordinary)));
                 }
                 Ok(())
             })?;
@@ -2125,13 +2197,13 @@ fn check_run(p: &SpeechPaths, pid: &str, made: &BTreeMap<String, Vec<u32>>, reco
             };
             let spoken = take_check_text(p, &project, &b, take)?;
             let sound = if measures_sound(&want, asr_on) {
-                let flags = sound_flags(take, &spoken, &lang, asked_pace(&project, &b), &file, &want, norm)?;
+                let flags = sound_flags(take, &spoken, &lang, take_check_pace(&project,&b,take), &file, &want, norm)?;
                 Some((spoken.as_str(), flags))
             } else {
                 None
             };
             let mut check = if asr_on {
-                let Some((language, result)) = heard_all.remove(&(id.clone(), take.n)) else { continue };
+                let Some((language, result, hash)) = heard_all.remove(&(id.clone(), take.n)) else { continue };
                 if language != lang { continue; }
                 let heard = result?;
                 let own_without_words = take.source == "own" && heard.words.is_empty();
@@ -2140,6 +2212,7 @@ fn check_run(p: &SpeechPaths, pid: &str, made: &BTreeMap<String, Vec<u32>>, reco
                     take, &spoken, &b.text, &lang, &normalization_language, &strictness, heard,
                     sound.as_ref().map(|(_, (f, _))| f),
                 )?;
+                c.timing_proof = hash.and_then(|h| crate::audio::qc::timing_proof(&h, &lang, &c.timed));
                 if own_without_words || non_speech(p, &file)? {
                     c.issues.push("noise".to_string());
                 }
@@ -2692,9 +2765,26 @@ fn keeps_line_pauses(project:&SpeechProject,b:&Block,take:&Take)->bool{
         plan.route==crate::performance::types::Route::TtsLine && plan.provenance.contains_key("line_timing"))
 }
 
+/// Share the exact trim policy between A/B, chapter exports, individual clips
+/// and their subtitles. Check a measured file both sides of decoding.
+struct DecodedForMix { samples:Vec<f32>, keep_pauses:bool, target_words:Option<Vec<(String,f64,f64)>> }
+fn decoded_for_mix(project:&SpeechProject,b:&Block,take:&Take,src:&Path,wav:&Path,audition:bool)->Result<DecodedForMix,String>{
+    if let Some(media)=super::package::quiet_playback::get(project,b,take,src,audition)? {
+        let samples=media.decode(src,take)?;
+        return Ok(DecodedForMix{samples,keep_pauses:true,target_words:Some(media.words)});
+    }
+    let verified=acting::target_rhythm::verified_output(project,b,take,src,audition)?;
+    if let Some(proof)=verified {
+        return Ok(DecodedForMix{samples:proof.decode(src,take)?,keep_pauses:true,target_words:Some(proof.words)});
+    }
+    crate::audio::media::extract_audio(src,wav,SR,1)?;
+    let (samples,_rate)=crate::audio::wavio::read_mono_f32(wav)?;
+    let keep_pauses=crate::text::markup::has_explicit_pause(&b.text) || keeps_line_pauses(project,b,take);
+    Ok(DecodedForMix{samples,keep_pauses,target_words:None})
+}
+
 pub(super) fn voice_clip(project: &SpeechProject, b: &Block, take: &Take, src: &Path, wav: &Path) -> Result<VoiceClip, String> {
-    crate::audio::media::extract_audio(src, wav, SR, 1)?;
-    let (samples, _) = crate::audio::wavio::read_mono_f32(wav)?;
+    let DecodedForMix{samples,keep_pauses,target_words}=decoded_for_mix(project,b,take,src,wav,true)?;
     let samples = match take.cut {
         Some([a, z]) => {
             let a = ((a * SR as f64) as usize).min(samples.len());
@@ -2703,7 +2793,7 @@ pub(super) fn voice_clip(project: &SpeechProject, b: &Block, take: &Take, src: &
         None => samples,
     };
     let tidied = project.settings.tidy_pauses.then(|| {
-        if crate::text::markup::has_explicit_pause(&b.text) || keeps_line_pauses(project,b,take) {
+        if keep_pauses {
             crate::audio::trim::tidy_keeping_pauses(&samples, SR)
         } else {
             crate::audio::trim::tidy(&samples, SR)
@@ -2720,7 +2810,13 @@ pub(super) fn voice_clip(project: &SpeechProject, b: &Block, take: &Take, src: &
     b.mix.apply(&mut samples, SR);
     let [from, to] = take.cut.unwrap_or([0.0, f64::INFINITY]);
     let place = |secs: f64| tidied.as_ref().map_or(secs, |t| t.at(secs));
-    let words = take.qc.as_ref().map(|q| q.timed.iter()
+    // A transported take can intentionally have no portable captions. Do not
+    // resurrect rejected words from a historical QC or a different block text.
+    let timings=match &target_words{
+        Some(words)=>(b.text==take.text).then_some(words),
+        None=>take.qc.as_ref().map(|q|&q.timed),
+    };
+    let words = timings.map(|times| times.iter()
         .filter(|(_, a, z)| *a >= from && *z <= to)
         .map(|(word, a, z)| (word.clone(), place(a - from), place(z - from)))
         .collect()).unwrap_or_default();
@@ -3337,7 +3433,7 @@ pub fn revoice_range(p: &SpeechPaths, pid: &str, id: &str, from: usize, to: usiz
     let piece = keep_edge_pauses(crate::audio::trim::trim_edges(&samples, SR).0, edge_lead, edge_tail, SR);
     // the source take was written at its engine tempo and then stretched: a phrase put beside the retained audio must get
     // both; a replacement of the whole take has no retained audio and starts from the normal tempo with a fresh fit
-    let source_pace = if replaced_all { 1.0 } else { old.native_speed.max(1.0) * already };
+    let source_pace = if replaced_all { 1.0 } else { old.repair_pace() * already };
     let piece = if (source_pace - 1.0).abs() > 1e-6 { at_rate(&piece, source_pace)? } else { piece };
     let piece_secs = piece.len() as f64 / sr as f64;
     let edits = [take_fix::Edit::Revoice { sentence: 0, from: a, to: z }];
@@ -3570,7 +3666,7 @@ fn add_take(fresh: &mut SpeechProject, p: &SpeechPaths, pid: &str, id: &str, old
     take.cut = None;
     take.tidy = None;
     take.tidy_pauses = None;
-    take.native_speed = take.native_speed.max(1.0);
+    take.native_speed = take.repair_pace();
     // the take keeps the flaws of the audio it carries: the old take's samples stay beside the new phrase, whose own guard
     // defects are added to them; a replacement of the whole take carries none of the old sound
     if !inherit_flaws {
@@ -3603,7 +3699,8 @@ fn fresh_synthesis(take: &mut Take, voiced: &Take) {
     take.retried = voiced.retried.clone();
     take.first_ms = voiced.first_ms;
     take.heard_ms = voiced.heard_ms;
-    take.native_speed = voiced.native_speed.max(1.0);
+    take.native_speed = voiced.repair_pace();
+    take.native_speed_relative = voiced.native_speed_relative;
 }
 
 fn synth_ref_limit(p: &SpeechPaths, engine: &str) -> f64 {
@@ -4358,10 +4455,9 @@ fn export_clips(p: &SpeechPaths, pid: &str, project: &SpeechProject, blocks: &[&
         progress(json!({ "type": "progress", "stage": "speech_export", "msg": t!("speech-export-block", n = (i + 1) as i64, total = blocks.len() as i64), "pct": (i * 100 / blocks.len()) as i64 }));
         let take = b.active.and_then(|n| b.takes.iter().find(|t| t.n == n)).ok_or_else(|| t!("speech-export-not-ready", count = 1))?;
         let wav = work.join(format!("{i}.wav"));
-        crate::audio::media::extract_audio(&takes_dir(p, pid).join(&take.file), &wav, SR, 1)?;
-        let (samples, _) = crate::audio::wavio::read_mono_f32(&wav)?;
+        let DecodedForMix{samples,keep_pauses,..}=decoded_for_mix(project,b,take,&takes_dir(p,pid).join(&take.file),&wav,false)?;
         let samples = if project.settings.tidy_pauses {
-            if crate::text::markup::has_explicit_pause(&b.text) || keeps_line_pauses(project,b,take) {
+            if keep_pauses {
                 crate::audio::trim::tidy_keeping_pauses(&samples, SR).samples
             } else {
                 crate::audio::trim::tidy(&samples, SR).samples
@@ -6541,7 +6637,9 @@ mod tests {
         let attempt = |change: &dyn Fn(&SpeechPaths, &str), expected_takes: usize| -> Result<u32, String> {
             let root = tempfile::tempdir().unwrap();
             let p = SpeechPaths { repo_root: root.path().into(), workspace: root.path().join("ws"), voices_dir: root.path().join("voices"), models_root: root.path().join("models") };
-            let pid = "0123456789";
+            // In-memory revisions are keyed by project ID, not by the temp root.
+            let project_id = sp::new_id();
+            let pid = project_id.as_str();
             let text = "Привет [pause 3s] мир. Потом ушли.";
             let mut project = SpeechProject { name: "t".into(), ..Default::default() };
             project.settings.auto_stress = false;

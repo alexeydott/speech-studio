@@ -1,5 +1,20 @@
 ﻿use super::*;
 
+#[test]
+fn engine_check_corpora_are_exposed_by_mcp_and_use_the_project_route() {
+    let tool = tools().iter().find(|tool| tool.name == "project_create").unwrap();
+    let schema = (tool.schema)();
+    let choices = ["ru_hard", "ru_acting", "zh_acting", "ru_prosody"];
+    assert_eq!(schema["properties"]["corpus"]["enum"], json!(choices));
+    for corpus in choices {
+        let args = json!({"corpus": corpus, "engine": "qwen3-tts", "voice": "vivian"});
+        let call = (tool.call)(&args).unwrap();
+        assert_eq!(call.method, Method::POST);
+        assert_eq!(call.path, "/projects");
+        assert!(matches!(call.payload, Payload::Json(body) if body == args));
+    }
+}
+
 #[tokio::test]
 async fn chat_batches_keep_the_same_tool_restrictions_and_stop_policy() {
     for keep_going in [false, true] {

@@ -16,6 +16,54 @@ and degrees using the block or project language. Undo restores the original text
 dictionary reports a conflict, choose whether to keep your draft or load the saved rules.
 Russian stress (RUAccent) and voice similarity (WeSpeaker) can be enabled together.
 
+## Test an engine on hard phrases
+
+On the Speech project home, open **More**, choose a **Phrase set**, then select
+**Test the engine on hard phrases**. The default is **Hard phrases (Russian)**.
+The two optional **Delivery practice** sets contain Russian or Mandarin Chinese
+lines. Choose an engine and voice that support the set's language in **Text**
+first. If you leave the voice unset, the default hard-phrases test may choose a
+library voice for an engine that needs one and has no presets. It prefers the
+project's language and, within that, a reference transcript if the engine
+needs one. Neither is guaranteed. The optional sets do not auto-select a
+library voice. Choose the voice explicitly for a repeatable test. The phrase
+set supplies the test text and its language; changing the ordinary project
+language in **Text** does not change what this test creates.
+
+Generate audio in the test project and open its quality report. Read which
+words the recognizer heard separately from audio warnings and manual approvals.
+Even a green summary does not verify stress, tones, accent, or whether the
+pauses and delivery suit the line. Listen to the clips for those qualities.
+
+In the quality report, open **Compare recognized text** to find saved
+substitutions in current takes that passed the ordinary word check. For example,
+the recognizer might return 买 where the line says 卖 even though the take passes.
+Select the block and listen: the recognizer may be wrong. The view shows only
+a limited number of examples from the last saved result loaded in the editor.
+It waits for a fresh project view after a refresh or a lost connection. If the
+comparison stays unavailable, reopen the project. It does not recheck the audio
+file, run recognition again, change the quality result, or edit or approve audio.
+
+Choose **Pauses and sentence stress (Russian)** (**Паузы и фразовые ударения**)
+for a short listening check. In «Да какая разница, в общем-то, что я надену?»,
+listen for natural phrasing around the aside but no break inside
+«общем-то». Listen for the same continuity in «всё-таки» and «кто-нибудь».
+Compare «Это я оставила письмо, а не ты» with «Я оставила письмо, а не ключи»:
+does the emphasis move from the speaker to what was left? These are listening
+prompts, not automatic scores or instructions to insert pauses.
+
+In the Mandarin set, listen for the different tones in 买 (*mǎi*, buy) and 卖
+(*mài*, sell). For context-dependent pronunciation, also compare 行 as *háng*
+in 银行 and *xíng* in 行走; both are second-tone readings. A matching transcript
+can still hide a wrong tone or unnatural phrasing.
+
+To check words in Mandarin, choose an installed recognizer that supports it,
+such as CrisperWhisper, in **Settings → Models → Speech · ASR**. GigaAM v4
+cannot recognize Mandarin; the test does not fall back to another recognizer
+when GigaAM v4 is selected. Changing that setting changes the app's selected
+recognizer. Choosing the phrase set does not change it. The **Auto** option in
+the voice library applies to reference recordings, not this project's checks.
+
 ## Custom Higgs voice from a LoRA
 
 In **Settings → Models → Voice · TTS → Merge a Higgs voice LoRA**, choose an adapter file or folder and an installed Higgs Audio v3 base (Q8_0, Q6_K or Q4_K_M). Enter a new name and choose **Start merge**. Allow 6 GB of free disk space. You can cancel before the new folder is published. See [supported adapters and modes](CUSTOM-VOICE-LORA.md) for details.
@@ -136,20 +184,40 @@ project's `exports/` folder. The server is local: `http://127.0.0.1:8797` with t
 
 ## Experimental acting tools
 
-These controls appear only in builds that include them and only when the local server
-starts with `SPEECH_STUDIO_ACTING=1`. Close the running app before changing its
-environment and restart it afterward. For example, set `$env:SPEECH_STUDIO_ACTING = '1'`
-in the PowerShell session that launches the app. Leave the variable unset for the
-normal editor. Disabling the feature does not erase previously saved acting data or
-bypass take protection. Back up a project before experimenting with it; do not open
-its only copy in an older build that cannot read the metadata.
+The tools are off by default. In a build with the new switch, open
+**Settings → Language & sounds → Experimental acting mode**, turn it on and restart
+Speech Studio. Turning it off does not delete your work or unlock approved takes.
+
+Open a **Speech** project. Right-click the speaker's name or a blank area of a
+block row, then choose **How to speak…**. Do not right-click selected text or a
+text field; those open the usual editing menu. The three sliders open **Block
+settings**, not the acting editor. Builds with the new shortcut also show
+**How to speak…** near the top of Block settings. In **Delivery for block**,
+open **Acting style** or **Perform this line** below the text and voice controls.
+In preview.8, you can also find a smaller **Acting style** link below **Word
+notes** in Block settings when the block supports these tools.
+
+**Using the published preview.8?** That build does not have the switch. Close the
+app normally after any jobs finish, then launch it from the same PowerShell
+window in which you run these commands. Replace the last path with the path to
+your EXE:
+
+```powershell
+$env:SPEECH_STUDIO_ACTING = '1'
+$env:SPEECH_STUDIO_ACTING_LINE = '1'
+& '.\speech-studio.exe'
+```
+
+A build with a saved on/off choice uses that choice instead. Back up your project
+before trying the tools and don't open the only copy in an older version.
 
 ### Style, recordings and storage
 
-1. In a block's **How to speak…** dialog, open **Acting style**. Select the inherited
-   style, choose a style revision, or turn the style off. A style is a way of
-   speaking, not a voice. The book text and voice remain separate. Use **Director
-   review** to preview scene roles, transitions, and affected blocks.
+1. In **Delivery for block**, open **Acting style**. Keep the style for the
+   scene, choose a saved style, or turn the style off for this block. A style is
+   a way of speaking, not a voice. The book text and chosen voice stay separate.
+   Use **Compare takes** and select **With neighboring lines** to listen in
+   context.
 2. To demonstrate a style, import a WAV, choose a kept take, or explicitly start
    the microphone. Declare the sample language and grant the intended storage
    permission. Preview and trim before confirming. Imports and recordings are
@@ -206,6 +274,24 @@ not be split automatically, sent to another engine or replaced with the
 original text. Saving leaves existing takes and authorizations intact.
 Undo is available only in the same editor session and before a later edit.
 
+### Check prosody after a comparison
+In builds with this Acting feature, listen before revealing a current
+same-wording comparison. Then choose **Check prosody** beside a saved take.
+For an eligible new Director take, prosody reuses the local recognition from
+**Check text**; it does not run a second recognizer or download models itself.
+The ordinary text check may prepare its own components as usual. If it cannot
+verify the exact audio and wording, the prosody check is unavailable.
+See [prosody review in all six interface languages](acting-prosody.md) for the
+timing requirements, what the observations mean and how to listen again.
+
+If a revealed line comparison confirms a quiet break inside a word, **Cue the
+original at the pause** opens the raw take at that point, not the A/B timeline.
+**Listen to a copy with a shorter pause** opens the temporary edited audio
+instead. Press Play when ready. Only the
+verified silence inside the word is shortened in that copy. The comma pause,
+original file and your take selection are unchanged. Closing or changing
+comparisons discards the copy; it cannot be saved as a take or exported.
+
 ### Choose how Qwen uses a voice reference
 
 A compatible local Qwen Base block can audition a whole, permitted WAV from
@@ -215,7 +301,7 @@ unless you want to test one of these two modes:
 - **Audio and exact reference text** uses the recording and its reviewed
   transcript. Listen to the full clip and verify the displayed text before
   confirming. If the transcript is missing or differs, do not use this mode.
-- **Voice only (x-vector)** uses the recording without its transcript. It still
+- **Voice only** uses the recording without its transcript. It still
   requires listening to the full clip and confirming it. It is not a request
   to copy the reference's pauses, emotion or accent.
 
@@ -228,18 +314,21 @@ confirm a reference on your behalf.
 
 ### Install and update local Acting components
 
-In **Settings → Models → Models by task**, open **Acting checks (local)** to
-download or redownload WeSpeaker for optional voice-similarity checks. It is
-not the target voice, a voice-conversion engine or proof that a take is fit for
-approval. Install the appropriate ONNX Runtime for the computer under **Engines**.
+If a tool reports that something is missing, open **Settings → Models** and
+install the item named in the message. Under **Speech · ASR**, choose a
+recognizer that lists the language of the line. Voice similarity and assisted
+listening are optional; you can still listen and compare yourself.
 
-For text/timing checks, install a compatible local recognizer and Silero VAD
-in **Speech · ASR**. For example, choose a local model that lists Russian for
-`ru@1`, or CrisperWhisper Turbo with its local audio.cpp engine for `zh@1`.
-Silero VAD also needs the selected local transcribe.cpp engine. The TTS route
-uses its own model and engine; Jev is optional under **Audio tools**. In the
-**Engines** tab, FFmpeg is the separate FFmpeg/FFprobe component. On official
-Windows standalone builds, the required Microsoft VC++ DLLs ship with the EXE.
+<details>
+<summary>Component names for setup and troubleshooting</summary>
+
+**Acting checks (local)** lists WeSpeaker for voice similarity. The runtime it
+needs is under **Engines**. For Mandarin recognition, CrisperWhisper Turbo uses
+the local audio.cpp engine. Silero VAD requires the local transcribe.cpp engine.
+Jev is under **Audio tools**. FFmpeg/FFprobe is under **Engines**. The official
+Windows separate EXE already includes the Microsoft libraries it needs to start.
+
+</details>
 
 Check the signed catalogue for updates, then explicitly download the wanted
 component or redownload one already installed. No Acting operation installs
@@ -266,9 +355,10 @@ Checking recognized words is not the same as confirming meaning, stress or tone.
 ### Listen before approving
 
 - A neutral/directed trial is optional and separate from the comparison against the
-  book. Matched controls, rank-only trials with different seeds, and a single
-  reused result are not the same evidence. A neutral control is for listening,
-  not approval. Record a blind preference before revealing the sides. A tie,
+  book. If the starting conditions differ, you can choose a take you prefer,
+  but you cannot tell how much the direction itself changed. One reused result
+  is not a pair. A neutral take is for listening, not approval. Choose before
+  revealing the sides. A tie,
   both bad or a choice to retain the original is not an approval.
 - For the book, compare the directed candidate with the current or approved take
   and its neighbors in **Director review**. If the comparison is current and
@@ -282,9 +372,8 @@ Checking recognized words is not the same as confirming meaning, stress or tone.
 ### Optional Jev assisted review
 
 Where the editor offers Jev assistance, first open a saved generated candidate
-with its **current** neighbors comparison. Check recognized text first; if
-recognition is missing or the words are wrong, do not use a listening score to
-excuse it. Keep a blind comparison blind: listen and record your preference,
+with its **current** neighbors comparison. Check the words first. If the app did not recognize them, or they are wrong,
+do not use a listening score to excuse the problem. Keep a blind comparison blind: listen and record your preference,
 tie or neither **before** seeing assistance. Then open a separate assisted
 review of that same candidate and its current reference. A private session
 audition, an old comparison, or a source recording is not eligible.
@@ -321,13 +410,29 @@ action, but they do not change a scene or generate sound.
 
 ### Experimental line review
 
-Only a build containing this pilot can show **Perform this line**. In addition to
-the main flag, it requires `SPEECH_STUDIO_ACTING_LINE=1` at server startup. Start
-by explicitly choosing the Russian (`ru@1`) or Chinese (`zh@1`) reading profile.
+Open **Perform this line**, choose **Russian** or **Mandarin Chinese**,
+then open the reading. In preview.8, this section also needs the second startup
+command above. It is for timing the same spoken words, not for replacing the
+voice in the recording.
 Check the original, selected and prepared readings separately. Record or import
 the selected line and review local recognition, word boundaries and the source
 audio. The word preview includes nearby context, and waits for you to press play.
-Recognition scores do not certify the words, pronunciation, stress, tone or language.
+Recognition is a check, not a listening verdict. Listen for the actual words,
+language and pronunciation, including Russian stress or Mandarin tones. If a
+boundary cannot be established or there is no safe place to put a pause, the
+trial stops rather than cutting through speech.
+
+**Different delivery, same character voice:** in builds with timing
+calibration, record the same line neutrally and then with the desired delivery.
+Check each version. Set the first as the neutral sample and measure the second.
+You can preview the measured style on another line in the same project; saving
+it is a separate step. An engine that supports the measured pace can use it.
+Suggested pauses require review and do not change the audio on their own.
+
+**Change the voice in a recording:** this separate tool would keep the performed
+words, pauses and intonation while changing how the voice sounds. It is not
+available in this build. A trial of acting style or line timing isn't a
+replacement for it.
 
 Word timings come from local recognition. Focus and pause anchors are checked
 against the selected reading. If the review explicitly permits a transcript edit,
@@ -354,8 +459,7 @@ or timing edits, or guarantee an audible match on any engine.
 
 ### After closing, reopening or moving a book
 
-Where the build offers restored-history review, open an eligible **local saved
-style candidate** in Director review. Ask the editor to verify it again and start
+Where the build offers restored-history review, open a **saved audition** in Compare takes. Ask the editor to verify it again and start
 a fresh neighbors comparison with the current reference. Listen, make an explicit
 choice, and, only when enabled, use the separate approval action. A saved sound
 is not permission to approve it. Failed or unavailable verification leaves the
@@ -376,14 +480,10 @@ source does not undo an already accepted result.
 An unavailable ASR, voice model, VAD or runtime is a setup decision, not an
 instruction to try a cloud service, switch models, or silently accept unchecked
 audio. Stop the trial and open **Settings → Models**. Install only the component
-shown as missing, or keep the current take. If a future or separately supplied
-portable build explicitly says it is self-contained at startup, its EXE can be
-the entry point for a new installation; downloads still happen only when you
-choose Setup/Models installation, not because the editor opens or an agent asks
-for a trial. Follow that build's verified installation instructions. The
-current [Windows fork instructions](#install-or-upgrade-the-windows-fork) above
-still call for the full portable ZIP or installer; this guide does not announce
-a new release or a self-contained EXE.
+shown as missing, or keep the current take. The published Windows preview.8 offers
+a [separate EXE](#install-or-upgrade-the-windows-fork), a portable ZIP and an installer.
+The EXE can start the app when WebView2 is available; it does not contain the voice
+and speech models. Use the app's setup to install required components.
 
 ## Connecting an agent (MCP)
 

@@ -1,6 +1,6 @@
 import type { SpeechProject } from "../speech";
 
-export const proposalModes = ["style","role","scenes","cue","line","line_private","reading","batch","blind","paired_style","restored_history","evidence"] as const;
+export const proposalModes = ["style","role","scenes","cue","line","line_private","reading","batch","blind","paired_style","restored_history","evidence","prosody"] as const;
 export type ProposalMode = typeof proposalModes[number];
 
 export interface ActingProposal {
@@ -53,7 +53,8 @@ export type ProposalDestination =
   | { pane:"delivery"; bid:string; section:"reading" }
   | { pane:"director"; chapter:string; bid?:string; batch:false }
   | { pane:"director"; chapter:string; batch:true; selectedIds:string[] }
-  | { pane:"compare"; bid:string; take:number };
+  | { pane:"compare"; bid:string; take:number }
+  | { pane:"prosody"; bid:string };
 export function proposalDestination(project: SpeechProject, row: ActingProposal): ProposalDestination | undefined {
   const chapter = project.chapters.find(ch => ch.id === row.chapter);
   const block = (chapter ? chapter.blocks : project.chapters.flatMap(ch => ch.blocks)).find(b => b.id === row.bid && !b.hidden);
@@ -70,6 +71,11 @@ export function proposalDestination(project: SpeechProject, row: ActingProposal)
   }
   if (chapter) return {pane:"director",chapter:chapter.id,bid:block?.id,batch:false};
   if (!block) return;
+  if (row.mode === "prosody") {
+    const reference = block.approved_take ?? block.active;
+    return block.takes.some(take => take.n === reference && take.text === block.text) &&
+      block.takes.some(take => take.n !== reference && take.text === block.text) ? {pane:"prosody",bid:block.id} : undefined;
+  }
   if (row.mode === "reading") {
     if (block.review === "approved" || block.approved_take != null || block.pinned != null) return;
     return {pane:"delivery",bid:block.id,section:"reading"};

@@ -27,6 +27,14 @@ Tout tourne **sur votre machine** : ni cloud ni abonnement ; vos textes, enregis
 
 C’est une **application entièrement native** : ni Python embarqué, ni torch, ni wheels CUDA. Tout le studio est **Rust + moteurs natifs C++ (GGUF/ONNX) sur CUDA, Vulkan ou Metal**. Les modèles, les moteurs, les bibliothèques CUDA et VC++ et ffmpeg sont **téléchargés par l’application elle-même** au premier lancement, et un modèle qu’un autre studio de l’auteur possède déjà est repris au lieu d’être retéléchargé. **L’application est conçue et testée pour les cartes NVIDIA** ; pour le reste, voir *Ce qui tourne où*.
 
+### Outils de jeu expérimentaux
+
+Dans un projet Parole, cliquez avec le bouton droit sur un espace vide du bloc ou le nom du locuteur, puis choisissez **Comment lire…**. Les curseurs ouvrent les paramètres du bloc. Dans la fenêtre de jeu, le style règle l’interprétation générale ; la réplique exacte vérifie la même réplique (russe ou chinois mandarin). La conversion de voix est distincte et indisponible.
+
+Dans les versions dotées du nouveau réglage, activez **Paramètres → Langue et sons → Mode de jeu expérimental**, puis redémarrez. L’option est désactivée par défaut. La preview.8 publiée utilise encore les [options de démarrage](docs/USER-GUIDE.md#experimental-acting-tools).
+
+**Test du moteur :** Dans les versions avec [choix du jeu de phrases](docs/USER-GUIDE.md#test-an-engine-on-hard-phrases), la liste russe par défaut reste disponible à côté de nouveaux jeux en russe et en mandarin. Pour vérifier les mots en mandarin, choisissez dans les paramètres un modèle installé compatible, comme CrisperWhisper ; le test ne changera pas automatiquement de modèle si GigaAM v4 est sélectionné. **Comparer le texte reconnu**, dans le rapport de qualité, montre les substitutions enregistrées même pour les prises qui ont passé le contrôle. Écoutez pour vérifier la prononciation et le jeu.
+
 ## Pour les agents IA
 
 Tant que Speech Studio est ouvert, il sert MCP sur `http://127.0.0.1:8797/mcp` : un agent comme Claude Code, Claude Desktop, Cursor ou Codex fait tout ce que fait la fenêtre, avec le même code — fait parler un texte dans un fichier en un seul appel, crée et modifie des projets bloc par bloc, attribue des voix aux personnages, conçoit une voix d’après une description, transcrit et vérifie des enregistrements, exporte des livres audio avec chapitres et sous-titres. Dans Paramètres, **Agent IA (MCP)** indique si un agent est connecté et quoi coller dans le client. La seule chose qu’un agent ne peut pas faire, c’est allumer le micro : Live, un enregistrement et le test du micro ne démarrent que sur votre propre clic ou touche.
@@ -225,11 +233,11 @@ Sur une machine NVIDIA, la seule chose à installer à la main est un **[pilote 
 
 ## Outils expérimentaux de jeu vocal
 
-Dans une version qui intègre cet éditeur, démarrez le serveur local avec `SPEECH_STUDIO_ACTING=1`. Il est désactivé par défaut. **Comment parler…** ouvre les essais de style ; la **revue de direction** donne accès aux scènes et aux essais par chapitre. Un exemple de style ne clone pas la voix et ne remplace pas le texte. Le son de session est temporaire ; le conserver dans le projet exige une action distincte et vérifiée.
+Le mode de jeu est désactivé par défaut. Consultez [comment l’activer dans votre version](docs/USER-GUIDE.md#experimental-acting-tools). **Comment lire…** ouvre les essais de style. La **revue de direction** donne accès aux scènes et aux essais par chapitre. Un exemple de style ne clone pas la voix et ne remplace pas le texte. Le son de session est temporaire ; le conserver dans le projet exige une action distincte et vérifiée.
 
 Un lot accepte jusqu’à 32 blocs sélectionnés. Vérifiez les limites et les pertes, puis lancez explicitement les lignes cochées. L’annulation interrompt les générations suivantes ; les essais déjà enregistrés restent écoutables. Ni le lot ni la comparaison à l’aveugle ne valident automatiquement une prise.
 
-L’option expérimentale **Jouer cette réplique** exige aussi `SPEECH_STUDIO_ACTING_LINE=1` et une version qui inclut ce pilote. Choisissez explicitement un profil de lecture russe ou chinois. Les échantillons de session peuvent être vérifiés et, si disponible, écoutés en privé sans enregistrer de prise. Pour produire une prise candidate enregistrée, conservez l’enregistrement du projet puis rouvrez-le. Ce n’est pas une conversion de voix. Le [guide de jeu vocal](docs/USER-GUIDE.md#experimental-acting-tools) détaille la conservation, la validation et les limites des modèles.
+**Jouer cette réplique** est disponible dans les versions qui incluent les outils expérimentaux de réplique. Choisissez explicitement un profil de lecture russe ou chinois. Les échantillons de session peuvent être vérifiés et, si disponible, écoutés en privé sans enregistrer de prise. Pour produire une prise candidate enregistrée, conservez l’enregistrement du projet puis rouvrez-le. Ce n’est pas une conversion de voix. Le [guide de jeu vocal](docs/USER-GUIDE.md#experimental-acting-tools) détaille la conservation, la validation et les limites des modèles.
 
 > Sous Windows, la version portable conserve les données à côté de l’EXE et nécessite un dossier accessible en écriture. La version installée utilise aussi le dossier de l’application s’il est accessible en écriture ; sinon, elle utilise `%LOCALAPPDATA%\Speech Studio`. Sous Linux, les données sont dans `~/.local/share/speech-studio` ; sous macOS, dans `~/Library/Application Support/Speech Studio`.
 
