@@ -1005,7 +1005,7 @@ pub(in crate::speech) fn candidate(
         request,
         accepted_losses,
         |req| render::native(p, d, req),
-        |project, b, t, path| {
+        |project, b, t, path, reviewed| {
             render::check(
                 p,
                 d,
@@ -1014,6 +1014,7 @@ pub(in crate::speech) fn candidate(
                 t,
                 path,
                 d.line.is_some() || request.check.unwrap_or(false),
+                reviewed,
             )
         },
     )
@@ -1056,7 +1057,7 @@ pub(in crate::speech) fn session_candidate(
         request,
         accepted_losses,
         |req| render::native(p, d, req),
-        |project, b, t, path| render::check(p, d, project, b, t, path, true),
+        |project, b, t, path, reviewed| render::check(p, d, project, b, t, path, true, reviewed),
     )
 }
 
@@ -1073,6 +1074,7 @@ fn execute_session(
         &Block,
         &Take,
         &Path,
+        Option<&line::CheckedPause<'_>>,
     ) -> Result<crate::audio::qc::Check, String>,
 ) -> Result<SessionAudition, String> {
     use std::io::Read;
@@ -1179,6 +1181,7 @@ fn render_arm(
         &Block,
         &Take,
         &Path,
+        Option<&line::CheckedPause<'_>>,
     ) -> Result<crate::audio::qc::Check, String>,
 ) -> Result<(Take, Fit, PathBuf, Option<String>), String> {
     d.live()?;
@@ -1191,7 +1194,7 @@ fn render_arm(
     take.bytes = std::fs::metadata(&tmp).map_err(|e| e.to_string())?.len();
     let (now, rev) = storage::load_with_revision(&p.workspace, pid)?;
     d.verify(p, pid, bid, &now, rev)?;
-    let mut checked = check(project, b, &take, &tmp)?;
+    let mut checked = check(project, b, &take, &tmp, None)?;
     let mut timing = None;
     if let Some(line) = &arm.line {
         let original = samples.len();
@@ -1210,7 +1213,19 @@ fn render_arm(
             take.bytes = std::fs::metadata(&final_wav)
                 .map_err(|e| e.to_string())?
                 .len();
-            checked = check(project, b, &take, &final_wav)?;
+            // A dry/neutral pass, generic recheck or historical take never
+            // receives pause authority. Revalidate the sealed source after
+            // encoding and again after final recognition, before publication.
+            if !std::ptr::eq(arm, d) {
+                return Err(stale());
+            }
+            let (now, rev) = storage::load_with_revision(&p.workspace, pid)?;
+            d.verify(p, pid, bid, &now, rev)?;
+            let reviewed = line.checked_pause(&take, &final_wav, &measurements, &checked)?;
+            checked = check(project, b, &take, &final_wav, Some(&reviewed))?;
+            reviewed.verify_output(&take, &final_wav)?;
+            let (now, rev) = storage::load_with_revision(&p.workspace, pid)?;
+            d.verify(p, pid, bid, &now, rev)?;
             std::fs::remove_file(&tmp)
                 .map_err(|e| render::stage(e.to_string(), "acting_store_failed"))?;
             std::fs::rename(&final_wav, &tmp)
@@ -1243,6 +1258,7 @@ fn execute(
         &Block,
         &Take,
         &Path,
+        Option<&line::CheckedPause<'_>>,
     ) -> Result<crate::audio::qc::Check, String>,
 ) -> Result<Value, String> {
     if d.is_private_session() {

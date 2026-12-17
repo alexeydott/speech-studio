@@ -99,7 +99,7 @@ impl Setup {
             &request(d),
             &d.plan.losses,
             run,
-            |_, _, _, _| {
+            |_, _, _, _, _| {
                 Ok(crate::audio::qc::Check {
                     passed: true,
                     text_checked: true,
@@ -355,7 +355,7 @@ fn during_qc_a_concurrent_edit_survives_and_no_file_is_published() {
         &request(&d),
         &d.plan.losses,
         backend,
-        |_, _, _, _| {
+        |_, _, _, _, _| {
             storage::edit(&s.p.workspace, &s.pid, |p| {
                 p.block_mut("b17").unwrap().direction = "manual".into()
             })?;
@@ -585,7 +585,7 @@ fn rejected_confirmations_and_failed_qc_never_apply() {
         &wrong,
         &d.plan.losses,
         |_| panic!("must stop before host"),
-        |_, _, _, _| unreachable!()
+        |_, _, _, _, _| unreachable!()
     )
     .is_err());
     let result = execute(
@@ -596,7 +596,7 @@ fn rejected_confirmations_and_failed_qc_never_apply() {
         &request(&d),
         &d.plan.losses,
         backend,
-        |_, _, _, _| Ok(crate::audio::qc::Check::default()),
+        |_, _, _, _, _| Ok(crate::audio::qc::Check::default()),
     )
     .unwrap();
     assert_eq!(result["qc"], "failed");
@@ -715,7 +715,7 @@ fn ending_editor_lease_stops_qc_publication_and_activation() {
         &request(&d),
         &d.plan.losses,
         backend,
-        |_, _, _, _| {
+        |_, _, _, _, _| {
             lease.store(true, Ordering::Release);
             Ok(crate::audio::qc::Check {
                 passed: true,
@@ -757,7 +757,7 @@ fn pair_honors_budget_shared_reference_first_use_and_managed_neutral() {
             &invalid,
             &d.plan.losses,
             |_| panic!("invalid budget"),
-            |_, _, _, _| unreachable!()
+            |_, _, _, _, _| unreachable!()
         )
         .is_err());
     }
@@ -1066,7 +1066,7 @@ fn reviewed_line_uses_character_voice_and_publishes_measured_timing() {
             synth.samples[SR as usize / 5..SR as usize / 3].fill(0.);
             Ok(synth)
         },
-        |_, _, _, _| {
+        |_, _, _, _, _| {
             let shift = checks > 0;
             checks += 1;
             Ok(crate::audio::qc::Check {
@@ -1099,6 +1099,195 @@ fn reviewed_line_uses_character_voice_and_publishes_measured_timing() {
     alive.store(false, Ordering::Release);
     assert!(s.use_first(&d).is_err());
     assert!(block(&s.load(), "b17").unwrap().active.is_none());
+}
+
+#[test]
+fn reviewed_line_qc_allows_only_the_fresh_inserted_boundary() {
+    use crate::{app::recognition::Heard, audio::flags::Features, voices::ref_pick::Word};
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+
+    for case in [
+        "exact",
+        "wrong",
+        "oversized",
+        "dry_long_pause",
+        "stale",
+        "changed_output",
+        "changed_reading",
+        "changed_cut",
+        "out_of_bounds",
+    ] {
+        let (s, mut opts, _, sample_bytes, receipt, _) = line_fixture(Storage::Project);
+        opts.binding.pauses = Some(vec![Pause {
+            after: receipt.anchors[0].after,
+            ms: if case == "out_of_bounds" { 2001 } else { 2000 },
+        }]);
+        let alive = Arc::new(AtomicBool::new(true));
+        let witness = alive.clone();
+        let proof = LineProof {
+            evidence: Arc::new(LineReviewEvidence::from_server_review(receipt).unwrap()),
+            audio: Arc::new(move |_, _, sample| {
+                if !witness.load(Ordering::Acquire) {
+                    return Err(stale());
+                }
+                storage::check_wav(sample, &sample_bytes)?;
+                Ok(sample.audio.clone())
+            }),
+        };
+        let rev = crate::app::revision(&s.pid);
+        let prepared = preview_line(&s.p, &s.pid, "b17", rev, opts, proof);
+        if case == "out_of_bounds" {
+            assert!(prepared.is_err());
+            continue;
+        }
+        let d = prepared.unwrap();
+        let mut req = request(&d);
+        req.performance.route = Route::TtsLine;
+        let spoken = TEXT
+            .split_whitespace()
+            .map(|s| s.trim_end_matches(',').to_owned())
+            .collect::<Vec<_>>();
+        let mut checks = 0;
+        let answer = execute(
+            &s.p,
+            &s.pid,
+            "b17",
+            &d,
+            &req,
+            &d.plan.losses,
+            |req| {
+                let mut s = backend(req)?;
+                s.samples = vec![0.2; 3 * SR as usize];
+                s.samples[SR as usize / 5..SR as usize / 3].fill(0.);
+                Ok(s)
+            },
+            |_, _, take, path, reviewed| {
+                checks += 1;
+                assert_eq!(checks == 2, reviewed.is_some());
+                let mut delta = (take.duration - 3.).max(0.);
+                if case == "oversized" && reviewed.is_some() {
+                    delta += 0.4;
+                }
+                let boundary = if case == "wrong" && reviewed.is_some() {
+                    1
+                } else {
+                    0
+                };
+                let words: Vec<_> = spoken
+                    .iter()
+                    .enumerate()
+                    .map(|(i, w)| {
+                        let start = if i == 0 {
+                            0.
+                        } else {
+                            (i as f64 - 1.) * 0.35 + 1. / 3.
+                        } + if i > boundary { delta } else { 0. };
+                        Word {
+                            word: w.clone(),
+                            start,
+                            end: start + 0.2,
+                        }
+                    })
+                    .collect();
+                let features = Features {
+                    speech_end_s: words.last().unwrap().end,
+                    max_pause_s: if reviewed.is_some() { 2. } else { 0.15 },
+                    ..Default::default()
+                };
+                let mut flags = crate::audio::flags::flags(
+                    &features,
+                    &["long_pause".into()],
+                    &take.spoken,
+                    Default::default(),
+                    Default::default(),
+                );
+                assert_eq!(flags.iter().any(|s| s == "long_pause"), reviewed.is_some());
+                flags.push("quiet".into());
+                let heard = || Heard {
+                    text: TEXT.into(),
+                    words: words.clone(),
+                };
+                let legacy = qc_shared::heard_check(
+                    take,
+                    &take.spoken,
+                    &take.text,
+                    "ru",
+                    "ru",
+                    "strict",
+                    heard(),
+                    Some(&features),
+                )?;
+                // The shared legacy path still sees the long gap and does not
+                // treat the aggregate inserted-silence record as authority.
+                assert_eq!(legacy.issues.iter().any(|s| s == "gap"), reviewed.is_some());
+                let mut swapped = take.clone();
+                if reviewed.is_some() {
+                    match case {
+                        "stale" => {
+                            alive.store(false, Ordering::Release);
+                        }
+                        "changed_output" => {
+                            fs::write(path, b"changed").map_err(|e| e.to_string())?;
+                        }
+                        "changed_reading" => swapped.spoken.push('x'),
+                        "changed_cut" => swapped.cut = Some([0., 3.]),
+                        _ => {}
+                    }
+                }
+                let mut q = qc_shared::heard_check_with_reviewed_gaps(
+                    take,
+                    &take.spoken,
+                    &take.text,
+                    "ru",
+                    "ru",
+                    "strict",
+                    heard(),
+                    Some(&features),
+                    |words| {
+                        reviewed.map_or_else(
+                            || Ok(Vec::new()),
+                            |r| r.gap_allowances(&swapped, path, words, &mut flags),
+                        )
+                    },
+                )?;
+                if reviewed.is_some() {
+                    assert_eq!(
+                        q.issues.iter().any(|s| s == "gap"),
+                        matches!(case, "wrong" | "oversized")
+                    );
+                    assert_eq!(
+                        flags.iter().any(|s| s == "long_pause"),
+                        matches!(case, "wrong" | "oversized" | "dry_long_pause")
+                    );
+                }
+                assert!(flags.iter().any(|s| s == "quiet"));
+                let suspects = qc_shared::sound_check(&mut q, &take.spoken, &features, flags);
+                qc_shared::acting_suspects(&mut q, &take.spoken, "ru", suspects, None)?;
+                if reviewed.is_none() && case == "dry_long_pause" {
+                    // Earlier dry QC had an existing suspect reviewed by two
+                    // recognizers. Do not clear it with the edit alone.
+                    q.notes.push("long_pause".into());
+                }
+                Ok(q)
+            },
+        );
+        assert_eq!(checks, 2, "{case}");
+        let p = s.load();
+        let b = block(&p, "b17").unwrap();
+        assert!(b.active.is_none() && b.approved_take.is_none());
+        if case == "exact" {
+            assert!(answer.is_ok(), "{answer:?}");
+            assert_eq!(b.takes.len(), 1);
+            assert!(b.takes[0].qc.as_ref().unwrap().ok());
+        } else {
+            assert!(answer.is_err(), "{case}");
+            assert!(b.takes.is_empty());
+            assert_eq!(crate::app::revision(&s.pid), rev);
+        }
+    }
 }
 
 fn history_setup() -> (Setup, u32, String, u64) {
@@ -1370,7 +1559,7 @@ fn session_job(
         &req,
         &d.plan.losses,
         &mut synth,
-        |_, _, _, _| {
+        |_, _, _, _, _| {
             after(checks);
             let shift = checks > 0;
             checks += 1;

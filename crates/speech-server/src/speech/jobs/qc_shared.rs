@@ -16,15 +16,45 @@ pub(super) fn heard_check(
     language: &str,
     normalization_language: &str,
     strictness: &str,
+    heard: Heard,
+    sound: Option<&Features>,
+) -> Result<Check, String> {
+    heard_check_with_reviewed_gaps(
+        take,
+        spoken,
+        written,
+        language,
+        normalization_language,
+        strictness,
+        heard,
+        sound,
+        |_| Ok(Vec::new()),
+    )
+}
+
+pub(super) fn heard_check_with_reviewed_gaps(
+    take: &Take,
+    spoken: &str,
+    written: &str,
+    language: &str,
+    normalization_language: &str,
+    strictness: &str,
     mut heard: Heard,
     sound: Option<&Features>,
+    check_gaps: impl FnOnce(&[crate::voices::ref_pick::Word]) -> Result<Vec<f64>, String>,
 ) -> Result<Check, String> {
     place_checked_words(take, &mut heard.words);
     let (expected, said) = qc::said_alike(spoken, &heard.text, normalization_language)?;
     let mut check = qc::check(&expected, &said, strictness, language);
     check.heard = heard.text;
     let pauses = timing_pauses(take, written, &expected, language, &heard.words);
-    check.issues = qc::timing_issues(&heard.words, used_sound_end(take, sound), &pauses);
+    let reviewed = check_gaps(&heard.words)?;
+    let end = used_sound_end(take, sound);
+    check.issues = if reviewed.is_empty() {
+        qc::timing_issues(&heard.words, end, &pauses)
+    } else {
+        qc::timing_issues_with_reviewed_gaps(&heard.words, end, &pauses, &reviewed)
+    };
     if qc::repeated(
         &qc::normalize_in(&expected, language),
         &qc::normalize_in(&said, language),

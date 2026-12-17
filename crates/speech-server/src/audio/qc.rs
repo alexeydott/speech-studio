@@ -199,6 +199,16 @@ pub fn repeated(expected: &[String], heard: &[String]) -> bool {
 /// — пауза, заданная текстом после каждого услышанного слова (разметкой или многоточием): recognition gives a written
 /// pause to the word before it, so only that word may sound longer by it.
 pub fn timing_issues(words: &[crate::voices::ref_pick::Word], speech_end: f64, pause_after: &[f64]) -> Vec<String> {
+    timing_issues_with_reviewed_gaps(words, speech_end, pause_after, &[])
+}
+
+/// A verified acting-line edit may relieve only a gap, not stretching or the tail.
+pub(crate) fn timing_issues_with_reviewed_gaps(
+    words: &[crate::voices::ref_pick::Word],
+    speech_end: f64,
+    pause_after: &[f64],
+    reviewed_gap_after: &[f64],
+) -> Vec<String> {
     let pause_at = |j: usize| pause_after.get(j).copied().unwrap_or(0.0).max(0.0);
     let mut issues = Vec::new();
     let Some(last) = words.last() else { return issues };
@@ -214,7 +224,10 @@ pub fn timing_issues(words: &[crate::voices::ref_pick::Word], speech_end: f64, p
     }) {
         issues.push("stretched".to_string());
     }
-    if words.windows(2).enumerate().any(|(j, w)| w[1].start - w[0].end > GAP_SECS + pause_at(j)) {
+    if words.windows(2).enumerate().any(|(j, w)| {
+        let reviewed = reviewed_gap_after.get(j).copied().unwrap_or(0.0);
+        w[1].start - w[0].end > GAP_SECS + pause_at(j).max(reviewed)
+    }) {
         issues.push("gap".to_string());
     }
     issues

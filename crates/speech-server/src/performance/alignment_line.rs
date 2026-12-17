@@ -300,13 +300,27 @@ impl Comparison {
 
     /// Gap at two distinct adjacent recognized words. An ASR word may cover
     /// multiple lexical units; that does not establish an internal gap.
-    pub(crate) fn gap(&self, after: u32) -> Result<[f64; 2], Status> {
+    fn gap_words(&self, after: u32) -> Result<(usize, usize), Status> {
         if !self.exact() || self.boundaries.get(after as usize) != Some(&true) {
             return Err(Inapplicable);
         }
         let i = self.changes.iter().rposition(|c| c.source.is_some_and(|s| s[1] == after)).ok_or(Inapplicable)?;
         let left = self.changes[i].word.ok_or(Invalid)?;
         let right = self.changes.get(i + 1).and_then(|c| c.word).filter(|&x| x != left).ok_or(Inapplicable)?;
+        Ok((left, right))
+    }
+
+    /// A timing allowance can change only one actual adjacent ASR word gap.
+    pub(crate) fn adjacent_gap_index(&self, after: u32) -> Result<usize, Status> {
+        let (left, right) = self.gap_words(after)?;
+        if left.checked_add(1) != Some(right) {
+            return Err(Inapplicable);
+        }
+        Ok(left)
+    }
+
+    pub(crate) fn gap(&self, after: u32) -> Result<[f64; 2], Status> {
+        let (left, right) = self.gap_words(after)?;
         let gap = [self.times[left][1], self.times[right][0]];
         if gap[1] < gap[0] { return Err(Inapplicable); }
         Ok(gap)

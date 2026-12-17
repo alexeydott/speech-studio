@@ -15,6 +15,100 @@ pub(super) struct PauseMeasurement {
     pub dry_ms: u32,
     pub inserted_ms: u32,
     pub final_ms: Option<u32>,
+    #[serde(skip)]
+    inserted_frames: Option<[usize; 2]>,
+}
+
+const PAUSE_LIMIT_MS: u32 = 2000;
+const TOTAL_LIMIT_MS: u32 = 4000;
+const ASR_TOLERANCE_MS: f64 = 100.;
+
+/// Ephemeral proof for the exact, newly staged output of an already verified line.
+/// It is never persisted on a Take and is not accepted from a request or archive.
+pub(super) struct CheckedPause<'a> {
+    line: &'a Line,
+    measured: &'a [PauseMeasurement],
+    output_hash: String,
+    reading_and_cut: String,
+    dry_long_pause: bool,
+}
+
+impl<'a> CheckedPause<'a> {
+    pub(super) fn verify_output(&self, take: &Take, path: &Path) -> Result<(), String> {
+        if self.reading_and_cut != Self::key(take)? || self.output_hash != source::hash(path)? {
+            return Err(stale());
+        }
+        Ok(())
+    }
+
+    fn key(take: &Take) -> Result<String, String> {
+        if take.cut.is_some()
+            || take.source != "acting_candidate"
+            || !take.duration.is_finite()
+            || take.duration <= 0.
+        {
+            return Err(stale());
+        }
+        key(&(&take.key, &take.text, &take.spoken, take.cut, take.duration))
+    }
+
+    pub(super) fn gap_allowances(
+        &self,
+        take: &Take,
+        path: &Path,
+        words: &[crate::voices::ref_pick::Word],
+        acoustic_flags: &mut Vec<String>,
+    ) -> Result<Vec<f64>, String> {
+        self.verify_output(take, path)?;
+        let heard: Vec<_> = words
+            .iter()
+            .map(|w| (w.word.clone(), w.start, w.end))
+            .collect();
+        let span = Some([0., take.duration]);
+        let Ok(comparison) = line::compare(&self.line.projection, &heard, span, span) else {
+            return Ok(Vec::new());
+        };
+        let mut allowed = vec![0.0; words.len()];
+        let mut unmatched = self
+            .measured
+            .iter()
+            .filter(|m| m.inserted_frames.is_some())
+            .count();
+        for m in self.measured {
+            let Some([start, end]) = m.inserted_frames else {
+                continue;
+            };
+            let Ok(i) = comparison.adjacent_gap_index(m.after) else {
+                continue;
+            };
+            let Ok([a, b]) = comparison.gap(m.after) else {
+                continue;
+            };
+            let actual_ms = (b - a) * 1000.;
+            // Allow only the residual actually inserted in this one gap. A long
+            // silence somewhere else (or even an overshoot here) is still a defect.
+            let tolerance_s = ASR_TOLERANCE_MS / 1000.;
+            let sr = f64::from(SR);
+            if (actual_ms - f64::from(m.target_ms)).abs() <= ASR_TOLERANCE_MS
+                && a <= start as f64 / sr + tolerance_s
+                && b >= end as f64 / sr - tolerance_s
+            {
+                if allowed[i] != 0.0 {
+                    return Ok(Vec::new());
+                }
+                allowed[i] = (end - start) as f64 / sr;
+                unmatched -= 1;
+            }
+        }
+        // The dry and final audio differ only by these insertions. If every
+        // interval is confirmed at its exact boundary and dry QC didn't raise
+        // this suspect, only the edit caused the final longest-quiet-run flag.
+        // Never clear a pre-existing suspect or any other acoustic flag.
+        if unmatched == 0 && !self.dry_long_pause {
+            acoustic_flags.retain(|flag| flag != "long_pause");
+        }
+        Ok(allowed)
+    }
 }
 
 pub(super) fn apply(
@@ -36,6 +130,9 @@ pub(super) fn apply(
     let mut last = 0;
     let mut total = 0;
     for goal in goals {
+        if goal.ms == 0 || goal.ms > PAUSE_LIMIT_MS {
+            return Err(unsupported());
+        }
         let [a, b] = comparison
             .gap(goal.after)
             .map_err(|s| fail(s, Reason::AmbiguousRange))?
@@ -45,7 +142,7 @@ pub(super) fn apply(
         }
         last = b;
         let need = (goal.ms as usize * SR as usize / 1000).saturating_sub(b - a);
-        if need > 0 {
+        let inserted_frames = if need > 0 {
             // Refuse to cut breath/noise tails or fabricate a boundary using ASR alone.
             let quiet = SR as usize / 50;
             let start = a + quiet;
@@ -58,18 +155,23 @@ pub(super) fn apply(
                 .position(|v| v.iter().all(|x| x.abs() <= 0.0001))
                 .map(|i| start + i + quiet / 2)
                 .ok_or_else(|| fail(Status::Inapplicable, Reason::AmbiguousRange))?;
+            let start = i + total;
             total += need;
-            if total > SR as usize * 4 {
+            if total > SR as usize * TOTAL_LIMIT_MS as usize / 1000 {
                 return Err(unsupported());
             }
             inserts.push((i, need));
-        }
+            Some([start, start + need])
+        } else {
+            None
+        };
         measured.push(PauseMeasurement {
             after: goal.after,
             target_ms: goal.ms,
             dry_ms: ms(b - a),
             inserted_ms: ms(need),
             final_ms: None,
+            inserted_frames,
         });
     }
     for (i, n) in inserts.into_iter().rev() {
@@ -207,7 +309,7 @@ impl LineProof {
                 .flatten()
                 .find(|x| x.after == a.after)
                 .map_or(ms, |x| x.ms);
-            if ms > 2000 {
+            if ms > PAUSE_LIMIT_MS {
                 return Err(unsupported());
             }
             if ms > 0 {
@@ -309,6 +411,59 @@ impl Line {
         }
         apply(&self.projection, &self.goals, audio, &check.timed)
     }
+    pub(super) fn checked_pause<'a>(
+        &'a self,
+        take: &Take,
+        path: &Path,
+        measured: &'a [PauseMeasurement],
+        dry: &crate::audio::qc::Check,
+    ) -> Result<CheckedPause<'a>, String> {
+        let mut total = 0u32;
+        let mut previous_end = 0;
+        if self.goals.len() != measured.len() {
+            return Err(stale());
+        }
+        for (goal, m) in self.goals.iter().zip(measured) {
+            if goal.after != m.after
+                || goal.ms != m.target_ms
+                || goal.ms == 0
+                || goal.ms > PAUSE_LIMIT_MS
+                || m.target_ms.saturating_sub(m.dry_ms).abs_diff(m.inserted_ms) > 1
+                || m.inserted_ms > PAUSE_LIMIT_MS
+                || m.final_ms.is_some()
+            {
+                return Err(stale());
+            }
+            match m.inserted_frames {
+                Some([a, b])
+                    if a >= previous_end
+                        && b > a
+                        && b as f64 <= take.duration * f64::from(SR) + 0.5
+                        && ((b - a) as f64 * 1000. / f64::from(SR)).round() as u32
+                            == m.inserted_ms =>
+                {
+                    previous_end = b;
+                }
+                None if m.inserted_ms == 0 => {}
+                _ => return Err(stale()),
+            }
+            total = total.checked_add(m.inserted_ms).ok_or_else(stale)?;
+        }
+        if total == 0 || total > TOTAL_LIMIT_MS {
+            return Err(stale());
+        }
+        Ok(CheckedPause {
+            line: self,
+            measured,
+            output_hash: source::hash(path)?,
+            reading_and_cut: CheckedPause::key(take)?,
+            dry_long_pause: dry
+                .notes
+                .iter()
+                .chain(&dry.issues)
+                .any(|flag| flag == "long_pause"),
+        })
+    }
     pub(super) fn final_check(
         &self,
         duration: f64,
@@ -326,7 +481,7 @@ impl Line {
                 .gap(g.after)
                 .map_err(|s| fail(s, Reason::AmbiguousRange))?;
             m.final_ms = Some(((b - a) * 1000.).round() as u32);
-            if (b - a) * 1000. + 100. < f64::from(g.ms) {
+            if (b - a) * 1000. + ASR_TOLERANCE_MS < f64::from(g.ms) {
                 return Err(fail(Status::Inapplicable, Reason::FailedQc));
             }
         }

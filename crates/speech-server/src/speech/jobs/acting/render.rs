@@ -152,6 +152,7 @@ pub(super) fn check(
     take: &Take,
     path: &Path,
     asr: bool,
+    reviewed: Option<&line::CheckedPause<'_>>,
 ) -> Result<Check, String> {
     let lang = d
         .plan
@@ -163,7 +164,7 @@ pub(super) fn check(
         .ok_or_else(unsupported)?;
     let prefs = &project.settings.qc;
     let spoken = &take.spoken;
-    let (features, flags) = sound_flags(
+    let (features, mut flags) = sound_flags(
         take,
         spoken,
         lang,
@@ -180,7 +181,7 @@ pub(super) fn check(
     if asr || prefs.asr_check || prefs.takes > 1 || take.alignment.is_some() {
         tts_host::make_room(&p.models_root);
         let heard = recognize(p, path, lang).map_err(|e| stage(e, "acting_asr_failed"))?;
-        qc = qc_shared::heard_check(
+        qc = qc_shared::heard_check_with_reviewed_gaps(
             take,
             spoken,
             &take.text,
@@ -189,6 +190,12 @@ pub(super) fn check(
             &prefs.strictness,
             heard,
             Some(&features),
+            |words| {
+                reviewed.map_or_else(
+                    || Ok(Vec::new()),
+                    |r| r.gap_allowances(take, path, words, &mut flags),
+                )
+            },
         )
         .map_err(|e| stage(e, "acting_qc_normalization_failed"))?;
         if non_speech(p, path).map_err(|e| stage(e, "acting_vad_failed"))? {
