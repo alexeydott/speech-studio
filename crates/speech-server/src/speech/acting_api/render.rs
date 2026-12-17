@@ -181,6 +181,7 @@ pub(super) fn prepare(
     }) {
         return Err(Error::Sample("instruction_not_native".into()));
     }
+    check_similarity(&paths.models_root, &p, &prepared)?;
     e.check()?;
     prepared.lease = Some(e.closed.clone());
     Ok(Arc::new(prepared))
@@ -253,6 +254,48 @@ fn check_components(repo: &Path, models: &Path, lang: &str) -> Result<(), Error>
     }
     Ok(())
 }
+pub(super) const MISSING_WESPEAKER: &str = "acting_wespeaker_unavailable";
+pub(super) const MISSING_SIMILARITY_REFERENCE: &str = "acting_similarity_reference_required";
+
+pub(super) fn check_wespeaker(models: &Path, enabled: bool) -> Result<(), Error> {
+    if !enabled {
+        return Ok(());
+    }
+    // Same local file as the renderer and the Settings setup marker. Do not
+    // call setup or load an ONNX session to decide whether to offer an audition.
+    let path = dub_faces::wespeaker_path(models);
+    static MARKER: std::sync::OnceLock<Option<crate::setup::Marker>> = std::sync::OnceLock::new();
+    let marker = MARKER.get_or_init(|| {
+        crate::setup::manifest()
+            .into_iter()
+            .find(|c| c.id == "wespeaker")
+            .and_then(|c| c.markers.first().copied())
+    });
+    if !marker.is_some_and(|m| {
+        m.rel.strip_prefix("models/").is_some_and(|rel| models.join(rel) == path)
+            && std::fs::metadata(&path)
+                .is_ok_and(|f| f.is_file() && m.expect > 0 && f.len() == m.expect)
+    }) {
+        return Err(Error::Unavailable(MISSING_WESPEAKER));
+    }
+    Ok(())
+}
+
+pub(super) fn check_similarity(
+    models: &Path,
+    project: &project::SpeechProject,
+    ticket: &engine::Prepared,
+) -> Result<(), Error> {
+    require_similarity(models, project.settings.qc.similarity, ticket.has_similarity_reference())
+}
+
+fn require_similarity(models: &Path, enabled: bool, reference: bool) -> Result<(), Error> {
+    if enabled && !reference {
+        return Err(Error::Sample(MISSING_SIMILARITY_REFERENCE.into()));
+    }
+    check_wespeaker(models, enabled)
+}
+
 pub(super) fn check_installed(
     paths: &crate::speech::SpeechPaths,
     plan: &PerformancePlan,
@@ -375,7 +418,8 @@ pub(super) async fn worker(
     let checked_state = st.clone();
     let admission_editor = e.clone();
     let paths = blocking(move || {
-        current(&checked_state, &expected)?;
+        let project = current(&checked_state, &expected)?;
+        check_similarity(&paths.models_root, &project, &selected)?;
         check_installed(&paths, &selected.plan)?;
         if private {
             let bid = &selected.plan.snapshot.block_id;
@@ -415,6 +459,12 @@ pub(super) async fn worker(
         if !live {
             return Err("acting_conflict".into());
         }
+        let project = current(&st, &s).map_err(|_| "acting_conflict")?;
+        check_similarity(&paths.models_root, &project, &ticket).map_err(|error| match error {
+            Error::Sample(code) => code,
+            Error::Unavailable(code) => code.into(),
+            _ => "acting_conflict".into(),
+        })?;
         if batch.is_some() || private {
             check_installed(&paths, &ticket.plan).map_err(|_| "acting_components_unavailable")?;
         }
@@ -683,6 +733,69 @@ pub(super) fn evidence(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn similarity_precedes_admission_for_clones_presets_and_private_line() {
+        for (preset, private, enabled, expected) in [
+            (false, false, true, MISSING_WESPEAKER),
+            (true, false, true, MISSING_SIMILARITY_REFERENCE),
+            (false, true, true, MISSING_WESPEAKER),
+            (false, false, false, "acting_asr_unavailable"),
+            (true, false, false, "acting_asr_unavailable"),
+        ] {
+            let (_dir, st, pid, mut prepared, req) =
+                engine::tests::similarity_fixture(preset, private, enabled);
+            assert_eq!(prepared.has_similarity_reference(), !preset);
+            let editor = Arc::new(Editor::new(Capture::new(), true));
+            let scope = Scope { pid, owner: editor.nonce, expected_revision: req.expected_revision };
+            let bid = prepared.plan.snapshot.block_id.clone();
+            let id = prepared.plan.id.clone();
+            let losses = prepared.plan.losses.clone();
+            prepared.lease = Some(editor.closed.clone());
+            let ticket = Arc::new(prepared);
+            *editor.ticket.lock().unwrap() = Some(ticket.clone());
+            if private {
+                editor.audition.lock().unwrap().arm(super::super::audition::CandidateLease::new(
+                    scope.clone(), bid.clone(), id.clone(), Arc::new(AtomicBool::new(true)), || true,
+                ));
+            }
+            let result = worker(st.clone(), editor.clone(), scope.clone(), ticket.clone(), req, losses, None).await;
+            match result {
+                Err(Error::Unavailable(actual)) => assert_eq!(actual, expected),
+                Err(Error::Sample(actual)) => assert_eq!(actual, expected),
+                Err(other) => panic!("unexpected admission error {other:?}"),
+                Ok(_) => panic!("must not create a render job"),
+            }
+            assert!(editor.budget.lock().unwrap().blocks.is_empty());
+            assert!(Arc::ptr_eq(editor.ticket.lock().unwrap().as_ref().unwrap(), &ticket));
+            if private {
+                let mut slot = editor.audition.lock().unwrap();
+                let lease = slot.lookup(&scope, &bid, Some(&id)).unwrap();
+                // Still consumable exactly once: preflight did not spend it.
+                slot.consume(&scope, &lease).unwrap();
+                assert!(slot.consume(&scope, &lease).is_err());
+            }
+            assert!(st.jobs.list(None).await.is_empty());
+        }
+    }
+
+    #[test]
+    fn we_speaker_marker_is_checked_in_the_effective_models_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let models = dir.path().join("custom-model-root");
+        let path = dub_faces::wespeaker_path(&models);
+        let marker = crate::setup::manifest().into_iter()
+            .find(|c| c.id == "wespeaker").unwrap().markers[0];
+        let set_len = |n| std::fs::File::create(&path).unwrap().set_len(n).unwrap();
+        assert!(require_similarity(&models, false, false).is_ok());
+        assert!(!models.exists());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        set_len(marker.expect - 1);
+        assert!(matches!(require_similarity(&models, true, true), Err(Error::Unavailable(MISSING_WESPEAKER))));
+        set_len(marker.expect);
+        assert!(require_similarity(&models, true, true).is_ok());
+        assert!(matches!(require_similarity(&models, true, false), Err(Error::Sample(code)) if code == MISSING_SIMILARITY_REFERENCE));
+    }
+
     #[test]
     fn missing_local_recognizer_fails_without_setup_or_renderer() {
         let root = tempfile::tempdir().unwrap();

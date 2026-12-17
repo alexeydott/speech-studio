@@ -299,6 +299,14 @@ pub(in crate::speech) struct Prepared {
     added: Option<String>,
 }
 
+impl Prepared {
+    /// The rendered request uses this pinned clip, not the editor's
+    /// demonstration, a voice name, or a historical take selected in the UI.
+    pub(in crate::speech) fn has_similarity_reference(&self) -> bool {
+        self.clip.is_some() && self.neutral.as_ref().is_none_or(|d| d.clip.is_some())
+    }
+}
+
 fn bind(p: &mut SpeechProject, b: &BlockBinding, link: bool) -> Result<(), String> {
     let bindings = p
         .performance

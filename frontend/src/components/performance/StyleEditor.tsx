@@ -9,6 +9,7 @@ import type { ActingScope, AuditionPair, StyleEdit, StylePreview } from "../../l
 import type { Source, StyleRevision } from "../../lib/performance/types";
 import { fromSelection } from "../../lib/performance/ranges";
 import { errorText } from "../../lib/voices";
+import { actingError } from "../../lib/performance/errors";
 import type { Block } from "../../lib/speech";
 import { byPerson, PERSON_ONLY } from "../../lib/person";
 import SampleCapture from "./SampleCapture";
@@ -310,7 +311,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
       </section>}
       <button {...help.control("style")} type="button" className={control} disabled={!canPreviewReference || (edit.mode === "explicit" && (!selected || (!!edit.axesOff?.length && edit.axesOff.length === Object.keys(selected.features).length)))} {...(explicitReference ? PERSON_ONLY : {})} onClick={e => { if (!explicitReference || byPerson(e)) void run("preview"); }}>{t("styleEditor.preview")}</button>
       {preview && plan && <>
-        {manual && <p role="status">{t("styleEditor.manualPlan")} {manual.reason}</p>}
+        {manual && <p role="status">{t("styleEditor.manualPlan")} {actingError(manual.reason) ?? manual.reason}</p>}
         {rendered && languages && <>
         {paired && <>
           <p>{t("actingPair.maxRenders")}</p>

@@ -144,6 +144,9 @@ pub(super) fn plan(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<Va
                 Err(error) if reference.is_some() => return Err(error),
                 Err(Error::Conflict) => return Err(Error::Conflict),
                 Err(Error::Sample(code)) => reason = code,
+                Err(Error::Unavailable(render::MISSING_WESPEAKER)) => {
+                    reason = render::MISSING_WESPEAKER.into()
+                }
                 Err(_) => reason = "acting_unavailable".into(),
             }
         }

@@ -903,7 +903,26 @@ fn line_fixture(
     LineReviewReceipt,
     Projection,
 ) {
+    line_fixture_with_similarity(mode, false)
+}
+
+fn line_fixture_with_similarity(
+    mode: Storage,
+    similarity: bool,
+) -> (
+    Setup,
+    Options,
+    PerformanceSample,
+    Vec<u8>,
+    LineReviewReceipt,
+    Projection,
+) {
     let s = setup("qwen3-tts");
+    if similarity {
+        let mut p = s.load();
+        p.settings.qc.similarity = true;
+        storage::save(&s.p.workspace, &s.pid, &p).unwrap();
+    }
     let mut o = s.options();
     o.variant = "line".into();
     let l = o.binding.language_plan.as_mut().unwrap();
@@ -1517,11 +1536,19 @@ fn session_fixture() -> (
     Prepared,
     std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) {
+    session_fixture_with_similarity(false)
+}
+
+fn session_fixture_with_similarity(similarity: bool) -> (
+    Setup,
+    Prepared,
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
+) {
     use std::sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
     };
-    let (s, o, sample, bytes, receipt, _) = line_fixture(Storage::Session);
+    let (s, o, sample, bytes, receipt, _) = line_fixture_with_similarity(Storage::Session, similarity);
     let alive = Arc::new(AtomicBool::new(true));
     let a = alive.clone();
     let proof = SessionLineProof {
@@ -1539,6 +1566,34 @@ fn session_fixture() -> (
         preview_session_line(&s.p, &s.pid, "b17", crate::app::revision(&s.pid), o, proof).unwrap();
     d.lease = Some(Default::default());
     (s, d, alive)
+}
+
+pub(in crate::speech) fn similarity_fixture(
+    preset: bool,
+    private: bool,
+    enabled: bool,
+) -> (tempfile::TempDir, crate::AppState, String, Prepared, Candidate) {
+    let (s, d) = if private {
+        let (s, d, _) = session_fixture_with_similarity(enabled);
+        (s, d)
+    } else {
+        let s = setup("qwen3-tts");
+        let mut project = s.load();
+        project.settings.qc.similarity = enabled;
+        if preset {
+            project.settings.voice = Some(crate::engines::get("qwen3-tts").unwrap().presets[0].id.into());
+        }
+        storage::save(&s.p.workspace, &s.pid, &project).unwrap();
+        let d = s.preview();
+        (s, d)
+    };
+    let mut req = request(&d);
+    req.performance.route = d.plan.route;
+    let mut st = crate::AppState::new(&s.p.repo_root);
+    st.workspace = s.p.workspace;
+    st.voices_dir = s.p.voices_dir;
+    st.models_root = s.p.models_root;
+    (s._dir, st, s.pid, d, req)
 }
 
 fn session_job(

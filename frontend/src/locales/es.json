@@ -65,6 +65,8 @@
     "reviewBook": "Comparar la toma dirigida con el libro"
   },
   "actingErrors": {
+    "acting_wespeaker_unavailable": "Instala WeSpeaker en Ajustes → Modelos para comprobar la similitud de voz.",
+    "acting_similarity_reference_required": "La voz seleccionada no tiene un audio de referencia para comprobar la similitud. Elige una voz con referencia o desactiva la similitud de voz en los ajustes del proyecto.",
     "acting_asr_unavailable": "El reconocimiento local no está disponible. Comprueba el modelo y el idioma hablado.",
     "acting_asr_failed": "Falló el reconocimiento local del habla.",
     "acting_vad_unavailable": "No hay detección local de voz. Comprueba Silero VAD y el entorno de transcribe.cpp elegido.",

@@ -811,6 +811,7 @@ pub(super) fn dispatch(
         let mut prepared =
             engine::preview_session_line(&paths, &s.pid, bid, s.expected_revision, now.opts, proof)
                 .map_err(plans::failure)?;
+        render::check_similarity(&paths.models_root, &project, &prepared)?;
         render::check_installed(&paths, &prepared.plan)?;
         e.check()?;
         prepared.lease = Some(e.closed.clone());
@@ -861,8 +862,9 @@ pub(super) fn dispatch(
             Ok(actual.audio.clone())
         }),
     };
+    let paths = api::paths(st);
     let mut prepared = engine::preview_line(
-        &api::paths(st),
+        &paths,
         &s.pid,
         bid,
         s.expected_revision,
@@ -870,6 +872,7 @@ pub(super) fn dispatch(
         proof,
     )
     .map_err(plans::failure)?;
+    render::check_similarity(&paths.models_root, &project, &prepared)?;
     e.check()?;
     prepared.lease = Some(e.closed.clone());
     let mut safe = prepared.plan.clone();

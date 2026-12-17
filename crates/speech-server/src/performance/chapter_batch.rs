@@ -28,6 +28,10 @@ pub(crate) enum Blocked {
     NeedsFreshRecipe,
     BrokenLink,
     UnsupportedRoute,
+    #[serde(rename = "acting_wespeaker_unavailable")]
+    WeSpeakerUnavailable,
+    #[serde(rename = "acting_similarity_reference_required")]
+    SimilarityReferenceRequired,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]

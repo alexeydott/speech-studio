@@ -65,6 +65,8 @@
     "reviewBook": "将定向录音与作品比较"
   },
   "actingErrors": {
+    "acting_wespeaker_unavailable": "请在设置 → 模型中安装 WeSpeaker，以检查声音相似度。",
+    "acting_similarity_reference_required": "所选声音没有可用于相似度检查的参考音频。请选择带参考音频的声音，或在项目设置中关闭声音相似度检查。",
     "acting_asr_unavailable": "本地语音识别不可用。请检查模型和语音语言。",
     "acting_asr_failed": "本地语音识别失败。",
     "acting_vad_unavailable": "本地语音活动检测不可用。请检查 Silero VAD 模型和所选 transcribe.cpp 运行时。",

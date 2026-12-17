@@ -6,6 +6,7 @@ import { type BatchActions, type BatchPreview, type BatchRun, type BatchStatus, 
 import { byPerson, PERSON_ONLY } from "../../lib/person";
 import { speechApi, type SpeechProject } from "../../lib/speech";
 import { errorText } from "../../lib/voices";
+import { actingError } from "../../lib/performance/errors";
 import { reviewButton } from "../speech/directorReviewUi";
 
 const reasons = ["hidden","outside_scene","no_accepted_binding","manual","protected","before_resume","needs_fresh_recipe","broken_link","unsupported_route"] as const;
@@ -159,11 +160,13 @@ export default function BatchAuditions({ pid, project, actions, visible, onJump,
         {preview && <section className="space-y-1">
           <ul>{preview.rows.map(row => {
             const out = row.outcome;
-            const reason = out.status === "blocked" ? reasons.find(r => r === out.reason) : undefined;
+            const batchReason = out.status === "blocked" ? reasons.find(r => r === out.reason) : undefined;
+            const reason = batchReason ? t(`actingBatch.${batchReason}`)
+              : out.status === "blocked" ? actingError(out.reason) : undefined;
             return <li key={row.blockId} className="border rounded p-1">
               <p>{row.blockId} · {t(`actingBatch.${out.status}`)}{row.staleHistory && ` · ${t("actingBatch.historyStale")}`}
                 {out.status === "current" && ` · #${out.take}`}
-                {reason && ` · ${t(`actingBatch.${reason}`)}`}</p>
+                {reason && ` · ${reason}`}</p>
               {out.status === "ready" && <>
                 <ul>{out.losses.map((loss,i) => <li key={i}>{loss}</li>)}</ul>
                 <label><input {...help.control("losses")} type="checkbox" checked={approved.includes(row.blockId)} onChange={e =>

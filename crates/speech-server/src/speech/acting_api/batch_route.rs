@@ -116,6 +116,7 @@ fn inspect(
         .map(|b| (b.block_id.as_str(), b))
         .collect();
     let mut tickets = BTreeMap::new();
+    let mut qc_blocked = BTreeMap::new();
     for row in &scope.rows {
         if !matches!(
             row.outcome,
@@ -170,9 +171,21 @@ fn inspect(
         let Ok(mut ticket) = engine::preview(&paths, &s.pid, bid, s.expected_revision, opts) else {
             continue;
         };
-        if ticket.plan.route != Route::TtsStyle
-            || render::check_installed(&paths, &ticket.plan).is_err()
-        {
+        if ticket.plan.route != Route::TtsStyle {
+            continue;
+        }
+        if let Err(error) = render::check_similarity(&paths.models_root, &p, &ticket) {
+            let reason = match error {
+                Error::Unavailable(render::MISSING_WESPEAKER) => chapter::Blocked::WeSpeakerUnavailable,
+                Error::Sample(code) if code == render::MISSING_SIMILARITY_REFERENCE => {
+                    chapter::Blocked::SimilarityReferenceRequired
+                }
+                other => return Err(other),
+            };
+            qc_blocked.insert(bid, reason);
+            continue;
+        }
+        if render::check_installed(&paths, &ticket.plan).is_err() {
             continue;
         }
         ticket.lease = Some(e.closed.clone());
@@ -191,7 +204,7 @@ fn inspect(
             )
         })
         .collect();
-    let review = chapter::review(
+    let mut review = chapter::review(
         &st.workspace,
         &s.pid,
         cid,
@@ -208,6 +221,11 @@ fn inspect(
         },
     )
     .map_err(scene_error)?;
+    for row in &mut review.rows {
+        if let Some(reason) = qc_blocked.get(&row.block_id) {
+            row.outcome = (*reason).into();
+        }
+    }
     e.check()?;
     Ok((review, tickets))
 }
@@ -249,7 +267,7 @@ pub(super) async fn start(
     let actor = crate::app::current_actor();
     let st1 = st.clone();
     let s1 = s.clone();
-    blocking(move || current(&st1, &s1).map(|_| ())).await?;
+    let similarity = blocking(move || current(&st1, &s1).map(|p| p.settings.qc.similarity)).await?;
     let (proof, cancel, outcome, bid) = {
         let _live = e.live()?;
         let mut slot = e.batch.lock().map_err(|_| Error::Busy)?;
@@ -272,6 +290,9 @@ pub(super) async fn start(
                 Status::Invalid => Error::Invalid,
                 Status::Inapplicable => Error::Sample("scene_inapplicable".into()),
             })?;
+        // Only ready preview rows have a compatible pinned reference. If the
+        // model disappeared since preview, keep the pending authorization.
+        render::check_wespeaker(&st.models_root, similarity)?;
         let cancel = batch::Cancel::new();
         let outcome = Arc::new(Mutex::new(None));
         let bid = Uuid::new_v4().to_string();
@@ -361,4 +382,56 @@ pub(super) fn status(e: &Editor, v: &Value, stop: bool) -> Result<Value, Error> 
     Ok(
         json!({"running":outcome.is_none(),"outcome":*outcome,"cancel_requested":a.cancel.requested()}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn batch_similarity_blocks_only_needed_rows_and_does_not_consume_pending_start() {
+        for (preset, expected) in [
+            (false, render::MISSING_WESPEAKER),
+            (true, render::MISSING_SIMILARITY_REFERENCE),
+        ] {
+            let (_dir, st, pid, prepared, _) = engine::tests::similarity_fixture(preset, false, true);
+            let mut p = storage::load(&st.workspace, &pid).unwrap();
+            p.performance.as_mut().unwrap().bindings = Some(vec![prepared.binding().clone()]);
+            storage::save(&st.workspace, &pid, &p).unwrap();
+            let chapter = &p.chapters[0].id;
+            let bid = prepared.plan.snapshot.block_id.clone();
+            let e = Arc::new(Editor::new(Capture::new(), true));
+            let s = Scope {
+                pid: pid.clone(),
+                owner: e.nonce,
+                expected_revision: storage::load_with_revision(&st.workspace, &pid).unwrap().1,
+            };
+            let (view, tickets) = inspect(&st, &e, &s, chapter, &[bid.clone()], None).unwrap();
+            assert!(tickets.is_empty());
+            assert_eq!(json!(view.rows[0].outcome), json!({"status":"blocked","reason":expected}));
+            if !preset {
+                // Simulate a still-revision-bound preview that was issued
+                // before the user removed the local model in Settings.
+                e.batch.lock().unwrap().pending = Some(Pending {
+                    id: "previous-preview".into(),
+                    pid,
+                    actor: crate::app::current_actor(),
+                    scope: chapter::Batch::synthetic(s.expected_revision, vec![chapter::Entry {
+                        block_id: bid.clone(),
+                        stale_history: false,
+                        outcome: chapter::State::Ready { plan_id:"previous-plan".into(), losses: vec![], cost: 1 },
+                    }]),
+                });
+                assert!(matches!(
+                    start(st.clone(), e.clone(), s,
+                        json!({"batch_plan_id":"previous-preview","accepted":[{"block":bid,"losses":[]}]})).await,
+                    Err(Error::Unavailable(render::MISSING_WESPEAKER)),
+                ));
+                let slot = e.batch.lock().unwrap();
+                assert!(slot.active.is_none());
+                assert_eq!(slot.pending.as_ref().unwrap().id, "previous-preview");
+            }
+            assert!(st.jobs.list(None).await.is_empty());
+        }
+    }
 }

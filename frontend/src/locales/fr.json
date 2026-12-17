@@ -65,6 +65,8 @@
     "reviewBook": "Comparer la prise dirigée au livre"
   },
   "actingErrors": {
+    "acting_wespeaker_unavailable": "Installez WeSpeaker dans Paramètres → Modèles pour vérifier la similarité vocale.",
+    "acting_similarity_reference_required": "La voix sélectionnée n’a pas d’audio de référence pour vérifier la similarité. Choisissez une voix avec une référence ou désactivez cette vérification dans les paramètres du projet.",
     "acting_asr_unavailable": "La reconnaissance locale est indisponible. Vérifiez le modèle et la langue parlée.",
     "acting_asr_failed": "La reconnaissance vocale locale a échoué.",
     "acting_vad_unavailable": "La détection vocale locale est indisponible. Vérifiez Silero VAD et l’environnement transcribe.cpp choisi.",

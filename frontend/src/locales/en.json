@@ -65,6 +65,8 @@
     "reviewBook": "Review directed take against the book"
   },
   "actingErrors": {
+    "acting_wespeaker_unavailable": "Install WeSpeaker in Settings → Models to check voice similarity.",
+    "acting_similarity_reference_required": "The selected voice has no audio reference for the similarity check. Select a voice with a reference, or turn off voice similarity in project settings.",
     "acting_asr_unavailable": "Local speech recognition is unavailable. Check the model and speech language.",
     "acting_asr_failed": "Local speech recognition failed.",
     "acting_vad_unavailable": "Local voice activity detection is unavailable. Check the Silero VAD model and selected transcribe.cpp runtime.",
