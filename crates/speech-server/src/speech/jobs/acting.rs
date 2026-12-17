@@ -6,7 +6,9 @@ use crate::speech::storage;
 use sp::acting as ctx;
 mod line;
 pub(in crate::speech) use line::LineProof;
+mod attestation;
 mod pair;
+pub(in crate::speech) use attestation::reattest;
 mod render;
 mod source;
 #[cfg(test)]
@@ -120,7 +122,8 @@ pub(in crate::speech) fn line_words(
 
 /// Trusted adapter inputs. Evidence and version must come from the server.
 /// The binding is an overlay; even a protected block is unchanged until accept.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(in crate::speech) struct Draft {
     pub character: Option<CharacterProfile>,
     pub style: Option<StyleRevision>,
@@ -236,6 +239,8 @@ pub(in crate::speech) struct Options {
 pub(in crate::speech) struct Prepared {
     neutral: Option<Box<Prepared>>,
     line: Option<line::Line>,
+    restored: bool,
+    restored_source: Option<attestation::SourceProof>,
     consumed: std::sync::Arc<std::sync::atomic::AtomicBool>,
     receipts: std::sync::Arc<std::sync::OnceLock<Vec<String>>>,
     pub lease: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
@@ -766,6 +771,8 @@ fn preview_impl(
     let mut frozen = Prepared {
         neutral: None,
         line: None,
+        restored: false,
+        restored_source: None,
         consumed: Default::default(),
         receipts: Default::default(),
         lease: None,
@@ -801,7 +808,12 @@ fn preview_impl(
 }
 
 impl Prepared {
-    pub(in crate::speech) fn binding(&self) -> &BlockBinding { &self.binding }
+    pub(in crate::speech) fn is_reattested(&self) -> bool {
+        self.restored
+    }
+    pub(in crate::speech) fn binding(&self) -> &BlockBinding {
+        &self.binding
+    }
     fn live(&self) -> Result<(), String> {
         if self
             .lease
@@ -871,6 +883,18 @@ impl Prepared {
         }
         if let Some(line) = &self.line {
             line.recheck(p, plan, &proposed)?;
+        }
+        if let Some(s) = &self.restored_source {
+            if s.source != snap.transition.source
+                || source::origin(p, pid, &proposed, b, &plan.voice_id, s.source)? != s.hash
+            {
+                return Err(stale());
+            }
+            if let Some(info) = &s.alignment {
+                if !alignment::current(p, pid, &proposed, b, info)? {
+                    return Err(stale());
+                }
+            }
         }
         Ok(proposed)
     }
@@ -1089,6 +1113,10 @@ fn execute(
             std::fs::hard_link(&tmp, &destination).map_err(|e| e.to_string())?;
             moved.push(destination);
         }
+        // Same rollback list as the kept audio; commit failure leaves no witness.
+        if d.plan.route == Route::TtsStyle {
+            moved.push(attestation::store(p, d, &receipts)?);
+        }
         Ok(receipts)
     });
     match result {
@@ -1106,6 +1134,74 @@ fn execute(
             Err(render::stage(msg, "acting_store_failed"))
         }
     }
+}
+
+fn snapshot<'a>(
+    p: &SpeechPaths,
+    pid: &str,
+    bid: &str,
+    d: &Prepared,
+    project: &'a SpeechProject,
+) -> Result<(SpeechProject, &'a Take), String> {
+    let b = block(project, bid)?;
+    let take = b
+        .takes
+        .iter()
+        .find(|t| t.n == d.number && t.source == "acting_candidate")
+        .ok_or_else(stale)?;
+    let receipts = d.receipts.get().ok_or_else(stale)?;
+    let mut prior = project.clone();
+    if let Some(id) = &d.added {
+        prior.reading_revisions.remove(id);
+    }
+    let per = project.performance.as_ref().ok_or_else(stale)?;
+    for (i, arm) in std::iter::once(d).chain(d.neutral.as_deref()).enumerate() {
+        let t = b
+            .takes
+            .iter()
+            .find(|t| t.n == arm.number && t.source == "acting_candidate")
+            .ok_or_else(stale)?;
+        let plan = ctx::frozen(project, bid, t.n).ok_or_else(stale)?;
+        let meta = per
+            .takes
+            .iter()
+            .flatten()
+            .find(|m| m.block_id == bid && m.take == t.n)
+            .ok_or_else(stale)?;
+        let path = crate::speech::review_montage::take_path(p, pid, t)?;
+        if plan.id != arm.plan.id
+            || plan.provenance.get("output_sha256") != Some(&source::hash(&path)?)
+            || receipts.get(i) != Some(&key(&(plan, meta, t))?)
+        {
+            return Err(stale());
+        }
+        prior
+            .block_mut(bid)
+            .ok_or_else(stale)?
+            .takes
+            .retain(|t| t.n != arm.number);
+        let per = prior.performance.as_mut().ok_or_else(stale)?;
+        per.plans
+            .as_mut()
+            .ok_or_else(stale)?
+            .retain(|x| x.id != arm.plan.id);
+        per.takes
+            .as_mut()
+            .ok_or_else(stale)?
+            .retain(|x| x.plan_id != arm.plan.id);
+    }
+
+    Ok((prior, take))
+}
+
+fn eligible(take: &Take) -> bool {
+    !take.fit_over
+        && take.cut.is_none()
+        && take.flawed.is_empty()
+        && take
+            .qc
+            .as_ref()
+            .is_some_and(|q| q.ok() && (take.alignment.is_none() || q.text_checked))
 }
 
 /// verify_pair must recheck the K7 fingerprint, comparison token, mode and
@@ -1134,57 +1230,15 @@ pub(in crate::speech) fn accept(
             .find(|t| t.n == d.number && t.source == "acting_candidate")
             .ok_or_else(stale)?;
         let saved = ctx::frozen(project, bid, take.n).ok_or_else(stale)?;
-        let receipts = d.receipts.get().ok_or_else(stale)?;
-        let mut prior = project.clone();
-        if let Some(id) = &d.added {
-            prior.reading_revisions.remove(id);
-        }
-        let per = project.performance.as_ref().ok_or_else(stale)?;
-        for (i, arm) in std::iter::once(d).chain(d.neutral.as_deref()).enumerate() {
-            let t = b
-                .takes
-                .iter()
-                .find(|t| t.n == arm.number && t.source == "acting_candidate")
-                .ok_or_else(stale)?;
-            let plan = ctx::frozen(project, bid, t.n).ok_or_else(stale)?;
-            let meta = per
-                .takes
-                .iter()
-                .flatten()
-                .find(|m| m.block_id == bid && m.take == t.n)
-                .ok_or_else(stale)?;
-            let path = crate::speech::review_montage::take_path(p, pid, t)?;
-            if plan.id != arm.plan.id
-                || plan.provenance.get("output_sha256") != Some(&source::hash(&path)?)
-                || receipts.get(i) != Some(&key(&(plan, meta, t))?)
-            {
-                return Err(stale());
-            }
-            prior
-                .block_mut(bid)
-                .ok_or_else(stale)?
-                .takes
-                .retain(|t| t.n != arm.number);
-            let per = prior.performance.as_mut().ok_or_else(stale)?;
-            per.plans
-                .as_mut()
-                .ok_or_else(stale)?
-                .retain(|x| x.id != arm.plan.id);
-            per.takes
-                .as_mut()
-                .ok_or_else(stale)?
-                .retain(|x| x.plan_id != arm.plan.id);
-        }
+        let (prior, _) = snapshot(p, pid, bid, d, project)?;
         let proposed = d.verify(p, pid, bid, &prior, rev - 1)?;
         let first = b.active.is_none() && b.approved_take.is_none();
-        let safe = !take.fit_over
-            && take.cut.is_none()
-            && take.flawed.is_empty()
-            && take.qc.as_ref().is_some_and(|q| {
-                q.ok() && (take.alignment.is_none() && d.line.is_none() || q.text_checked)
-            });
+        let safe = eligible(take) && (d.line.is_none() || take.qc.as_ref().is_some_and(|q| q.text_checked));
         if !safe {
             return Err(fail(Status::Inapplicable, Reason::FailedQc));
+        }
+        if d.restored && first {
+            return Err(fail(Status::Inapplicable, Reason::ProtectedBlock));
         }
         let mut rebased = d.plan.clone();
         rebased.snapshot.revision = rev;
