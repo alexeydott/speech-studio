@@ -1,17 +1,16 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { QuietGapPreview } from "../../lib/directorReview";
+import type { QuietGapPreview, QuietGapSide } from "../../lib/directorReview";
 import { byPerson, PERSON_ONLY } from "../../lib/person";
 import { errorText } from "../../lib/voices";
 import { reviewButton } from "./directorReviewUi";
 
 export type GapAudition = {
-  originalUrl: string;
   claim: (discard: () => void) => () => void;
-  makeCopy: (after: number, key: string, signal: AbortSignal) => Promise<Blob>;
+  listen: (after: number, key: string, side: QuietGapSide, signal: AbortSignal) => Promise<Blob>;
 };
 
-type Player = {src: string; kind: "original" | "copy"};
+type Player = {src: string; kind: QuietGapSide};
 const PREROLL_SECONDS = 0.3;
 
 /** One private player, intentionally separate from the A/B timeline. */
@@ -57,21 +56,20 @@ export default function ShorterGapAudition({gap, observed, after, audition}: {
     if (running.current || document.hidden) return;
     discard();
     release.current = audition.claim(discard);
-    if (kind === "original") {
-      setMedia({src:audition.originalUrl,kind});
-      return;
-    }
     const active = new AbortController();
     running.current = active;
     setBusy(true);
     try {
-      const wav = await audition.makeCopy(after, gap.key, active.signal);
+      const wav = await audition.listen(after, gap.key, kind, active.signal);
       if (running.current !== active || active.signal.aborted || document.hidden) return;
       const src = URL.createObjectURL(wav);
       blobUrl.current = src;
       setMedia({src,kind});
     } catch (e) {
-      if (running.current === active && !active.signal.aborted) setError(errorText(e));
+      if (running.current === active && !active.signal.aborted) {
+        release.current?.(); release.current = null;
+        setError(errorText(e));
+      }
     } finally {
       if (running.current === active) { running.current = null; setBusy(false); }
     }
@@ -91,7 +89,7 @@ export default function ShorterGapAudition({gap, observed, after, audition}: {
       <button type="button" className={reviewButton} {...PERSON_ONLY} disabled={busy} aria-describedby={hint}
         onClick={e => { if (byPerson(e)) void open("original"); }}>{t("directorProsody.gapOriginal")}</button>
       <button type="button" className={reviewButton} {...PERSON_ONLY} disabled={busy} aria-describedby={hint}
-        onClick={e => { if (byPerson(e)) void open("copy"); }}>{t("directorProsody.gapCopy")}</button>
+        onClick={e => { if (byPerson(e)) void open("shortened"); }}>{t("directorProsody.gapCopy")}</button>
       {(busy || media) && <button type="button" className={reviewButton} onClick={discard}>
         {t(busy ? "audioTools.cancel" : "directorProsody.gapDiscard")}
       </button>}
@@ -100,7 +98,7 @@ export default function ShorterGapAudition({gap, observed, after, audition}: {
     {error && <p role="alert">{error}</p>}
     {media && <audio key={media.kind} ref={detach} {...PERSON_ONLY} controls controlsList="nodownload noremoteplayback"
       preload="metadata" src={media.src}
-      aria-label={t(media.kind === "copy" ? "directorProsody.gapCopyPlayer" : "directorProsody.gapOriginalPlayer")}
+      aria-label={t(media.kind === "shortened" ? "directorProsody.gapCopyPlayer" : "directorProsody.gapOriginalPlayer")}
       onLoadedMetadata={event => {
         const target = event.currentTarget;
         if (Number.isFinite(target.duration) && target.duration > 0) {

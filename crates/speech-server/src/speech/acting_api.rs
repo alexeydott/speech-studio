@@ -641,7 +641,7 @@ fn envelope<'a>(op: &'a str, v: &Value) -> Result<Option<&'a str>, Error> {
         "line/reading" => &["block", "profile"],
         "line/rhythm-proposals" => &["block", "style_rev"],
         "prosody/check" => &["block", "take", "comparison"],
-        "prosody/preview" => &["block", "take", "comparison", "seam_after", "preview_key"],
+        "prosody/preview" => &["block", "take", "comparison", "seam_after", "preview_key", "side"],
         "prosody/cancel" => &["target_request_id"],
         "reading/view" => &["block"],
         "reading/preview" => &["block", "text", "profile", "translation_confirmed", "annotation_only", "segments"],
@@ -821,7 +821,7 @@ async fn command(
         return Ok(Json(json!({})).into_response());
     }
     if matches!(op.as_str(), "prosody/check" | "prosody/preview") {
-        use super::director_review::prosody::{self, EditorAction, Output};
+        use super::director_review::prosody::{self, EditorAction, Output, PreviewSide};
         let active = e.prosody.begin(s.expected_revision,id)?;
         let listen = op == "prosody/preview";
         let out = blocking(move || {
@@ -835,7 +835,12 @@ async fn command(
                 if key.len() != 64 || !key.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
                     return Err(Error::Invalid);
                 }
-                EditorAction::Preview { after, key }
+                let side = match field(&v, "side")? {
+                    "original" => PreviewSide::Original,
+                    "shortened" => PreviewSide::Shortened,
+                    _ => return Err(Error::Invalid),
+                };
+                EditorAction::Preview { after, key, side }
             } else {
                 EditorAction::Observe
             };

@@ -429,24 +429,32 @@ it("requests an exact quiet-gap preview without timings or adoption and rejects 
   const wav = () => new Response("fake wav",{headers:{"content-type":"audio/wav","cache-control":"no-store"}});
   let complete!: (response:Response)=>void;
   const request = vi.spyOn(globalThis,"fetch").mockResolvedValueOnce(wav())
-    .mockReturnValueOnce(new Promise(resolve => { complete=resolve; })).mockResolvedValueOnce(json({}));
+    .mockResolvedValueOnce(wav()).mockReturnValueOnce(new Promise(resolve => { complete=resolve; }))
+    .mockResolvedValueOnce(json({}));
   const refresh = vi.fn();
   const s = actingTransport.bind(initial,"b",dto,[],vi.fn(),refresh,false);
   const controller = new AbortController(), key = "d".repeat(64);
-  await expect(s.previewProsody!(2,{...comparison,mode:"neighbors"},13,key,controller.signal)).rejects.toThrow();
-  await expect(s.previewProsody!(2,comparison,13,"wrong",controller.signal)).rejects.toThrow();
+  await expect(s.previewProsody!(2,{...comparison,mode:"neighbors"},13,key,"shortened",controller.signal)).rejects.toThrow();
+  await expect(s.previewProsody!(2,comparison,13,"wrong","original",controller.signal)).rejects.toThrow();
+  await expect(s.previewProsody!(2,comparison,13,key,"other" as "original",controller.signal)).rejects.toThrow();
   expect(request).not.toHaveBeenCalled();
-  await expect(s.previewProsody!(2,comparison,13,key,controller.signal)).resolves.toBeInstanceOf(Blob);
-  const pending = s.previewProsody!(2,comparison,13,key,controller.signal);
+  await expect(s.previewProsody!(2,comparison,13,key,"original",controller.signal)).resolves.toBeInstanceOf(Blob);
+  await expect(s.previewProsody!(2,comparison,13,key,"shortened",controller.signal)).resolves.toBeInstanceOf(Blob);
+  const pending = s.previewProsody!(2,comparison,13,key,"shortened",controller.signal);
   const denied = expect(pending).rejects.toThrow();
   controller.abort();
-  const [success, late, cancel] = request.mock.calls;
+  const [success, shortened, late, cancel] = request.mock.calls;
   expect(String(success[0])).toMatch(/\/projects\/book\/performance\/prosody\/preview$/);
   expect(success[1]?.signal).toBe(controller.signal);
   expect(late[1]?.signal).toBe(controller.signal);
   expect(new Headers(success[1]?.headers).get("x-acting-nonce")).toBe(initial.nonce);
   expect(JSON.parse(String(success[1]?.body))).toEqual({
-    block:"b",take:2,comparison:comparison.comparison,seam_after:13,preview_key:key,
+    block:"b",take:2,comparison:comparison.comparison,seam_after:13,preview_key:key,side:"original",
+    expected_revision:4,request_id:expect.any(String),
+  });
+  expect(shortened[0]).toBe(success[0]);
+  expect(JSON.parse(String(shortened[1]?.body))).toEqual({
+    block:"b",take:2,comparison:comparison.comparison,seam_after:13,preview_key:key,side:"shortened",
     expected_revision:4,request_id:expect.any(String),
   });
   expect(String(cancel[0])).toMatch(/\/prosody\/cancel$/);
@@ -454,11 +462,11 @@ it("requests an exact quiet-gap preview without timings or adoption and rejects 
   expect(JSON.parse(String(cancel[1]?.body)).target_request_id).toBe(JSON.parse(String(late[1]?.body)).request_id);
   complete(wav());
   await denied;
-  expect(request).toHaveBeenCalledTimes(3);
-  request.mockResolvedValueOnce(json({error:"prosody_preview_unavailable"},422))
+  expect(request).toHaveBeenCalledTimes(4);
+  request.mockResolvedValueOnce(json({error:"prosody_preview_unavailable"},503))
     .mockResolvedValueOnce(json({error:"stale_comparison"},409));
   const next = new AbortController().signal;
-  await expect(s.previewProsody!(2,comparison,13,key,next)).rejects.toThrow(i18n.t("directorProsody.gapUnavailable"));
-  await expect(s.previewProsody!(2,comparison,13,key,next)).rejects.toThrow(i18n.t("speech.deliveryChanged"));
+  await expect(s.previewProsody!(2,comparison,13,key,"shortened",next)).rejects.toThrow(i18n.t("directorProsody.gapUnavailable"));
+  await expect(s.previewProsody!(2,comparison,13,key,"shortened",next)).rejects.toThrow(i18n.t("speech.deliveryChanged"));
   expect(refresh).not.toHaveBeenCalled();
 });

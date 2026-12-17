@@ -3492,7 +3492,7 @@
     "gapOriginal": "定位到原始录音的停顿",
     "gapCopy": "试听缩短停顿的副本",
     "gapDiscard": "关闭临时播放器",
-    "gapPreparing": "正在准备临时副本…",
+    "gapPreparing": "正在准备试听音频…",
     "gapOriginalPlayer": "原始录音的停顿位置",
     "gapCopyPlayer": "缩短停顿的临时副本",
     "check": "检查韵律",

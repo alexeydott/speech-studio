@@ -4,7 +4,7 @@ import type { LineProfile, LineScope } from "./lineEditor";
 import type { ProposalActions } from "./proposals";
 import type { BatchActions } from "./batch";
 import type { JevMode, JevReport } from "./jev";
-import type { Comparison, TakeProsody } from "../directorReview";
+import type { Comparison, QuietGapSide, TakeProsody } from "../directorReview";
 import { createContext, useContext } from "react";
 import type { CaptureDriver } from "../../components/performance/SampleCapture";
 import type { BlockBinding, Focus, Mode, Pause, PerformancePlan, SceneAction, ScenePlan, Source, StyleRevision } from "./types";
@@ -53,7 +53,7 @@ export interface ActingScope {
   personOnly?: boolean;
   referenceReviewEnabled?: boolean;
   checkProsody?(take: number, comparison: Comparison, signal: AbortSignal): Promise<TakeProsody>;
-  previewProsody?(take: number, comparison: Comparison, seamAfter: number, previewKey: string, signal: AbortSignal): Promise<Blob>;
+  previewProsody?(take: number, comparison: Comparison, seamAfter: number, previewKey: string, side: QuietGapSide, signal: AbortSignal): Promise<Blob>;
   reviewReference?(mode: Exclude<ReferenceMode,"auto">, expected: Pick<ReferenceWitness,"audioRevision"|"voice"|"language"|"transcript">, signal: AbortSignal): Promise<ReferenceWitness>;
   revision: number;
   binding?: BlockBinding;

@@ -4,6 +4,7 @@ use super::*;
 mod preview;
 use uuid::Uuid;
 pub(in crate::speech) const PREVIEW_UNAVAILABLE: &str = preview::UNAVAILABLE;
+pub(in crate::speech) use preview::Side as PreviewSide;
 use crate::{
     audio::qc,
     performance::{alignment::{line::same_frozen_reading, Projection}, compound_qc, features, prosody_qc},
@@ -147,7 +148,7 @@ impl VerifiedComparison<'_> {
 /// receipt is not proof of either revealing or listening.
 pub(in crate::speech) enum EditorAction<'a> {
     Observe,
-    Preview { after: u32, key: &'a str },
+    Preview { after: u32, key: &'a str, side: PreviewSide },
 }
 
 #[derive(Debug)]
@@ -169,9 +170,9 @@ pub(in crate::speech) fn run_editor(
 ) -> Result<Output, String> {
     let access = match action {
         EditorAction::Observe => preview::Access::Observe(owner),
-        EditorAction::Preview { after, key } if after > 0 && key.len() == 64
+        EditorAction::Preview { after, key, side } if after > 0 && key.len() == 64
             && key.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) =>
-                preview::Access::Listen { owner, after, key },
+                preview::Access::Listen { owner, after, key, side },
         EditorAction::Preview { .. } => return Err(changed()),
     };
     run_scoped(p, pid, bid, revision, take, comparison, access, cancelled)
@@ -353,6 +354,14 @@ fn run_bound(
     }
 }
 
+fn preview_unprotected(project: &SpeechProject, block: &Block) -> bool {
+    block.pinned.is_none()
+        && block.approved_take.is_none()
+        && block.review != "approved"
+        && !project::acting::binding(project, block).is_some_and(|b|
+            b.pauses.as_ref().is_some_and(|p| !p.is_empty()) || b.locks.as_ref().is_some_and(|l| !l.is_empty()))
+}
+
 fn run_core(
     p: &SpeechPaths,
     pid: &str,
@@ -464,11 +473,7 @@ fn run_core(
     let mut preview_wav = None;
     // Untrimmed, supported native mono only; do not change an approved or
     // pinned reading or honor ambiguous pauses/locks as preview authority.
-    let permitted_preview = exact_native_mono
-        && block.pinned.is_none() && block.approved_take.is_none() && block.review != "approved"
-        && !project::acting::binding(&project, block).is_some_and(|b|
-            b.pauses.as_ref().is_some_and(|p| !p.is_empty()) || b.locks.as_ref().is_some_and(|l| !l.is_empty()));
-    if permitted_preview {
+    if exact_native_mono && preview_unprotected(&project, block) {
         if let (Some(owner), Some(report), Some(pair)) = (access.owner(), &compound, &comparison) {
             if matches!(pair.receipt.mode, ComparisonMode::Line) {
                 let ranges: Vec<_> = report.preview_ranges().filter_map(|(index, after, bounds)|
@@ -483,8 +488,14 @@ fn run_core(
                             preview::Access::Observe(_) => {
                                 compound_wire["seams"][index]["preview"] = preview::descriptor(key, &cut, rate);
                             }
-                            preview::Access::Listen { after: wanted, key: supplied, .. } if after == wanted => {
+                            preview::Access::Listen { after: wanted, key: supplied, side, .. } if after == wanted => {
                                 if key != supplied { return Err(changed()); }
+                                // Same authenticated native PCM for both variants. The
+                                // original is never fetched anew from a mutable take URL.
+                                let cut = match side {
+                                    PreviewSide::Original => None,
+                                    PreviewSide::Shortened => Some(cut),
+                                };
                                 preview_wav = Some(preview::wav(&pcm, rate, cut, &cancelled_for_analysis)
                                     .ok_or_else(changed)?);
                                 break;
@@ -516,6 +527,12 @@ fn run_core(
     before_postcheck();
     let fresh = current(p, pid, req.expected_revision)?;
     let (fresh_block, fresh_take) = source(&fresh, bid, req.take)?;
+    if access.is_listen() && (!preview_unprotected(&fresh, fresh_block)
+        || !raw_take::plain_timing_waveform(fresh_take)
+        || take.source != fresh_take.source)
+    {
+        return Err(changed());
+    }
     if let Some(pair) = &comparison {
         pair.verify_assets(p, pid, bid, &req, &fresh, true, &cancelled_for_analysis)?;
     }

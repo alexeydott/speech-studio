@@ -915,11 +915,14 @@ original container encoding); the source file stays unchanged.
 The editor can explicitly request `POST /projects/{pid}/performance/prosody/preview`
 with the same live editor headers, `request_id`, `expected_revision`,
 `block`, `take` and `comparison`, plus the seam's `seam_after` and
-`preview_key`. It must not send coordinates or file references. The original
-comparison/source and exact local timing proof are rechecked against a bounded
-native decode; no recognizer, remote model, or new job is run. The service returns
-a bounded native-rate mono WAV (`audio/wav`, `Cache-Control: no-store`, maximum
-8 MiB) only to that editor. A stale scope gives a conflict; unsupported evidence
-gives an unavailable response. The existing `prosody/cancel` targets the request
+`preview_key` and explicit `side` (`original` or `shortened`). It must not send
+coordinates or file references. Each side is encoded from the same authenticated
+native PCM: the original keeps all frames and the shorter one removes only the
+checked range. Both requests use the same preview key. The comparison, source
+and exact local timing proof are rechecked for each response. No recognizer,
+remote model, or new job is run. The service returns a bounded native-rate mono
+WAV (`audio/wav`, `Cache-Control: no-store`, maximum 8 MiB) only to that editor.
+A changed source or stale scope gives a conflict, not a fallback to an ordinary
+take URL; unsupported evidence gives an unavailable response. The existing `prosody/cancel` targets the request
 ID in the same scope. No preview is persisted or presented as a take, an
 adoption receipt, an export, or an MCP/legacy audio asset.

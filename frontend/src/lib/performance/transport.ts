@@ -39,7 +39,7 @@ async function check(response: Response, onExpired?: () => void, reading = false
     throw new ActingLeaseExpired();
   }
   if (reading && response.status !== 409) throw new Error(i18n.t(readingErrorKey(error)));
-  if (response.status === 422 && error === "prosody_preview_unavailable") throw new Error(i18n.t("directorProsody.gapUnavailable"));
+  if ((response.status === 422 || response.status === 503) && error === "prosody_preview_unavailable") throw new Error(i18n.t("directorProsody.gapUnavailable"));
   const lineError = error === "transcription_requires_recheck" ? i18n.t("actingLine.recheckRequired") :
     error === "source_pause_unverified" ? i18n.t("actingLine.sourcePauseUnverified") :
     error === "ambiguous_alignment" ? i18n.t("actingLine.ambiguousAnchor") :
@@ -349,12 +349,12 @@ export const actingTransport: ActingTransport = {
             report.snapshot.take !== take || report.snapshot.revision !== s.revision) throw fail();
         return report;
       },
-      async previewProsody(take, comparison, seamAfter, previewKey, signal) {
+      async previewProsody(take, comparison, seamAfter, previewKey, side, signal) {
         guard(); signal.throwIfAborted();
         if (protectedBlock || comparison.approved_take === take || comparison.mode !== "line" ||
             comparison.prosody_ready !== true || comparison.text_changed || comparison.baseline_chapter ||
             !comparison.sides.some(side => side.take === take) ||
-            !Number.isSafeInteger(seamAfter) || seamAfter < 1 ||
+            !Number.isSafeInteger(seamAfter) || seamAfter < 1 || (side !== "original" && side !== "shortened") ||
             !/^[0-9a-f]{64}$/u.test(comparison.comparison) || !/^[0-9a-f]{64}$/u.test(previewKey)) throw fail();
         const id = crypto.randomUUID();
         const cancel = () => {
@@ -363,7 +363,7 @@ export const actingTransport: ActingTransport = {
         signal.addEventListener("abort",cancel,{once:true});
         try {
           const response = await post(s,"/prosody/preview",{
-            block,take,comparison:comparison.comparison,seam_after:seamAfter,preview_key:previewKey,
+            block,take,comparison:comparison.comparison,seam_after:seamAfter,preview_key:previewKey,side,
           },signal,undefined,false,id);
           guard(); signal.throwIfAborted();
           if (response.headers.get("content-type") !== "audio/wav" ||
