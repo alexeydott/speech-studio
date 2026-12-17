@@ -6541,7 +6541,9 @@ mod tests {
         let attempt = |change: &dyn Fn(&SpeechPaths, &str), expected_takes: usize| -> Result<u32, String> {
             let root = tempfile::tempdir().unwrap();
             let p = SpeechPaths { repo_root: root.path().into(), workspace: root.path().join("ws"), voices_dir: root.path().join("voices"), models_root: root.path().join("models") };
-            let pid = "0123456789";
+            // In-memory revisions are keyed by project ID, not by the temp root.
+            let project_id = sp::new_id();
+            let pid = project_id.as_str();
             let text = "Привет [pause 3s] мир. Потом ушли.";
             let mut project = SpeechProject { name: "t".into(), ..Default::default() };
             project.settings.auto_stress = false;
