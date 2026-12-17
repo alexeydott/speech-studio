@@ -572,7 +572,12 @@ Bundled release news and GitHub updates do not use this API.
 
 ## Acting editor (opt-in, local, v1)
 
-Set `SPEECH_STUDIO_ACTING=1` before starting the server. Otherwise the reserved editor namespace returns 404, not the desktop HTML fallback.
+The tools are off by default. With the desktop setting, `GET /settings/acting`
+reports saved and running state and whether a restart is required. Only the main
+window of the desktop-owned service can save a change. The saved choice takes
+effect after restart and overrides the older launch variables. Without a saved
+choice, set `SPEECH_STUDIO_ACTING=1` at startup. When disabled, the reserved
+editor paths return 404, not the desktop HTML fallback.
 This is a trial UI, not a quality certification. Saved performance metadata and checked-take guards remain
 in force when disabled. An incompatible client must refresh or open a separate compatible copy, never strip metadata.
 
@@ -714,8 +719,10 @@ obtain a fresh grant. No batch route changes active takes or approves them.
 
 ### Experimental line review (separately opt-in)
 
-Both `SPEECH_STUDIO_ACTING=1` and `SPEECH_STUDIO_ACTING_LINE=1` must be present at server
-startup. GET P adds `lineEnabled:true` only then. Every command below uses POST relative to P,
+An enabled desktop setting enables line review as well. For the older startup
+path with no saved choice, set both `SPEECH_STUDIO_ACTING=1` and
+`SPEECH_STUDIO_ACTING_LINE=1`. GET P adds `lineEnabled:true` when that part is
+available. Every command below uses POST relative to P,
 the existing local editor lease, UUID request ID and expected revision. A line is a demonstration
 of timing, not a new character voice or a voice conversion input. A listening-quality pass is
 not implied; these trials do not enable automatic adoption.

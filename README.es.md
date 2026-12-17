@@ -27,6 +27,12 @@ Todo funciona **en tu equipo**: sin nube ni suscripción; tus textos, grabacione
 
 Es una **aplicación totalmente nativa**: sin Python embebido, sin torch, sin wheels de CUDA. Todo el estudio es **Rust + motores nativos C++ (GGUF/ONNX) sobre CUDA, Vulkan o Metal**. Los modelos, los motores, las bibliotecas de CUDA y VC++ y ffmpeg **los descarga la propia aplicación** en el primer inicio, y un modelo que ya tiene otro estudio del autor se toma de él en lugar de descargarlo otra vez. **La aplicación está hecha y probada para tarjetas NVIDIA**; para lo demás, mira *Qué se ejecuta dónde*.
 
+### Herramientas de interpretación experimentales
+
+En un proyecto de Voz, pulsa con el botón derecho en una parte libre de la fila del bloque o en el nombre del hablante y elige **Cómo leer…**. Los deslizadores abren los parámetros del bloque. En la ventana de interpretación, el estilo sirve para la manera general de hablar y la prueba de frase exacta revisa esa misma frase (`ru@1` o `zh@1`). La conversión de voz es una función aparte y no está disponible.
+
+En las compilaciones con el nuevo ajuste, activa **Ajustes → Idioma y sonidos → Modo de interpretación experimental** y reinicia. Está desactivado por defecto. La preview.8 publicada aún usa [opciones de arranque](docs/USER-GUIDE.md#experimental-acting-tools).
+
 ## Para agentes de IA
 
 Mientras Speech Studio está abierto, sirve MCP en `http://127.0.0.1:8797/mcp`: un agente como Claude Code, Claude Desktop, Cursor o Codex hace todo lo que hace la ventana con el mismo código: pone voz a un texto en un archivo con una sola llamada, crea y edita proyectos bloque a bloque, asigna voces a personajes, diseña una voz a partir de una descripción, transcribe y comprueba grabaciones y exporta audiolibros con capítulos y subtítulos. En Ajustes, **Agente (MCP)** muestra si hay un agente conectado y qué pegar en el cliente. Lo único que un agente no puede hacer es encender el micrófono: Live, una grabación y la prueba del micrófono solo empiezan con tu propio clic o tecla.

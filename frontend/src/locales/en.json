@@ -55,10 +55,23 @@
     "pitch": "Pitch span {{value}} semitones",
     "noApproval": "Evidence does not approve a take."
   },
+  "actingHelpEntry": {
+    "title": "Experimental acting tools",
+    "enable": "Enable {{setting}} under Settings → {{interface}} and restart Speech Studio. It is off by default.",
+    "route": "Open a Speech project. Right-click a blank part of a block row or its speaker name, then choose {{menu}}. The three sliders open block settings; the book menu is not the acting editor.",
+    "modes": "{{style}} handles delivery for different text; {{line}} reviews the same played line (ru@1 or zh@1). Changing the voice of an already recorded performance is a separate operation and is not available in this build."
+  },
+  "actingLineLabels": {
+    "russian": "Russian",
+    "mandarin": "Mandarin Chinese",
+    "source": "The book is written in",
+    "selected": "The selected text is in",
+    "spoken": "The recording should be in"
+  },
   "actingModeSetting": {
     "desktopOnly": "Open in the desktop app to change this setting.",
     "title": "Experimental acting mode",
-    "hint": "Show delivery profiles and exact-line tools under Speech → Line delivery. Voice conversion (R1) stays unavailable.",
+    "hint": "Show delivery profiles and exact-line tools under Speech → Line delivery. Changing the voice in a recording is not available from this screen.",
     "restart": "Restart Speech Studio to apply this change.",
     "unavailable": "Could not read the acting-mode setting.",
     "saveFailed": "Could not save the acting-mode setting."
@@ -92,15 +105,15 @@
     "sentence": "Between sentences"
   },
   "actingLine": {
-    "voiceConversionTitle": "R1 · Voice conversion",
-    "voiceConversionUnavailable": "Changing the timbre of a recording is unavailable: this build has no approved local voice conversion handler. Speech synthesis is not used as a fallback.",
+    "voiceConversionTitle": "Voice conversion",
+    "voiceConversionUnavailable": "Not available in this build. Trying a line creates new speech; it does not change the voice of the original recording.",
     "lexicalCorrection": "Only equivalent wording can be checked: repeated spaces, Russian letter case, or a final period. Other changes need a new recording.",
     "correctAndClear": "Recheck transcript and clear anchors",
-    "profile": "Explicit reading profile",
-    "openReading": "Check selected reading",
-    "asrTranscript": "Local recognition transcript",
-    "retain": "Save this recording and confirmed transcript in the project",
-    "retainHint": "Saving creates a new project revision. Reopen this line to check it again before synthesis.",
+    "profile": "Language of the line",
+    "openReading": "Open reading",
+    "asrTranscript": "What the app heard",
+    "retain": "Save the recording and checked transcript to the project",
+    "retainHint": "After saving, reopen the line and check it again before making a take.",
     "sessionOnly": "This session recording is review-only and cannot produce a take.",
     "reopened": "Saved project recording. Analyze and confirm it again before generating a take.",
     "recheckRequired": "The recording must be checked again. Editing words or timings cannot confirm a mismatch.",
@@ -113,13 +126,13 @@
     "selected": "Selected reading",
     "prepared": "Prepared reading",
     "align": "Analyze speech and timing",
-    "transcript": "Recording transcript (editable)",
+    "transcript": "What the app heard",
     "matched": "Aligned",
     "ambiguous": "Ambiguous boundary",
     "missing": "Missing unit",
     "different": "Different wording",
     "word": "Prepare word and neighbors for listening",
-    "anchorFrame": "Anchor frame",
+    "anchorFrame": "Position for a pause or emphasis (audio samples)",
     "recheck": "Recheck corrections",
     "confirmLanguages": "I listened and confirm the languages of the spoken segments.",
     "confirmPronunciation": "I confirm the words and meaningful pronunciation, including stress or tone.",
@@ -136,8 +149,8 @@
     "request": "Generate neutral and directed controls",
     "maxRenders": "Up to two renders with the same voice and text.",
     "title": "Blind neutral-versus-directed audition",
-    "matched": "Matched voice, text and seed.",
-    "rank_only": "Selection only: seeds differ, so this cannot isolate a direction effect.",
+    "matched": "Same voice, text, and starting conditions.",
+    "rank_only": "You can choose the take you prefer. The different starting conditions mean this comparison cannot tell how much the direction itself changed.",
     "reused": "Identical controls produced one result, not an independent pair.",
     "wait": "Waiting for the saved audition audio.",
     "neutral": "Neutral control",
@@ -284,9 +297,9 @@
     "history": "A saved trial is not approval. Only eligible local history can start a fresh comparison; old comparisons, imported and neutral takes do not qualify.",
     "approve": "Approval is a separate action after a fresh neighbors comparison and an explicit preference. Keep, tie and evidence do not approve.",
     "evidence": "Read-only measurements after your choice do not establish equivalent controls or approve a take.",
-    "line": "Choose a reading profile explicitly. Compare original, selected and prepared text. Recognition alone cannot confirm language, stress, tone or spoken words.",
+    "line": "Choose the language of the line and compare the original, selected and prepared text. Listen to check words and pronunciation; recognition alone is not enough.",
     "anchors": "Review the marked audio with its context. Pause and focus anchors refer to the selected text; ambiguous boundaries require another check, never a forced match.",
-    "retain": "Saving project audio and transcript is separate from capture and creates a new revision. Reopen it for a fresh review before synthesis.",
+    "retain": "The recording and transcript are saved separately in the project. Reopen the line and check it again before making a take.",
     "privateAudio": "This temporary player never starts automatically. It does not save, keep, compare against the book, or approve a take.",
     "conversion": "Voice conversion is unavailable. A line or style trial is a different operation and never substitutes for conversion."
   },
@@ -363,7 +376,7 @@
     "prefer": "Choose side {{side}}",
     "bothBad": "Both sound poor",
 
-    "useFirst": "Make active without approval",
+    "useFirst": "Use this take without approving it",
     "title": "Acting style",
     "inherit": "Follow scene",
     "explicit": "Custom style",
@@ -427,7 +440,7 @@
     "languages": "Original → text → speech",
     "affected": "Affected blocks",
     "losses": "I accept the listed limitations",
-    "apply": "Save direction without approving a take"
+    "apply": "Save delivery"
   },
   "actingCapture": {
     "style": "Demonstrate a style",

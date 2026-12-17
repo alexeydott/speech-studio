@@ -55,10 +55,23 @@
     "pitch": "音高跨度 {{value}} 半音",
     "noApproval": "测量结果不会批准录音。"
   },
+  "actingHelpEntry": {
+    "title": "实验性演绎工具",
+    "enable": "在设置 → {{interface}}中启用“{{setting}}”，然后重启 Speech Studio。此功能默认关闭。",
+    "route": "打开语音项目，右键单击文本块所在行的空白处或说话人名称，然后选择“{{menu}}”。滑块打开文本块参数，不是演绎编辑器。",
+    "modes": "“{{style}}”为其他文本设定整体演绎；“{{line}}”核对同一句台词的演绎（ru@1 或 zh@1）。更换已录制演绎的声音是独立功能，此版本暂不支持。"
+  },
+  "actingLineLabels": {
+    "russian": "俄语",
+    "mandarin": "普通话",
+    "source": "原文语言",
+    "selected": "所选文本的语言",
+    "spoken": "配音语言"
+  },
   "actingModeSetting": {
     "desktopOnly": "请打开桌面应用以更改此设置。",
     "title": "实验性演绎模式",
-    "hint": "在语音 → 台词演绎中显示演绎风格和逐句工具。声音转换（R1）仍不可用。",
+    "hint": "在语音 → 台词演绎中显示演绎风格和逐句工具。此版本暂不支持更换已录制台词的声音。",
     "restart": "请重启 Speech Studio 以应用更改。",
     "unavailable": "无法读取演绎模式设置。",
     "saveFailed": "无法保存演绎模式设置。"
@@ -92,15 +105,15 @@
     "sentence": "句子之间"
   },
   "actingLine": {
-    "voiceConversionTitle": "R1 · 语音转换",
-    "voiceConversionUnavailable": "无法改变录音的音色：此版本未提供获准使用的本地语音转换处理器。不会改用语音合成。",
+    "voiceConversionTitle": "语音转换",
+    "voiceConversionUnavailable": "此版本暂不可用。试读会生成新的配音，不会更换原录音的声音。",
     "lexicalCorrection": "仅可检查等效写法：重复空格、俄文字母大小写或末尾句号。其他改动需要重新录制。",
     "correctAndClear": "重新检查转写并清除锚点",
-    "profile": "明确选择朗读配置",
-    "openReading": "检查所选朗读",
-    "asrTranscript": "本地识别转写",
-    "retain": "将录音及已确认转写保存到项目",
-    "retainHint": "保存会创建新版本。合成前请重新打开并检查台词。",
+    "profile": "台词语言",
+    "openReading": "打开朗读文本",
+    "asrTranscript": "识别结果",
+    "retain": "将录音和已核对的识别文本保存到项目",
+    "retainHint": "保存后请重新打开台词并核对，再生成配音。",
     "sessionOnly": "会话录音仅供检查，不能生成新录音。",
     "reopened": "录音已保存到项目。生成新录音前请重新分析并确认。",
     "recheckRequired": "需重新检查录音。修改词语或时间不能确认不匹配。",
@@ -113,13 +126,13 @@
     "selected": "所选朗读文本",
     "prepared": "预处理朗读文本",
     "align": "分析语音与时间边界",
-    "transcript": "录音转写（可编辑）",
+    "transcript": "识别结果",
     "matched": "已对齐",
     "ambiguous": "边界不明确",
     "missing": "缺失语音单元",
     "different": "用词不同",
     "word": "准备试听词语及其上下文",
-    "anchorFrame": "锚点采样帧",
+    "anchorFrame": "停顿或强调的位置（音频采样点）",
     "recheck": "重新检查修正",
     "confirmLanguages": "我已试听并确认各语音片段的语言。",
     "confirmPronunciation": "我确认词语及其区别语义的发音，包括重音或声调。",
@@ -136,8 +149,8 @@
     "request": "生成中性和定向对照",
     "maxRenders": "使用相同声音和文本，最多生成两次。",
     "title": "中性与定向录音盲听",
-    "matched": "声音、文本和种子均一致。",
-    "rank_only": "仅供选择：种子不同，无法单独衡量定向效果。",
+    "matched": "声音、文本和生成的初始条件相同。",
+    "rank_only": "可以选择更喜欢的一条。由于初始条件不同，此对比不能单独说明指导的效果。",
     "reused": "相同控制只产生一个结果，不是独立的一对。",
     "wait": "正在等待保存的试听音频。",
     "neutral": "中性对照",
@@ -284,9 +297,9 @@
     "history": "保存不等于批准。只有符合条件的本地试听可以重新比较，旧比较、导入及中性录音不符合条件。",
     "approve": "批准是单独操作，需要最新相邻对比和明确偏好。保留、平局或测量不会批准。",
     "evidence": "选择后的测量仅供查看，不证明对照一致，也不会批准录音。",
-    "line": "明确选择朗读配置，对比原文、选定文本和预处理文本。识别本身不能确认语言、重音、声调或用词。",
+    "line": "选择台词语言，比较原文、所选文本和准备好的朗读文本。请听录音核对字词和发音，仅凭识别结果不够。",
     "anchors": "请带上下文试听。停顿和强调锚点指向选定文本，边界不明确时须重新检查，不能强行匹配。",
-    "retain": "保存音频和转写是独立操作，会创建新版本。合成前请重新打开并检查。",
+    "retain": "录音和识别文本需要另行保存到项目。保存后请重新打开台词并核对。",
     "privateAudio": "临时播放器不会自动播放，不保存、激活、与作品比较或批准录音。",
     "conversion": "声音转换不可用。台词或风格试听是另一功能，不能替代转换。"
   },
@@ -363,7 +376,7 @@
     "prefer": "选择 {{side}}",
     "bothBad": "两条录音都不理想",
 
-    "useFirst": "设为当前录音，不批准",
+    "useFirst": "使用此条配音，但不批准",
     "title": "表演风格",
     "inherit": "跟随场景",
     "explicit": "自定义风格",
@@ -427,7 +440,7 @@
     "languages": "原文 → 文本 → 语音",
     "affected": "受影响的段落",
     "losses": "我接受上述限制",
-    "apply": "保存演绎设置，不批准录音"
+    "apply": "保存演绎方式"
   },
   "actingCapture": {
     "style": "展示表演风格",

@@ -238,7 +238,7 @@ agent cannot submit that confirmation or the cue on the person's behalf.
 | Chapter batch | Propose an explicit chapter and set of blocks. | Verify exact ready rows, costs and losses; grant start, stop or review a fresh resume. Batch results do not choose the active take. |
 | Restored history and evidence | Target an eligible local saved candidate for review. | Verify and compare fresh neighbors, then choose. No old token, imported archive or private preview restores authority. Evidence is never acceptance. |
 | Jev listening assistance | Propose the existing `evidence` workflow when advertised. No agent tool runs this advisory. | In the separate assisted view, after any blind vote, explicitly run local Jev on the same current saved candidate and neighbors context. |
-| R1 voice conversion | No working conversion should be inferred from line timing, Qwen cloning or informational UI. | Report unavailable unless the live build separately advertises the approved conversion handler. No substitution. |
+| Change the voice in a recording | No working conversion should be inferred from line timing, Qwen cloning or informational UI. | Report unavailable unless the live build separately advertises the approved conversion handler. No substitution. |
 
 **Negative authority examples:** “approve take 3” does not justify calling legacy
 `block_director_accept`, setting `active` or `approved_take` with `project_update`,

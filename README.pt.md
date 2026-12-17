@@ -27,6 +27,12 @@ Tudo roda **na sua máquina**: sem nuvem e sem assinatura; seus textos, gravaç�
 
 É um **aplicativo totalmente nativo**: sem Python embutido, sem torch, sem wheels de CUDA. O estúdio inteiro é **Rust + motores nativos C++ (GGUF/ONNX) sobre CUDA, Vulkan ou Metal**. Modelos, motores, as bibliotecas CUDA e VC++ e o ffmpeg **o próprio aplicativo baixa** na primeira execução, e um modelo que outro estúdio do autor já tem é aproveitado em vez de baixado de novo. **O aplicativo é feito e testado para placas NVIDIA**; para o resto, veja *O que roda onde*.
 
+### Ferramentas de interpretação experimentais
+
+Num projeto de Fala, clique com o botão direito numa área livre da linha do bloco ou no nome do falante e escolha **Como ler…**. Os controlos deslizantes abrem os parâmetros do bloco. Na janela de interpretação, o estilo define a maneira geral de falar; a fala exata revê a mesma frase (`ru@1` ou `zh@1`). A conversão de voz é uma função separada e continua indisponível.
+
+Nas compilações com a nova opção, ative **Configurações → Idioma e sons → Modo de interpretação experimental** e reinicie. Está desativada por padrão. A preview.8 publicada ainda usa [opções de inicialização](docs/USER-GUIDE.md#experimental-acting-tools).
+
 ## Para agentes de IA
 
 Enquanto o Speech Studio está aberto, ele serve MCP em `http://127.0.0.1:8797/mcp`: um agente como Claude Code, Claude Desktop, Cursor ou Codex faz tudo o que a janela faz, pelo mesmo código: dá voz a um texto em um arquivo com uma só chamada, cria e edita projetos bloco a bloco, distribui vozes entre personagens, cria uma voz a partir de uma descrição, transcreve e confere gravações e exporta audiolivros com capítulos e legendas. Em Configurações, **Agente (MCP)** mostra se há um agente conectado e o que colar no cliente. A única coisa que um agente não pode fazer é ligar o microfone: o Live, uma gravação e o teste do microfone só começam com o seu próprio clique ou tecla.

@@ -27,6 +27,12 @@ Everything runs **locally on your machine** — no cloud, no subscription; your 
 
 It's a **fully native app**: no embeddable Python, no torch, no CUDA wheels. The whole studio is **Rust + native C++ engines (GGUF/ONNX) on CUDA, Vulkan or Metal**. Models, engines, the CUDA and VC++ runtimes and ffmpeg are **downloaded by the app itself** on first run, and a model another of the author's studios already has is taken from it instead of downloaded again. **An NVIDIA GPU is what the app is built and tested for**; see *What runs where* for the rest.
 
+### Experimental acting tools
+
+In a Speech project, right-click an empty part of a block row or the speaker name and choose **How to speak…**. The sliders open block settings; the book menu is not the acting editor. In **Delivery for block**, **Acting style** is for general delivery; **Perform this line** reviews the same line (`ru@1` or `zh@1`). Voice conversion is separate and not available.
+
+In builds with the new setting, enable **Settings → Language & sounds → Experimental acting mode** and restart; it is off by default. The published preview.8 still uses the [startup flags](docs/USER-GUIDE.md#experimental-acting-tools).
+
 ## For AI agents
 
 While Speech Studio is open it serves MCP at `http://127.0.0.1:8797/mcp`: an agent such as Claude Code, Claude Desktop, Cursor or Codex does everything the window does, through the same code — voices a text into a file in one call, makes and edits projects block by block, casts voices to characters, designs a voice from a description, transcribes and checks recordings, exports audiobooks with chapters and subtitles. Settings, **Agent (MCP)** shows whether an agent is connected and what to paste into the client. The one thing an agent cannot do is turn the microphone on: Live, a recording and the microphone test start only on your own click or key.

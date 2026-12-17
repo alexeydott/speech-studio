@@ -55,10 +55,23 @@
     "pitch": "Rango tonal de {{value}} semitonos",
     "noApproval": "Las mediciones no aprueban la toma."
   },
+  "actingHelpEntry": {
+    "title": "Herramientas de interpretación experimentales",
+    "enable": "Activa «{{setting}}» en Ajustes → {{interface}} y reinicia Speech Studio. Está desactivado de forma predeterminada.",
+    "route": "En un proyecto de Voz, pulsa con el botón derecho en una zona libre del bloque o en el nombre del hablante y elige «{{menu}}». Los controles deslizantes abren los parámetros del bloque, no el editor de interpretación.",
+    "modes": "«{{style}}» prepara la interpretación de otro texto. «{{line}}» revisa la misma frase (ru@1 o zh@1). Cambiar la voz de una interpretación ya grabada es otra función y no está disponible en esta versión."
+  },
+  "actingLineLabels": {
+    "russian": "Ruso",
+    "mandarin": "Chino mandarín",
+    "source": "Idioma original",
+    "selected": "Idioma del texto seleccionado",
+    "spoken": "Idioma de la voz"
+  },
   "actingModeSetting": {
     "desktopOnly": "Abre la aplicación de escritorio para cambiar este ajuste.",
     "title": "Modo de interpretación experimental",
-    "hint": "Muestra los perfiles de interpretación y las herramientas de frase exacta en Voz → Interpretación de la frase. La conversión de voz (R1) sigue sin estar disponible.",
+    "hint": "Muestra los perfiles de interpretación y las herramientas de frase exacta en Voz → Interpretación de la frase. Esta versión no permite cambiar la voz de una grabación.",
     "restart": "Reinicia Speech Studio para aplicar el cambio.",
     "unavailable": "No se pudo leer el ajuste del modo de interpretación.",
     "saveFailed": "No se pudo guardar el ajuste del modo de interpretación."
@@ -92,15 +105,15 @@
     "sentence": "Entre oraciones"
   },
   "actingLine": {
-    "voiceConversionTitle": "R1 · Conversión de voz",
-    "voiceConversionUnavailable": "No se puede cambiar el timbre de una grabación: esta versión no incluye un procesador local de conversión de voz aprobado. No se recurre a la síntesis de voz como alternativa.",
+    "voiceConversionTitle": "Conversión de voz",
+    "voiceConversionUnavailable": "No está disponible en esta versión. Probar la frase crea audio nuevo; no cambia la voz de la grabación original.",
     "lexicalCorrection": "Solo se comprueban variantes equivalentes: espacios repetidos, mayúsculas en ruso o punto final. Los demás cambios requieren volver a grabar.",
     "correctAndClear": "Revisar la transcripción y borrar los anclajes",
-    "profile": "Perfil de lectura explícito",
-    "openReading": "Comprobar la lectura elegida",
-    "asrTranscript": "Transcripción del reconocimiento local",
-    "retain": "Guardar la grabación y la transcripción confirmada en el proyecto",
-    "retainHint": "Guardar crea una revisión nueva. Reabre la réplica y compruébala antes de sintetizar.",
+    "profile": "Idioma de la frase",
+    "openReading": "Abrir lectura",
+    "asrTranscript": "Lo que se ha reconocido",
+    "retain": "Guardar la grabación y la transcripción revisada en el proyecto",
+    "retainHint": "Después de guardar, vuelve a abrir la frase y compruébala antes de generar una toma.",
     "sessionOnly": "La grabación de sesión solo sirve para revisar, no para generar tomas.",
     "reopened": "Grabación del proyecto. Analízala y confírmala de nuevo antes de generar una toma.",
     "recheckRequired": "Vuelve a comprobar la grabación. Editar palabras o tiempos no confirma una discrepancia.",
@@ -113,13 +126,13 @@
     "selected": "Lectura seleccionada",
     "prepared": "Lectura preparada",
     "align": "Analizar el habla y los tiempos",
-    "transcript": "Transcripción editable de la grabación",
+    "transcript": "Lo que se ha reconocido",
     "matched": "Alineado",
     "ambiguous": "Límite ambiguo",
     "missing": "Unidad ausente",
     "different": "Palabras distintas",
     "word": "Preparar la palabra y su contexto para escuchar",
-    "anchorFrame": "Cuadro de anclaje",
+    "anchorFrame": "Posición de la pausa o el énfasis (muestras de audio)",
     "recheck": "Volver a comprobar las correcciones",
     "confirmLanguages": "He escuchado y confirmo los idiomas de los segmentos hablados.",
     "confirmPronunciation": "Confirmo las palabras y la pronunciación distintiva, incluido el acento o el tono.",
@@ -136,8 +149,8 @@
     "request": "Generar tomas neutra y dirigida",
     "maxRenders": "Hasta dos generaciones con la misma voz y el mismo texto.",
     "title": "Escucha ciega de las tomas neutra y dirigida",
-    "matched": "Misma voz, texto y semilla.",
-    "rank_only": "Solo selección: las semillas difieren y no aíslan el efecto de la dirección.",
+    "matched": "La misma voz, el mismo texto y las mismas condiciones iniciales.",
+    "rank_only": "Puedes elegir la toma que prefieras. Las condiciones iniciales no eran iguales, así que no se puede aislar el efecto de la indicación.",
     "reused": "Los controles idénticos dieron un resultado, no una pareja independiente.",
     "wait": "Esperando el audio guardado de la prueba.",
     "neutral": "Control neutro",
@@ -284,9 +297,9 @@
     "history": "Guardar no significa aprobar. Solo el historial local elegible admite una comparación nueva; no sirven los controles neutros, importaciones ni comparaciones antiguas.",
     "approve": "Aprobar es una acción separada tras una comparación vigente y una preferencia explícita. Conservar, empatar o medir no aprueba.",
     "evidence": "Las mediciones posteriores son de solo lectura: no prueban controles iguales ni aprueban tomas.",
-    "line": "Elige el perfil y compara texto original, seleccionado y preparado. El reconocimiento no confirma por sí solo idioma, acento, tono o palabras.",
+    "line": "Elige el idioma y compara el texto original, el seleccionado y el preparado. Escucha para comprobar las palabras y la pronunciación; el reconocimiento no basta.",
     "anchors": "Escucha el fragmento con contexto. Pausa y énfasis se asocian al texto elegido; los límites dudosos requieren otra revisión.",
-    "retain": "Guardar el audio y la transcripción es aparte y crea otra revisión. Reabre y verifica antes de sintetizar.",
+    "retain": "La grabación y la transcripción se guardan en el proyecto en un paso aparte. Después, vuelve a abrir la frase y compruébala.",
     "privateAudio": "El reproductor temporal no arranca solo ni guarda, activa, compara con el libro o aprueba una toma.",
     "conversion": "La conversión de voz no está disponible. Una prueba de réplica o estilo no la sustituye."
   },
@@ -363,7 +376,7 @@
     "prefer": "Elegir lado {{side}}",
     "bothBad": "Ambas tomas suenan mal",
 
-    "useFirst": "Activar sin aprobar",
+    "useFirst": "Usar esta toma sin aprobarla",
     "title": "Estilo de interpretación",
     "inherit": "Seguir la escena",
     "explicit": "Estilo propio",
@@ -427,7 +440,7 @@
     "languages": "Original → texto → voz",
     "affected": "Bloques afectados",
     "losses": "Acepto las limitaciones indicadas",
-    "apply": "Guardar dirección sin aprobar la toma"
+    "apply": "Guardar la interpretación"
   },
   "actingCapture": {
     "style": "Mostrar un estilo",

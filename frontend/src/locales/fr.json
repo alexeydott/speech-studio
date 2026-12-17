@@ -55,10 +55,23 @@
     "pitch": "Étendue de hauteur : {{value}} demi-tons",
     "noApproval": "Les mesures ne valident pas la prise."
   },
+  "actingHelpEntry": {
+    "title": "Outils de jeu expérimentaux",
+    "enable": "Activez « {{setting}} » dans Réglages → {{interface}} puis redémarrez Speech Studio. L’option est désactivée par défaut.",
+    "route": "Dans un projet Parole, cliquez avec le bouton droit sur un espace vide du bloc ou sur le nom du locuteur, puis choisissez « {{menu}} ». Les curseurs ouvrent les paramètres du bloc, pas l’éditeur de jeu.",
+    "modes": "« {{style}} » règle le jeu pour un autre texte. « {{line}} » vérifie la même réplique (ru@1 ou zh@1). Changer la voix d’une réplique déjà enregistrée est une autre fonction, indisponible dans cette version."
+  },
+  "actingLineLabels": {
+    "russian": "Russe",
+    "mandarin": "Chinois mandarin",
+    "source": "Langue du texte original",
+    "selected": "Langue du texte choisi",
+    "spoken": "Langue de la voix"
+  },
   "actingModeSetting": {
     "desktopOnly": "Ouvrez l’application de bureau pour modifier ce réglage.",
     "title": "Mode de jeu expérimental",
-    "hint": "Affiche les profils de jeu et les outils de réplique exacte dans Parole → Jeu de la réplique. La conversion de voix (R1) reste indisponible.",
+    "hint": "Affiche les profils de jeu et les outils de réplique exacte dans Parole → Jeu de la réplique. Cette version ne permet pas de remplacer la voix d’un enregistrement.",
     "restart": "Redémarrez Speech Studio pour appliquer la modification.",
     "unavailable": "Impossible de lire le réglage du mode de jeu.",
     "saveFailed": "Impossible d’enregistrer le réglage du mode de jeu."
@@ -92,15 +105,15 @@
     "sentence": "Entre les phrases"
   },
   "actingLine": {
-    "voiceConversionTitle": "R1 · Conversion de voix",
-    "voiceConversionUnavailable": "Le changement de timbre d’un enregistrement est indisponible : cette version n’intègre aucun moteur local de conversion de voix approuvé. La synthèse vocale n’est pas utilisée en remplacement.",
+    "voiceConversionTitle": "Conversion de voix",
+    "voiceConversionUnavailable": "Indisponible dans cette version. Essayer la réplique crée un nouvel enregistrement ; cela ne change pas la voix de l’original.",
     "lexicalCorrection": "Seules les variantes équivalentes sont vérifiées : espaces répétés, casse des lettres russes ou point final. Tout autre changement exige une nouvelle prise.",
     "correctAndClear": "Revérifier la transcription et effacer les repères",
-    "profile": "Profil de lecture explicite",
-    "openReading": "Vérifier la lecture choisie",
-    "asrTranscript": "Transcription de la reconnaissance locale",
-    "retain": "Enregistrer la prise et la transcription confirmée dans le projet",
-    "retainHint": "L’enregistrement crée une révision. Rouvrez la réplique et vérifiez-la avant la synthèse.",
+    "profile": "Langue de la réplique",
+    "openReading": "Ouvrir la lecture",
+    "asrTranscript": "Ce qui a été reconnu",
+    "retain": "Enregistrer la prise et la transcription vérifiée dans le projet",
+    "retainHint": "Après l’enregistrement, rouvrez la réplique et vérifiez-la avant de créer une prise.",
     "sessionOnly": "La prise de session sert uniquement à la vérification, pas à la génération.",
     "reopened": "Prise enregistrée dans le projet. Analysez-la et confirmez-la à nouveau avant de générer une prise.",
     "recheckRequired": "Revérifiez la prise. Modifier les mots ou les temps ne valide pas un écart.",
@@ -113,13 +126,13 @@
     "selected": "Lecture choisie",
     "prepared": "Lecture préparée",
     "align": "Analyser la parole et les temps",
-    "transcript": "Transcription modifiable de l’enregistrement",
+    "transcript": "Ce qui a été reconnu",
     "matched": "Aligné",
     "ambiguous": "Limite ambiguë",
     "missing": "Unité manquante",
     "different": "Mots différents",
     "word": "Préparer le mot et son contexte pour l’écoute",
-    "anchorFrame": "Échantillon d’ancrage",
+    "anchorFrame": "Position de la pause ou de l’accent (échantillons audio)",
     "recheck": "Revérifier les corrections",
     "confirmLanguages": "J’ai écouté et je confirme les langues des segments prononcés.",
     "confirmPronunciation": "Je confirme les mots et la prononciation distinctive, y compris l’accent ou le ton.",
@@ -136,8 +149,8 @@
     "request": "Générer les prises neutre et dirigée",
     "maxRenders": "Jusqu’à deux générations avec la même voix et le même texte.",
     "title": "Écoute à l’aveugle des prises neutre et dirigée",
-    "matched": "Même voix, même texte et même graine.",
-    "rank_only": "Sélection seule : les graines diffèrent, sans isoler l’effet de la direction.",
+    "matched": "Même voix, même texte et mêmes conditions de départ.",
+    "rank_only": "Vous pouvez choisir votre prise préférée. Les conditions diffèrent, donc cette comparaison n’isole pas l’effet de la consigne.",
     "reused": "Les contrôles identiques ont donné un seul résultat, pas une paire indépendante.",
     "wait": "En attente de l’audio enregistré pour l’essai.",
     "neutral": "Témoin neutre",
@@ -284,9 +297,9 @@
     "history": "Enregistrer ne vaut pas validation. Seul un essai local éligible peut être comparé à nouveau, pas un import, un témoin neutre ou une ancienne comparaison.",
     "approve": "Valider est une action distincte après une comparaison récente et un choix explicite. Conserver, égalité ou mesures ne valident rien.",
     "evidence": "Les mesures après le choix sont en lecture seule : elles ne prouvent pas des conditions identiques et ne valident rien.",
-    "line": "Choisissez le profil et comparez original, texte choisi et texte préparé. La reconnaissance seule ne confirme ni langue, ni accent, ni ton, ni mots.",
+    "line": "Choisissez la langue de la réplique et comparez le texte original, le texte choisi et la lecture préparée. Écoutez pour vérifier les mots et la prononciation.",
     "anchors": "Écoutez le passage avec son contexte. Les repères suivent le texte choisi ; les limites ambiguës doivent être revérifiées.",
-    "retain": "Enregistrer le son et la transcription est distinct et crée une révision. Rouvrez et revérifiez avant la synthèse.",
+    "retain": "L’enregistrement et la transcription sont conservés dans le projet dans une étape séparée. Rouvrez ensuite la réplique et vérifiez-la.",
     "privateAudio": "Le lecteur temporaire ne démarre pas seul, ne sauvegarde ni n’active de prise, ne compare au livre et ne valide rien.",
     "conversion": "La conversion de voix est indisponible. Un essai de réplique ou de style ne la remplace pas."
   },
@@ -363,7 +376,7 @@
     "prefer": "Choisir le côté {{side}}",
     "bothBad": "Les deux prises sont mauvaises",
 
-    "useFirst": "Activer sans valider",
+    "useFirst": "Utiliser cette prise sans l’approuver",
     "title": "Style de jeu",
     "inherit": "Suivre la scène",
     "explicit": "Style personnalisé",
@@ -427,7 +440,7 @@
     "languages": "Original → texte → parole",
     "affected": "Blocs concernés",
     "losses": "J’accepte les limites indiquées",
-    "apply": "Enregistrer la direction sans valider la prise"
+    "apply": "Enregistrer le jeu"
   },
   "actingCapture": {
     "style": "Montrer un style",
