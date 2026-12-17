@@ -102,6 +102,7 @@ struct Entry {
     at: Instant,
     phase: Phase,
     editor: Option<(Uuid, Arc<AtomicBool>)>,
+    prepared_open: bool,
 }
 #[derive(Clone, Default)]
 pub(crate) struct Proposals(Arc<Mutex<HashMap<Uuid, Entry>>>);
@@ -119,7 +120,14 @@ impl Entry {
             .as_ref()
             .is_some_and(|(_, x)| x.load(Ordering::Acquire))
         {
-            self.phase = Phase::Closed;
+            if self.prepared_open {
+                // A dead lease could not acknowledge its handoff. Leave a pending
+                // proposal available for a fresh editor, without reusing its proof.
+                self.editor = None;
+                self.prepared_open = false;
+            } else {
+                self.phase = Phase::Closed;
+            }
         }
         if self.phase != Phase::AwaitingUser {
             self.editor = None;
@@ -415,6 +423,7 @@ fn run_enabled(st: &AppState, op: &str, args: Value, line_flag: bool) -> Result<
                 at: Instant::now(),
                 phase: Phase::AwaitingUser,
                 editor: None,
+                prepared_open: false,
             };
             let out = x.status();
             all.insert(x.id, x);
@@ -447,6 +456,19 @@ fn run_enabled(st: &AppState, op: &str, args: Value, line_flag: bool) -> Result<
     }
 }
 pub(super) fn person(st: &AppState, e: &Editor, s: &Scope, op: &str, v: &Value) -> Result<Value> {
+    if s.owner != e.nonce {
+        return Err(Error::Conflict);
+    }
+    let run = || person_checked(st, e, s, op, v);
+    if op == "agent/respond" {
+        // Do not commit an acknowledgment after a concurrent project edit.
+        storage::with_writer(&st.workspace, &s.pid, run)
+    } else {
+        run()
+    }
+}
+
+fn person_checked(st: &AppState, e: &Editor, s: &Scope, op: &str, v: &Value) -> Result<Value> {
     let p = revision(st, &s.pid, s.expected_revision)?;
     e.check()?;
     let mut all = st.performance_requests.0.lock().map_err(|_| Error::Busy)?;
@@ -477,11 +499,19 @@ pub(super) fn person(st: &AppState, e: &Editor, s: &Scope, op: &str, v: &Value) 
         return Err(Error::Conflict);
     }
     let result = match choice {
-        "open" => {
+        "prepare_open" => {
             validate(&p, &x.target, e.line_enabled)?;
-            x.phase = Phase::Opened;
-            x.view()
+            e.check()?;
+            x.prepared_open = true;
+            return Ok(json!({"status":x.phase.label(),"request":x.view()}));
         }
+        "ack_open" if x.prepared_open => {
+            validate(&p, &x.target, e.line_enabled)?;
+            e.check()?;
+            x.phase = Phase::Opened;
+            Value::Null
+        }
+        "ack_open" => return Err(Error::Conflict),
         "decline" => {
             x.phase = Phase::Declined;
             Value::Null
@@ -489,6 +519,7 @@ pub(super) fn person(st: &AppState, e: &Editor, s: &Scope, op: &str, v: &Value) 
         _ => return Err(Error::Invalid),
     };
     x.editor = None;
+    x.prepared_open = false;
     Ok(json!({"status":x.phase.label(),"request":result}))
 }
 
@@ -534,22 +565,48 @@ mod tests {
         let picked = person(&st, &a, &scope, "agent/list", &json!({})).unwrap();
         assert_eq!(picked["requests"][0]["bid"], *bid);
         assert!(!picked.to_string().contains("Private test text"));
+        let other = Scope {
+            owner: b.nonce,
+            ..scope.clone()
+        };
         assert_eq!(
-            person(&st, &b, &scope, "agent/list", &json!({})).unwrap()["requests"],
+            person(&st, &b, &other, "agent/list", &json!({})).unwrap()["requests"],
             json!([])
         );
-        let reply = json!({"proposal_id":out["proposal_id"],"decision":"open"});
-        assert!(person(&st, &b, &scope, "agent/respond", &reply).is_err());
+        let reply = json!({"proposal_id":out["proposal_id"],"decision":"prepare_open"});
+        let ack = json!({"proposal_id":out["proposal_id"],"decision":"ack_open"});
+        assert!(person(&st, &a, &scope, "agent/respond", &ack).is_err());
+        let prepared = person(&st, &a, &scope, "agent/respond", &reply).unwrap();
+        assert_eq!(prepared["status"], "awaiting_user");
+        assert_eq!(prepared["request"], picked["requests"][0]);
+        assert_eq!(agent("status").unwrap()["status"], "awaiting_user");
+        assert!(person(&st, &b, &other, "agent/respond", &ack).is_err());
+        a.revoke();
+        assert!(person(&st, &a, &scope, "agent/respond", &ack).is_err());
+        assert_eq!(agent("status").unwrap()["status"], "awaiting_user");
+        let reopened = person(&st, &b, &other, "agent/list", &json!({})).unwrap();
+        assert_eq!(reopened, picked);
+        assert!(person(&st, &b, &other, "agent/respond", &ack).is_err());
+        person(&st, &b, &other, "agent/respond", &reply).unwrap();
         assert_eq!(
-            person(&st, &a, &scope, "agent/respond", &reply).unwrap()["status"],
-            "opened"
+            person(&st, &b, &other, "agent/respond", &ack).unwrap(),
+            json!({"status":"opened","request":null})
         );
         assert_eq!(agent("cancel").unwrap()["status"], "opened");
-        assert!(person(&st, &a, &scope, "agent/respond", &reply).is_err());
+        assert!(person(&st, &b, &other, "agent/respond", &ack).is_err());
         assert!(st.jobs.list(None).await.is_empty());
         assert_eq!(get(&st, &pid).unwrap().1, rev);
         args["request_id"] = json!(Uuid::new_v4().to_string());
         let next = run_enabled(&st, "submit", args.clone(), false).unwrap();
+        person(&st, &b, &other, "agent/list", &json!({})).unwrap();
+        person(
+            &st,
+            &b,
+            &other,
+            "agent/respond",
+            &json!({"proposal_id":next["proposal_id"],"decision":"prepare_open"}),
+        )
+        .unwrap();
         let mut newer = p;
         newer.name = "Edited".into();
         storage::save(&st.workspace, &pid, &newer).unwrap();
@@ -563,7 +620,14 @@ mod tests {
             .unwrap()["status"],
             "stale"
         );
-        assert!(person(&st, &a, &scope, "agent/list", &json!({})).is_err());
+        assert!(person(
+            &st,
+            &b,
+            &other,
+            "agent/respond",
+            &json!({"proposal_id":next["proposal_id"],"decision":"ack_open"})
+        )
+        .is_err());
     }
 
     #[tokio::test]

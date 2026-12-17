@@ -182,8 +182,9 @@ not install them, switch the engine or make a failed QC result eligible.
    a job, an audio locator, an editor nonce or a right to apply.
 5. Use `project_performance_request_status` with `{pid,proposal_id}`.
    `awaiting_user` means the proposal is pending. `opened` only means the
-   person opened its editor; it does not mean a model ran or that a take was
-   approved. Respect `declined`, `cancelled`, `expired`, `stale` and
+   person opened its editor and the same live editor acknowledged the handoff;
+   an abandoned handoff stays pending while its project revision is current.
+   Opening does not mean a model ran or that a take was approved. Respect `declined`, `cancelled`, `expired`, `stale` and
    `editor_closed`. If asked to withdraw a **pending** proposal, use
    `project_performance_request_cancel` with the same two fields. This
    cannot cancel or undo a job started separately by the person. Check the

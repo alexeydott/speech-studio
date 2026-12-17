@@ -31,7 +31,7 @@ async function mount(actions: ProposalActions, canOpen?: () => boolean) {
   return {el,open,draw,button,click};
 }
 it("lists a proposal privately and navigates only after a deliberate choice, never a tooltip", async () => {
-  const actions: ProposalActions = { list:vi.fn(async () => [row]), respond:vi.fn(async () => row) };
+  const actions: ProposalActions = { list:vi.fn(async () => [row]), respond:vi.fn(async () => row), acknowledgeOpen:vi.fn(async () => {}) };
   const m = await mount(actions);
   expect(m.el.textContent).toContain("actingProposal.style");
   expect(m.el.textContent).not.toContain("private manuscript");
@@ -43,9 +43,21 @@ it("lists a proposal privately and navigates only after a deliberate choice, nev
   await m.click("actingProposal.open",true);
   expect(actions.respond).toHaveBeenCalledWith(row,"open",expect.any(AbortSignal));
   expect(m.open).toHaveBeenCalledExactlyOnceWith({pane:"delivery",bid:"b",section:"style"});
+  expect(actions.acknowledgeOpen).toHaveBeenCalledExactlyOnceWith(row,expect.any(AbortSignal));
+  expect(m.open.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(actions.acknowledgeOpen).mock.invocationCallOrder[0]);
+  expect(m.el.textContent).toContain("actingProposal.opened");
+});
+it("leaves a prepared proposal pending when local navigation fails", async () => {
+  const actions: ProposalActions = { list:vi.fn(async () => [row]), respond:vi.fn(async () => row), acknowledgeOpen:vi.fn(async () => {}) };
+  const m = await mount(actions);
+  m.open.mockReturnValue(false);
+  await m.click("actingProposal.open",true);
+  expect(actions.acknowledgeOpen).not.toHaveBeenCalled();
+  expect(m.el.textContent).toContain("actingProposal.stale");
+  expect(m.button("actingProposal.open")).toBeDefined();
 });
 it("declines with no navigation, ignores wake for another project", async () => {
-  const actions: ProposalActions = { list:vi.fn().mockResolvedValueOnce([row]).mockResolvedValue([]), respond:vi.fn(async () => null) };
+  const actions: ProposalActions = { list:vi.fn().mockResolvedValueOnce([row]).mockResolvedValue([]), respond:vi.fn(async () => null), acknowledgeOpen:vi.fn(async () => {}) };
   const m = await mount(actions);
   await act_(() => window.dispatchEvent(new CustomEvent(PERFORMANCE_REQUESTS_CHANGED,{detail:{pid:"other"}})));
   expect(actions.list).toHaveBeenCalledOnce();
@@ -57,6 +69,7 @@ it("removes a cancelled proposal on the matching editor wake without refocusing"
   const actions: ProposalActions = {
     list:vi.fn().mockResolvedValueOnce([row]).mockResolvedValue([]),
     respond:vi.fn(async () => null),
+    acknowledgeOpen:vi.fn(async () => {}),
   };
   const m = await mount(actions);
   expect(m.button("actingProposal.open")).toBeDefined();
@@ -72,13 +85,14 @@ it("discards a late response after scope changes without opening a panel", async
   let signal!: AbortSignal;
   const actions: ProposalActions = { list:vi.fn(async () => [row]), respond:vi.fn<ProposalActions["respond"]>((_row,_choice,op) => {
     signal = op; return new Promise<typeof row>(resolve => {finish = resolve;});
-  }) };
+  }), acknowledgeOpen:vi.fn(async () => {}) };
   const m = await mount(actions);
   await m.click("actingProposal.open",true);
   await m.draw();
   expect(signal.aborted).toBe(true);
   await act_(() => finish(row));
   expect(m.open).not.toHaveBeenCalled();
+  expect(actions.acknowledgeOpen).not.toHaveBeenCalled();
 });
 it("rejects malformed, overbroad, or private fields", () => {
   expect(proposalFrom({...row,mode:"line"})).toBeUndefined();
@@ -89,7 +103,7 @@ it("rejects malformed, overbroad, or private fields", () => {
 });
 
 it("does not consume an otherwise valid proposal while its local editor destination is unavailable", async () => {
-  const actions: ProposalActions = { list:vi.fn(async () => [row]), respond:vi.fn(async () => row) };
+  const actions: ProposalActions = { list:vi.fn(async () => [row]), respond:vi.fn(async () => row), acknowledgeOpen:vi.fn(async () => {}) };
   const m = await mount(actions, () => false);
   expect(m.button("actingProposal.open").disabled).toBe(true);
   await m.click("actingProposal.open",true);

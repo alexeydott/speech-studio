@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { PERFORMANCE_REQUESTS_CHANGED, useChanged } from "../../lib/mcpBridge";
 import { byPerson, PERSON_ONLY } from "../../lib/person";
@@ -68,7 +69,15 @@ export default function AgentProposals({ pid, project, actions, canOpen, open }:
       if (operation.signal.aborted || current.current.actions !== actions) return;
       if (choice === "open" && replied) {
         const destination = proposalDestination(current.current.project,replied);
-        setNotice({owner:actions,value:destination && current.current.open(destination) ? "opened" : "stale"});
+        if (!destination || current.current.canOpen?.(destination) === false ||
+          !flushSync(() => current.current.open(destination))) {
+          setNotice({owner:actions,value:"stale"});
+          return;
+        }
+        if (operation.signal.aborted || current.current.actions !== actions) return;
+        await actions.acknowledgeOpen(replied,operation.signal);
+        if (operation.signal.aborted || current.current.actions !== actions) return;
+        setNotice({owner:actions,value:"opened"});
       } else if (choice === "decline" && replied === null) setNotice({owner:actions,value:"declined"});
       else setNotice({owner:actions,value:"stale"});
     } catch {

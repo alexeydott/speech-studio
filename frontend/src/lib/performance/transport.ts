@@ -98,12 +98,19 @@ export const actingTransport: ActingTransport = {
       async respond(row,decision,signal) {
         guard(); signal.throwIfAborted();
         if (!proposalFrom(row)) throw fail();
-        const body = await (await post(session,"/agent/respond",{proposal_id:row.proposal_id,decision},signal)).json() as { status?: unknown; request?: unknown };
+        const body = await (await post(session,"/agent/respond",{proposal_id:row.proposal_id,decision:decision === "open" ? "prepare_open" : decision},signal)).json() as { status?: unknown; request?: unknown };
         guard(); signal.throwIfAborted();
         if (decision === "decline" && body.status === "declined" && body.request === null) return null;
-        const target = body.status === "opened" && proposalFrom(body.request);
+        const target = body.status === "awaiting_user" && proposalFrom(body.request);
         if (decision !== "open" || !target || JSON.stringify(target) !== JSON.stringify(row)) throw fail();
         return target;
+      },
+      async acknowledgeOpen(row,signal) {
+        guard(); signal.throwIfAborted();
+        if (!proposalFrom(row)) throw fail();
+        const body = await (await post(session,"/agent/respond",{proposal_id:row.proposal_id,decision:"ack_open"},signal)).json() as { status?: unknown; request?: unknown };
+        guard(); signal.throwIfAborted();
+        if (body.status !== "opened" || body.request !== null) throw fail();
       },
     };
   },

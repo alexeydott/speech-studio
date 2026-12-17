@@ -323,16 +323,21 @@ it("requires a distinct capability and disallows a Project draft from using priv
 it("requires an exact proposal decision receipt and never calls an operation target", async () => {
   const row = {proposal_id:"9d1527f4-d24b-47cc-8701-afdfa0677895",mode:"style" as const,bid:"b"};
   const request = vi.spyOn(globalThis,"fetch").mockResolvedValueOnce(json({requests:[row]}))
-    .mockResolvedValueOnce(json({status:"opened",request:{...row,bid:"other"}}))
-    .mockResolvedValueOnce(json({status:"opened",request:row}));
+    .mockResolvedValueOnce(json({status:"awaiting_user",request:{...row,bid:"other"}}))
+    .mockResolvedValueOnce(json({status:"awaiting_user",request:row}))
+    .mockResolvedValueOnce(json({status:"opened",request:null}));
   const guard = vi.fn(), signal = new AbortController().signal;
   const proposal = actingTransport.proposals(initial,guard);
   await expect(proposal.list(signal)).resolves.toEqual([row]);
   await expect(proposal.respond(row,"open",signal)).rejects.toThrow();
   await expect(proposal.respond(row,"open",signal)).resolves.toEqual(row);
-  expect(request.mock.calls.map(([url]) => String(url).split("/performance")[1])).toEqual(["/agent/list","/agent/respond","/agent/respond"]);
+  await expect(proposal.acknowledgeOpen(row,signal)).resolves.toBeUndefined();
+  expect(request.mock.calls.map(([url]) => String(url).split("/performance")[1])).toEqual(["/agent/list","/agent/respond","/agent/respond","/agent/respond"]);
   const payload = JSON.parse(String(request.mock.calls[2][1]?.body));
-  expect(payload).toMatchObject({proposal_id:row.proposal_id,decision:"open",expected_revision:4});
+  expect(payload).toMatchObject({proposal_id:row.proposal_id,decision:"prepare_open",expected_revision:4});
+  const ack = JSON.parse(String(request.mock.calls[3][1]?.body));
+  expect(ack).toMatchObject({proposal_id:row.proposal_id,decision:"ack_open",expected_revision:4});
+  expect(ack).not.toHaveProperty("bid");
   expect(payload).not.toHaveProperty("bid");
   expect(new Headers(request.mock.calls[2][1]?.headers).get("x-acting-nonce")).toBe("nonce");
 });
