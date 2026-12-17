@@ -531,6 +531,11 @@ struct File {
     entries: Vec<Entry>,
 }
 
+/// Decode an already read snapshot of the global pronunciation file.
+pub fn decode_global(bytes: &[u8]) -> Result<Vec<Entry>, serde_json::Error> {
+    serde_json::from_slice::<File>(bytes).map(|file| file.entries)
+}
+
 pub fn load_global(repo_root: &Path) -> Vec<Entry> {
     std::fs::read_to_string(global_path(repo_root)).ok().and_then(|t| serde_json::from_str::<File>(&t).ok()).map(|f| f.entries).unwrap_or_default()
 }
@@ -547,7 +552,7 @@ pub fn load_global_bounded(repo_root: &Path, limit: usize) -> Result<Vec<Entry>,
     let mut bytes = Vec::new();
     file.take(limit as u64 + 1).read_to_end(&mut bytes).map_err(|_| ())?;
     if bytes.len() > limit { return Err(()); }
-    Ok(serde_json::from_slice::<File>(&bytes).map_err(|_| ())?.entries)
+    decode_global(&bytes).map_err(|_| ())
 }
 
 /// A render checks the file again at commit. Hash the bytes read, since a replacement can

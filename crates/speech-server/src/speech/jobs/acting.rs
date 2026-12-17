@@ -10,6 +10,7 @@ mod attestation;
 mod pair;
 pub(in crate::speech) use attestation::{reattest, available as reattest_available};
 mod render;
+mod replay_dictionary;
 mod source;
 pub(in crate::speech) use source::{proof_format, reviewed_reference, ReferenceReview};
 #[cfg(test)]
@@ -285,6 +286,7 @@ pub(in crate::speech) struct Options {
 pub(in crate::speech) struct Prepared {
     neutral: Option<Box<Prepared>>,
     line: Option<line::Line>,
+    replay_dictionary: Option<replay_dictionary::Pinned>,
     restored: bool,
     restored_source: Option<attestation::SourceProof>,
     consumed: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -818,7 +820,16 @@ fn preview_impl(
     if project.reading_text(&reading.original)? != original.text {
         return Err(stale());
     }
-    let entries = dictionary(p, &project);
+    let (entries, replay_dictionary) = if review.is_some() && session.is_none() {
+        match replay_dictionary::Pinned::capture(p, pid, &project.dictionary) {
+            Ok((entries, pinned)) => (entries, Some(pinned)),
+            // A valid fresh preview still follows the normal narration path
+            // if its dictionaries can't be pinned within the replay budget.
+            Err(_) => (dictionary(p, &project), None),
+        }
+    } else {
+        (dictionary(p, &project), None)
+    };
     let projection = project_reading(p, &project, reading, code, &engine, &voice, &entries)?;
     let reading = reading.clone();
     let mut effective = o.binding.clone();
@@ -1055,6 +1066,7 @@ fn preview_impl(
     let mut frozen = Prepared {
         neutral: None,
         line: None,
+        replay_dictionary,
         restored: false,
         restored_source: None,
         consumed: Default::default(),
@@ -1181,27 +1193,20 @@ impl Prepared {
         {
             return Err(stale());
         }
-        // A retry reads one bounded snapshot of the global dictionary. The
-        // semantic hash must match the ticket before using the same entries in
-        // both block keys; size and modification time are not proof.
+        // On retry, only exact bounded reads of the same two dictionary
+        // files permit using the rules pinned at preparation. The project
+        // guard above also binds its effective local/legacy inline entries.
         let rules = if retained_replay {
-            const MAX_REPLAY_DICTIONARY_BYTES: usize = 64 * 1024 * 1024;
-            let mut entries = project.dictionary.clone();
-            entries.extend(
-                crate::text::pron_dict::load_global_bounded(
-                    &p.repo_root,
-                    MAX_REPLAY_DICTIONARY_BYTES,
-                )
-                .map_err(|_| stale())?,
-            );
-            if snap.dictionary_hash != key(&entries)? {
-                return Err(stale());
-            }
-            Some(crate::text::pron_dict::compiled(&entries))
+            Some(
+                self.replay_dictionary
+                    .as_ref()
+                    .ok_or_else(stale)?
+                    .verify(p, pid, &|| self.live().is_err())?,
+            )
         } else {
             None
         };
-        let current_key = |book: &SpeechProject, b: &Block| match rules.as_deref() {
+        let current_key = |book: &SpeechProject, b: &Block| match rules {
             Some(rules) => Ok(block_key_with(p, book, b, rules)),
             None => block_key(p, book, b),
         };
@@ -1235,14 +1240,34 @@ impl Prepared {
         if snap.proposed_key != current_key(&proposed, b)?
             || assets(p, pid, &proposed, b, sample_checked_by_line_proof)? != snap.settings_hash
             || selection(&proposed, b)? != snap.selected
-            || source::fingerprint(
+        {
+            return Err(stale());
+        }
+        let library_ids = if retained_replay
+            && plan.voice_kind == VoiceKind::Clone
+            && snap.transition.source == Source::Library
+            && self
+                .clip
+                .as_ref()
+                .is_some_and(|clip| clip.source == Source::Library)
+        {
+            Some(source::library_identities(p, &plan.voice_id)?)
+        } else {
+            None
+        };
+        let fingerprint = if let Some((fingerprint, _)) = &library_ids {
+            fingerprint.clone()
+        } else {
+            source::fingerprint(
                 p,
                 pid,
                 b,
                 &plan.voice_id,
                 snap.transition.source,
                 plan.voice_kind,
-            )? != snap.voice_fingerprint
+            )?
+        };
+        if fingerprint != snap.voice_fingerprint
             || plan.provenance.get("artifacts")
                 != Some(&artifacts(p, &plan.engine, plan.voice_kind)?)
             || plan.provenance.get("model") != Some(&engine_tag(p, &proposed, &plan.engine))
@@ -1258,16 +1283,12 @@ impl Prepared {
         }
         if let Some(c) = &self.clip {
             c.verify()?;
-            if source::origin(
-                p,
-                pid,
-                &proposed,
-                b,
-                &plan.voice_id,
-                c.source,
-                rules.as_deref(),
-            )? != c.source_hash
-            {
+            let origin = if let Some((_, origin)) = &library_ids {
+                origin.clone()
+            } else {
+                source::origin(p, pid, &proposed, b, &plan.voice_id, c.source, rules)?
+            };
+            if origin != c.source_hash {
                 return Err(stale());
             }
             if let Some(link) = &c.matching {
@@ -1281,15 +1302,7 @@ impl Prepared {
         }
         if let Some(s) = &self.restored_source {
             if s.source != snap.transition.source
-                || source::origin(
-                    p,
-                    pid,
-                    &proposed,
-                    b,
-                    &plan.voice_id,
-                    s.source,
-                    rules.as_deref(),
-                )? != s.hash
+                || source::origin(p, pid, &proposed, b, &plan.voice_id, s.source, rules)? != s.hash
             {
                 return Err(stale());
             }

@@ -96,13 +96,21 @@ fn library(p: &SpeechPaths, v: &str) -> Result<voices::ReferenceSnapshot, String
     voices::reference_snapshot(&p.voices_dir, &name)
 }
 
-fn library_origin(snapshot: &mut voices::ReferenceSnapshot) -> Result<String, String> {
+fn library_origin(snapshot: &voices::ReferenceSnapshot, digest: &str) -> Result<String, String> {
     key(&(
-        snapshot.sha256()?,
+        digest,
         snapshot.voice.card.rotate,
         snapshot.voice.transcript.as_deref(),
         snapshot.words.as_ref(),
     ))
+}
+
+/// For a direct library reference, both identities depend on the same opened
+/// audio. Hash it once, using the card/words from that same snapshot.
+pub(super) fn library_identities(p: &SpeechPaths, v: &str) -> Result<(String, String), String> {
+    let mut snapshot = library(p, v)?;
+    let digest = snapshot.sha256()?;
+    Ok((key(&(v, &digest))?, library_origin(&snapshot, &digest)?))
 }
 
 pub(super) fn fingerprint(
@@ -133,7 +141,11 @@ pub(super) fn origin(
     rules: Option<&Compiled>,
 ) -> Result<String, String> {
     match source {
-        Source::Library => library_origin(&mut library(p, v)?),
+        Source::Library => {
+            let mut snapshot = library(p, v)?;
+            let digest = snapshot.sha256()?;
+            library_origin(&snapshot, &digest)
+        }
         Source::OwnRef => key(&(hash(&own_path(p, pid, b)?)?, &b.own_ref)),
         _ => {
             let (left, take) = sp::continuation_source(project, b).ok_or_else(stale)?;

@@ -234,6 +234,7 @@ pub(super) fn reopen(
             Ok(Prepared {
                 neutral: None,
                 line: None,
+                replay_dictionary: None,
                 consumed: Arc::new(AtomicBool::new(true)),
                 receipts: Default::default(),
                 lease: Some(lease.clone()),

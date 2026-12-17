@@ -2175,6 +2175,12 @@ async fn retained_line_replay_requires_current_review_ticket_and_frozen_recordin
     project.settings.lang = "ru".into();
     project.settings.voice = Some("Fixture".into());
     project.settings.auto_stress = false;
+    project.dictionary.push(crate::text::pron_dict::Entry {
+        id: "local-fixture".into(),
+        find: "different".into(),
+        say: "first".into(),
+        ..Default::default()
+    });
     let bid = project.blocks().next().unwrap().id.clone();
     let pid = Uuid::new_v4().simple().to_string();
     storage::save(&st.workspace, &pid, &project).unwrap();
@@ -2319,6 +2325,10 @@ async fn retained_line_replay_requires_current_review_ticket_and_frozen_recordin
     let original_voice = std::fs::read(&voice).unwrap();
     let mut changed_voice = original_voice.clone();
     *changed_voice.last_mut().unwrap() ^= 1;
+    let local = storage::dictionary_file(&st.workspace.join(&pid));
+    let original_local = std::fs::read_to_string(&local).unwrap();
+    let changed_local = original_local.replace("\"say\":\"first\"", "\"say\":\"other\"");
+    assert_ne!(original_local, changed_local);
     let replace_exact_stamp = |path: &std::path::Path, bytes: &[u8]| {
         let before = std::fs::metadata(path).unwrap();
         assert_eq!(bytes.len() as u64, before.len());
@@ -2343,17 +2353,30 @@ async fn retained_line_replay_requires_current_review_ticket_and_frozen_recordin
             dictionary.as_slice(),
             changed_dictionary.as_slice(),
         ),
+        (&local, original_local.as_bytes(), changed_local.as_bytes()),
     ] {
         replace_exact_stamp(path, changed);
         assert_eq!(
-            storage::load_with_revision(&st.workspace, &pid).unwrap(),
-            saved
+            storage::load_with_revision(&st.workspace, &pid).unwrap().1,
+            rev
         );
         // The author recording and review remain current; only the synthesis
-        // receipt depends on the changed library voice or global dictionary.
+        // receipt depends on the library voice and each raw dictionary file.
         assert_eq!(send("line/recheck", &checked, StatusCode::OK).await, review);
         send("line/plan", &current, StatusCode::CONFLICT).await;
         replace_exact_stamp(path, original);
+        if path == &local {
+            // If another test evicted the shared storage cache, it may now
+            // contain the temporary sidecar. Refresh the ordinary cache;
+            // the replay witness itself only cares about bytes.
+            let stamp = std::fs::metadata(path).unwrap().modified().unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(stamp + std::time::Duration::from_secs(2))
+                .unwrap();
+        }
         assert_eq!(
             send("line/plan", &current, StatusCode::OK).await,
             current_plan
