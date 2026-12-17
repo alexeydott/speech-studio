@@ -459,17 +459,33 @@ pub(super) fn person(st: &AppState, e: &Editor, s: &Scope, op: &str, v: &Value) 
     if s.owner != e.nonce {
         return Err(Error::Conflict);
     }
-    let run = || person_checked(st, e, s, op, v);
     if op == "agent/respond" {
-        // Do not commit an acknowledgment after a concurrent project edit.
-        storage::with_writer(&st.workspace, &s.pid, run)
+        // Keep the acknowledgment linearized with every publication, including
+        // writers that publish without taking the per-project update lock.
+        if !project::is_pid(&s.pid) {
+            return Err(Error::Invalid);
+        }
+        storage::with_revision_snapshot(&st.workspace, &s.pid, |project, revision| {
+            if revision != s.expected_revision {
+                return Err(Error::Conflict);
+            }
+            person_checked(st, e, s, op, v, &project)
+        })
+        .map_err(|_| Error::Missing)?
     } else {
-        run()
+        let p = revision(st, &s.pid, s.expected_revision)?;
+        person_checked(st, e, s, op, v, &p)
     }
 }
 
-fn person_checked(st: &AppState, e: &Editor, s: &Scope, op: &str, v: &Value) -> Result<Value> {
-    let p = revision(st, &s.pid, s.expected_revision)?;
+fn person_checked(
+    st: &AppState,
+    e: &Editor,
+    s: &Scope,
+    op: &str,
+    v: &Value,
+    p: &project::SpeechProject,
+) -> Result<Value> {
     e.check()?;
     let mut all = st.performance_requests.0.lock().map_err(|_| Error::Busy)?;
     all.retain(|_, x| x.at.elapsed() < TOMBSTONE);
@@ -479,7 +495,7 @@ fn person_checked(st: &AppState, e: &Editor, s: &Scope, op: &str, v: &Value) -> 
             x.refresh(Some(s.expected_revision));
             if x.phase != Phase::AwaitingUser
                 || x.editor.as_ref().is_some_and(|(k, _)| *k != e.scope_key)
-                || validate(&p, &x.target, e.line_enabled).is_err()
+                || validate(p, &x.target, e.line_enabled).is_err()
             {
                 continue;
             }
@@ -500,13 +516,13 @@ fn person_checked(st: &AppState, e: &Editor, s: &Scope, op: &str, v: &Value) -> 
     }
     let result = match choice {
         "prepare_open" => {
-            validate(&p, &x.target, e.line_enabled)?;
+            validate(p, &x.target, e.line_enabled)?;
             e.check()?;
             x.prepared_open = true;
             return Ok(json!({"status":x.phase.label(),"request":x.view()}));
         }
         "ack_open" if x.prepared_open => {
-            validate(&p, &x.target, e.line_enabled)?;
+            validate(p, &x.target, e.line_enabled)?;
             e.check()?;
             x.phase = Phase::Opened;
             Value::Null

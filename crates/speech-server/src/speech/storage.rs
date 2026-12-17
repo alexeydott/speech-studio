@@ -231,6 +231,16 @@ pub fn load(workspace: &Path, pid: &str) -> Result<SpeechProject, String> {
 /// waited for, so an answer cannot pair a list with a revision that names a different content. The whole-project and
 /// dictionary GET routes use it for the revision they answer with.
 pub fn load_with_revision(workspace: &Path, pid: &str) -> Result<(SpeechProject, u64), String> {
+    with_revision_snapshot(workspace, pid, |project, revision| (project, revision))
+}
+
+/// Invokes a short, read-only consumer while publication is excluded. It must
+/// not do I/O against this storage API or acquire a project writer.
+pub(super) fn with_revision_snapshot<T>(
+    workspace: &Path,
+    pid: &str,
+    inspect: impl FnOnce(SpeechProject, u64) -> T,
+) -> Result<T, String> {
     let _publishing = PUBLISH.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if !is_pid(pid) {
         return Err(format!("bad project id {pid}"));
@@ -246,7 +256,7 @@ pub fn load_with_revision(workspace: &Path, pid: &str) -> Result<(SpeechProject,
         }
     }
     let revision = crate::app::observe_revision(pid, &dir)?;
-    Ok((project, revision))
+    Ok(inspect(project, revision))
 }
 
 /// Дописать словарь проекта из отдельного файла в уже разобранный проект. Непустой словарь внутри проекта.json —
