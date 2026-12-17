@@ -1,4 +1,5 @@
 import type { LineProfile, LineScope } from "./lineEditor";
+import type { BatchActions } from "./batch";
 import type { Comparison } from "../directorReview";
 import { createContext, useContext } from "react";
 import type { CaptureDriver } from "../../components/performance/SampleCapture";
@@ -88,7 +89,7 @@ export interface SceneActions {
   undo(receipt: string): Promise<void>;
 }
 
-export const ActingContext = createContext<{ pid: string; blocks: ReadonlyMap<string, ActingScope>; scenes?: SceneActions } | null>(null);
+export const ActingContext = createContext<{ pid: string; blocks: ReadonlyMap<string, ActingScope>; scenes?: SceneActions; batch?: BatchActions } | null>(null);
 
 export function useActing(pid: string, blockId: string) {
   const editor = useContext(ActingContext);

@@ -189,3 +189,47 @@ it("reopens a retained line and only renders its explicit server plan via varian
   expect(request.mock.calls[4][0]).toMatch(/\/candidate$/);
   expect(JSON.parse(String(request.mock.calls[4][1]?.body))).toMatchObject({block:"b",variant:"line",budget:1,plan_id:"line-plan",accepted_losses:[]});
 });
+
+it("uses exact chapter batch proof and ordered losses, retries one UUID, polls across revision bumps", async () => {
+  const preview = {batch_plan_id:"proof",revision:4,rows:[
+    {blockId:"b",staleHistory:true,outcome:{status:"ready",plan_id:"render",losses:["loss-b","loss-a"],cost:1}},
+    {blockId:"c",staleHistory:false,outcome:{status:"blocked",reason:"protected"}},
+  ]};
+  const terminal = {running:false,cancel_requested:true,outcome:{
+    stop:"cancelled",revision:5,published:[{blockId:"b",planId:"render",take:2,revision:5}],alreadyCurrent:[],nextBlock:"c",
+  }};
+  const request = vi.spyOn(globalThis,"fetch").mockResolvedValueOnce(json(preview))
+    .mockRejectedValueOnce(new TypeError("network"))
+    .mockResolvedValueOnce(json({batch_id:"opaque"}))
+    .mockResolvedValueOnce(json({running:true,cancel_requested:false,outcome:null})).mockResolvedValueOnce(json(terminal));
+  const guard = vi.fn(), refresh = vi.fn(), actions = actingTransport.batch(initial,guard,refresh);
+  const signal = new AbortController().signal;
+  const shown = await actions.preview("chapter",["b","c"],"b",signal);
+  await expect(actions.start(shown,[{block:"b",losses:["loss-a","loss-b"]}])).rejects.toThrow();
+  await expect(actions.start(shown,[{block:"c",losses:[]}])).rejects.toThrow();
+  const accepted = [{block:"b",losses:["loss-b","loss-a"]}];
+  await expect(actions.start(shown,accepted)).rejects.toThrow("network");
+  const run = await actions.start(shown,accepted);
+  guard.mockImplementation(() => { throw new Error("old revision"); });
+  await expect(run.status(signal)).resolves.toMatchObject({running:true});
+  await expect(run.cancel(signal)).resolves.toEqual(terminal);
+  const bodies = request.mock.calls.map(([,init]) => JSON.parse(String(init?.body)));
+  expect(request.mock.calls.map(([url]) => String(url).split("/").at(-1))).toEqual(["preview","start","start","status","cancel"]);
+  expect(bodies[0]).toMatchObject({chapter:"chapter",selected_ids:["b","c"],resume:"b",expected_revision:4});
+  expect(bodies[1]).toEqual(bodies[2]);
+  expect(bodies[2]).toMatchObject({batch_plan_id:"proof",accepted,expected_revision:4});
+  expect(bodies[3]).toMatchObject({batch_id:"opaque",expected_revision:4});
+  expect(bodies[4].request_id).not.toBe(bodies[3].request_id);
+  expect(new Headers(request.mock.calls[4][1]?.headers).get("x-acting-nonce")).toBe("nonce");
+  expect(refresh).toHaveBeenCalledOnce();
+});
+
+it("does not call batch routes for empty, duplicate or unbounded selections", async () => {
+  const request = vi.spyOn(globalThis,"fetch");
+  const actions = actingTransport.batch(initial,vi.fn(),vi.fn());
+  const signal = new AbortController().signal;
+  await expect(actions.preview("chapter",[],undefined,signal)).rejects.toThrow();
+  await expect(actions.preview("chapter",["same","same"],undefined,signal)).rejects.toThrow();
+  await expect(actions.preview("chapter",Array.from({length:33},(_,i)=>String(i)),undefined,signal)).rejects.toThrow();
+  expect(request).not.toHaveBeenCalled();
+});

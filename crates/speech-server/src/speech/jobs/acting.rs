@@ -798,6 +798,7 @@ fn preview_impl(
 }
 
 impl Prepared {
+    pub(in crate::speech) fn binding(&self) -> &BlockBinding { &self.binding }
     fn live(&self) -> Result<(), String> {
         if self
             .lease

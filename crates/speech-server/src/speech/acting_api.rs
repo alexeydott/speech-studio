@@ -22,6 +22,8 @@ use std::sync::{
     Arc, Mutex,
 };
 use uuid::Uuid;
+mod batch;
+mod batch_route;
 mod line;
 mod plans;
 mod render;
@@ -46,6 +48,7 @@ struct Editor {
     scope_key: Uuid,
     replay: Replay,
     plans: Mutex<plans::Plans>,
+    batch: Mutex<batch_route::Slot>,
     ticket: Mutex<Option<render::Ticket>>,
     budget: Mutex<render::Budget>,
     draft: Mutex<Option<Draft>>,
@@ -67,6 +70,9 @@ impl Editor {
     }
     fn revoke(&self) {
         self.closed.store(true, Ordering::Release);
+        if let Ok(batch) = self.batch.lock() {
+            batch.cancel()
+        }
         let _guard = self.lifecycle.lock().unwrap_or_else(|p| p.into_inner());
         self.capture.close_owner(self.nonce);
         if let Ok(mut line) = self.line.lock() {
@@ -93,6 +99,7 @@ impl Editor {
             lifecycle: Mutex::new(()),
             replay: Replay::default(),
             plans: Mutex::default(),
+            batch: Mutex::default(),
             ticket: Mutex::default(),
             budget: Mutex::default(),
             draft: Mutex::new(None),
@@ -357,6 +364,7 @@ fn editor_view(st: &AppState, pid: &str, e: &Editor) -> Result<Json<Value>, Erro
     e.check()?;
     let mut view = json!({
         "nonce":e.nonce.to_string(),
+        "batchEnabled":true,
         "revision":rev,
         "styles":per.and_then(|x|x.styles.as_deref()).unwrap_or_default(),
         "blocks":rows
@@ -516,6 +524,9 @@ fn fields(v: &Value, permitted: &[&str]) -> Result<(), Error> {
 fn envelope<'a>(op: &'a str, v: &Value) -> Result<Option<&'a str>, Error> {
     let permitted: &[&str] = match op {
         "close" => &[],
+        "batch/preview" => &["chapter", "selected_ids", "resume"],
+        "batch/start" => &["batch_plan_id", "accepted"],
+        "batch/status" | "batch/cancel" => &["batch_id"],
         "record/start" => &["intent", "device", "target_block"],
         "record/pulse" => &["session"],
         "record/stop" => &["session", "target_block"],
@@ -617,6 +628,10 @@ async fn command(
         render::candidate(st, editor, s, v).await
     } else if matches!(op.as_str(), "line/analyze" | "line/reopen") {
         line::analyze(st, editor, s, v, op == "line/reopen").await
+    } else if op == "batch/start" {
+        batch_route::start(st, editor, s, v).await
+    } else if op == "batch/status" || op == "batch/cancel" {
+        batch_route::status(&editor, &v, op == "batch/cancel")
     } else if op == "suggest" {
         suggest(st, editor, s, v).await
     } else if let Some(token) = analyze {
@@ -684,6 +699,7 @@ fn dispatch(
     Ok(match op {
         o if o.starts_with("line/") => line::dispatch(st, e, s, o, v)?,
         "plan" => plans::plan(st, e, s, v)?,
+        "batch/preview" => batch_route::preview(st, e, s, v)?,
         "accept" => render::accept(st, e, s, v)?,
         "apply" => plans::apply(st, e, s, v)?,
         "record/start" => {

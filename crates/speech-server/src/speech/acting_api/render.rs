@@ -161,6 +161,28 @@ fn check_components(repo: &Path, models: &Path, lang: &str) -> Result<(), Error>
     }
     Ok(())
 }
+pub(super) fn check_installed(
+    paths: &crate::speech::SpeechPaths,
+    plan: &PerformancePlan,
+) -> Result<(), Error> {
+    let lang = plan
+        .snapshot
+        .language_plan
+        .speech_lang
+        .engine_code
+        .as_deref()
+        .ok_or(Error::Invalid)?;
+    check_components(&paths.repo_root, &paths.models_root, lang)?;
+    if !tts_present(
+        &paths.repo_root,
+        &paths.models_root,
+        &plan.engine,
+        plan.voice_kind,
+    ) {
+        return Err(Error::Unavailable("missing_model"));
+    }
+    Ok(())
+}
 pub(super) fn job_error(msg: String) -> String {
     match msg.as_str() {
         jobs::CANCELLED
@@ -223,44 +245,58 @@ pub(super) async fn candidate(
         match_previous: None,
     };
     req.check(&ticket.plan).map_err(|_| Error::Invalid)?;
+    let work = worker(st.clone(), e, s.clone(), ticket, req, losses, None).await?;
+    st.jobs
+        .enqueue(jobs::JobMeta::new(jobs::JobKind::Synth, Some(&s.pid)), work)
+        .await
+        .map(|job_id| json!({"job_id":job_id}))
+        .map_err(|_| Error::Busy)
+}
+pub(super) async fn worker(
+    st: AppState,
+    e: Arc<Editor>,
+    s: Scope,
+    ticket: Ticket,
+    req: Candidate,
+    losses: Vec<String>,
+    batch: Option<super::batch::Cancel>,
+) -> Result<jobs::JobFn, Error> {
+    let bid = ticket.plan.snapshot.block_id.clone();
+    let budget = req.performance.budget;
     let paths = api::paths(&st);
-    let lang = ticket
-        .plan
-        .snapshot
-        .language_plan
-        .speech_lang
-        .engine_code
-        .clone()
-        .ok_or(Error::Invalid)?;
     let expected = s.clone();
     let selected = ticket.clone();
     let checked_state = st.clone();
     let paths = blocking(move || {
         current(&checked_state, &expected)?;
-        check_components(&paths.repo_root, &paths.models_root, &lang)?;
-        if !tts_present(
-            &paths.repo_root,
-            &paths.models_root,
-            &selected.plan.engine,
-            selected.plan.voice_kind,
-        ) {
-            return Err(Error::Unavailable("missing_model"));
-        }
+        check_installed(&paths, &selected.plan)?;
         Ok(paths)
     })
     .await?;
     let pid = s.pid.clone();
-    let work: jobs::JobFn = Box::new(move |_| {
+    Ok(Box::new(move |_| {
         e.check().map_err(|_| "acting_conflict")?;
         jobs::check_cancelled()?;
-        let live = e
-            .ticket
-            .lock()
-            .map_err(|_| "acting_busy")?
-            .as_ref()
-            .is_some_and(|t| Arc::ptr_eq(t, &ticket));
+        let live = if let Some(cancel) = &batch {
+            if cancel.requested() {
+                return Err(jobs::CANCELLED.into());
+            }
+            ticket
+                .lease
+                .as_ref()
+                .is_some_and(|lease| Arc::ptr_eq(lease, &e.closed))
+        } else {
+            e.ticket
+                .lock()
+                .map_err(|_| "acting_busy")?
+                .as_ref()
+                .is_some_and(|t| Arc::ptr_eq(t, &ticket))
+        };
         if !live {
             return Err("acting_conflict".into());
+        }
+        if batch.is_some() {
+            check_installed(&paths, &ticket.plan).map_err(|_| "acting_components_unavailable")?;
         }
         e.budget
             .lock()
@@ -274,12 +310,7 @@ pub(super) async fn candidate(
                 }
             })?;
         engine::candidate(&paths, &pid, &bid, &ticket, &req, &losses).map_err(job_error)
-    });
-    st.jobs
-        .enqueue(jobs::JobMeta::new(jobs::JobKind::Synth, Some(&s.pid)), work)
-        .await
-        .map(|job_id| json!({"job_id":job_id}))
-        .map_err(|_| Error::Busy)
+    }))
 }
 pub(super) fn accept(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<Value, Error> {
     let bid = field(v, "block")?;

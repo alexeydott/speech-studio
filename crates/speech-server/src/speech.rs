@@ -100,3 +100,5 @@ mod synthesis;
 pub(crate) mod scene_persistence;
 #[path = "performance/scene_director.rs"]
 pub(crate) mod scene_director;
+#[path = "performance/chapter_batch.rs"]
+pub(crate) mod chapter_batch;

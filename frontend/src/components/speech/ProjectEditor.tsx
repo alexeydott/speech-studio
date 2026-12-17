@@ -65,6 +65,7 @@ import ExportDialog from "./ExportDialog";
 import DictionaryDialog from "./DictionaryDialog";
 import SearchReplace from "./SearchReplace";
 import ProjectTimeline, { type Montage, type OverlapChoice } from "./ProjectTimeline";
+import BatchAuditions from "../performance/BatchAuditions";
 import DirectorReviewPanel from "./DirectorReviewPanel";
 import DirectorCompare from "./DirectorCompare";
 import MusicDialog from "./MusicDialog";
@@ -1756,6 +1757,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
           onPlay={(id) => { const block = blocks.find((item) => item.id === id); if (block) playBlock(block, []); }} onPlayJoin={playDirectorJoin}
           onCompare={openDirectorCompare} flush={flush} onRefresh={refreshDirector} project={project} refresh={projectSaved} />
       </section>}
+      <BatchAuditions pid={pid} visible={directorOpen} project={project} actions={acting.value?.batch} onJump={id => revealBlock(id,{smooth:true})} />
 
       {selected.length > 0 && (
         <div role="toolbar" aria-label={t("speech.selection")} className="flex flex-wrap items-center gap-2 px-5 py-2 border-b border-[var(--color-border)] bg-[color-mix(in_oklab,var(--color-accent)_8%,var(--color-surface))]">
