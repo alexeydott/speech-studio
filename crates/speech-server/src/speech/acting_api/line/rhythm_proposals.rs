@@ -1,0 +1,455 @@
+//! Cross-text pause suggestions derived from the target's own baseline.
+//! Suggestions are read-only; they are not a Line edit or render receipt.
+use super::*;
+use crate::performance::types::{Origin, StyleRevision};
+use crate::speech::{acting::raw_take, jobs, project::Take};
+
+const MAX_SUGGESTIONS: usize = 16;
+const MAX_BASELINE_SECONDS: f64 = 30.;
+
+#[derive(Clone, Copy)]
+enum Class {
+    Clause,
+    Sentence,
+}
+
+impl Class {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Clause => "clause",
+            Self::Sentence => "sentence",
+        }
+    }
+    fn axis(self) -> &'static str {
+        match self {
+            Self::Clause => "rhythm_clause_pause_ratio",
+            Self::Sentence => "rhythm_sentence_pause_ratio",
+        }
+    }
+}
+
+fn class(chars: &[char]) -> Option<Class> {
+    // No guessed semantic matches: pure punctuation/whitespace is the only
+    // supported class marker here. Markup, readings and quote syntax stay manual.
+    let mut class = None;
+    for &mark in chars {
+        match mark {
+            '.' | '!' | '?' | '。' | '！' | '？' => class = Some(Class::Sentence),
+            ',' | ';' | ':' | '，' | '、' | '；' | '：' => {
+                if class.is_none() {
+                    class = Some(Class::Clause);
+                }
+            }
+            c if c.is_whitespace() => {}
+            _ => return None,
+        }
+    }
+    class
+}
+
+fn ratio(style: &StyleRevision, class: Class) -> Option<f64> {
+    let f = style.features.get(class.axis())?;
+    (f.origin == Origin::Measured
+        && f.confidence.is_finite()
+        && f.confidence > 0.
+        && f.low == f.high
+        && (0.5..=2.).contains(&f.low)
+        && f.observations.len() == 2
+        && f.observations[0] != f.observations[1])
+        .then_some(f.low)
+}
+
+fn quiet_ms(gap: [f64; 2], pcm: &[f32], rate: u32) -> Option<u32> {
+    if !(8000..=96000).contains(&rate) {
+        return None;
+    }
+    let frame = |sec: f64| (sec * f64::from(rate)).round() as usize;
+    let part = pcm.get(frame(gap[0])..frame(gap[1]))?;
+    // At least one unambiguous quiet run, within the two lexical timings.
+    // The threshold is the existing local quiet threshold used by Line.
+    let minimum = rate as usize * 60 / 1000;
+    let mut runs = part
+        .split(|x| x.abs() > 0.0001 || !x.is_finite())
+        .filter(|run| run.len() >= minimum);
+    let length = runs.next()?.len();
+    if runs.next().is_some() {
+        return None;
+    }
+    Some((length as f64 * 1000. / f64::from(rate)).round() as u32)
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Proposal {
+    after: u32,
+    ms: u32,
+    kind: &'static str,
+    baseline_ms: u32,
+}
+
+fn propose(
+    p: &Projection,
+    timed: &[(String, f64, f64)],
+    pcm: &[f32],
+    rate: u32,
+    style: &StyleRevision,
+    locked: &[u32],
+) -> Vec<Proposal> {
+    let cut = Some([0., pcm.len() as f64 / f64::from(rate)]);
+    let Ok(alignment) = align::compare(p, timed, cut, cut) else {
+        return vec![];
+    };
+    if !alignment.exact() {
+        return vec![];
+    }
+    let chars: Vec<_> = p.source.chars().collect();
+    let mut previous_after = None;
+    alignment
+        .changes
+        .windows(2)
+        .filter_map(|pair| {
+            let after = pair[0].source?[1];
+            let right = pair[1].source?[0];
+            if previous_after.is_some_and(|previous| after <= previous)
+                || locked.contains(&after)
+                || p.pause(after).is_err()
+            {
+                return None;
+            }
+            let kind = class(chars.get(after as usize..right as usize)?)?;
+            let factor = ratio(style, kind)?;
+            let baseline_ms = quiet_ms(alignment.gap(after).ok()?, pcm, rate)?;
+            let ms = (f64::from(baseline_ms) * factor).round() as u32;
+            // Do not clip an extreme style into a different requested rhythm.
+            if !(100..=2000).contains(&ms)
+                || !(100..=2000).contains(&baseline_ms)
+                || ms.abs_diff(baseline_ms) < 30
+            {
+                return None;
+            }
+            previous_after = Some(after);
+            Some(Proposal {
+                after,
+                ms,
+                kind: kind.name(),
+                baseline_ms,
+            })
+        })
+        .take(MAX_SUGGESTIONS)
+        .collect()
+}
+
+fn unavailable(reason: &'static str) -> Value {
+    json!({"status":"unavailable","suggestions":[],"reason":reason})
+}
+
+fn usable_take(take: &Take, text: &str, spoken: &str, voice: &str) -> bool {
+    take.source == "synth"
+        && take.text == text
+        && take.spoken == spoken
+        && take.voice == voice
+        && take.cut.is_none()
+        && take.alignment.is_none()
+        && take.duration.is_finite()
+        && (0.1..=MAX_BASELINE_SECONDS).contains(&take.duration)
+        && !take.fit_over
+        && take.fit_stretch == 1.
+        && take.native_speed == 1.
+        && take.flawed.is_empty()
+        && take.inserted_silence.unwrap_or_default() == 0.
+        && take
+            .qc
+            .as_ref()
+            .is_some_and(|q| q.ok() && q.text_checked && !q.timed.is_empty())
+}
+
+pub(super) fn dispatch(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<Value, Error> {
+    if !e.line_enabled {
+        return Err(Error::Missing);
+    }
+    let bid = field(v, "block")?;
+    let style_rev = field(v, "style_rev")?;
+    let project = current(st, s)?;
+    let block = project
+        .blocks()
+        .find(|b| b.id == bid && !b.hidden)
+        .ok_or(Error::Missing)?;
+    let ids_match = |style: &StyleRevision| format!("{}@{}", style.id, style.rev) == style_rev;
+    let style = project
+        .performance
+        .as_ref()
+        .and_then(|p| p.styles.as_ref())
+        .and_then(|styles| styles.iter().find(|s| ids_match(s)))
+        .cloned()
+        .or_else(|| {
+            let draft = e.draft.lock().ok()?;
+            draft
+                .as_ref()
+                .filter(|d| d.revision == s.expected_revision)?
+                .style
+                .as_ref()
+                .filter(|s| ids_match(s))
+                .cloned()
+        });
+    let Some(style) = style.filter(|s| {
+        s.purpose == Purpose::Style && s.analyzer_version == "acting-relative-rhythm-v1"
+    }) else {
+        return Ok(unavailable("style_required"));
+    };
+    let profile = match style.sample_lang.split('-').next() {
+        Some("ru") => "ru@1",
+        Some("zh") => "zh@1",
+        _ => return Ok(unavailable("wrong_language")),
+    };
+    let src = match source(st, s, bid, profile, None) {
+        Err(Error::Conflict) => return Err(Error::Conflict),
+        Err(_) => return Ok(unavailable("baseline_required")),
+        Ok(src) => src,
+    };
+    if src.seed.language_plan.speech_lang.effective != style.sample_lang {
+        return Ok(unavailable("wrong_language"));
+    }
+    if src.projection.source != block.text
+        || !src.seed.language_plan.segments.is_empty()
+        || src
+            .opts
+            .binding
+            .locks
+            .iter()
+            .flatten()
+            .any(|key| key == "pause")
+    {
+        return Ok(unavailable("baseline_required"));
+    }
+    let Some(voice) = project.voice_of(block) else {
+        return Ok(unavailable("baseline_required"));
+    };
+    let Some(take) = block
+        .active
+        .and_then(|n| block.takes.iter().find(|t| t.n == n))
+    else {
+        return Ok(unavailable("baseline_required"));
+    };
+    let paths = api::paths(st);
+    if !usable_take(
+        take,
+        &block.text,
+        &crate::speech::text::visible(&src.projection.engine),
+        &voice,
+    ) || !jobs::block_key(&paths, &project, block).is_ok_and(|key| key == take.key)
+    {
+        return Ok(unavailable("baseline_required"));
+    }
+    let Ok((pcm, rate)) = raw_take::decode_kept_take(&paths, &s.pid, take) else {
+        return Ok(unavailable("baseline_required"));
+    };
+    let locked: Vec<_> = src
+        .opts
+        .binding
+        .pauses
+        .iter()
+        .flatten()
+        .map(|p| p.after)
+        .collect();
+    let suggestions = propose(
+        &src.projection,
+        &take.qc.as_ref().ok_or(Error::Conflict)?.timed,
+        &pcm,
+        rate,
+        &style,
+        &locked,
+    );
+    current(st, s)?;
+    e.check()?;
+    if suggestions.is_empty() {
+        return Ok(unavailable("no_verified_boundary"));
+    }
+    Ok(json!({"status":"ready","suggestions":suggestions}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::performance::types::Feature;
+    const SR: u32 = 16_000;
+
+    fn projection(text: &str, lang: &str) -> Projection {
+        let opts = speech_text::prep::Opts {
+            lang,
+            voice: None,
+            engine: "qwen3-tts",
+            entries: &[],
+            normalize: true,
+            normalize_off: &[],
+        };
+        Projection::from_prepared(text, &opts, text, text).unwrap()
+    }
+
+    fn style(value: f64) -> StyleRevision {
+        StyleRevision {
+            id: "draft".into(),
+            rev: 1,
+            name: "style".into(),
+            sample_lang: "ru".into(),
+            purpose: Purpose::Style,
+            analyzer_version: "acting-relative-rhythm-v1".into(),
+            features: [(
+                Class::Clause.axis().into(),
+                Feature {
+                    low: value,
+                    high: value,
+                    confidence: 1.,
+                    origin: Origin::Measured,
+                    observations: vec!["one".into(), "two".into()],
+                },
+            )]
+            .into_iter()
+            .collect(),
+        }
+    }
+
+    fn ru_timed() -> Vec<(String, f64, f64)> {
+        [
+            ("Да", 0.1, 0.2),
+            ("сейчас", 0.5, 0.72),
+            ("потом", 0.8, 0.98),
+        ]
+        .map(|(w, a, b)| (w.into(), a, b))
+        .to_vec()
+    }
+
+    fn pcm() -> Vec<f32> {
+        let mut result = vec![0.2; SR as usize];
+        result[SR as usize / 4..SR as usize / 2].fill(0.);
+        result
+    }
+
+    #[test]
+    fn same_profile_uses_own_gap_and_offsets_on_different_text() {
+        let a = projection("Да, сейчас потом.", "ru");
+        let mut timed = ru_timed();
+        let mut samples = pcm();
+        let suggestions = propose(&a, &timed, &samples, SR, &style(1.6), &[]);
+        assert_eq!(
+            json!(suggestions),
+            json!([{
+                "after":2, "ms":400, "kind":"clause", "baselineMs":250
+            }])
+        );
+        let b = projection("Стой, подожди потом.", "ru");
+        timed[0].0 = "Стой".into();
+        timed[1].0 = "подожди".into();
+        timed[1].1 = 0.4;
+        samples[(SR as f64 * 0.4).round() as usize..SR as usize / 2].fill(0.2);
+        assert_eq!(
+            json!(propose(&b, &timed, &samples, SR, &style(1.6), &[])),
+            json!([{
+                "after":4, "ms":240, "kind":"clause", "baselineMs":150
+            }])
+        );
+    }
+
+    #[test]
+    fn rejects_word_substitution_clipped_ratio_no_quiet_and_existing_manual_anchor() {
+        let p = projection("Да, сейчас потом.", "ru");
+        let timed = ru_timed();
+        let samples = pcm();
+        assert!(propose(&p, &timed, &samples, SR, &style(1.6), &[2]).is_empty());
+        assert!(propose(&p, &timed, &samples, SR, &style(7.), &[]).is_empty());
+        assert!(propose(&p, &timed, &vec![0.2; SR as usize], SR, &style(1.6), &[]).is_empty());
+        let mut wrong = timed;
+        wrong[0].0 = "Нет".into();
+        assert!(propose(&p, &wrong, &samples, SR, &style(1.6), &[]).is_empty());
+    }
+
+    #[test]
+    fn mandarin_checks_scalars_and_never_guesses_a_boundary_inside_a_word() {
+        let p = projection("等，走。", "zh-Hans");
+        let separately = vec![("等".into(), 0.1, 0.2), ("走".into(), 0.5, 0.9)];
+        assert_eq!(
+            json!(propose(&p, &separately, &pcm(), SR, &style(1.6), &[])),
+            json!([{
+                "after":1, "ms":400, "kind":"clause", "baselineMs":250
+            }])
+        );
+        let grouped = vec![("等走".into(), 0.1, 0.9)];
+        assert!(propose(&p, &grouped, &pcm(), SR, &style(1.6), &[]).is_empty());
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn scoped_request_refuses_missing_style_without_any_write() {
+    use axum::{
+        body::{Body, to_bytes},
+        http::Request,
+    };
+    use tower::ServiceExt;
+    let dir = tempfile::tempdir().unwrap();
+    let st = AppState::new(dir.path());
+    let pid = sid();
+    let mut project = project::from_text("test", "Да, сейчас потом.", "A");
+    project.settings.auto_stress = false;
+    project.settings.engine = "qwen3-tts".into();
+    project.settings.lang = "ru".into();
+    project.settings.voice = Some("fixture".into());
+    std::fs::create_dir_all(&st.voices_dir).unwrap();
+    let voice = vec![0.2; 24000];
+    crate::audio::wavio::write_mono_f32(&st.voices_dir.join("fixture.wav"), &voice, 24000).unwrap();
+    crate::voices::write_transcript(&st.voices_dir, "fixture", "Original words").unwrap();
+    let bid = project.chapters[0].blocks[0].id.clone();
+    storage::save(&st.workspace, &pid, &project).unwrap();
+    let capture = Capture::new();
+    let rt = Arc::new(Runtime {
+        sessions: Sessions::new(capture.clone(), true),
+        capture,
+    });
+    let app = configured_runtime(rt).with_state(st.clone());
+    let endpoint = format!("/projects/{pid}/performance");
+    let window = sid();
+    let editor = sid();
+    let request = |method, path: &str| {
+        Request::builder()
+            .method(method)
+            .uri(path)
+            .header("host", "localhost:8797")
+            .header("origin", "http://localhost:8797")
+            .header("x-speech-window", &window)
+            .header("x-acting-editor", &editor)
+    };
+    let opened = app
+        .clone()
+        .oneshot(request("GET", &endpoint).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(opened.status(), StatusCode::OK);
+    let opened: Value =
+        serde_json::from_slice(&to_bytes(opened.into_body(), 1024 * 1024).await.unwrap()).unwrap();
+    let revision = opened["revision"].as_u64().unwrap();
+    let call = |nonce: &str| {
+        request("POST", &format!("{endpoint}/line/rhythm-proposals"))
+            .header("x-acting-nonce", nonce)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"request_id":sid(), "expected_revision":revision,
+            "block":bid, "style_rev":"unknown@1"})
+                .to_string(),
+            ))
+            .unwrap()
+    };
+    let response = app
+        .clone()
+        .oneshot(call(opened["nonce"].as_str().unwrap()))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
+    assert_eq!(body, unavailable("style_required"));
+    let foreign = app.oneshot(call("foreign")).await.unwrap();
+    assert!(!foreign.status().is_success());
+    assert_eq!(
+        storage::load_with_revision(&st.workspace, &pid).unwrap().1,
+        revision
+    );
+}

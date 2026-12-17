@@ -632,6 +632,7 @@ fn envelope<'a>(op: &'a str, v: &Value) -> Result<Option<&'a str>, Error> {
         "record/pulse" => &["session"],
         "record/stop" => &["session", "target_block"],
         "line/reading" => &["block", "profile"],
+        "line/rhythm-proposals" => &["block", "style_rev"],
         "reading/view" => &["block"],
         "reading/preview" => &["block", "text", "profile", "translation_confirmed", "annotation_only", "segments"],
         "reading/apply" => &["block", "plan_id", "confirmed"],
@@ -806,7 +807,7 @@ async fn command(
         let bytes = blocking(move || line::listen(&st, &e, &s, &v)).await?;
         return Ok(([("content-type", "audio/wav")], bytes).into_response());
     }
-    if matches!(op.as_str(), "line/reading" | "line/result" | "agent/list" | "reading/view" | "reading/preview") {
+    if matches!(op.as_str(), "line/reading" | "line/rhythm-proposals" | "line/result" | "agent/list" | "reading/view" | "reading/preview") {
         let result = blocking(move || dispatch(&st, &rt, &e, &s, &op, &v, &h)).await?;
         return Ok(Json(result).into_response());
     }

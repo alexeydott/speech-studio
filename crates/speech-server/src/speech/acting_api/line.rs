@@ -10,6 +10,7 @@ use crate::speech::{
 };
 use serde::Deserialize;
 
+mod rhythm_proposals;
 mod style_measure;
 
 fn invalid(s: Status) -> Error {
@@ -735,6 +736,9 @@ pub(super) fn dispatch(
 ) -> Result<Value, Error> {
     if op == "line/reading" {
         return reading(st, e, s, v);
+    }
+    if op == "line/rhythm-proposals" {
+        return rhythm_proposals::dispatch(st, e, s, v);
     }
     let mut state = e.line.lock().map_err(|_| Error::Busy)?;
     if op == "line/style-measure" {
