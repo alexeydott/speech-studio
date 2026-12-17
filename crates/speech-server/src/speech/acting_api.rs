@@ -156,17 +156,20 @@ pub(crate) fn available() -> bool {
     std::env::var("SPEECH_STUDIO_ACTING").as_deref() == Ok("1")
 }
 pub(crate) fn routes() -> Router<AppState> {
-    if !available() {
-        // The desktop SPA fallback returns index.html (200) for unknown paths.
-        // Reserve the namespace even when no editor service exists.
-        return Router::new()
-            .route("/projects/{pid}/performance", axum::routing::any(disabled))
-            .route(
-                "/projects/{pid}/performance/{*op}",
-                axum::routing::any(disabled),
-            );
+    if available() {
+        enabled()
+    } else {
+        disabled_routes()
     }
-    enabled()
+}
+fn disabled_routes() -> Router<AppState> {
+    // The desktop SPA fallback returns index.html (200) for unknown paths.
+    Router::new()
+        .route("/projects/{pid}/performance", axum::routing::any(disabled))
+        .route(
+            "/projects/{pid}/performance/{*op}",
+            axum::routing::any(disabled),
+        )
 }
 async fn disabled() -> StatusCode {
     StatusCode::NOT_FOUND

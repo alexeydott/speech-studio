@@ -265,6 +265,9 @@ pub(super) async fn worker(
     batch: Option<super::batch::Cancel>,
 ) -> Result<jobs::JobFn, Error> {
     let bid = ticket.plan.snapshot.block_id.clone();
+    if ticket.is_reattested() {
+        return Err(Error::Conflict);
+    }
     let budget = req.performance.budget;
     let paths = api::paths(&st);
     let expected = s.clone();

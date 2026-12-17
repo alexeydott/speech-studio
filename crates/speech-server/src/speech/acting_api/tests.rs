@@ -585,6 +585,16 @@ async fn restored_routes_never_authorize_copied_identity_or_closed_editor() {
     let p = project::from_text("Test", "Hello.", "N");
     storage::save(&st.workspace, &pid, &p).unwrap();
     let before = storage::load_with_revision(&st.workspace, &pid).unwrap();
+    let disabled = disabled_routes().with_state(st.clone());
+    for op in ["reattest", "reattest/compare"] {
+        let request = Request::post(format!("/projects/{pid}/performance/{op}"))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            disabled.clone().oneshot(request).await.unwrap().status(),
+            StatusCode::NOT_FOUND
+        );
+    }
     let app = configured(false).with_state(st.clone());
     let win = Uuid::new_v4().to_string();
     let a = Uuid::new_v4().to_string();
