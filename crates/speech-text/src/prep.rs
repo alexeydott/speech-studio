@@ -67,6 +67,18 @@ pub fn prepare(text: &str, o: &Opts) -> Draft {
 }
 
 pub fn prepare_compiled(text: &str, o: &Opts, compiled: &pron_dict::Compiled) -> Draft {
+    prepare_inner(text, o, compiled, None)
+}
+
+/// Opt-in snapshots borrow the exact intermediate text and only that pass's changes.
+/// The regular synthesis and preview paths do not retain or clone any extra strings.
+pub fn prepare_observed(text: &str, o: &Opts, mut observe: impl FnMut(&str, &[Step])) -> Draft {
+    prepare_inner(text, o, &pron_dict::compiled(o.entries), Some(&mut observe))
+}
+
+type Observer<'a> = &'a mut dyn FnMut(&str, &[Step]);
+
+fn prepare_inner(text: &str, o: &Opts, compiled: &pron_dict::Compiled, mut observer: Option<Observer<'_>>) -> Draft {
     let lang = block_lang(text, o.lang);
     let mut p = Prepared::default();
     let scope = Scope {
@@ -82,6 +94,10 @@ pub fn prepare_compiled(text: &str, o: &Opts, compiled: &pron_dict::Compiled) ->
         from: h.from,
         to: h.to,
     }));
+    if let Some(emit) = &mut observer {
+        emit(&text, &p.steps);
+    }
+    let dictionary_start = p.steps.len();
     let applied = pron_dict::apply_compiled(&text, compiled, &scope, false);
     p.steps.extend(applied.hits.iter().map(|h| Step {
         layer: "dictionary",
@@ -92,8 +108,12 @@ pub fn prepare_compiled(text: &str, o: &Opts, compiled: &pron_dict::Compiled) ->
     p.ignored_phonemes = applied.ignored;
     p.broken = applied.broken;
     let mut t = applied.text;
+    if let Some(emit) = &mut observer {
+        emit(&t, &p.steps[dictionary_start..]);
+    }
     let russian = lang == "ru";
     if russian && o.normalize {
+        let normalizer_start = p.steps.len();
         let n = crate::normalize_ru::normalize_with(&t, o.normalize_off);
         p.steps.extend(n.changes.into_iter().map(|c| Step {
             layer: "normalizer",
@@ -103,6 +123,9 @@ pub fn prepare_compiled(text: &str, o: &Opts, compiled: &pron_dict::Compiled) ->
         }));
         p.unknown = n.unknown;
         t = n.text;
+        if let Some(emit) = observer {
+            emit(&t, &p.steps[normalizer_start..]);
+        }
     }
     p.text = t;
     Draft {
@@ -214,6 +237,28 @@ pub fn fingerprint_compiled(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapshots_are_optional_borrowed_passes_without_changing_legacy_output() {
+        let entries = [Entry { find: "X".into(), say: "2".into(), id: "dict".into(), ..Default::default() }];
+        let o = Opts { lang: "ru", ..opts(&entries) };
+        let text = r#"<sub alias="X">тест</sub> раза"#;
+        let compiled = pron_dict::compiled(&entries);
+        let mut seen = Vec::new();
+        let mut run = |enabled: bool| {
+            let mut log = |s: &str, steps: &[Step]| seen.push((s.to_string(), steps.to_vec()));
+            prepare_inner(text, &o, &compiled, enabled.then_some(&mut log))
+        };
+        let disabled = run(false);
+        let observed = run(true);
+        assert_eq!(seen.len(), 3);
+        assert_eq!(seen[0].0, "X раза");
+        assert_eq!(seen[1].0, "2 раза");
+        assert_eq!(seen[2].0, observed.prepared.text);
+        assert_eq!(seen.iter().flat_map(|(_, s)| s).collect::<Vec<_>>(), observed.prepared.steps.iter().collect::<Vec<_>>());
+        assert_eq!(observed.prepared, disabled.prepared);
+        assert_eq!(observed.finish(Adapter::Higgs), prepare(text, &o).finish(Adapter::Higgs));
+    }
 
     fn opts<'a>(entries: &'a [Entry]) -> Opts<'a> {
         Opts {

@@ -203,3 +203,100 @@ fn repeated_dictionary_expansions_have_distinct_sources() {
         Err(Inapplicable)
     );
 }
+
+fn revision(p: &Projection) -> (LanguagePlan, Reading) {
+    let root: Value = serde_json::from_str(include_str!(
+        "../../../../contracts/performance-v1/example.json"
+    ))
+    .unwrap();
+    let snapshot = &root["plans"][0]["snapshot"];
+    let plan = serde_json::from_value(snapshot["languagePlan"].clone()).unwrap();
+    let mut reading: Reading = serde_json::from_value(snapshot["reading"].clone()).unwrap();
+    reading.selected.digest = digest(&p.source);
+    reading.original = reading.selected.clone();
+    reading.prepared_digest = digest(&p.pronounced);
+    (plan, reading)
+}
+
+#[test]
+fn chained_markup_dictionary_and_normalizer_preserve_occurrences() {
+    let entries = [entry("X", "2")];
+    let o = opts("ru", &entries);
+    let alias = r#"<sub alias="X">тест</sub>"#;
+    let source = format!("X {alias} X");
+    let p = prepare(&source, &o, PLAIN, |s| Ok(s.into())).unwrap();
+    assert_eq!(p.normalized, "Два два два");
+    let f = Focus {
+        from: 2,
+        to: 2 + len(alias),
+        expected: alias.into(),
+    };
+    assert_eq!(p.focus(&f), Ok([[4, 7]; 3]));
+    assert!(p.map.sn.steps.iter().any(|s| s.rule.contains("ssml:sub")
+        && s.rule.contains("dictionary:X")
+        && s.rule.contains("normalizer:")));
+    assert_eq!(p.pause(4), Err(Inapplicable));
+    assert_eq!(
+        p.focus(&Focus {
+            from: len(&source) - 1,
+            to: len(&source),
+            expected: "X".into()
+        }),
+        Ok([[8, 11]; 3])
+    );
+}
+
+#[test]
+fn opaque_group_can_only_be_used_unanchored() {
+    use super::super::types::Segment;
+    // Both occurrences make the same edit path viable. A matching final
+    // string is not evidence that the first or the second was deleted.
+    let mut deletion = entry("а(?=а)", "");
+    deletion.kind = "regex".into();
+    let p = prepare("аа", &opts("ru", &[deletion]), PLAIN, |s| Ok(s.into())).unwrap();
+    assert_eq!(p.normalized, "а");
+    assert_eq!(p.map.sn.steps[0].rule, OPAQUE);
+    assert_eq!(
+        p.focus(&Focus {
+            from: 0,
+            to: 2,
+            expected: "аа".into()
+        }),
+        Err(Inapplicable)
+    );
+    assert_eq!(p.pause(2), Err(Inapplicable));
+    let (mut plan, reading) = revision(&p);
+    assert_eq!(p.check(&plan, &reading), Ok(()));
+    plan.segments.push(Segment {
+        from: 0,
+        to: 2,
+        expected: "аа".into(),
+        speech_lang: plan.speech_lang.clone(),
+        text_lang: plan.text_lang.clone(),
+        profile: plan.profile.clone(),
+    });
+    assert_eq!(p.check(&plan, &reading), Err(Inapplicable));
+}
+
+#[test]
+fn confirmed_revision_and_pronunciation_changes_invalidate_old_checks() {
+    let p = prepare("замок", &opts("ru", &[]), PLAIN, |_| {
+        Ok("з+амок".into())
+    })
+    .unwrap();
+    let q = prepare("замок", &opts("ru", &[]), PLAIN, |_| {
+        Ok("зам+ок".into())
+    })
+    .unwrap();
+    let (plan, mut reading) = revision(&p);
+    assert_eq!(q.check(&plan, &reading), Err(Stale));
+    reading.prepared_digest = digest(&q.pronounced);
+    reading.original.digest = digest("城堡");
+    reading.requires_translation = true;
+    reading.approved = false;
+    assert_eq!(q.check(&plan, &reading), Err(Inapplicable));
+    reading.approved = true;
+    assert_eq!(q.check(&plan, &reading), Ok(()));
+    reading.selected.digest = digest("замки");
+    assert_eq!(q.check(&plan, &reading), Err(Stale));
+}

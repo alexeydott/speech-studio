@@ -264,14 +264,87 @@ fn language(opts: &Opts<'_>) -> &'static str {
     }
 }
 
-fn draft(source: &str, opts: &Opts<'_>) -> prep::Draft {
+const OPAQUE: &str = "unresolved:normalization";
+
+// Compose A→B and B→C at common B boundaries only. A replacement in either
+// pass must stay atomic, including when the second pass consumes several
+// tokens produced by the first. Prep never creates a source-less lexical unit.
+fn compose(src: &str, dst: &str, first: &TextMap, second: &TextMap) -> Result<TextMap, Status> {
+    let split = |map: &TextMap| {
+        let mut atoms = Vec::new();
+        for step in &map.steps {
+            if step.kind == MapKind::Copy {
+                atoms.extend((step.src[0]..step.src[1]).map(|_| (1, 1, None)));
+            } else {
+                atoms.push((
+                    step.src[1] - step.src[0],
+                    step.dst[1] - step.dst[0],
+                    Some(step.rule.clone()),
+                ));
+            }
+        }
+        atoms.into_iter()
+    };
+    let mut left = split(first);
+    let mut right = split(second);
+    let mut trace = Trace::default();
+    while let Some((mut x, mut b, rule)) = left.next() {
+        let mut names = Vec::new();
+        names.extend(rule);
+        let (mut c, mut z) = (0, 0);
+        while b != c {
+            if b < c {
+                let (i, j, name) = left.next().ok_or(Invalid)?;
+                x += i;
+                b += j;
+                names.extend(name);
+            } else {
+                let (i, j, name) = right.next().ok_or(Invalid)?;
+                c += i;
+                z += j;
+                names.extend(name);
+            }
+        }
+        let rule = if names.is_empty() {
+            "copy".to_owned()
+        } else {
+            names.join(" → ")
+        };
+        trace.push(x, z, &rule, None);
+    }
+    if right.next().is_some() {
+        return Err(Invalid);
+    }
+    trace.finish(src, dst)
+}
+
+fn draft(source: &str, opts: &Opts<'_>) -> (prep::Draft, Result<TextMap, Status>) {
     // Do not let legacy auto-detection apply Russian rules to an undecided reading.
     let lang = match language(opts) {
         "ru" => "ru",
         _ if matches!(opts.lang, "auto" | "") => "und",
         _ => opts.lang,
     };
-    prep::prepare(source, &Opts { lang, ..*opts })
+    let mut previous = source.to_string();
+    let mut chain = normalization(source, source, &[]);
+    let d = prep::prepare_observed(source, &Opts { lang, ..*opts }, |output, hits| {
+        if previous == output && hits.is_empty() {
+            return;
+        }
+        chain = chain.as_ref().map_err(|err| *err).and_then(|first| {
+            let next = normalization(&previous, output, hits)?;
+            compose(source, output, first, &next)
+        });
+        previous.clear();
+        previous.push_str(output);
+    });
+    if matches!(chain, Err(Inapplicable)) {
+        // No anchor can be trusted, not even a selection of this whole span.
+        let mut trace = Trace::default();
+        trace.push(len(source), len(&d.prepared.text), OPAQUE, None);
+        chain = trace.finish(source, &d.prepared.text);
+    }
+    (d, chain)
 }
 
 pub fn prepare(
@@ -280,20 +353,20 @@ pub fn prepare(
     adapter: Adapter,
     annotate: impl FnOnce(&str) -> Result<String, String>,
 ) -> Result<Projection, String> {
-    let mut d = draft(source, opts);
+    let (mut d, sn) = draft(source, opts);
     let normalized = d.prepared.text.clone();
     let ru = language(opts) == "ru";
     if ru {
         d.prepared.text = annotate(&normalized)?;
     }
-    let count = d.prepared.steps.len();
+
     let p = d.finish(adapter);
     Projection::build(
         source,
         &normalized,
         &p.text,
         &p.engine_text,
-        &p.steps[..count],
+        sn.map_err(|e| format!("normalization: {e:?}"))?,
         ru,
     )
     .map_err(|e| format!("reading projection: {e:?}"))
@@ -306,13 +379,13 @@ impl Projection {
         pronounced: &str,
         engine: &str,
     ) -> Result<Self, Status> {
-        let d = draft(source, opts);
+        let (d, sn) = draft(source, opts);
         Self::build(
             source,
             &d.prepared.text,
             pronounced,
             engine,
-            &d.prepared.steps,
+            sn?,
             language(opts) == "ru",
         )
     }
@@ -322,15 +395,17 @@ impl Projection {
         n: &str,
         u: &str,
         e: &str,
-        steps: &[Step],
+        sn: TextMap,
         ru: bool,
     ) -> Result<Self, Status> {
-        let sn = normalization(source, n, steps)?;
+        sn.check(source, n)?;
         let nu = pronunciation(n, u, ru)?;
         let ue = adaptation(u, e, ru)?;
         let mut boundaries = boundaries(source, ru);
         for step in &sn.steps {
-            if step.kind != MapKind::Copy {
+            if step.rule == OPAQUE {
+                boundaries.fill(false);
+            } else if step.kind != MapKind::Copy && step.src[0] < step.src[1] {
                 boundaries[step.src[0] as usize + 1..step.src[1] as usize].fill(false);
             }
         }
