@@ -464,6 +464,7 @@ mod tests {
         );
         let file = File::create(jobs::takes_dir(&paths, "a03raw").join("raw.wav")).unwrap();
         file.set_len(MAX_BYTES as u64 + 1).unwrap();
+        drop(file); // The decoder denies concurrent writing on Windows.
         assert_eq!(
             decode_kept_take(&paths, "a03raw", &base).unwrap_err(),
             LIMIT
