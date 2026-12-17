@@ -140,7 +140,7 @@ pub(super) fn origin(
     }
 }
 
-fn select(project: &SpeechProject, b: &Block, limit: f64, kind: VoiceKind) -> Source {
+pub(super) fn select(project: &SpeechProject, b: &Block, limit: f64, kind: VoiceKind) -> Source {
     if b.match_previous {
         Source::MatchPrevious
     } else if b.own_ref.is_some() {

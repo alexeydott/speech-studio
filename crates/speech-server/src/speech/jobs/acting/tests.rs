@@ -530,6 +530,15 @@ fn drama_match_binds_the_immediate_visible_source_and_rejects_substitution() {
         .clone();
     let d = preview(&s.p, &s.pid, "right", crate::app::revision(&s.pid), o).unwrap();
     assert_eq!(d.plan.snapshot.transition.source, Source::MatchPrevious);
+    let (hint, prev) = source_hint(&s.p, &p, block(&p, "right").unwrap());
+    assert_eq!(hint, d.plan.snapshot.transition.source);
+    assert_eq!(
+        prev,
+        Some(MatchPrevious {
+            block: "b17".into(),
+            take: block(&p, "b17").unwrap().active.unwrap()
+        })
+    );
     let src = block(&p, "b17").unwrap();
     fs::write(takes_dir(&s.p, &s.pid).join(&src.takes[0].file), b"other").unwrap();
     assert!(d

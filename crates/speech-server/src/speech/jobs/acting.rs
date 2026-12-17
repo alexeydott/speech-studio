@@ -9,6 +9,37 @@ mod source;
 #[cfg(test)]
 mod tests;
 
+fn voice_kind(engine: &str, voice: &str) -> VoiceKind {
+    if preset_of(engine, Some(voice)).is_some() {
+        VoiceKind::Preset
+    } else {
+        VoiceKind::Clone
+    }
+}
+
+/// Resolve against the effective binding (including unsaved overrides). This
+/// is an advisory source identity, never a substitute for pinning its bytes.
+pub(in crate::speech) fn source_hint(
+    p: &SpeechPaths,
+    project: &SpeechProject,
+    b: &Block,
+) -> (Source, Option<MatchPrevious>) {
+    let engine = project.engine_of(b);
+    let voice = project.voice_of(b).unwrap_or_else(|| "own_ref".into());
+    let kind = voice_kind(engine, &voice);
+    let source = source::select(project, b, synth_ref_limit(p, engine), kind);
+    let previous = match source {
+        Source::Continuation | Source::MatchPrevious => {
+            sp::continuation_source(project, b).map(|(left, take)| MatchPrevious {
+                block: left.id.clone(),
+                take: take.n,
+            })
+        }
+        _ => None,
+    };
+    (source, previous)
+}
+
 fn failure(f: Failure) -> String {
     format!(
         "performance: {}",
@@ -338,11 +369,7 @@ pub(in crate::speech) fn preview(
         .voice_of(original)
         .or_else(|| original.own_ref.as_ref().map(|_| "own_ref".into()))
         .ok_or_else(|| fail(Status::Inapplicable, Reason::MissingVoice))?;
-    let kind = if preset_of(&engine, Some(&voice)).is_some() {
-        VoiceKind::Preset
-    } else {
-        VoiceKind::Clone
-    };
+    let kind = voice_kind(&engine, &voice);
     let lang = o
         .binding
         .language_plan
