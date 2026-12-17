@@ -75,6 +75,7 @@ export default function DirectorProsody({pid,bid,take,revision,flush,inspect}: P
       ? "directorProsody.ineligibleTake" : "directorProsody.freshTimingRequired")}</p>}
     {current?.status === "ready" && <div role="status" className="space-y-2">
       <p>{t("directorProsody.words",{count:current.checkedWords})}</p>
+      {current.language === "ru" && !showCompound && <p>{t("directorProsody.compounds")}: {t("directorProsody.notMeasured")}</p>}
       {showCompound && <div className="space-y-1">
         <p className="font-medium">{t("directorProsody.compounds")}</p>
         {showCompound.seams.length ? <ul>{showCompound.seams.map((row,index) => <li key={row.after}>

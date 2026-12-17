@@ -8,8 +8,7 @@ use crate::{
 };
 
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
-const MAX_TEXT_BYTES: usize = 16 * 1024;
-const MAX_WORDS: usize = 512;
+const MAX_TEXT_BYTES: usize = compound_qc::MAX_TEXT_BYTES;
 const ANALYSIS_RATE: u32 = 16_000;
 #[cfg(test)]
 pub(in crate::speech) static PROSODY_TEST_LOCK: tokio::sync::Mutex<()> =
@@ -209,7 +208,7 @@ fn checked_language(project: &SpeechProject, block: &Block) -> Option<String> {
 fn observed_words(check: &qc::Check, duration: f64) -> bool {
     let mut last_end = 0.;
     !check.timed.is_empty()
-        && check.timed.len() <= MAX_WORDS
+        && compound_qc::admitted_words(&check.timed)
         && check.timed.iter().all(|(word, start, end)| {
             let valid = !word.trim().is_empty()
                 && start.is_finite()
@@ -236,7 +235,7 @@ fn exact_reading(
         return None;
     }
     let projection =
-        speech_jobs::acting::author_projection(p, project, block, &block.text, lang).ok()?;
+        speech_jobs::acting::author_projection_bounded(p, project, block, &block.text, lang, MAX_TEXT_BYTES).ok()?;
     // Ignore only the combining stress annotation. Case, spelling, compound
     // spelling and punctuation remain exact; no transcript text leaves the job.
     let without_stress = |s: &str| s.chars().filter(|&c| c != '\u{0301}').collect::<String>();
@@ -292,6 +291,9 @@ fn run_bound(
     else {
         return unavailable("freshTimingRequired");
     };
+    if !compound_qc::admitted_words(&check.timed) {
+        return unavailable("freshTimingRequired");
+    }
     let Some(lang) = checked_language(&project, block) else {
         return unavailable("freshTimingRequired");
     };
@@ -314,8 +316,13 @@ fn run_bound(
     {
         return unavailable("freshTimingRequired");
     }
-    let compound =
-        (lang == "ru").then(|| compound_qc::inspect(&projection, &check.timed, &pcm, rate));
+    let compound = if lang == "ru" {
+        compound_qc::inspect_until(&projection, &check.timed, &pcm, rate,
+            &|| cancelled() || jobs::cancelled()).ok()
+    } else {
+        None
+    };
+    live()?;
     let signal = if rate == ANALYSIS_RATE {
         Some(pcm)
     } else {

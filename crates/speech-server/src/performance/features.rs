@@ -169,7 +169,13 @@ pub fn analyze_until(pcm: &[f32], sample_rate: u32, cancelled: impl Fn() -> bool
 
 /// Reuse precisely the same acoustic mask without extracting F0.
 pub fn analyze_rhythm(pcm: &[f32], sample_rate: u32) -> Result<Analysis, Missing> {
-    analyze_observation(pcm, sample_rate, || false, false)
+    analyze_rhythm_until(pcm, sample_rate, || false)
+}
+
+pub(super) fn analyze_rhythm_until(
+    pcm: &[f32], sample_rate: u32, cancelled: impl Fn() -> bool,
+) -> Result<Analysis, Missing> {
+    analyze_observation(pcm, sample_rate, cancelled, false)
 }
 
 fn analyze_observation(pcm: &[f32], sample_rate: u32, cancelled: impl Fn() -> bool, pitch: bool) -> Result<Analysis, Missing> {

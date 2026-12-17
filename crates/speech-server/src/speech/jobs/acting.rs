@@ -626,11 +626,42 @@ pub(in crate::speech) fn author_projection(
     text: &str,
     lang: &str,
 ) -> Result<Projection, String> {
+    author_projection_inner(p, project, block, text, lang, None)
+}
+
+pub(in crate::speech) fn author_projection_bounded(
+    p: &SpeechPaths,
+    project: &SpeechProject,
+    block: &Block,
+    text: &str,
+    lang: &str,
+    byte_limit: usize,
+) -> Result<Projection, String> {
+    author_projection_inner(p, project, block, text, lang, Some(byte_limit))
+}
+
+fn author_projection_inner(
+    p: &SpeechPaths,
+    project: &SpeechProject,
+    block: &Block,
+    text: &str,
+    lang: &str,
+    byte_limit: Option<usize>,
+) -> Result<Projection, String> {
+    if byte_limit.is_some_and(|limit| text.len() > limit) {
+        return Err(unsupported());
+    }
     let entries = dictionary(p, project);
     let voice = project.voice_of(block);
     let engine = project.engine_of(block);
     let opts = prep_opts(p, project, lang, engine, voice.as_deref(), &entries, false);
     let prepared = preparation::prepare(text, &opts)?;
+    if byte_limit.is_some_and(|limit| {
+        prepared.text.len() > limit || prepared.engine_text.len() > limit
+            || prepared.steps.iter().any(|step| step.from.len() > limit || step.to.len() > limit)
+    }) {
+        return Err(unsupported());
+    }
     let rules = crate::text::prep::Opts {
         lang,
         engine,

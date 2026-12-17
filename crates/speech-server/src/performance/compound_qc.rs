@@ -14,6 +14,11 @@ const EXTENDED_QUIET_MS: usize = 200;
 const FLANK_WINDOW_MS: usize = 120;
 const MIN_FLANK_SPEECH_MS: usize = 40;
 const HZ_PER_MS: usize = features::RATE / 1000;
+pub(crate) const MAX_TEXT_BYTES: usize = 16 * 1024;
+const MAX_WORDS: usize = 512;
+const MAX_WORD_BYTES: usize = 256;
+const MAX_ROWS: usize = 128;
+const MAX_SECONDS: usize = 24;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -105,15 +110,27 @@ fn measure(
     rate: u32,
     [left, right]: [[f64; 2]; 2],
 ) -> Option<Evidence> {
-    let sample = |t: f64| (t * f64::from(rate)).round() as u32;
+    // Each native and analysis interval is rounded inwards. Never
+    // promote a sub-threshold real gap by rounding either edge outwards.
     let convert = |[from, to]: [f64; 2]| {
-        analysis
-            .native_interval(0..native_len, rate, sample(from)..sample(to))
-            .ok()
+        let native_from = (from * f64::from(rate)).ceil() as u32;
+        let native_to = (to * f64::from(rate)).floor() as u32;
+        let observed = analysis
+            .native_interval(0..native_len, rate, native_from..native_to)
+            .ok()?;
+        let start =
+            (u64::from(native_from) * features::RATE as u64).div_ceil(u64::from(rate)) as usize;
+        let end = (u64::from(native_to) * features::RATE as u64 / u64::from(rate)) as usize;
+        let result = observed.start.max(start)..observed.end.min(end);
+        (!result.is_empty()).then_some(result)
     };
     let l = convert(left)?;
     let r = convert(right)?;
-    let gap = l.end..r.start;
+    let gap_from = (left[1] * f64::from(rate)).ceil() as u64;
+    let gap_to = (right[0] * f64::from(rate)).floor() as u64;
+    let gap_start = (gap_from * features::RATE as u64).div_ceil(u64::from(rate)) as usize;
+    let gap_end = (gap_to * features::RATE as u64 / u64::from(rate)) as usize;
+    let gap = gap_start..gap_end;
     if gap.is_empty() {
         return None;
     }
@@ -166,35 +183,97 @@ fn measure(
     })
 }
 
+pub(crate) fn admitted_words(words: &[(String, f64, f64)]) -> bool {
+    words.len() <= MAX_WORDS
+        && words
+            .iter()
+            .all(|(word, _, _)| word.len() <= MAX_WORD_BYTES)
+        && words.iter().map(|(word, _, _)| word.len()).sum::<usize>() <= MAX_TEXT_BYTES
+}
+
 /// All timings are relative to the supplied decoded take. Callers must
 /// verify its identity/revision and exact reading before using this report.
-pub(crate) fn inspect(
+#[cfg(test)]
+fn inspect(
     projection: &Projection,
     words: &[(String, f64, f64)],
     pcm: &[f32],
     sample_rate: u32,
 ) -> Report {
+    inspect_until(projection, words, pcm, sample_rate, &|| false).unwrap()
+}
+
+pub(crate) fn inspect_until(
+    projection: &Projection,
+    words: &[(String, f64, f64)],
+    pcm: &[f32],
+    sample_rate: u32,
+    cancelled: &impl Fn() -> bool,
+) -> Result<Report, Missing> {
+    let live = || {
+        if cancelled() {
+            Err(Missing::Cancelled)
+        } else {
+            Ok(())
+        }
+    };
+    live()?;
+    if !(8000..=96000).contains(&sample_rate) || pcm.is_empty() {
+        return Err(Missing::InvalidInput);
+    }
+    if [
+        projection.source.len(),
+        projection.normalized.len(),
+        projection.pronounced.len(),
+        projection.engine.len(),
+    ]
+    .iter()
+    .any(|&len| len > MAX_TEXT_BYTES)
+        || !admitted_words(words)
+        || pcm.len() > MAX_SECONDS * sample_rate as usize
+        || projection
+            .protected_compounds
+            .iter()
+            .map(|c| c.seams.len() + 1)
+            .sum::<usize>()
+            > MAX_ROWS
+    {
+        return Err(Missing::TooLong);
+    }
     let mut out = Report {
         schema: 1,
         seams: vec![],
         punctuation: vec![],
     };
     if projection.protected_compounds.is_empty() {
-        return out;
+        return Ok(out);
     }
-    let native_len = u32::try_from(pcm.len()).ok();
-    let checked = native_len.and_then(|n| {
-        let bounds = [0., f64::from(n) / f64::from(sample_rate)];
-        let words = line::compare(projection, words, Some(bounds), Some(bounds)).ok()?;
-        if !words.exact() {
-            return None;
+    // A low-pass resampler can erase clipped high-frequency input. Reject
+    // invalid native evidence before converting or classifying its silence.
+    for chunk in pcm.chunks(4096) {
+        live()?;
+        if chunk.iter().any(|s| !s.is_finite()) {
+            return Err(Missing::InvalidInput);
         }
-        let analysis = features::analyze_rhythm(pcm, sample_rate).ok()?;
-        let quiet = analysis.gaps(&[], &[]).ok()?;
-        Some((n, words, analysis, quiet))
-    });
+        if chunk.iter().any(|s| s.abs() >= 0.999) {
+            return Err(Missing::Clipped);
+        }
+    }
+    let n = pcm.len() as u32;
+    let bounds = [0., f64::from(n) / f64::from(sample_rate)];
+    let comparison = line::compare_until(projection, words, Some(bounds), Some(bounds), cancelled);
+    live()?;
+    let checked = match comparison {
+        Ok(words) if words.exact() => {
+            let analysis = features::analyze_rhythm_until(pcm, sample_rate, cancelled)?;
+            let quiet = analysis.gaps(&[], &[])?;
+            Some((n, words, analysis, quiet))
+        }
+        _ => None,
+    };
     let chars: Vec<_> = projection.source.chars().collect();
     for compound in &projection.protected_compounds {
+        live()?;
         for &after in &compound.seams {
             let evidence = checked.as_ref().and_then(|(n, words, a, quiet)| {
                 measure(
@@ -231,7 +310,8 @@ pub(crate) fn inspect(
             out.punctuation.push(Punctuation { after, evidence });
         }
     }
-    out
+    live()?;
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -358,6 +438,102 @@ mod tests {
         let r = inspect(&p, &touching, &signal(500..550), 16000);
         assert_eq!(r.seams[0].status, Status::Unverified);
         assert!(r.seams[0].evidence.is_none());
+    }
+
+    #[test]
+    fn fractional_native_cut_cannot_promote_199_98ms_to_an_extended_pause() {
+        let pcm = signal(500..700);
+        let analysis = features::analyze_rhythm(&pcm, 16_000).unwrap();
+        let quiet = analysis.gaps(&[], &[]).unwrap();
+        for rate in [16_000, 24_000] {
+            let native_len = 1600 * rate / 1000;
+            let exact = measure(
+                &analysis,
+                &quiet,
+                native_len,
+                rate,
+                [[0.25, 0.50], [0.70, 1.05]],
+            );
+            assert!(exact.unwrap().extended(), "{rate}");
+            let sub_threshold = measure(
+                &analysis,
+                &quiet,
+                native_len,
+                rate,
+                [[0.25, 0.50001], [0.69999, 1.05]],
+            );
+            assert!(
+                sub_threshold.is_none(),
+                "fractional straddle is unverified at {rate}"
+            );
+        }
+    }
+
+    #[test]
+    fn native_high_frequency_clipping_is_rejected_before_resampling() {
+        let p = projection(TEXT, TEXT, TEXT);
+        let pcm = (0..76_800)
+            .map(|i| {
+                if (24_000..40_800).contains(&i) {
+                    if i % 2 == 0 { 1. } else { -1. }
+                } else {
+                    (i as f32 * 0.03).sin() * 0.2
+                }
+            })
+            .collect::<Vec<_>>();
+        assert!(matches!(
+            inspect_until(&p, &words(0.85), &pcm, 48_000, &|| false),
+            Err(Missing::Clipped)
+        ));
+    }
+
+    #[test]
+    fn compound_admission_bounds_inputs_and_cancellation_without_a_clean_report() {
+        let p = projection(TEXT, TEXT, TEXT);
+        let pcm = signal(500..850);
+        let w = words(0.85);
+        let inspect = |p: &Projection, w: &[(String, f64, f64)], pcm| {
+            inspect_until(p, w, pcm, 16_000, &|| false)
+        };
+        assert!(matches!(
+            inspect(&p, &vec![w[0].clone(); MAX_WORDS + 1], &pcm),
+            Err(Missing::TooLong)
+        ));
+        let long_words =
+            vec![("a".repeat(MAX_WORD_BYTES), 0., 1.); MAX_TEXT_BYTES / MAX_WORD_BYTES + 1];
+        assert!(matches!(
+            inspect(&p, &long_words, &pcm),
+            Err(Missing::TooLong)
+        ));
+        let pcm_too_long = vec![0.; MAX_SECONDS * 16_000 + 1];
+        assert!(matches!(
+            inspect(&p, &w, &pcm_too_long),
+            Err(Missing::TooLong)
+        ));
+        let mut expanded = projection(TEXT, TEXT, TEXT);
+        expanded.engine.push_str(&"a".repeat(MAX_TEXT_BYTES + 1));
+        assert!(matches!(
+            inspect(&expanded, &w, &pcm),
+            Err(Missing::TooLong)
+        ));
+        let compounds = "в общем-то. ".repeat(MAX_ROWS);
+        let crowded = projection(&compounds, &compounds, &compounds);
+        assert!(matches!(inspect(&crowded, &w, &pcm), Err(Missing::TooLong)));
+        let calls = std::cell::Cell::new(0usize);
+        let stop = || {
+            let n = calls.get() + 1;
+            calls.set(n);
+            n >= 15
+        };
+        assert!(matches!(
+            inspect_until(&p, &w, &pcm, 16_000, &stop),
+            Err(Missing::Cancelled)
+        ));
+        assert_eq!(
+            calls.get(),
+            16,
+            "the bounded check stops during lexical alignment"
+        );
     }
 
     #[test]

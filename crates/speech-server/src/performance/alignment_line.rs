@@ -79,6 +79,19 @@ pub fn compare(
     checked_cut: Option<[f64; 2]>,
     current_cut: Option<[f64; 2]>,
 ) -> Result<Comparison, Status> {
+    compare_until(p, checked, checked_cut, current_cut, &|| false)
+}
+
+pub(in crate::performance) fn compare_until(
+    p: &Projection,
+    checked: &[(String, f64, f64)],
+    checked_cut: Option<[f64; 2]>,
+    current_cut: Option<[f64; 2]>,
+    cancelled: &impl Fn() -> bool,
+) -> Result<Comparison, Status> {
+    if cancelled() {
+        return Err(Stale);
+    }
     if checked_cut != current_cut {
         return Err(Stale);
     }
@@ -95,6 +108,9 @@ pub fn compare(
     let mut got = Vec::new();
     let mut prev = start;
     for (i, (s, a, b)) in checked.iter().enumerate() {
+        if cancelled() {
+            return Err(Stale);
+        }
         if !a.is_finite() || !b.is_finite() || *a < prev || b <= a || *b > end {
             return Err(Invalid);
         }
@@ -114,6 +130,9 @@ pub fn compare(
         .ok_or(Inapplicable)?;
     let mut cost = vec![0usize; size];
     for r in 0..=i {
+        if cancelled() {
+            return Err(Stale);
+        }
         for c in 0..=j {
             let k = r * width + c;
             cost[k] = if r == 0 || c == 0 {
@@ -128,6 +147,9 @@ pub fn compare(
     let mut changes = Vec::new();
     let mut ambiguous = false;
     while i > 0 || j > 0 {
+        if cancelled() {
+            return Err(Stale);
+        }
         let k = i * width + j;
         let equal = i > 0 && j > 0 && want[i - 1].1 == got[j - 1].1;
         let both = i > 0 && j > 0 && cost[k] == cost[k - width - 1] + usize::from(!equal);
