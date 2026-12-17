@@ -767,3 +767,126 @@ pub(super) fn check_target(e: &Editor, token: &str, v: &Value) -> Result<Option<
     }
     Ok(expected.cloned())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const FIRST: &str = "\u{41c}\u{430}\u{43c}\u{430}";
+    const SECOND: &str = "\u{43c}\u{44b}\u{43b}\u{430}";
+    const THIRD: &str = "\u{440}\u{430}\u{43c}\u{443}";
+
+    // Real capture, projection, comparison, witness and persistence; only ASR
+    // timings are synthetic. This is not a model-quality or listening test.
+    #[test]
+    fn reviewed_line_blocks_forged_timing_then_seals_only_explicit_project_retention() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = AppState::new(dir.path());
+        let editor = Editor::new(Capture::new(), true);
+        let pid = sid();
+        let text = format!("{FIRST} {SECOND} {THIRD}.");
+        let mut p = project::from_text("Test", &text, "A");
+        p.settings.auto_stress = false;
+        p.settings.engine = "qwen3-tts".into();
+        p.settings.lang = "ru".into();
+        p.settings.voice = Some("fixture".into());
+        storage::save(&st.workspace, &pid, &p).unwrap();
+        let rev = storage::load_with_revision(&st.workspace, &pid).unwrap().1;
+        let bid = p.chapters[0].blocks[0].id.clone();
+        let s = Scope {
+            pid: pid.clone(),
+            owner: editor.nonce,
+            expected_revision: rev,
+        };
+        let src = source(&st, &s, &bid, "ru@1").unwrap();
+        let reading = src.seed.reading.selected.clone();
+        let intent = Intent {
+            purpose: Purpose::Line,
+            sample_lang: "ru".into(),
+            reading: Some(reading),
+            storage: Storage::Project,
+            consent: true,
+        };
+        let signal: Vec<_> = (0..16000).map(|i| (i as f32 * 0.1).sin() * 0.2).collect();
+        let wav = crate::audio::wavio::encode_wav(&signal, 16000, 1);
+        let asset = editor.capture.import(s.clone(), intent, &wav).unwrap();
+        let sample = editor
+            .capture
+            .confirm(
+                &s,
+                &asset.asset_id,
+                [1600, 14400],
+                true,
+                |sample, wav, _| {
+                    *editor.draft.lock().unwrap() = Some(Draft {
+                        target: Some(bid.clone()),
+                        revision: rev,
+                        sample: sample.clone(),
+                        wav: wav.to_vec(),
+                        signal: None,
+                        style: None,
+                    });
+                    Ok(sample.clone())
+                },
+            )
+            .unwrap();
+        let id = sample.id.clone();
+        let review = Review {
+            id: sid(),
+            rev,
+            src,
+            sample,
+            retained: false,
+            text,
+            words: vec![
+                (FIRST.into(), 0.11, 0.3),
+                (SECOND.into(), 0.43, 0.57),
+                (THIRD.into(), 0.64, 0.86),
+            ],
+            anchors: vec![],
+        };
+        let view = review.view(&s).unwrap();
+        assert_eq!(view["issues"], json!([]));
+        assert_eq!(view["timings"][0]["from"], 1760);
+        let mut body = json!({"block":bid,"review":review.id,"language":true,"pronunciation":true,"confirmed":true});
+        editor.line.lock().unwrap().review = Some(review);
+        let pcm = listen(
+            &st,
+            &editor,
+            &s,
+            &json!({"block":bid,"review":body["review"],"from":1760,"to":4800}),
+        )
+        .unwrap();
+        assert_eq!(
+            hound::WavReader::new(std::io::Cursor::new(pcm))
+                .unwrap()
+                .duration(),
+            3040
+        );
+        let mut correction = json!({"block":bid,"review":body["review"],"transcript":view["transcript"],"timings":view["timings"].as_array().unwrap().iter()
+            .map(|t|json!({"id":t["id"],"from":t["from"],"to":t["to"]})).collect::<Vec<_>>(),
+            "anchors":[{"kind":"pause","selection":view["timings"][0]["expected"],"audioFrame":5600}]});
+        correction["timings"][0]["to"] = json!(6000);
+        assert!(dispatch(&st, &editor, &s, "line/recheck", &correction).is_err());
+        correction["timings"][0]["to"] = json!(4800);
+        let next = dispatch(&st, &editor, &s, "line/recheck", &correction).unwrap();
+        assert!(dispatch(&st, &editor, &s, "line/retain", &body).is_err());
+        body["review"] = next["id"].clone();
+        body["pronunciation"] = json!(false);
+        assert!(dispatch(&st, &editor, &s, "line/retain", &body).is_err());
+        assert_eq!(
+            storage::load_with_revision(&st.workspace, &pid).unwrap().1,
+            rev
+        );
+        body["pronunciation"] = json!(true);
+        let saved = dispatch(&st, &editor, &s, "line/retain", &body).unwrap();
+        assert_eq!(saved["revision"], rev + 1);
+        let persisted = retained::load_retained(&st.workspace, &pid, &bid, &id, rev + 1).unwrap();
+        assert!(persisted.sample.transcript.unwrap().confirmed);
+        assert!(editor.line.lock().unwrap().review.is_none());
+        assert!(editor.draft.lock().unwrap().is_none());
+        assert!(storage::load(&st.workspace, &pid)
+            .unwrap()
+            .blocks()
+            .all(|b| b.takes.is_empty()));
+    }
+}
