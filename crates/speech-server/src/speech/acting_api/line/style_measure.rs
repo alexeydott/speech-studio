@@ -311,6 +311,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut st = AppState::new(dir.path());
         st.models_root = dir.path().join("no-models");
+        // This regression exercises sound-only recheck; never request the
+        // desktop's default CUDA stack or a speech model from the network.
+        std::fs::create_dir_all(&st.models_root).unwrap();
+        std::fs::write(st.models_root.join("active.json"),br#"{"local_backend":"cpu","asr_backend":"cpu","sep_backend":"cpu","diar_backend":"cpu"}"#).unwrap();
         st.voices_dir = dir.path().join("fixture-voices");
         std::fs::create_dir_all(&st.voices_dir).unwrap();
         let voice: Vec<_> = (0..48000).map(|i| (i as f32 * 0.03).sin() * 0.2).collect();

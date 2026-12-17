@@ -114,7 +114,10 @@ pub(in crate::speech) fn roundtrip(p:&SpeechPaths,pid:&str,bid:&str,d:&Prepared)
     // no live transcript/timings. It must not destroy the earlier audio proof,
     // imply new human approval, or collapse the verified pause during export.
     let selected=t.n;
-    check_takes(p,pid,&BTreeMap::from([(bid.to_owned(),vec![selected])]),false,false,&|_|{}).unwrap();
+    eprintln!("fixture: checking the accepted audio without a speech model");
+    check_takes(p,pid,&BTreeMap::from([(bid.to_owned(),vec![selected])]),false,false,&|ev|{
+        assert_ne!(ev["stage"],"download","offline sound-only fixture must not install components");
+    }).unwrap();
     let after=storage::load(&p.workspace,pid).unwrap();let b=block(&after,bid).unwrap();
     let t=b.takes.iter().find(|t|t.n==selected).unwrap();let q=t.qc.as_ref().unwrap();
     assert!(q.passed&&!q.text_checked&&q.timed.is_empty());
@@ -136,6 +139,7 @@ pub(in crate::speech) fn roundtrip(p:&SpeechPaths,pid:&str,bid:&str,d:&Prepared)
     // Normal package -> new project -> listen and export the already recorded
     // rendition. No source sample, local approval receipt, or ability to
     // regenerate/reattest is transported.
+    eprintln!("fixture: checking portable media without local approval");
     let (name,_)=crate::speech::package::pack(p,pid,true).unwrap();
     let bytes=fs::read(p.workspace.join(pid).join("exports").join(name)).unwrap();
     let mut zip=zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
