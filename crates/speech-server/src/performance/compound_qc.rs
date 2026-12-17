@@ -398,10 +398,11 @@ mod tests {
         assert!(cases.iter().any(|c| c.expected == "unverified"));
         for c in cases {
             let bytes = std::fs::read(&c.wav).unwrap();
-            assert_eq!(
-                format!("{:x}", Sha256::digest(&bytes)),
-                c.sha256.to_ascii_lowercase()
-            );
+            let actual: String = Sha256::digest(&bytes)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            assert_eq!(actual, c.sha256.to_ascii_lowercase());
             let (pcm, rate) = crate::audio::wavio::read_mono_f32(&c.wav).unwrap();
             let p = projection(&c.text, &c.text, &c.text);
             let report = inspect(&p, &c.words, &pcm, rate);
