@@ -86,10 +86,10 @@ it("lets the same batch report and cancel after unrelated editor capabilities di
   const run:BatchRun={
     id:"reviewed",abandon:vi.fn(),
     status:vi.fn(async () => ({running:true,cancel_requested:false,outcome:null})),
-    cancel:vi.fn(async () => ({running:false,cancel_requested:true,
+    cancel:vi.fn<BatchRun["cancel"]>(async () => ({running:false,cancel_requested:true,
       outcome:{stop:"cancelled",revision:8,published:[{blockId:"a",take:1,planId:"p",revision:8}],alreadyCurrent:[],nextBlock:"b"}})),
   };
-  const actions:BatchActions={revision:7,preview:vi.fn(async () => ({batch_plan_id:"preview",revision:7,
+  const actions:BatchActions={revision:7,preview:vi.fn<BatchActions["preview"]>(async () => ({batch_plan_id:"preview",revision:7,
     rows:[{blockId:"a",staleHistory:false,outcome:{status:"ready",plan_id:"p",losses:[],cost:1}}]})),start:vi.fn(async () => run)};
   const entry={chapter:"c",serial:1,selectedIds:["a"]};
   const draw=(current?:BatchActions) => act_(() => root.render(createElement(BatchAuditions,{pid:"p",project,actions:current,entry,visible:true,onJump:vi.fn()})));
