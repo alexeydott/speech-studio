@@ -108,13 +108,13 @@ pub(in crate::speech) fn observe_with(
         let lang = take_language(&project, block);
         if !matches!(lang.as_str(), "ru" | "zh")
             || !plain(&project, block, take)
-            || block_key(p, &project, block).ok()?.as_str() != key
         {
             return None;
         }
-        let projection =
+        let (projection, expected_key) =
             acting::author_projection_bounded(p, &project, block, &block.text, &lang, 16 * 1024)
                 .ok()?;
+        if expected_key != key { return None; }
         let unstress = |x: &str| x.chars().filter(|&c| c != '\u{0301}').collect::<String>();
         if unstress(&crate::speech::text::visible(&projection.engine)) != unstress(&take.spoken) {
             return None;
@@ -169,7 +169,9 @@ pub(in crate::speech) fn observe_with(
 }
 
 /// Advisory-only lookup. The caller supplies its already verified current
-/// project/revision and the SHA-256 of the bytes actually decoded.
+/// project/revision, the current key from its bounded exact reading snapshot,
+/// and the SHA-256 of the bytes actually decoded. This cache never invokes
+/// an ordinary dictionary/key reload or grants independent authority.
 pub(in crate::speech) fn director_candidate_timing(
     p: &SpeechPaths,
     pid: &str,
@@ -182,7 +184,6 @@ pub(in crate::speech) fn director_candidate_timing(
 ) -> Option<Words> {
     if !plain(project, b, t)
         || take_language(project, b) != lang
-        || block_key(p, project, b).ok()? != t.key
     {
         return None;
     }

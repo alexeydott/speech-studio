@@ -256,13 +256,15 @@ fn exact_reading(
 ) -> Result<Projection, &'static str> {
     if take.text != block.text
         || take.spoken.trim().is_empty()
-        || !speech_jobs::block_key(p, project, block).is_ok_and(|key| key == take.key)
     {
         return Err("freshTimingRequired");
     }
-    let projection =
+    let (projection, expected_key) =
         speech_jobs::acting::author_projection_bounded(p, project, block, &block.text, lang, MAX_TEXT_BYTES)
             .map_err(|e| if e == "prosody_preparation_budget" { "ineligibleTake" } else { "freshTimingRequired" })?;
+    if expected_key != take.key {
+        return Err("freshTimingRequired");
+    }
     // Ignore only the combining stress annotation. Case, spelling, compound
     // spelling and punctuation remain exact; no transcript text leaves the job.
     same_frozen_reading(&crate::speech::text::visible(&projection.engine), &take.spoken, lang)

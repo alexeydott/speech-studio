@@ -626,7 +626,8 @@ pub(in crate::speech) fn author_projection(
     text: &str,
     lang: &str,
 ) -> Result<Projection, String> {
-    author_projection_inner(p, project, block, text, lang, None)
+    let entries = dictionary(p, project);
+    author_projection_inner(p, project, block, text, lang, &entries, None)
 }
 
 pub(in crate::speech) fn author_projection_bounded(
@@ -636,8 +637,31 @@ pub(in crate::speech) fn author_projection_bounded(
     text: &str,
     lang: &str,
     byte_limit: usize,
-) -> Result<Projection, String> {
-    author_projection_inner(p, project, block, text, lang, Some(byte_limit))
+) -> Result<(Projection, String), String> {
+    let refused = || "prosody_preparation_budget".to_owned();
+    if text.len() > byte_limit || project.dictionary.len() > 2048
+        || project.dictionary.iter().fold(0usize, |n,e| n.saturating_add(e.find.len()).saturating_add(e.say.len())) > 256*1024
+    {
+        return Err(refused());
+    }
+    let mut entries = project.dictionary.clone();
+    let global = pron_dict::load_global_bounded(&p.repo_root, 1024*1024).map_err(|_| refused())?;
+    // Ordinary key compilation validates every global regex, even one that
+    // would not apply to this line. Abstain rather than compile one here.
+    if entries.len().saturating_add(global.len()) > 2048
+        || entries.iter().chain(&global).any(|e| e.kind == "regex")
+    {
+        return Err(refused());
+    }
+    if pron_dict::validate(&global).is_err() {
+        return Err(refused());
+    }
+    entries.extend(global);
+    let projection = author_projection_inner(p, project, block, text, lang, &entries, Some(byte_limit))?;
+    // Same ordered local/global rows as ordinary block_key, no second file
+    // read. Borrow this bounded snapshot for the original key calculator.
+    let compiled = pron_dict::compiled(&entries);
+    Ok((projection, block_key_with(p, project, block, &compiled)))
 }
 
 // Review-only upper bound. Dictionary replacement segments are frozen by
@@ -680,31 +704,19 @@ fn author_projection_inner(
     block: &Block,
     text: &str,
     lang: &str,
+    entries: &[crate::text::pron_dict::Entry],
     byte_limit: Option<usize>,
 ) -> Result<Projection, String> {
     if byte_limit.is_some_and(|limit| text.len() > limit) {
         return Err(unsupported());
     }
-    let entries = if byte_limit.is_some() {
-        let refused = || "prosody_preparation_budget".to_owned();
-        if project.dictionary.len() > 2048
-            || project.dictionary.iter().fold(0usize, |n,e| n.saturating_add(e.find.len()).saturating_add(e.say.len())) > 256*1024
-        {
-            return Err(refused());
-        }
-        let mut local = project.dictionary.clone();
-        local.extend(crate::text::pron_dict::load_global_bounded(&p.repo_root, 1024*1024).map_err(|_| refused())?);
-        local
-    } else {
-        dictionary(p, project)
-    };
     let voice = project.voice_of(block);
     let engine = project.engine_of(block);
-    let opts = prep_opts(p, project, lang, engine, voice.as_deref(), &entries, false);
+    let opts = prep_opts(p, project, lang, engine, voice.as_deref(), entries, false);
     if let Some(limit) = byte_limit {
         let language = crate::text::prep::block_lang(text, lang);
         let scope = crate::text::pron_dict::Scope { lang: &language, voice: voice.as_deref(), engine };
-        if !admit_review_dictionary(text, &entries, &scope, limit) {
+        if !admit_review_dictionary(text, entries, &scope, limit) {
             return Err("prosody_preparation_budget".into());
         }
     }
@@ -719,7 +731,7 @@ fn author_projection_inner(
         lang,
         engine,
         voice: voice.as_deref(),
-        entries: &entries,
+        entries,
         normalize: opts.normalize,
         normalize_off: opts.normalize_off,
     };
@@ -1843,4 +1855,28 @@ mod author_review_budget_tests {
         let rendered = crate::text::pron_dict::apply("Слово.", &[entry], &scope, false);
         assert!(rendered.text.starts_with(&"а".repeat(100)));
     }
+    #[test]
+    fn bounded_snapshot_derives_the_ordinary_key_and_not_a_previous_dictionary_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = SpeechPaths { workspace: dir.path().join("ws"), voices_dir: dir.path().join("voices"),
+            repo_root: dir.path().to_owned(), models_root: dir.path().join("models") };
+        let mut project = crate::speech::project::from_text("Test", "Привет.", "А");
+        project.settings.lang = "ru".into();
+        project.settings.auto_stress = false;
+        project.settings.engine = "qwen3-tts".into();
+        let block = project.blocks().next().unwrap();
+        let snapshot = || author_projection_bounded(&p,&project,block,&block.text,"ru",16*1024);
+        let (_, previous) = snapshot().unwrap();
+        assert_eq!(previous, block_key(&p,&project,block).unwrap());
+        let literal = pron_dict::Entry { id:"one".into(), find:"Привет".into(), say:"Здравствуй".into(), ..Default::default() };
+        pron_dict::save_global(&p.repo_root, &[literal.clone()]).unwrap();
+        let (projection, next) = snapshot().unwrap();
+        assert_eq!(next, block_key(&p,&project,block).unwrap());
+        assert_ne!(next,previous);
+        assert_eq!(projection.engine,"Здравствуй.");
+        let regex = pron_dict::Entry { kind:"regex".into(), ..literal };
+        pron_dict::save_global(&p.repo_root, &[regex]).unwrap();
+        assert_eq!(snapshot().unwrap_err(),"prosody_preparation_budget");
+    }
+
 }
