@@ -1,4 +1,4 @@
-# Read-only prosody review / Проверка просодии
+# Checking pauses and intonation / Проверка пауз и интонации
 
 [English](#english) · [Русский](#русский) · [Español](#español) · [Français](#français) · [Português](#português) · [简体中文](#简体中文)
 
@@ -12,6 +12,8 @@ is missing or stale, it does not start recognition or download a model. If the
 Director offers **Check speech timing** for the active take, use it separately.
 Otherwise synthesize a new ordinary take with text checking enabled, then reopen
 the comparison. An unchecked status is not an instruction to unlock or edit a take.
+If the text has complex markup or the pronunciation dictionary uses complex
+rules, the check may be unavailable. This does not change how audio is synthesized.
 
 This candidate workflow is still being verified. An old generic QC verdict
 alone does not require a new synthesis when the saved word times are verified
@@ -20,11 +22,11 @@ collect temporary word timing when **Text check** is enabled: a local Russian
 or Mandarin reading, with no changed voice or rate, match to the previous take,
 or processing. Its timing observation uses only an installed compatible
 recognizer. It is valid only in the same running app, at the current revision,
-for no more than 30 minutes (up to 16 recent receipts). Older, processed and
+for no more than 30 minutes (up to 16 recent results). Older, processed and
 direct Acting candidates are not automatically eligible. Nothing here changes
 approval or acceptance.
 
-Word timing, quiet inside a Russian compound, punctuation, physical rhythm and
+Word timing, quiet inside a Russian compound, punctuation, rhythm and
 relative pitch are separate observations. A quiet marker is a place to listen
 in the original saved take, not a chapter timecode or a recommendation to edit.
 Punctuation markers cover only a comma, colon or semicolon immediately
@@ -44,12 +46,15 @@ polling the proposal.
 
 Включите экспериментальный актёрский режим. Откройте актуальное сравнение двух
 сохранённых дублей одного блока с одинаковым текстом. Сначала прослушайте стороны,
-затем раскройте их и нажмите **Проверить просодию** у нужного дубля. Эта версия
-использует проверенные тайминги неизменённого, необрезанного дубля обычного синтеза.
-Если тайминги отсутствуют или устарели, проверка не запускает распознавание и не
+затем раскройте их и нажмите **Проверить паузы и интонацию** у нужного дубля. Эта версия
+использует подтверждённые отметки времени слов из неизменённого и необрезанного
+дубля обычного синтеза.
+Если таких отметок нет или они устарели, проверка не запускает распознавание и не
 скачивает модель. Если для активного дубля доступна **Проверка таймингов речи**,
 запустите её отдельно. Иначе создайте новый обычный дубль с включённой проверкой
 текста и откройте сравнение заново.
+Сложная разметка текста или сложные правила словаря произношения могут сделать
+эту проверку недоступной. На синтез это не влияет.
 
 Этот сценарий для новых дублей ещё проверяется. Старый общий вердикт о
 качестве не требует повторного синтеза, если тайминги уже подтверждены именно
@@ -57,12 +62,12 @@ polling the proposal.
 временные тайминги при включённой **Проверке текста**: локальное чтение на
 русском или путунхуа без смены голоса или темпа, подстройки к предыдущему
 дублю и обработки. Для этой проверки используется только установленное
-совместимое распознавание. Тайминги действуют в том же сеансе программы и
-только для текущей ревизии, не дольше 30 минут (не более 16 последних
+совместимое распознавание. Отметки действуют в том же сеансе программы, пока сохранённая версия проекта
+не изменилась, и не дольше 30 минут (не более 16 последних
 результатов). Старые, обработанные и созданные напрямую в актёрском режиме
 дубли не становятся доступными автоматически. Проверка не утверждает дубль.
 
-Тайминги слов, тишина внутри русского сложного слова, пунктуация, ритм и
+Время слов, тишина внутри русского сложного слова, пунктуация, ритм и
 относительная высота тона — разные наблюдения. Указанное время отсчитывается от
 начала сохранённого дубля, а не главы. Из знаков препинания учитываются
 только запятая, двоеточие или точка с запятой сразу после подходящего
@@ -87,24 +92,29 @@ coinciden, no inicia un reconocimiento ni descarga un modelo. Para una toma
 compatible, usa por separado la comprobación de tiempos si se ofrece para la
 toma activa. Si no está disponible, sintetiza una toma nueva con la comprobación
 de texto activada y vuelve a abrir la comparación.
+Si el texto contiene marcas complejas o el diccionario de pronunciación usa
+reglas complejas, puede que la revisión no esté disponible. Esto no cambia
+cómo se sintetiza el audio.
 
 El análisis de candidatos nuevos aún se está verificando. Un resultado antiguo
 de control general no obliga a sintetizar otra vez si los tiempos ya están
 verificados para el mismo audio intacto. Una toma nueva y normal del Director
-puede obtener tiempos temporales con **Comprobar texto** activado: lectura local
+puede conservar durante un tiempo las marcas de cada palabra si está activado
+**Comprobar texto**: lectura local
 en ruso o mandarín, sin cambiar voz o velocidad, sin ajuste a la toma anterior y
 sin procesamiento. Solo usa un reconocedor compatible ya instalado. La evidencia
-es válida en esta misma ejecución y revisión, durante un máximo de 30 minutos
+es válida mientras siga abierta la aplicación y no cambie la versión guardada
+del proyecto, durante un máximo de 30 minutos
 (hasta 16 registros recientes). Las tomas antiguas, procesadas o creadas
 directamente en el modo de interpretación no cumplen los requisitos por
 defecto. Esto no concede aprobación.
 
 Los tiempos de palabras, los silencios internos de compuestos rusos, la
-puntuación, el ritmo físico y el tono relativo se muestran por separado. Los
+puntuación, el ritmo y el tono relativo se muestran por separado. Los
 tiempos se cuentan desde el comienzo de la toma guardada, no desde el capítulo.
 La puntuación solo incluye coma, dos puntos o punto y coma inmediatamente
-después de un compuesto ruso apto. No se admite una comilla de cierre
-entre la palabra y el signo.
+después de un compuesto ruso apto. Si entre la palabra y el signo hay una
+comilla de cierre, el signo no se marca.
 Un resultado sin verificar no es un visto bueno. El tono no evalúa la intención,
 la acentuación, el acento ni la calidad de la voz. No se cambia ni se aprueba
 ninguna toma.
@@ -125,7 +135,10 @@ vérification utilise le minutage établi d’une prise de synthèse ordinaire i
 Si ce minutage manque ou ne correspond plus, aucune reconnaissance ni aucun
 téléchargement ne démarre. Si la vérification du minutage est proposée pour la
 prise active, lancez-la séparément. Sinon, synthétisez une nouvelle prise avec
-la vérification du texte activée puis rouvrez la comparaison.
+la vérification du texte activée, puis rouvrez la comparaison.
+Si le texte contient des balises complexes ou si le dictionnaire de prononciation
+utilise des règles complexes, la vérification peut être indisponible. Cela ne
+change pas la façon dont le son est synthétisé.
 
 Le traitement des nouvelles prises candidates est encore en cours de
 vérification. Un ancien verdict général n’impose pas une nouvelle synthèse si le
@@ -133,14 +146,15 @@ minutage de l’audio intact a déjà été vérifié. Avec la **Vérification d
 une nouvelle prise ordinaire du Directeur peut obtenir un minutage temporaire :
 lecture locale en russe ou en mandarin, sans changement de voix ou de débit,
 sans alignement sur la prise précédente et sans traitement. Seul un
-reconnaisseur compatible déjà installé est utilisé. Ce minutage est valide dans
-l’exécution et la révision en cours, pendant 30 minutes au maximum (16 relevés
+modèle de reconnaissance compatible déjà installé est utilisé. Ces repères sont
+valables tant que l’application reste ouverte et que la version enregistrée du
+projet n’a pas changé, pendant 30 minutes au maximum (16 relevés
 récents au plus). Les prises anciennes, traitées ou créées directement dans le
 mode de jeu d’acteur ne sont pas automatiquement admissibles. Cela ne vaut
 pas approbation.
 
 Le minutage des mots, les silences dans les mots composés russes, la ponctuation,
-le rythme physique et la hauteur relative restent distincts. Les repères partent
+le rythme et la hauteur relative restent distincts. Les repères partent
 du début de la prise, non du chapitre. Seuls une virgule, un deux-points
 ou un point-virgule placé immédiatement après un composé russe admissible
 sont couverts. Un guillemet fermant entre le mot et le signe n’est pas pris
@@ -160,24 +174,29 @@ aucune autorisation d’approbation.
 Com a interpretação experimental ativada, abra uma comparação de duas tomadas
 salvas do mesmo bloco e texto. Escute antes de revelar os lados. Depois, escolha
 **Verificar a prosódia** junto à tomada desejada. A verificação usa tempos de
-palavras já confirmados em uma tomada intacta de síntese normal. Se faltarem ou
-não corresponderem mais, não é iniciado reconhecimento nem download. Para uma
+palavras já confirmados em uma tomada de síntese normal, sem alterações nem
+cortes. Se faltarem ou não corresponderem mais, o programa não inicia o
+reconhecimento nem baixa um modelo. Para uma
 tomada compatível, verifique os tempos separadamente se a opção aparecer para
 a tomada ativa. Caso contrário, sintetize uma nova tomada com a conferência de
 texto ativada e reabra a comparação.
+Se o texto usar marcações complexas ou se o dicionário de pronúncia tiver regras
+complexas, talvez a verificação não esteja disponível. Isso não muda a forma
+como o áudio é sintetizado.
 
 O fluxo para novas tomadas candidatas ainda está em verificação. Um parecer
 geral antigo não exige nova síntese se os tempos já foram verificados para o
 mesmo áudio intacto. Com a **Conferência de texto** ativa, uma nova tomada
 normal do Diretor pode obter tempos temporários: leitura local em russo ou
 mandarim sem trocar a voz ou o ritmo, sem ajuste à tomada anterior e sem
-processamento. Usa apenas um reconhecedor compatível já instalado. Os tempos
-valem na execução e na revisão atuais por até 30 minutos (no máximo 16
+processamento. Só é usado um modelo de reconhecimento compatível já instalado.
+As marcas de tempo valem nesta sessão do programa, enquanto a versão salva do
+projeto não mudar, por até 30 minutos (no máximo 16
 registros recentes). Tomadas antigas, processadas ou criadas diretamente no
-modo de interpretação não são qualificadas automaticamente. Isso não aprova
+modo de interpretação não ficam disponíveis para verificação automaticamente. Isso não aprova
 a tomada.
 
-Tempos das palavras, silêncio interno em compostos russos, pontuação, ritmo físico
+Tempos das palavras, silêncio interno em compostos russos, pontuação, ritmo
 e altura relativa do tom são observações separadas. Os tempos começam na tomada
 salva, não no capítulo. A pontuação inclui apenas vírgula, dois-pontos ou
 ponto e vírgula imediatamente após um composto russo elegível. Aspas de
@@ -200,12 +219,15 @@ aprovação.
 裁剪的常规合成版本中已经验证的词语时间。如果缺少时间或时间不再匹配，不会启动识别
 或下载模型。如果当前版本可以单独检查语音时间，请先检查；否则，请启用文本检查，
 重新进行一次常规合成，再重新打开对比。
+如果文本包含复杂标记，或发音词典使用复杂规则，可能无法执行这项检查。
+这不会改变音频的合成方式。
 
 新候选版本的检查仍在验证中。如果未更改的音频已有经过验证的词语时间，
 仅因旧的通用质检结论不佳，不必重新合成。开启**文本检查**后，新生成的普通
 导演候选版本可以获取临时词语时间：仅支持俄语或普通话的本地读法，不切换
 声音或速度，不匹配上一版本，也不做音频处理。检查只使用已安装的兼容识别器。
-结果仅在本次程序运行和当前项目修订中有效，最长 30 分钟，最多保留最近 16 条。
+结果仅在本次程序运行期间有效；保存的项目版本一旦变化，结果就会失效。
+结果最长保留 30 分钟，最多保留最近 16 条。
 旧版本、经处理的版本或直接通过表演模式生成的版本不会自动符合条件。检查不会批准版本。
 
 词语时间、俄语复合词内部的安静区间、标点、声学节奏和相对音高分别显示。提示时间
