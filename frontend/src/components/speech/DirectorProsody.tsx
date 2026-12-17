@@ -4,6 +4,7 @@ import type { CompoundCheck, CompoundEvidence, ProsodySpan, TakeProsody } from "
 import { byPerson, PERSON_ONLY } from "../../lib/person";
 import { errorText } from "../../lib/voices";
 import { reviewButton } from "./directorReviewUi";
+import ShorterGapAudition, { type GapAudition } from "./ShorterGapAudition";
 
 // The wire uses Unicode scalar offsets, never JavaScript's UTF-16 indexes.
 const MAX_SOURCE_UNITS = 16 * 1024;
@@ -47,8 +48,8 @@ function knownCompoundRows(sourceText: string, receipt: CompoundCheck) {
   return {seams,punctuation};
 }
 
-type Props = {pid:string;bid:string;take:number;revision:number;sourceText:string;flush:()=>Promise<void>;inspect:(signal:AbortSignal)=>Promise<TakeProsody>};
-export default function DirectorProsody({pid,bid,take,revision,sourceText,flush,inspect}: Props) {
+type Props = {pid:string;bid:string;take:number;revision:number;sourceText:string;flush:()=>Promise<void>;inspect:(signal:AbortSignal)=>Promise<TakeProsody>;gapAudition?:GapAudition};
+export default function DirectorProsody({pid,bid,take,revision,sourceText,flush,inspect,gapAudition}: Props) {
   const [checkedSource,setCheckedSource] = useState<string>();
   const {t,i18n} = useTranslation();
   const [result,setResult] = useState<TakeProsody>();
@@ -133,6 +134,11 @@ export default function DirectorProsody({pid,bid,take,revision,sourceText,flush,
           {t("directorProsody.boundary",{index:index+1})} <bdi className="font-medium">{row.left}<span
             className="border-l border-[var(--color-muted)] pl-0.5">{row.right}</span></bdi>{" "}
           {t(`directorProsody.${row.status}`)} {time(row.evidence)}
+          {gapAudition && row.status === "quietBreak" && row.preview && typeof row.preview.key === "string" &&
+            /^[0-9a-f]{64}$/u.test(row.preview.key) &&
+            Number.isFinite(row.preview.fromMs) && Number.isFinite(row.preview.toMs) &&
+            row.preview.fromMs >= 0 && row.preview.toMs > row.preview.fromMs &&
+            <ShorterGapAudition key={row.preview.key} gap={row.preview} after={row.after} audition={gapAudition} />}
         </li>)}</ul> : <p>{t("directorProsody.noCompounds")}</p>}
         {showCompound.punctuation.length > 0 && <>
           <p className="font-medium">{t("directorProsody.punctuation")}</p>

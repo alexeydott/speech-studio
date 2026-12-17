@@ -3479,6 +3479,14 @@
     "accepted": "Acceptée"
   },
   "directorProsody": {
+    "gapWarning": "Coupure possible dans le mot : {{from}}–{{to}} s dans l’original ({{ms}} ms). Vérifiez à l’écoute.",
+    "gapCopyHint": "La copie temporaire est plus courte et distincte du comparatif A/B. La prise d’origine, la pause de la virgule et la prise choisie restent inchangées.",
+    "gapOriginal": "Ouvrir l’original à la pause",
+    "gapCopy": "Écouter une copie avec une pause plus courte",
+    "gapDiscard": "Fermer le lecteur temporaire",
+    "gapPreparing": "Préparation de la copie temporaire…",
+    "gapOriginalPlayer": "Prise d’origine à la pause",
+    "gapCopyPlayer": "Copie temporaire avec une pause plus courte",
     "check": "Vérifier la prosodie",
     "hint": "Observe le minutage des mots, les pauses et la hauteur de la prise enregistrée. Aucun modèle ne démarre, rien n’est modifié ni approuvé.",
     "stale": "La prise ou le projet a changé. Ouvrez la comparaison actuelle et réessayez.",

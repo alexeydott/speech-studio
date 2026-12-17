@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import DirectorProsody from "../src/components/speech/DirectorProsody";
+import type { GapAudition } from "../src/components/speech/ShorterGapAudition";
 import type { TakeProsody } from "../src/lib/directorReview";
 import { act_ } from "./support/mount";
 
@@ -39,19 +40,91 @@ afterEach(async () => {
   for (const clean of cleanups.splice(0)) await clean();
   vi.restoreAllMocks();
 });
-async function mount(value:TakeProsody) {
+async function mount(value:TakeProsody, gapAudition?:GapAudition) {
   const start = vi.fn<(signal: AbortSignal) => Promise<TakeProsody>>(async () => value);
   const flush = vi.fn(async () => {});
   const div = document.createElement("div"), root = createRoot(div);
   cleanups.push(() => act_(() => root.unmount()));
   const render = (sourceText = bookSource, revision = 4) => act_(() => root.render(createElement(
-    DirectorProsody,{pid:"book",bid:"line",take:2,revision,sourceText,flush,inspect:start},
+    DirectorProsody,{pid:"book",bid:"line",take:2,revision,sourceText,flush,inspect:start,gapAudition},
   )));
   await render();
   const button = (key:string) => [...div.querySelectorAll("button")].find(button => button.textContent === key)!;
   return {div,start,flush,button,render,click:(person=true)=>act_(() => button("directorProsody.check").dispatchEvent(
     new MouseEvent("click",{bubbles:true,detail:person?1:0}))) };
 }
+
+const gap = {key:"a".repeat(64),fromMs:500,toMs:710};
+
+function checkedGap(): TakeProsody {
+  if (measured.status !== "ready" || !measured.compound) throw new Error("invalid fixture");
+  return {...measured,compound:{...measured.compound,seams:[
+    {...measured.compound.seams[0], preview:gap},...measured.compound.seams.slice(1),
+  ]}};
+}
+
+function auditionHarness() {
+  const blob = new Blob(["wav fixture"],{type:"audio/wav"});
+  const makeCopy = vi.fn<GapAudition["makeCopy"]>(async () => blob);
+  const lease = {release: vi.fn(), discard: undefined as (() => void) | undefined};
+  const claim = vi.fn<GapAudition["claim"]>((discard) => { lease.discard = discard; return lease.release; });
+  const nativeUrl = "http://localhost/projects/book/takes/source.flac";
+  const audition = {originalUrl:nativeUrl,makeCopy,claim};
+  const created = vi.spyOn(URL,"createObjectURL").mockReturnValue("blob:one");
+  const revoked = vi.spyOn(URL,"revokeObjectURL").mockImplementation(() => {});
+  const pause = vi.spyOn(HTMLMediaElement.prototype,"pause").mockImplementation(() => {});
+  const play = vi.spyOn(HTMLMediaElement.prototype,"play").mockResolvedValue(undefined);
+  return {audition,blob,makeCopy,lease,nativeUrl,created,revoked,pause,play};
+}
+
+const clickPerson = (button: HTMLButtonElement, person = true) => act_(() => button.dispatchEvent(
+  new MouseEvent("click",{bubbles:true,detail:person?1:0})));
+
+it("cues the native original and short copy separately without autoplay or modifying either audition", async () => {
+  const a = auditionHarness();
+  const m = await mount(checkedGap(),a.audition);
+  expect(m.button("directorProsody.gapCopy")).toBeUndefined();
+  await m.click();
+  expect(m.div.textContent).toContain("directorProsody.gapWarning:0.5,0.71,210");
+  expect(m.div.querySelector("audio")).toBeNull();
+  await clickPerson(m.button("directorProsody.gapCopy"),false);
+  expect(a.makeCopy).not.toHaveBeenCalled();
+  await clickPerson(m.button("directorProsody.gapOriginal"));
+  const original = m.div.querySelector("audio")!;
+  expect(original.getAttribute("src")).toBe(a.nativeUrl);
+  expect(original.autoplay).toBe(false);
+  Object.defineProperty(original,"duration",{value:2});
+  await act_(() => original.dispatchEvent(new Event("loadedmetadata")));
+  expect(original.currentTime).toBe(0.5);
+  await clickPerson(m.button("directorProsody.gapCopy"));
+  expect(a.makeCopy).toHaveBeenCalledExactlyOnceWith(13,gap.key,expect.any(AbortSignal));
+  expect(a.created).toHaveBeenCalledExactlyOnceWith(a.blob);
+  expect(m.div.querySelector("audio")?.getAttribute("src")).toBe("blob:one");
+  expect(a.play).not.toHaveBeenCalled();
+  expect(a.pause).toHaveBeenCalled();
+  await act_(() => a.lease.discard?.()); // Parent switched back to original A/B.
+  expect(m.div.querySelector("audio")).toBeNull();
+  expect(a.revoked).toHaveBeenCalledExactlyOnceWith("blob:one");
+  expect(m.button("directorProsody.gapCopy")).toBeDefined();
+});
+
+it("cancels generation on request or revision change and never installs a late copy", async () => {
+  const a = auditionHarness();
+  const m = await mount(checkedGap(),a.audition);
+  await m.click();
+  for (const action of [() => clickPerson(m.button("audioTools.cancel")), () => m.render(bookSource,5)]) {
+    let finish!: (blob: Blob) => void;
+    a.makeCopy.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    await clickPerson(m.button("directorProsody.gapCopy"));
+    const signal = a.makeCopy.mock.lastCall?.[2];
+    await action();
+    expect(signal?.aborted).toBe(true);
+    await act_(() => finish(a.blob));
+    expect(a.created).not.toHaveBeenCalled();
+    expect(m.div.querySelector("audio")).toBeNull();
+  }
+  expect(m.button("directorProsody.gapCopy")).toBeUndefined();
+});
 
 it("runs only after a click and keeps compound, punctuation, rhythm and pitch observations distinct",async () => {
   const m = await mount(measured);

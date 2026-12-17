@@ -15,6 +15,7 @@ import type { Storage, StyleRevision } from "./types";
 import { bindReading, readingErrorKey } from "./readingEditor";
 
 export type Session = { pid: string; editor: string; nonce: string; revision: number; onExpired?: () => void };
+const MAX_PROSODY_PREVIEW_BYTES = 8 * 1024 * 1024;
 type Candidate = { take: number; planId: string; reason?: string; canReattest?: true; reattested?: true };
 export type ScopeRead = Pick<ActingScope, "key" | "binding" | "effectiveStyle" | "characterStyle" | "source" | "previous" | "unavailable" | "referenceReviewEnabled"> & {
   readingEnabled?: boolean;
@@ -339,6 +340,33 @@ export const actingTransport: ActingTransport = {
         if (report?.schema !== 1 || report.snapshot?.projectId !== s.pid || report.snapshot.blockId !== block ||
             report.snapshot.take !== take || report.snapshot.revision !== s.revision) throw fail();
         return report;
+      },
+      async previewProsody(take, comparison, seamAfter, previewKey, signal) {
+        guard(); signal.throwIfAborted();
+        if (protectedBlock || comparison.approved_take === take || comparison.mode !== "line" ||
+            comparison.prosody_ready !== true || comparison.text_changed || comparison.baseline_chapter ||
+            !comparison.sides.some(side => side.take === take) ||
+            !Number.isSafeInteger(seamAfter) || seamAfter < 1 ||
+            !/^[0-9a-f]{64}$/u.test(comparison.comparison) || !/^[0-9a-f]{64}$/u.test(previewKey)) throw fail();
+        const id = crypto.randomUUID();
+        const cancel = () => {
+          void post(s,"/prosody/cancel",{target_request_id:id},undefined,undefined,true).catch(() => {});
+        };
+        signal.addEventListener("abort",cancel,{once:true});
+        try {
+          const response = await post(s,"/prosody/preview",{
+            block,take,comparison:comparison.comparison,seam_after:seamAfter,preview_key:previewKey,
+          },undefined,undefined,false,id);
+          guard(); signal.throwIfAborted();
+          if (response.headers.get("content-type") !== "audio/wav" ||
+              Number(response.headers.get("content-length")) > MAX_PROSODY_PREVIEW_BYTES) throw fail("styleEditor.unavailable");
+          const wav = await response.blob();
+          guard(); signal.throwIfAborted();
+          if (!wav.size || wav.size > MAX_PROSODY_PREVIEW_BYTES) throw fail("styleEditor.unavailable");
+          return wav;
+        } finally {
+          signal.removeEventListener("abort",cancel);
+        }
       },
       reading: dto.readingEnabled === true && !protectedBlock
         ? bindReading(s.revision, block, JSON.stringify([s.pid, s.editor, s.nonce, block]),

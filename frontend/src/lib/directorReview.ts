@@ -26,9 +26,10 @@ export type Pronunciation = {
 export type CompoundEvidence = {
   asrFromMs: number; asrToMs: number; quietFromMs?: number; quietToMs?: number;
 };
+export type QuietGapPreview = {key: string; fromMs: number; toMs: number};
 export type CompoundCheck = {
   schema: 1;
-  seams: { after: number; compound: [number, number]; status: "quietBreak" | "noExtendedQuiet" | "unverified"; evidence?: CompoundEvidence }[];
+  seams: { after: number; compound: [number, number]; status: "quietBreak" | "noExtendedQuiet" | "unverified"; evidence?: CompoundEvidence; preview?: QuietGapPreview }[];
   punctuation: { after: number; evidence?: CompoundEvidence }[];
 };
 export type ProsodySpan = {start_sample: number; end_sample: number};

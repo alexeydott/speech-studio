@@ -3479,6 +3479,14 @@
     "accepted": "Accepted"
   },
   "directorProsody": {
+    "gapWarning": "Possible break inside the word: {{from}}–{{to}} s in the original ({{ms}} ms). Listen to confirm.",
+    "gapCopyHint": "The temporary copy is shorter and separate from A/B. The original take, comma pause and selected take are unchanged.",
+    "gapOriginal": "Cue the original at the pause",
+    "gapCopy": "Listen to a copy with a shorter pause",
+    "gapDiscard": "Close temporary player",
+    "gapPreparing": "Preparing the temporary copy…",
+    "gapOriginalPlayer": "Original take at the pause",
+    "gapCopyPlayer": "Temporary copy with a shorter pause",
     "check": "Check prosody",
     "hint": "Observes the saved take’s word timing, pauses and pitch. No models start, and nothing is edited or approved.",
     "stale": "This take or project changed. Open the current comparison and try again.",

@@ -3479,6 +3479,14 @@
     "accepted": "已接受"
   },
   "directorProsody": {
+    "gapWarning": "词内可能有中断：原始录音的 {{from}}–{{to}} 秒（{{ms}} 毫秒）。请试听确认。",
+    "gapCopyHint": "临时副本较短，独立于 A/B 对比。原始录音、逗号处的停顿和所选录音均不改变。",
+    "gapOriginal": "定位到原始录音的停顿",
+    "gapCopy": "试听缩短停顿的副本",
+    "gapDiscard": "关闭临时播放器",
+    "gapPreparing": "正在准备临时副本…",
+    "gapOriginalPlayer": "原始录音的停顿位置",
+    "gapCopyPlayer": "缩短停顿的临时副本",
     "check": "检查韵律",
     "hint": "观察已保存版本的词语时间、停顿和音高。不会启动模型，也不会编辑或批准任何版本。",
     "stale": "当前版本或项目已更改。请打开最新的对比后重试。",

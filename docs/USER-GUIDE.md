@@ -236,6 +236,14 @@ verify the exact audio and wording, the prosody check is unavailable.
 See [prosody review in all six interface languages](acting-prosody.md) for the
 timing requirements, what the observations mean and how to listen again.
 
+If a revealed line comparison confirms a quiet break inside a word, **Cue the
+original at the pause** opens the raw take at that point, not the A/B timeline.
+**Listen to a copy with a shorter pause** opens the temporary edited audio
+instead. Press Play when ready. Only the
+verified silence inside the word is shortened in that copy. The comma pause,
+original file and your take selection are unchanged. Closing or changing
+comparisons discards the copy; it cannot be saved as a take or exported.
+
 ### Choose how Qwen uses a voice reference
 
 A compatible local Qwen Base block can audition a whole, permitted WAV from

@@ -241,6 +241,50 @@ aprovação.
 只有 MCP 为当前文本块公布 `prosody` 时，获授权的代理才能提议打开对比，不能预选
 版本。由用户选择版本并揭示两侧。查询提议状态不会得到观测结果、音频或审批权限。
 
+## Temporary audition / Временное прослушивание
+
+**English.** After revealing a same-text **Line** comparison, check prosody. If
+the check confirms a quiet gap inside a word and offers the controls, open the
+original at that gap, or choose **Listen to a copy with a shorter pause**. The
+player cues the raw original or temporary copy separately from A/B, and waits
+for Play. This shortens only the verified in-word silence in the copy. It leaves
+the comma pause, original, and chosen take alone. Closing or changing comparison
+discards the copy; there is no saved take or export. No control means no edit.
+
+**Русский.** Откройте стороны сравнения **Реплика** с тем же текстом и проверьте
+паузы и интонацию. Если проверка подтвердила разрыв внутри слова и показала
+кнопки, откройте оригинал к месту паузы или нажмите **Прослушать копию с короткой
+паузой**. Это отдельный плеер, не дорожка A/B; звук не запускается сам. Сокращается
+только подтверждённая тишина внутри слова в копии. Оригинал, пауза у запятой и
+выбор дубля остаются прежними. При закрытии или смене сравнения копия исчезает,
+не сохраняется как дубль и не экспортируется. Нет кнопки — нет правки.
+
+**Español.** Revela los lados de una comparación de la misma línea y revisa la
+prosodia. Si aparecen los controles para un silencio dentro de una palabra,
+abre el original en la pausa o escucha la copia con una pausa más corta. El
+reproductor separado de A/B no empieza solo. La copia temporal no cambia el
+original, la pausa de la coma ni la toma elegida, y se descarta al cerrar o
+cambiar de comparación. No se guarda ni se exporta.
+
+**Français.** Révélez les côtés d’une comparaison de la même réplique et vérifiez
+la prosodie. Si les commandes apparaissent pour un silence à l’intérieur d’un
+mot, ouvrez l’original à la pause ou écoutez la copie avec une pause plus courte.
+Le lecteur séparé du comparatif A/B ne démarre pas seul. La copie temporaire
+ne modifie ni l’original, ni la pause de la virgule, ni la prise choisie. Elle est
+abandonnée en fermant ou en changeant la comparaison, sans être enregistrée ni exportée.
+
+**Português.** Revele os lados da comparação da mesma fala e verifique a prosódia.
+Se os controles aparecerem para um silêncio dentro de uma palavra, abra o
+original na pausa ou ouça a cópia com uma pausa mais curta. O reprodutor,
+separado de A/B, não inicia sozinho. A cópia temporária não altera o original, a
+pausa da vírgula ou a tomada escolhida. Ela é descartada ao fechar ou mudar a
+comparação, sem ser salva nem exportada.
+
+**简体中文。** 展开同一句台词的对比，然后检查韵律。若确认了词内停顿并显示控件，可定位到
+原始录音的停顿，或试听缩短停顿的副本。独立播放器不会自动播放，也不会改变 A/B 对比。
+临时副本只缩短词内的停顿，不改变原始录音、逗号处的停顿或所选录音。关闭或切换对比即丢弃
+副本，不保存为新录音，也不导出。
+
 ## Authorization boundary
 
 The comparison window hides side identities and quality summaries until the
@@ -251,6 +295,8 @@ exact project revision, comparison and unchanged saved audio, but a comparison
 receipt is not server evidence that a person listened or revealed the sides.
 There is no direct MCP equivalent of this window-only check and no acoustic
 result in proposal status.
+Temporary copy creation and playback are also person-only. MCP cannot retrieve
+the preview WAV, its private URL, or approve, apply, or export a copy.
 
 ## MCP request shape
 

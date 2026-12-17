@@ -49,7 +49,7 @@ function CompareDialog(props: CompareProps) {
   return <Compare {...props} />;
 }
 
-function Compare({ actingLeaseNotice, controlPair, audition, pid, block, previous, voices, language, engine, baselineChapter, flush, onClose, onAccepted, onRefresh }: CompareProps) {
+function Compare({ actingLeaseNotice, controlPair, audition, pid, block, previous, voices, language, engine, baselineChapter, flush, onClose: close, onAccepted, onRefresh }: CompareProps) {
   const { t, i18n } = useTranslation();
   const help = useActingHelp("history","first","pair","approve","source");
   const jevHelp = useActingHelp("jev");
@@ -81,6 +81,15 @@ function Compare({ actingLeaseNotice, controlPair, audition, pid, block, previou
   const [voice, setVoice] = useState("");
   const [rate, setRate] = useState(1);
   const audio = useRef<HTMLAudioElement | null>(null);
+  const discardGap = useRef<(() => void) | null>(null);
+  const claimGap = useCallback((discard: () => void) => {
+    discardGap.current?.();
+    discardGap.current = discard;
+    audio.current?.pause();
+    setPlaying(null);
+    return () => { if (discardGap.current === discard) discardGap.current = null; };
+  }, []);
+  const onClose = () => { discardGap.current?.(); close(); };
   const lastSide = useRef<Side | null>(null);
   const pendingSeek = useRef<number | null>(null);
   const operation = useRef(0);
@@ -117,6 +126,7 @@ function Compare({ actingLeaseNotice, controlPair, audition, pid, block, previou
 
   const resetComparison = useCallback(() => {
     scopedReview.current = false;
+    discardGap.current?.();
     audio.current?.pause();
     lastSide.current = null;
     pendingSeek.current = null;
@@ -200,6 +210,7 @@ function Compare({ actingLeaseNotice, controlPair, audition, pid, block, previou
     }
   }
   const playSide = (side: Side, sideIndex: number) => {
+    discardGap.current?.();
     const player = audio.current;
     if (!player) return;
     if (playing === sideIndex) { player.pause(); setPlaying(null); return; }
@@ -232,6 +243,7 @@ function Compare({ actingLeaseNotice, controlPair, audition, pid, block, previou
     (!needsPlan || (!!pair?.approve && (pair.reattestCompare ? comparison === restoredComparison : !pair.reason) && comparison.mode === mode && !comparison.text_changed && preferred === candidate));
   const accept = async () => {
     if (!comparison || !candidate || !revealed || !allowAccept || acceptRequest.current) return;
+    discardGap.current?.();
     const op = new AbortController();
     acceptRequest.current = op;
     setBusy(true); setError("");
@@ -356,10 +368,18 @@ function Compare({ actingLeaseNotice, controlPair, audition, pid, block, previou
             {!blind && side.qc && <p className="text-xs text-[var(--color-muted)]">{t("directorReview.qcSummary", { wer: Math.round(side.qc.wer * 100), passed: side.qc.passed ? t("directorReview.qcPassed") : t("directorReview.qcFailed") })}</p>}
             {revealed && !assisted && !(side.reference && (comparison.baseline_chapter || comparison.text_changed)) && <>
               <DirectorPronunciation pid={pid} bid={block.id} take={side.take} flush={flush} />
-              {acting?.checkProsody && prosodyPair &&
-                <DirectorProsody key={JSON.stringify([acting.key,comparison.comparison])} pid={pid} bid={block.id} take={side.take}
-                  revision={acting.revision} sourceText={block.text} flush={flush}
-                  inspect={signal => acting.checkProsody!(side.take,comparison,signal)} />}
+              {acting?.checkProsody && prosodyPair && (() => {
+                const takeFile = block.takes.find(take => take.n === side.take)?.file;
+                const makeCopy = acting.previewProsody;
+                return <DirectorProsody key={JSON.stringify([acting.key,acting.revision,comparison.comparison,takeFile])}
+                  pid={pid} bid={block.id} take={side.take} revision={acting.revision} sourceText={block.text} flush={flush}
+                  inspect={signal => acting.checkProsody!(side.take,comparison,signal)}
+                  gapAudition={takeFile && makeCopy && !acting.protectedBlock && comparison.approved_take !== side.take &&
+                      comparison.mode === "line" && !comparison.text_changed && !comparison.baseline_chapter ? {
+                    originalUrl:speechApi.takeUrl(pid,takeFile),claim:claimGap,
+                    makeCopy:(after,key,signal) => makeCopy(side.take,comparison,after,key,signal),
+                  } : undefined} />;
+              })()}
             </>}
           </section>)}
         </div>
@@ -367,6 +387,7 @@ function Compare({ actingLeaseNotice, controlPair, audition, pid, block, previou
           {seekLabel}
           <input type="range" className="flex-1" title={seekLabel} min={seekStart} max={seekEnd} step={0.01}
             value={Math.min(seekEnd, Math.max(seekStart, position))} onChange={event => {
+              discardGap.current?.();
               const offset = Number(event.target.value);
               setPosition(offset);
               if (audio.current && lastSide.current) {

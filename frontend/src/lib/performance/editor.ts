@@ -51,6 +51,7 @@ export interface ActingScope {
   personOnly?: boolean;
   referenceReviewEnabled?: boolean;
   checkProsody?(take: number, comparison: Comparison, signal: AbortSignal): Promise<TakeProsody>;
+  previewProsody?(take: number, comparison: Comparison, seamAfter: number, previewKey: string, signal: AbortSignal): Promise<Blob>;
   reviewReference?(mode: Exclude<ReferenceMode,"auto">, expected: Pick<ReferenceWitness,"audioRevision"|"voice"|"language"|"transcript">, signal: AbortSignal): Promise<ReferenceWitness>;
   revision: number;
   binding?: BlockBinding;

@@ -219,7 +219,9 @@ is an unselected comparison, not a take, report, job or recording. The person
 chooses the takes, listens before revealing them, and invokes the read-only
 check. Do not call an undocumented route, reuse a comparison token as editor
 authority, or infer readiness from an `opened` proposal. The agent does not
-receive the prosody observations. See the [six-language review guide](acting-prosody.md).
+receive the prosody observations or the optional temporary audio copy. Preparing
+or playing that copy is a person-only action, not an MCP tool or audio resource.
+See the [six-language review guide](acting-prosody.md).
 
 When the operator wants to compare two recordings of the same words to capture
 pace and pauses, open the delivery tools with a `style` or `line_private`

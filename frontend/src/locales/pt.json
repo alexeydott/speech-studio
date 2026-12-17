@@ -3479,6 +3479,14 @@
     "accepted": "Aceito"
   },
   "directorProsody": {
+    "gapWarning": "Possível corte dentro da palavra: {{from}}–{{to}} s no original ({{ms}} ms). Escute para confirmar.",
+    "gapCopyHint": "A cópia temporária é mais curta e fica fora da comparação A/B. A tomada original, a pausa da vírgula e a tomada escolhida não mudam.",
+    "gapOriginal": "Abrir o original na pausa",
+    "gapCopy": "Ouvir uma cópia com uma pausa mais curta",
+    "gapDiscard": "Fechar o reprodutor temporário",
+    "gapPreparing": "Preparando a cópia temporária…",
+    "gapOriginalPlayer": "Tomada original na pausa",
+    "gapCopyPlayer": "Cópia temporária com uma pausa mais curta",
     "check": "Verificar a prosódia",
     "hint": "Observa os tempos das palavras, as pausas e a altura do tom na tomada salva. Nenhum modelo é iniciado, e nada é editado ou aprovado.",
     "stale": "A tomada ou o projeto mudou. Abra a comparação atual e tente novamente.",
