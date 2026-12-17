@@ -351,8 +351,7 @@ fn save_recordings(workspace: &Path, pid: &str, project: &SpeechProject, staged:
     if !is_pid(pid) {
         return Err(format!("bad project id {pid}"));
     }
-    let _archive_slot = crate::speech::archive_import::lock_project_mutation(workspace, pid)
-        .map_err(|e| e.to_string())?;
+    let _archive_slot = crate::speech::archive_import::lock_project_publication(workspace, pid)?;
     // reads wait for the whole publication, rollback included: a dictionary GET must not see rules the project rejected
     let _publishing = PUBLISH.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let dir = workspace.join(pid);

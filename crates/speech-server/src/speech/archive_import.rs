@@ -511,6 +511,17 @@ pub(crate) fn lock_project_mutation(workspace: &Path, pid: &str) -> io::Result<F
     Ok(slot)
 }
 
+/// Keep the stable pending refusal, but retain project-path context for real I/O failures.
+pub(crate) fn lock_project_publication(workspace: &Path, pid: &str) -> Result<File, String> {
+    lock_project_mutation(workspace, pid).map_err(|error| {
+        if error.kind() == io::ErrorKind::WouldBlock && error.to_string() == PROJECT_IMPORT_PENDING {
+            PROJECT_IMPORT_PENDING.into()
+        } else {
+            format!("{}: {error}", workspace.join(pid).display())
+        }
+    })
+}
+
 fn persist_document<T: Serialize>(
     target: &Path,
     value: &T,

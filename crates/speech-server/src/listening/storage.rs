@@ -57,8 +57,7 @@ pub fn load_value_with_revision(workspace: &Path, pid: &str) -> Result<(Value, u
 }
 
 pub fn save(workspace: &Path, pid: &str, project: &ListenProject) -> Result<(), String> {
-    let _archive_slot = crate::speech::archive_import::lock_project_mutation(workspace, pid)
-        .map_err(|e| e.to_string())?;
+    let _archive_slot = crate::speech::archive_import::lock_project_publication(workspace, pid)?;
     let _publishing = PUBLISH.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     save_published(workspace, pid, project)
 }
@@ -71,8 +70,7 @@ pub fn save_if_recognition(
     project: &mut ListenProject,
     expected_recognition: u64,
 ) -> Result<(), String> {
-    let _archive_slot = crate::speech::archive_import::lock_project_mutation(workspace, pid)
-        .map_err(|e| e.to_string())?;
+    let _archive_slot = crate::speech::archive_import::lock_project_publication(workspace, pid)?;
     let _publishing = PUBLISH.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let was = load(workspace, pid)?;
     if was.recognition != expected_recognition {
