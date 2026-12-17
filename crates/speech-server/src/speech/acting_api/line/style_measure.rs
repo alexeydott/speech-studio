@@ -209,6 +209,14 @@ pub(super) fn dispatch(
         };
         add(name, data.median_quiet_fraction);
     }
+    for (class, factor) in &analysis.pause_ratios {
+        let name = match class {
+            PauseClass::BetweenWords => "rhythm_word_pause_ratio",
+            PauseClass::Clause => "rhythm_clause_pause_ratio",
+            PauseClass::Sentence => "rhythm_sentence_pause_ratio",
+        };
+        add(name, *factor);
+    }
     let id = sid();
     let style = StyleRevision {
         name: format!("{} · {}", key.lang, &id[..6]),
@@ -328,7 +336,7 @@ mod tests {
                 .reading
                 .selected;
             let end = if long { 24000 } else { 16000 };
-            let second = if long { 14400 } else { 8000 };
+            let second = if long { 11840 } else { 8000 };
             let mono: Vec<_> = (0..end)
                 .map(|i| {
                     if (4800..second).contains(&i) {
@@ -420,6 +428,15 @@ mod tests {
                 .unwrap()
                 > 0.
         );
+        let factor = result["analysis"]["pauseRatios"]["clause"]
+            .as_f64()
+            .unwrap();
+        assert!((1. ..=2.).contains(&factor));
+        assert_eq!(
+            result["style"]["features"]["rhythm_clause_pause_ratio"]["low"],
+            factor
+        );
+        assert!(result["analysis"]["pauseRatios"]["sentence"].is_null());
         assert_eq!(result["style"]["purpose"], "style");
         assert!(!result.to_string().contains("Привет"));
         assert!(!result.to_string().contains("Character voice"));

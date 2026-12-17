@@ -438,6 +438,9 @@ pub struct CrossTextRhythm {
     pub full_pace_ratio: f64,
     pub active_pace_ratio: f64,
     pub pause_classes: BTreeMap<PauseClass, PauseDistribution>,
+    /// Both recordings independently had nonzero evidence in this class.
+    /// Out-of-range projections are omitted, never silently clamped.
+    pub pause_ratios: BTreeMap<PauseClass, f64>,
 }
 
 /// A single reviewed rhythm observation. No audio, F0, timing coordinates or text.
@@ -480,7 +483,22 @@ impl ReviewedRhythm {
         if [full, active].iter().any(|r| !r.is_finite() || *r <= 0.) {
             return Err(Missing::Incompatible);
         }
-        Ok(CrossTextRhythm { full_pace_ratio: full, active_pace_ratio: active, pause_classes: self.pause_classes })
+        let pause_ratios = self.pause_classes.iter().filter_map(|(class, demo)| {
+            let base = neutral.pause_classes.get(class)?;
+            if demo.with_acoustic_quiet == 0 || base.with_acoustic_quiet == 0
+                || demo.median_quiet_fraction <= 0. || base.median_quiet_fraction <= 0.
+            {
+                return None;
+            }
+            let factor = demo.median_quiet_fraction / base.median_quiet_fraction;
+            (0.5..=2.).contains(&factor).then_some((*class, factor))
+        }).collect();
+        Ok(CrossTextRhythm {
+            full_pace_ratio: full,
+            active_pace_ratio: active,
+            pause_classes: self.pause_classes,
+            pause_ratios,
+        })
     }
 }
 /// Exact outputs from jobs::voice_norm. Its QC syllables may be heuristic and its pace may fall
