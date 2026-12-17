@@ -19,8 +19,13 @@ struct ProsodyRequest {
     expected_revision: u64,
 }
 
-/// Stored only in the existing Director comparison marker, already scoped to
-/// a successful comparable pair. Not an adoption receipt or a public artifact.
+/// Use a different internal key from the adoption marker: hearing a pair or
+/// observing its audio never authorizes selecting a take.
+pub(super) fn receipt_filename(comparison: &str) -> String {
+    format!("prosody-{comparison}.json")
+}
+
+/// Scoped to a successful same-text pair. Not an adoption receipt.
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ComparisonReceipt {
@@ -97,7 +102,7 @@ impl VerifiedComparison<'_> {
             (reference, &r.reference_hash),
             (candidate, &r.candidate_hash),
         ] {
-            // The selected side was just reopened by the core audio check.
+            // The selected side is checked separately at the very end.
             if selected_hashed && saved.n == request.take {
                 continue;
             }
@@ -121,8 +126,8 @@ impl VerifiedComparison<'_> {
 
 /// Protected entry from the active Acting lease, not the legacy Director HTTP
 /// or the global job/result list. Authorization binds a live editor and exact
-/// compared assets. Listening and revealing the sides are enforced by the
-/// user interface; the saved comparison marker is not a record of that act.
+/// compared assets. Only the UI hides the checks before reveal; the server
+/// receipt is not proof of either revealing or listening.
 pub(in crate::speech) fn run_checked(
     p: &SpeechPaths,
     pid: &str,
@@ -144,7 +149,7 @@ pub(in crate::speech) fn run_checked(
     }
     // Bound even preliminary WAV/header verification, not just the F0 pass.
     let _cpu = BUSY.try_lock().map_err(|_| "prosody_busy".to_owned())?;
-    let path = cache(p, pid).join(format!("{comparison}.json"));
+    let path = cache(p, pid).join(receipt_filename(comparison));
     let mut marker = Vec::new();
     fs::File::open(path)
         .map_err(|_| changed())?
@@ -205,11 +210,11 @@ fn checked_language(project: &SpeechProject, block: &Block) -> Option<String> {
     (!matches!(lang.as_str(), "" | "auto" | "und")).then_some(lang)
 }
 
-fn observed_words(check: &qc::Check, duration: f64) -> bool {
+fn observed_words(words: &[(String, f64, f64)], duration: f64) -> bool {
     let mut last_end = 0.;
-    !check.timed.is_empty()
-        && compound_qc::admitted_words(&check.timed)
-        && check.timed.iter().all(|(word, start, end)| {
+    !words.is_empty()
+        && compound_qc::admitted_words(words)
+        && words.iter().all(|(word, start, end)| {
             let valid = !word.trim().is_empty()
                 && start.is_finite()
                 && end.is_finite()
@@ -221,11 +226,11 @@ fn observed_words(check: &qc::Check, duration: f64) -> bool {
         })
 }
 
-fn exact_observed_words(check: &qc::Check, spoken: &str, lang: &str) -> bool {
+fn exact_observed_words(words: &[(String, f64, f64)], heard: Option<&str>, spoken: &str, lang: &str) -> bool {
     let expected = qc::normalize_in(spoken, lang);
-    let timed = check.timed.iter().map(|word| word.0.as_str()).collect::<Vec<_>>().join(" ");
+    let timed = words.iter().map(|word| word.0.as_str()).collect::<Vec<_>>().join(" ");
     !expected.is_empty()
-        && expected == qc::normalize_in(&check.heard, lang)
+        && heard.is_none_or(|text| expected == qc::normalize_in(text, lang))
         && expected == qc::normalize_in(&timed, lang)
 }
 
@@ -292,20 +297,19 @@ fn run_bound(
         current(p, pid, req.expected_revision)?;
         Ok(json!({"schema":1,"snapshot":snapshot,"status":"unavailable","reason":reason}))
     };
-    if !raw_take::timing_candidate(take)
+    let director = take.source == "director_candidate" && raw_take::plain_timing_waveform(take);
+    if (!director && !raw_take::timing_candidate(take))
         || block.text.len() > MAX_TEXT_BYTES
         || take.spoken.len() > MAX_TEXT_BYTES
     {
         return unavailable("ineligibleTake");
     }
-    let Some(check) = take
+    let check = take
         .qc
         .as_ref()
-        .filter(|check| check.text_checked && check.timing_proof.is_some())
-    else {
-        return unavailable("freshTimingRequired");
-    };
-    if !compound_qc::admitted_words(&check.timed) {
+        .filter(|check| check.text_checked && check.timing_proof.is_some()
+            && compound_qc::admitted_words(&check.timed));
+    if !director && check.is_none() {
         return unavailable("freshTimingRequired");
     }
     let Some(lang) = checked_language(&project, block) else {
@@ -325,17 +329,31 @@ fn run_bound(
         return Err(changed());
     }
     let duration = pcm.len() as f64 / f64::from(rate);
+    let candidate_words;
+    let (timed, heard) = if director {
+        candidate_words = speech_jobs::director_candidate_timing(
+            p, pid, &project, req.expected_revision, block, take, &lang, &digest,
+        );
+        let Some(words) = candidate_words.as_deref() else {
+            return unavailable("freshTimingRequired");
+        };
+        (words, None)
+    } else {
+        let Some(check) = check.filter(|check| qc::timing_proof(&digest, &lang, &check.timed).as_ref() == check.timing_proof.as_ref()) else {
+            return unavailable("freshTimingRequired");
+        };
+        (check.timed.as_slice(), Some(check.heard.as_str()))
+    };
     // The purpose is to explain existing sound defects, not require an
     // already-approved take. Neither sound flags nor similarity grant or
     // revoke trust in the exact lexical evidence for this timing proof.
-    if !observed_words(check, duration)
-        || !exact_observed_words(check, &take.spoken, &lang)
-        || qc::timing_proof(&digest, &lang, &check.timed).as_ref() != check.timing_proof.as_ref()
+    if !observed_words(timed, duration)
+        || !exact_observed_words(timed, heard, &take.spoken, &lang)
     {
         return unavailable("freshTimingRequired");
     }
     let compound = if lang == "ru" {
-        compound_qc::inspect_until(&projection, &check.timed, &pcm, rate,
+        compound_qc::inspect_until(&projection, timed, &pcm, rate,
             &|| cancelled() || jobs::cancelled()).ok()
     } else {
         None
@@ -354,11 +372,6 @@ fn run_bound(
     // A replaced underlying file or changed project never inherits this result.
     live()?;
     before_postcheck();
-    let post_hash = raw_take::hash_kept_take_source(p, pid, take, MAX_BYTES);
-    live()?;
-    if !post_hash.is_ok_and(|hash| hash == digest) {
-        return Err(changed());
-    }
     let fresh = current(p, pid, req.expected_revision)?;
     let (fresh_block, fresh_take) = source(&fresh, bid, req.take)?;
     if let Some(pair) = &comparison {
@@ -366,6 +379,11 @@ fn run_bound(
     }
     if !exact_reading(p, &fresh, fresh_block, fresh_take, &lang)
         .is_some_and(|fresh| fresh.engine == projection.engine)
+    {
+        return Err(changed());
+    }
+    if !raw_take::hash_kept_take_source(p, pid, fresh_take, MAX_BYTES)
+        .is_ok_and(|hash| hash == digest)
     {
         return Err(changed());
     }
@@ -377,7 +395,7 @@ fn run_bound(
     }
     Ok(
         json!({"schema":1,"snapshot":snapshot,"status":"ready","language":lang,
-        "checkedWords":check.timed.len(),"compound":compound,"acoustic":acoustic}),
+        "checkedWords":timed.len(),"compound":compound,"acoustic":acoustic}),
     )
 }
 
@@ -498,10 +516,10 @@ mod tests {
         let mode = ComparisonMode::Line;
         let fingerprint = "synthetic-fixture";
         let comparison = comparison_id(fingerprint, &id, mode, 1, 2).unwrap();
-        let marker = format!("{comparison}.json");
+        let marker = receipt_filename(&comparison);
         let check = |rev, take, key| run_checked(&p, pid, &id, rev, take, key, || false);
         assert!(check(revision, 1, &comparison).is_err());
-        put_cache(&cache(&p, pid), &marker, b"{}").unwrap();
+        put_cache(&cache(&p, pid), &format!("{comparison}.json"), b"{}").unwrap();
         assert!(check(revision, 1, &comparison).is_err());
         let marker_data = ComparisonReceipt::new(
             pid,

@@ -725,13 +725,14 @@ pub(super) fn acting_neighbors(
         candidate_take,
         mode: ComparisonMode::Neighbors,
         baseline_chapter: None,
-    })
+    }, true)
 }
 fn compare_project(
     p: &SpeechPaths,
     pid: &str,
     bid: &str,
     request: Compare,
+    observe_prosody: bool,
 ) -> Result<Value, String> {
     let (project, revision) = storage::load_with_revision(&p.workspace, pid)?;
     let block = project.blocks().find(|b| b.id == bid).ok_or_else(changed)?;
@@ -877,23 +878,19 @@ fn compare_project(
     let text_changed = reference.text != candidate.text || candidate.text != block.text;
     let mut prosody_ready = false;
     if can_accept {
-        let mut marker = None;
-        if request.baseline_chapter.is_none() && !text_changed && revision == fresh_revision {
-            if let (Some(Some(reference_hash)), Some(Some(candidate_hash))) =
-                (files.get(&reference.file), files.get(&candidate.file))
-            {
-                marker = Some(prosody::ComparisonReceipt::new(
-                    pid, bid, revision, request.mode, &expected,
-                    (reference.n, reference_hash), (candidate.n, candidate_hash),
-                ));
-            }
-        }
-        if let Some(marker) = marker {
+        put_cache(&dir, &format!("{comparison}.json"), b"{}")?;
+    }
+    if observe_prosody && request.baseline_chapter.is_none() && !block.hidden && !text_changed && revision == fresh_revision {
+        if let (Some(Some(reference_hash)), Some(Some(candidate_hash))) =
+            (files.get(&reference.file), files.get(&candidate.file))
+        {
+            let marker = prosody::ComparisonReceipt::new(
+                pid, bid, revision, request.mode, &expected,
+                (reference.n, reference_hash), (candidate.n, candidate_hash),
+            );
             let encoded = serde_json::to_vec(&marker).map_err(|e| e.to_string())?;
-            put_cache(&dir, &format!("{comparison}.json"), &encoded)?;
+            put_cache(&dir, &prosody::receipt_filename(&comparison), &encoded)?;
             prosody_ready = true;
-        } else {
-            put_cache(&dir, &format!("{comparison}.json"), b"{}")?;
         }
     }
     let mut response = json!({
@@ -1043,12 +1040,13 @@ pub(crate) async fn candidate(
     }
     let p = paths(&st);
     let id = pid.clone();
+    let observe_prosody = st.acting_at_startup.acting;
     start_job(
         &st,
         &pid,
         jobs::JobKind::Synth,
         Box::new(move |progress| {
-            speech_jobs::director_candidate(&p, &id, &bid, request.check, request.voice.as_deref(), request.rate, request.match_previous.as_ref(), &|ev| progress(ev))
+            speech_jobs::director_candidate(&p, &id, &bid, request.check, observe_prosody, request.voice.as_deref(), request.rate, request.match_previous.as_ref(), &|ev| progress(ev))
         }),
     )
     .await
@@ -1074,11 +1072,12 @@ pub(crate) async fn compare(
 ) -> Response {
     let p = paths(&st);
     let id = pid.clone();
+    let observe_prosody = st.acting_at_startup.acting;
     start_job(
         &st,
         &pid,
         jobs::JobKind::Analyze,
-        Box::new(move |_| compare_project(&p, &id, &bid, request)),
+        Box::new(move |_| compare_project(&p, &id, &bid, request, observe_prosody)),
     )
     .await
 }
@@ -1417,6 +1416,7 @@ mod tests {
                     mode: ComparisonMode::Line,
                     baseline_chapter: None,
                 },
+                false,
             )
             .unwrap()
         };
@@ -1475,13 +1475,15 @@ mod tests {
             candidate_take: 2,
             mode: ComparisonMode::Line,
             baseline_chapter: None,
-        }).unwrap();
+        }, true).unwrap();
         assert_eq!(compare()["can_accept"], false);
 
         let project = storage::load(&p.workspace, PID).unwrap();
         let (_, approved, candidate) = compared(&project, "line", 2).unwrap();
         let fingerprint = fingerprint(&p, PID, &project, &[approved, candidate]).unwrap();
         let comparison = comparison_id(&fingerprint, "line", ComparisonMode::Line, 1, 2).unwrap();
+        assert!(cache(&p, PID).join(prosody::receipt_filename(&comparison)).is_file());
+        assert!(!cache(&p, PID).join(format!("{comparison}.json")).exists());
         put_cache(&cache(&p, PID), &format!("{comparison}.json"), b"{}").unwrap();
         let request = Accept { candidate_take: 2, approved_take: 1, fingerprint, comparison, mode: ComparisonMode::Line };
         assert_eq!(accept_candidate(&p, PID, "line", &request), Err(changed()));
@@ -1504,8 +1506,9 @@ mod tests {
         let mut project = SpeechProject::default();
         project.chapters.push(Chapter { id: "c".into(), title: String::new(), blocks: vec![block] });
         storage::save(&p.workspace, PID, &project).unwrap();
-        let mut compared = compare_project(&p, PID, "line", Compare { candidate_take: 2, mode: ComparisonMode::Line, baseline_chapter: None }).unwrap();
+        let mut compared = compare_project(&p, PID, "line", Compare { candidate_take: 2, mode: ComparisonMode::Line, baseline_chapter: None }, false).unwrap();
         assert_eq!(compared["can_accept"], true);
+        assert!(compared.get("prosody_ready").is_none());
         assert_eq!(compared["identical_audio"], true);
         assert!(compared["approved_take"].is_null());
         assert_eq!(compared["reference_take"], 1);

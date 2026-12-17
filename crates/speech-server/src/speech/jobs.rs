@@ -1338,7 +1338,7 @@ fn voice_block(p: &SpeechPaths, pid: &str, id: &str, count: u32, source: &str, m
     Ok(made)
 }
 
-pub(super) fn director_candidate(p: &SpeechPaths, pid: &str, id: &str, check: bool, voice: Option<&str>, rate: Option<f64>, previous: Option<&alignment::Previous>, progress: &dyn Fn(Value)) -> Result<Value, String> {
+pub(super) fn director_candidate(p: &SpeechPaths, pid: &str, id: &str, check: bool, observe_prosody: bool, voice: Option<&str>, rate: Option<f64>, previous: Option<&alignment::Previous>, progress: &dyn Fn(Value)) -> Result<Value, String> {
     let source = crate::speech::load(&p.workspace, pid)?;
     let original = source.blocks().find(|b| b.id == id).ok_or_else(|| t!("speech-no-block", id = id.to_string()))?;
     if sp::acting::binding(&source, original).is_some() { return Err(acting::unsupported()); }
@@ -1378,7 +1378,7 @@ pub(super) fn director_candidate(p: &SpeechPaths, pid: &str, id: &str, check: bo
     let tmp = file.path().join("take.flac");
     write_flac(&samples, &tmp)?;
     take.bytes = std::fs::metadata(&tmp).map_err(|e| e.to_string())?.len();
-    let observation_hash = if check && director_timing::plain_request(&source, original, &take,
+    let observation_hash = if observe_prosody && check && director_timing::plain_request(&source, original, &take,
         voice.is_some(), rate.is_some(), matching.is_some(), &key, &render_key) && take.bytes <= 8 * 1024 * 1024
     {
         crate::setup::sha256_file(&tmp, &crate::jobs::cancelled).ok().flatten()
