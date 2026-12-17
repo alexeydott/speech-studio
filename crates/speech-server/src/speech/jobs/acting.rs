@@ -98,7 +98,7 @@ pub(in crate::speech) fn line_words(
     if cut.iter().any(|t| !t.is_finite()) || cut[0] < 0. || cut[0] >= cut[1] {
         return Err(fail(Status::Invalid, Reason::AmbiguousRange));
     }
-    crate::app::recognition::choice(&p.repo_root, &p.models_root, lang, "performance")
+    crate::app::recognition::choice_of(&p.repo_root, &p.models_root, lang, "performance", "")
         .map_err(|_| fail(Status::Inapplicable, Reason::MissingModel))?;
     let mut heard = recognize(p, cut_wav, lang).map_err(|e| {
         if e == crate::jobs::CANCELLED || e.starts_with("performance: {") {
@@ -891,7 +891,7 @@ pub(in crate::speech) fn candidate(
             .engine_code
             .as_deref()
             .ok_or_else(unsupported)?;
-        crate::app::recognition::choice(&p.repo_root, &p.models_root, lang, "performance")
+        crate::app::recognition::choice_of(&p.repo_root, &p.models_root, lang, "performance", "")
             .map_err(|_| fail(Status::Inapplicable, Reason::MissingModel))?;
     }
     execute(

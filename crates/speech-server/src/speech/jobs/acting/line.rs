@@ -103,6 +103,9 @@ impl LineProof {
         snap: &JobSnapshot,
         sample: &PerformanceSample,
     ) -> Result<&'a LineReviewReceipt, String> {
+        if sample.storage != Storage::Project {
+            return Err(fail(Status::Inapplicable, Reason::UnavailableHandler));
+        }
         if sample.purpose != Purpose::Line
             || sample.availability != Availability::Available
             || !sample.consent
