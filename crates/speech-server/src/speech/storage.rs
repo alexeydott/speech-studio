@@ -9,7 +9,7 @@ use crate::text::pron_dict::Entry;
 use serde_json::Value;
 mod acting;
 use acting::prepare_upgrade;
-pub(crate) use acting::{asset_path, check_wav, save_samples, delete_sample};
+pub(crate) use acting::{asset_path, check_wav, save_samples, save_samples_checked_revision, delete_sample};
 
 /// Словарь проекта лежит отдельным файлом: он бывает в сотню тысяч записей, а проект.json читается на каждый показ,
 /// поэтому 40 МБ словаря внутри него превращали открытие проекта в десятки секунд.

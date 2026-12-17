@@ -165,6 +165,13 @@ pub(crate) fn save_samples(
     save_recordings(workspace, pid, project, files, None, None)
 }
 
+pub(crate) fn save_samples_checked_revision(
+    workspace: &Path, pid: &str, project: &SpeechProject, files: &[(&PerformanceSample, &[u8])],
+    expected: u64,
+) -> Result<(), String> {
+    save_recordings(workspace,pid,project,files,None,Some(expected))
+}
+
 /// The recording is not undoable. Delete only its own file after the tombstone commits.
 pub(crate) fn delete_sample(
     workspace: &Path,
