@@ -153,38 +153,50 @@ pub(in crate::speech) fn decode_kept_take_hashed(
     take: &Take,
     max_bytes: u64,
 ) -> Result<(Vec<f32>, u32, String), String> {
-    use sha2::{Digest, Sha256};
     let (mut file, bytes, format) = open_take(paths, pid, take, max_bytes)?;
-    let hash = |f: &mut File| -> Result<String, String> {
-        f.rewind().map_err(|_| DECODE)?;
-        let mut hash = Sha256::new();
-        let mut buf = [0u8; 65536];
-        let mut seen = 0u64;
-        loop {
-            crate::jobs::check_cancelled()?;
-            let n = f.read(&mut buf).map_err(|_| DECODE)?;
-            if n == 0 {
-                break;
-            }
-            seen += n as u64;
-            if seen > bytes {
-                return Err(DECODE.into());
-            }
-            hash.update(&buf[..n]);
-        }
-        if seen != bytes {
-            return Err(DECODE.into());
-        }
-        f.rewind().map_err(|_| DECODE)?;
-        Ok(hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
-    };
-    let before = hash(&mut file)?;
-    // Only use sequentially: duplicate handles share a cursor, and hash() rewinds.
+    let before = hash_open_take(&mut file, bytes)?;
+    // Only use sequentially: duplicate handles share a cursor, and hash_open_take rewinds.
     let (pcm, rate) = decode(file.try_clone().map_err(|_| DECODE)?, bytes, &format, take)?;
-    if before != hash(&mut file)? {
+    if before != hash_open_take(&mut file, bytes)? {
         return Err(DECODE.into());
     }
     Ok((pcm, rate, before))
+}
+
+/// Reopen and verify a take through the same bounded handle checks without decoding it again.
+pub(in crate::speech) fn hash_kept_take_source(
+    paths: &SpeechPaths,
+    pid: &str,
+    take: &Take,
+    max_bytes: u64,
+) -> Result<String, String> {
+    let (mut file, bytes, _) = open_take(paths, pid, take, max_bytes)?;
+    hash_open_take(&mut file, bytes)
+}
+
+fn hash_open_take(file: &mut File, bytes: u64) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    file.rewind().map_err(|_| DECODE)?;
+    let mut hash = Sha256::new();
+    let mut buf = [0u8; 65536];
+    let mut seen = 0u64;
+    loop {
+        crate::jobs::check_cancelled()?;
+        let n = file.read(&mut buf).map_err(|_| DECODE)?;
+        if n == 0 {
+            break;
+        }
+        seen += n as u64;
+        if seen > bytes {
+            return Err(DECODE.into());
+        }
+        hash.update(&buf[..n]);
+    }
+    if seen != bytes {
+        return Err(DECODE.into());
+    }
+    file.rewind().map_err(|_| DECODE)?;
+    Ok(hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 pub(in crate::speech) fn timing_candidate(take: &Take) -> bool {

@@ -240,9 +240,11 @@ it.each([false,true])("requires can_accept=%s and a revealed comparison before a
   const m = await mount(s,"pair");
   await m.click("directorReview.compareCandidates");
   expect(m.button("directorReview.acceptCandidate")).toBeUndefined();
+  expect(m.button("directorProsody.check")).toBeUndefined();
   expect(m.button("directorReview.reveal")).toBeUndefined();
   expect(m.button("actingEvidence.inspect")).toBeUndefined();
   await m.click("styleEditor.prefer:directorReview.sideB");
+  expect(m.button("directorProsody.check")).toBeDefined();
   if (allowed) {
     expect(m.button("actingEvidence.inspect").hasAttribute("data-person-only")).toBe(true);
     await m.click("actingEvidence.inspect");

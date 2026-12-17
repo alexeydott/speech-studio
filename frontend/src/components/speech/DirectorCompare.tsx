@@ -17,6 +17,7 @@ import JevReview from "../performance/JevReview";
 import { jevComparison } from "../../lib/performance/jev";
 import TakeEvidence from "../performance/TakeEvidence";
 import DirectorPronunciation from "./DirectorPronunciation";
+import DirectorProsody from "./DirectorProsody";
 import { reviewButton } from "./directorReviewUi";
 
 type CandidateResult = { candidate_take: number; approved_take: number | null; qc_error?: string | null };
@@ -350,7 +351,10 @@ function Compare({ actingLeaseNotice, controlPair, audition, pid, block, previou
               {showIdentity && <span className="text-xs text-[var(--color-muted)]">{t(side.reference ? (comparison.approved_take ? "directorReview.approved" : "directorReview.currentTake") : "directorReview.candidate")}</span>}
             </div>
             {!blind && side.qc && <p className="text-xs text-[var(--color-muted)]">{t("directorReview.qcSummary", { wer: Math.round(side.qc.wer * 100), passed: side.qc.passed ? t("directorReview.qcPassed") : t("directorReview.qcFailed") })}</p>}
-            {revealed && !assisted && !(side.reference && (comparison.baseline_chapter || comparison.text_changed)) && <DirectorPronunciation pid={pid} bid={block.id} take={side.take} flush={flush} />}
+            {revealed && !assisted && !(side.reference && (comparison.baseline_chapter || comparison.text_changed)) && <>
+              <DirectorPronunciation pid={pid} bid={block.id} take={side.take} flush={flush} />
+              <DirectorProsody key={comparison.comparison} pid={pid} bid={block.id} take={side.take} flush={flush} />
+            </>}
           </section>)}
         </div>
         {seekStart < seekEnd && <label className="flex items-center gap-2 text-xs">

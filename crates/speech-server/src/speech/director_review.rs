@@ -31,6 +31,8 @@ use super::{
 };
 
 mod jev;
+mod prosody;
+pub(crate) use prosody::assess as prosody;
 pub(super) use jev::advisory as acting_jev_advisory;
 const QUESTION_VERSION: u32 = 1;
 const SCHEMA: u32 = 1;

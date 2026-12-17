@@ -23,6 +23,34 @@ export type Pronunciation = {
   audio_seconds: number; duration: number; qc: QcCheck | null; model_error: string | null;
   jev: Record<"accent" | "clarity", { decision?: { choice: string; probabilities: Record<string, number> }; error?: string }> | null;
 };
+export type CompoundEvidence = {
+  asrFromMs: number; asrToMs: number; quietFromMs?: number; quietToMs?: number;
+};
+export type CompoundCheck = {
+  schema: 1;
+  seams: { after: number; compound: [number, number]; status: "quietBreak" | "noExtendedQuiet" | "unverified"; evidence?: CompoundEvidence }[];
+  punctuation: { after: number; evidence?: CompoundEvidence }[];
+};
+export type ProsodySpan = {start_sample: number; end_sample: number};
+export type ProsodyAcoustic = {
+  version: "prosody-qc-relative-v1"; sample_rate: 16000; sample_count: number; time_basis: "kept_pcm";
+  pitch: {voiced_coverage: number | null} & (
+    | {status: "unknown"; reason: string}
+    | {status: "measured"; metrics: {span_p10_p90_st: number; local_movement: {
+      jump_count: number; jumps: {span: ProsodySpan; delta_st: number}[];
+    } | null}}
+  );
+  rhythm:
+    | {status: "unknown"; reason: string}
+    | {status: "measured"; metrics: {active_span: ProsodySpan | null; stable_quiet_count: number;
+      stable_quiet: {span: ProsodySpan}[]; thresholds_disagree: boolean}};
+  linguistic_evidence: "not_assessed";
+};
+export type ProsodySnapshot = {projectId: string; blockId: string; revision: number; take: number};
+export type TakeProsody = {schema: 1; snapshot: ProsodySnapshot} & (
+  | {status: "unavailable"; reason: "freshTimingRequired" | "ineligibleTake"}
+  | {status: "ready"; language: string; checkedWords: number; compound: CompoundCheck | null; acoustic: ProsodyAcoustic | null}
+);
 export type DirectorReport = {
   schema: number; stale?: boolean; status?: "not_analyzed"; duration?: number;
   blocks?: TempoRow[]; joins?: Join[];
@@ -48,6 +76,8 @@ export const directorApi = {
     postCoded<{ job_id: string }>(`${block(pid, bid)}/candidate`, { check, voice, rate, match_previous }),
   pronunciation: (pid: string, bid: string, take?: number) =>
     postCoded<{ job_id: string }>(`${block(pid, bid)}/pronunciation`, { take }),
+  prosody: (pid: string, bid: string, take: number, expected_revision: number) =>
+    postCoded<{ job_id: string }>(`${block(pid, bid)}/prosody`, { take, expected_revision }),
   compare: (pid: string, bid: string, candidate_take: number, mode: CompareMode, baseline_chapter?: string) =>
     postCoded<{ job_id: string }>(`${block(pid, bid)}/compare`, { candidate_take, mode, ...(baseline_chapter ? { baseline_chapter } : {}) }),
   accept: (pid: string, bid: string, { approved_take, reference_take, candidate_take, comparison, fingerprint, mode }: Comparison) =>
