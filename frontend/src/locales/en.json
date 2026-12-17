@@ -253,6 +253,9 @@
     "confirmVector": "I listened to the full recording and confirm this is the reference voice."
   },
   "styleEditor": {
+    "roleOpen": "Character styles",
+    "roleVoiceHint": "Open the styles for {{speaker}} without changing the selected voice.",
+    "roleRecastHint": "Edit this role as currently saved. The pending voice replacement is not applied.",
     "applied": "Acting style saved.",
     "undo": "Undo style",
     "undoHint": "Revert only this style edit. Any later project change makes this undo unavailable.",

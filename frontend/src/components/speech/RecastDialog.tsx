@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Users, X } from "lucide-react";
 import type { Block } from "../../lib/speech";
@@ -8,17 +9,26 @@ import { named } from "../../lib/a11y";
 
 /** A character's voice changed across the project (Pandrator Recast): the blocks it touches, before anything changes;
  * the old takes stay in each block's history and undo takes the change back. */
-export default function RecastDialog({ speaker, from, to, blocks, engine, onApply, onClose }: {
+export default function RecastDialog({ speaker, from, to, blocks, engine, onApply, onClose, onOpenRoleStyles, covered = false }: {
   speaker: string; from: string | null; to: string | null; blocks: Block[]; engine: string;
   onApply: (revoice: boolean) => void; onClose: () => void;
+  onOpenRoleStyles?: () => void; covered?: boolean;
 }) {
   const { t } = useTranslation();
   useEscapeLayer(onClose);
+  const roleOpener = useRef<HTMLButtonElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const wasCovered = useRef(false);
+  useLayoutEffect(() => {
+    if (wasCovered.current && !covered) (roleOpener.current ?? cancel.current)?.focus();
+    wasCovered.current = covered;
+  }, [covered]);
   const voiced = blocks.filter((b) => b.takes.length > 0).length;
   const engines = useEngines();
   const name = (v: string | null) => (v ? voiceName(v, engines, engine) : t("speech.voiceAsProject"));
   return (
-    <div className="fixed inset-0 z-[60] grid place-items-center glass-scrim anim-fade" onClick={onClose}>
+    <div className="fixed inset-0 z-[60] grid place-items-center glass-scrim anim-fade" onClick={onClose}
+      inert={covered || undefined} aria-hidden={covered || undefined}>
       <div role="dialog" aria-modal="true" aria-labelledby="recast-title" className="w-[min(94vw,520px)] max-h-[86vh] flex flex-col rounded-xl glass-panel anim-pop p-5" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center gap-2">
           <Users size={15} className="text-[var(--color-accent)]" />
@@ -36,8 +46,13 @@ export default function RecastDialog({ speaker, from, to, blocks, engine, onAppl
           ))}
         </ol>
         <p className="mt-2 text-[11px] text-[var(--color-muted)] leading-relaxed">{t("recast.keep", { keys: binding("undo") })}</p>
+        {onOpenRoleStyles && <div className="mt-3 space-y-1">
+          <button type="button" ref={roleOpener} onClick={onOpenRoleStyles} aria-describedby="recast-role-styles-hint"
+            className="rounded-md border border-[var(--color-border)] px-2.5 py-1 text-[12px] hover:border-[var(--color-accent)]">{t("styleEditor.roleOpen")}</button>
+          <p id="recast-role-styles-hint" className="text-[11px] text-[var(--color-muted)]">{t("styleEditor.roleRecastHint")}</p>
+        </div>}
         <div className="mt-4 flex flex-wrap justify-end gap-2">
-          <button onClick={onClose} className="px-3.5 py-1.5 rounded-lg border border-[var(--color-border)] text-[13px]">{t("common.cancel")}</button>
+          <button ref={cancel} onClick={onClose} className="px-3.5 py-1.5 rounded-lg border border-[var(--color-border)] text-[13px]">{t("common.cancel")}</button>
           <button onClick={() => onApply(false)} className="px-3.5 py-1.5 rounded-lg border border-[var(--color-border)] text-[13px] hover:border-[var(--color-accent)]">{t("recast.apply")}</button>
           {voiced > 0 && <button onClick={() => onApply(true)} className="px-3.5 py-1.5 rounded-lg bg-[var(--color-accent)] text-[var(--color-on-accent)] text-[13px] font-semibold">{t("recast.applyRevoice", { n: blocks.length })}</button>}
         </div>

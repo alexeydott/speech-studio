@@ -69,6 +69,7 @@ import ProjectTimeline, { type Montage, type OverlapChoice } from "./ProjectTime
 import StyleUndoNotice from "../performance/StyleUndoNotice";
 import AgentProposals from "../performance/AgentProposals";
 import type { ProposalDestination } from "../../lib/performance/proposals";
+import { canAnchorRoleStyle, roleStyleAnchors, roleStyleDestination } from "../../lib/performance/roleStyles";
 import BatchAuditions from "../performance/BatchAuditions";
 import DirectorReviewPanel from "./DirectorReviewPanel";
 import DirectorCompare from "./DirectorCompare";
@@ -435,6 +436,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
   }, [projectEngine, setSpeechEngine]);
 
   const blocks = useMemo(() => (project ? blockList(project) : []), [project]);
+  const roleAnchors = useMemo(() => roleStyleAnchors(blocks, acting.value?.blocks, project?.status), [blocks, acting.value?.blocks, project?.status]);
   // id -> flat index, so the block list does not do blocks.indexOf(b) per row (O(n^2) on 5000+ block books)
   const blockIndex = useMemo(() => new Map(blocks.map((b, i) => [b.id, i])), [blocks]);
   const recordedTakes = project?.performance?.takes;
@@ -1614,6 +1616,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     compare: () => void flush().then(() => setComparing(b.id)),
     directorReview: () => openDirectorCompare(b.id),
     delivery: () => setDelivery(b.id),
+    roleStyles: roleStylesFor(b.speaker, b)?.open,
     split: (pos) => edit((p) => {
       const at = locate(p, b.id);
       if (!at) return p;
@@ -1685,7 +1688,19 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
       </main>
     );
   }
-  function canOpenProposal(destination: ProposalDestination) {
+  function roleStylesFor(speaker: string, preferred?: Block) {
+    if (!acting.value || acting.value.pid !== pid) return undefined;
+    const bid = preferred
+      ? (preferred.speaker === speaker && canAnchorRoleStyle(preferred, acting.value.blocks.get(preferred.id), project?.status) ? preferred.id : undefined)
+      : roleAnchors.get(speaker);
+    if (!bid) return undefined;
+    const destination = roleStyleDestination(bid);
+    return canOpenActingDestination(destination)
+      ? { speaker, open: () => { openActingDestination(destination); } }
+      : undefined;
+  }
+
+  function canOpenActingDestination(destination: ProposalDestination) {
     if (!acting.value || delivery || directorCompare) return false;
     if (destination.pane === "delivery") {
       const scope = acting.value.blocks.get(destination.bid);
@@ -1694,8 +1709,8 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     if (destination.pane === "compare") return !!acting.value.blocks.get(destination.bid)?.pairs?.has(destination.take);
     return destination.batch ? !!acting.value.batch : !!acting.value.scenes;
   }
-  function openProposal(destination: ProposalDestination) {
-    if (!canOpenProposal(destination)) return false;
+  function openActingDestination(destination: ProposalDestination) {
+    if (!canOpenActingDestination(destination)) return false;
     if (destination.pane === "delivery") {
       setProposalDelivery(destination);
       setDelivery(destination.bid);
@@ -1731,7 +1746,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     <ActingContext.Provider value={acting.value}>
     <main className="flex-1 min-h-0 flex flex-col" data-mcp-page={`Speech: ${project.name}`}>
       {acting.styleUndo && <StyleUndoNotice notice={acting.styleUndo} />}
-      <AgentProposals pid={pid} project={project} actions={acting.value?.proposals} canOpen={canOpenProposal} open={openProposal} />
+      <AgentProposals pid={pid} project={project} actions={acting.value?.proposals} canOpen={canOpenActingDestination} open={openActingDestination} />
       {acting.error && <p role="status" className="px-3 text-xs text-[var(--color-warn)]">{t("styleEditor.unavailable")}</p>}
       <div className="flex flex-wrap lg:flex-nowrap items-center gap-x-2 gap-y-2 px-3 md:px-5 py-2.5 border-b border-[var(--color-border)] bg-[var(--color-surface)]/60">
         <button onClick={onBack} className="grid place-items-center w-9 h-9 rounded-md text-[var(--color-muted)] hover:text-[var(--color-text)]" {...named(t("speech.allProjects"))}><ArrowLeft size={16} /></button>
@@ -1863,7 +1878,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
           {speakers.map((s) => (
             <label key={s} className={`block text-[11px] ${project.settings.one_voice ? "opacity-50" : ""}`}>
               <span className="flex items-baseline gap-1.5"><span className="font-semibold" style={{ color: tintOf(s) }}>{s}</span><span className="text-[10px] tabnum text-[var(--color-muted)]">{t("speech.castBlocks", { n: blocks.filter((b) => b.speaker === s && !b.hidden).length })}</span><Hint text={t("hint.castCard")} /></span>
-              <VoicePicker engine={project.cast_engines?.[s] || project.settings.engine} value={project.cast[s] ?? null} onChange={(v) => castVoice(s, v)} inherit={t("speech.voiceAsProject")} label={t("speech.voiceFor", { speaker: s })}
+              <VoicePicker engine={project.cast_engines?.[s] || project.settings.engine} value={project.cast[s] ?? null} onChange={(v) => castVoice(s, v)} inherit={t("speech.voiceAsProject")} label={t("speech.voiceFor", { speaker: s })} roleStyles={roleStylesFor(s)}
                 className="mt-1 w-full bg-[var(--color-surface-2)] border border-[var(--color-border)] rounded-lg px-2 py-1.5 text-[12px]" />
               <EngineSelect value={project.cast_engines?.[s] ?? null} projectEngine={project.settings.engine} inheritEngine={project.settings.engine} voice={project.cast[s] || project.settings.voice || null} lang={project.settings.lang}
                 onChange={(e, v) => edit((p) => { const all = { ...(p.cast_engines ?? {}) }; if (e) all[s] = e; else delete all[s]; p.cast_engines = all; if (v) p.cast[s] = v; else if (v === null) delete p.cast[s]; return p; })}
@@ -2062,6 +2077,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
       {dictionary && <DictionaryDialog pid={pid} project={project} onSaved={onDictionarySaved} onClose={() => setDictionary(false)} />}
       {recast && (
         <RecastDialog speaker={recast.speaker} from={project.cast[recast.speaker] ?? null} to={recast.to} blocks={castBlocks(recast.speaker)} engine={project.settings.engine}
+          onOpenRoleStyles={roleStylesFor(recast.speaker)?.open} covered={!!delivery || !!directorCompare}
           onApply={(revoice) => {
             const ids = castBlocks(recast.speaker).map((b) => b.id);
             setCast(recast.speaker, recast.to);

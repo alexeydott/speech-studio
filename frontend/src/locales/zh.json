@@ -253,6 +253,9 @@
     "confirmVector": "我已听完录音并确认这是参考声音。"
   },
   "styleEditor": {
+    "roleOpen": "角色演绎风格",
+    "roleVoiceHint": "打开 {{speaker}} 的演绎风格，不更改所选声音。",
+    "roleRecastHint": "编辑当前已保存的角色，不会应用待确认的换声。",
     "applied": "演绎风格已保存。",
     "undo": "撤销风格",
     "undoHint": "只撤销本次风格修改。项目有后续改动时将无法撤销。",

@@ -253,6 +253,9 @@
     "confirmVector": "J’ai écouté tout l’enregistrement et je confirme la voix de référence."
   },
   "styleEditor": {
+    "roleOpen": "Styles du personnage",
+    "roleVoiceHint": "Ouvrir les styles de {{speaker}} sans changer la voix sélectionnée.",
+    "roleRecastHint": "Modifiez le rôle tel qu’il est enregistré. Le changement de voix en attente n’est pas appliqué.",
     "applied": "Style Acting enregistré.",
     "undo": "Annuler le style",
     "undoHint": "Annule uniquement cette modification du style. Une nouvelle modification du projet rend cette annulation indisponible.",

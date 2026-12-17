@@ -12,8 +12,9 @@ import { MIXED_CHAPTER_VOICE } from "../../lib/blockEdits";
 /** A voice from the library, or the engine's own base voice (no clone); for an engine with voices of its own, those
  * first — alone when it does not clone, beside the library when it does. `inherit` adds "as the project". */
 const RECORD = "\u0000record";
+const ROLE_STYLES = "\u0000role-styles";
 
-export default function VoicePicker({ value, onChange, inherit, inheritVoices, mixed, label, className, engine }: {
+export default function VoicePicker({ value, onChange, inherit, inheritVoices, mixed, label, className, engine, roleStyles }: {
   value: string | null;
   onChange: (v: string | null) => void;
   inherit?: string;
@@ -22,6 +23,7 @@ export default function VoicePicker({ value, onChange, inherit, inheritVoices, m
   label: string;
   className?: string;
   engine?: string;
+  roleStyles?: { speaker: string; open: () => void };
 }) {
   const { t } = useTranslation();
   const { listing, reload } = useVoices();
@@ -60,12 +62,18 @@ export default function VoicePicker({ value, onChange, inherit, inheritVoices, m
     ...recent.flatMap((name) => voices.filter((v) => v.name === name).map((v) => voiceOption(v, t("speech.recentVoices")))),
     ...voices.filter((v) => !recent.includes(v.name)).map((v) => voiceOption(v, lib)),
     ...(clones ? [{ value: RECORD, label: t("speech.recordVoice"), group: lib }] : []),
+    ...(roleStyles ? [{ value: ROLE_STYLES, label: t("styleEditor.roleOpen"), hint: t("styleEditor.roleVoiceHint", { speaker: roleStyles.speaker }) }] : []),
   ];
   const record = () => { api.capabilities().then((c) => setRecording((slot(c.selection ?? undefined, "voice_clean") ?? "1") !== "0"), () => setRecording(true)); };
   const sample = !presets.some(p => p.id === value) && voices.find(v => v.name === value);
   const picker = (
     <div className={["relative", ...outer].join(" ")}>
-    <Combobox value={value ?? ""} options={options} onChange={(v) => { if (v === RECORD) { record(); return; } if (v && voices.some((x) => x.name === v)) rememberVoice(v); onChange(v || null); }} label={label} noResults={t("speech.noVoiceFound")}
+    <Combobox value={value ?? ""} options={options} onChange={(v) => {
+      if (v === RECORD) { record(); return; }
+      if (v === ROLE_STYLES) { roleStyles?.open(); return; }
+      if (v && voices.some((x) => x.name === v)) rememberVoice(v);
+      onChange(v || null);
+    }} label={label} noResults={t("speech.noVoiceFound")}
       inputClassName={`${sample ? "pr-9!" : ""} w-full text-[var(--color-text)] ${inner.join(" ")} focus:border-[var(--color-accent)] focus:outline-none`} />
       {sample && <div className="absolute right-1 inset-y-0 flex items-center"><VoicePreview voice={sample} label={label} /></div>}
     </div>

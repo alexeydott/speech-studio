@@ -253,6 +253,9 @@
     "confirmVector": "Escutei a gravação completa e confirmo a voz de referência."
   },
   "styleEditor": {
+    "roleOpen": "Estilos do personagem",
+    "roleVoiceHint": "Abra os estilos de {{speaker}} sem alterar a voz selecionada.",
+    "roleRecastHint": "Edite o papel como está salvo. A troca de voz pendente não será aplicada.",
     "applied": "Estilo de Acting salvo.",
     "undo": "Desfazer estilo",
     "undoHint": "Desfaz apenas esta alteração de estilo. Alterar o projeto depois impede desfazê-la.",
