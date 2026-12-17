@@ -1453,6 +1453,8 @@ fn render_arm(
         if arm.line.is_some() || !std::ptr::eq(arm,d) || take.fit_stretch != 1.
             || take.fit_over || take.alignment.is_some() || take.fit_lead != 0.
             || !take.flawed.is_empty() { return Err(unsupported()); }
+        let (dry_pcm,dry_sr)=crate::speech::acting::raw_take::staged_mono_flac(&tmp,&take,&|| d.live().is_err())?;
+        if dry_sr!=SR || dry_pcm.len()!=samples.len() { return Err(stale()); }
         let edit=goal.extend(&mut samples,&checked)?;
         let (now,rev)=storage::load_with_revision(&p.workspace,pid)?;
         d.verify(p,pid,bid,&now,rev)?;
@@ -1470,6 +1472,7 @@ fn render_arm(
         checked=check(project,b,&take,&path,None)?;
         let (decoded,sr)=crate::speech::acting::raw_take::staged_mono_flac(&path,&take,&|| d.live().is_err())?;
         if sr!=SR || decoded.len()!=samples.len() || source::hash(&path)?!=hash { return Err(stale()); }
+        edit.verify_untouched_speech(&dry_pcm,&decoded)?;
         timing=Some(goal.verify_final(&decoded,&checked,&edit)?);
         let (now,rev)=storage::load_with_revision(&p.workspace,pid)?;
         d.verify(p,pid,bid,&now,rev)?;

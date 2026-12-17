@@ -175,6 +175,29 @@ pub(super) struct Change {
     dry_ms: u32,
 }
 
+impl Change {
+    /// Check the actual lossless readbacks, including everything after the
+    /// insertion (not just the ASR words or a checksum of the final file).
+    pub(super) fn verify_untouched_speech(
+        &self,
+        dry: &[f32],
+        final_pcm: &[f32],
+    ) -> Result<(), String> {
+        if self.inserted.start > dry.len()
+            || self.inserted.is_empty()
+            || dry.len().checked_add(self.inserted.len()) != Some(final_pcm.len())
+            || dry.get(..self.inserted.start) != final_pcm.get(..self.inserted.start)
+            || dry.get(self.inserted.start..) != final_pcm.get(self.inserted.end..)
+            || !final_pcm
+                .get(self.inserted.clone())
+                .is_some_and(|s| s.iter().all(|&x| x == 0.))
+        {
+            return Err(uncertain());
+        }
+        Ok(())
+    }
+}
+
 impl Goal {
     fn gap(
         &self,
@@ -218,6 +241,9 @@ impl Goal {
         let target = (self.target_ms as usize * SR as usize + 500) / 1000;
         let count = target.checked_sub(gap.len()).ok_or_else(uncertain)?;
         if !eligible_extension(dry_ms, self.target_ms)
+            || gap.len() * 1000 < 100 * SR as usize
+            || count * 1000 < MIN_DELTA_MS as usize * SR as usize
+            || count * 1000 > MAX_INSERT_MS as usize * SR as usize
             || samples.len() + count > SR as usize * MAX_AUDIO_SECONDS
         {
             return Err(uncertain());
@@ -312,6 +338,10 @@ mod tests {
         let original = dry();
         let mut copy = original.clone();
         let change = g.extend(&mut copy, &heard(0.)).unwrap();
+        change.verify_untouched_speech(&original, &copy).unwrap();
+        let mut altered = copy.clone();
+        *altered.last_mut().unwrap() += 0.001;
+        assert!(change.verify_untouched_speech(&original, &altered).is_err());
         assert_eq!(change.inserted.len(), (SR / 5) as usize);
         assert_eq!(
             &copy[..change.inserted.start],
