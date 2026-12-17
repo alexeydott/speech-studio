@@ -466,4 +466,87 @@ mod tests {
         std::fs::write(p.voices_dir.join("Synthetic.wav"), &inherited).unwrap();
         (root, p, bytes, inherited)
     }
+    const CHILD_IMPORT_ROOT: &str = "SPEECH_TEST_PAIRED_IMPORT_CHILD";
+
+    #[test]
+    fn package_process_writes_one_projection_then_waits_to_be_killed() {
+        let Some(root) = std::env::var_os(CHILD_IMPORT_ROOT) else {
+            return;
+        };
+        let root = PathBuf::from(root);
+        let p = super::super::boundary_tests::paths(&root);
+        let package = std::fs::read(root.join("synthetic-import.speechproj")).unwrap();
+        let _ = crate::speech::import_archive_fixture_with_hook(&p, &package, || {
+            fs::write(root.join("child-projected"), b"one physical link")?;
+            std::thread::sleep(std::time::Duration::from_secs(30));
+            Err(io::Error::other("expected test parent to kill writer"))
+        });
+    }
+
+    #[test]
+    fn package_restart_recovers_both_stores_after_projection_process_is_killed() {
+        use std::{
+            process::{Command, Stdio},
+            time::{Duration, Instant},
+        };
+        let (root, p, package, inherited) = fixture();
+        fs::write(root.path().join("synthetic-import.speechproj"), &package).unwrap();
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg(
+                module_path!()
+                    .strip_prefix("speech_server::")
+                    .unwrap_or(module_path!())
+                    .to_owned()
+                    + "::package_process_writes_one_projection_then_waits_to_be_killed",
+            )
+            .env(CHILD_IMPORT_ROOT, root.path())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let marker = root.path().join("child-projected");
+        let until = Instant::now() + Duration::from_secs(8);
+        while !marker.is_file() && Instant::now() < until {
+            if child.try_wait().unwrap().is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let projected = marker.is_file();
+        let killed = child.kill().is_ok();
+        let status = child.wait().unwrap();
+        assert!(projected && killed && !status.success());
+        let store = control::ArchiveStores::open(&p.workspace, &p.voices_dir).unwrap();
+        let [pending]: [control::Placement; 1] = store.pending().unwrap().try_into().unwrap();
+        assert_eq!(
+            store.project_visibility(&pending.pid).unwrap(),
+            control::ImportVisibility::Pending
+        );
+        assert_eq!(
+            store.voice_visibility("Synthetic 2").unwrap(),
+            control::ImportVisibility::Pending
+        );
+        assert!(!p.workspace.join(&pending.pid).join("project.json").exists());
+        // The child held the per-operation lock until termination. Replaying
+        // the identical bytes in this process must finish its existing commit,
+        // never allocate new global names or a different project.
+        let (resumed, added) = crate::speech::package::unpack(&p, &package).unwrap();
+        assert_eq!(resumed, pending.pid);
+        assert_eq!(added, ["Synthetic 2"]);
+        // Normal startup recovery is a no-op after finalization.
+        crate::speech::recover_archive_imports(&p).unwrap();
+        let (project, revision) =
+            super::super::super::storage::load_with_revision(&p.workspace, &pending.pid).unwrap();
+        assert_eq!(project.settings.voice.as_deref(), Some("Synthetic 2"));
+        assert_eq!(revision, 1);
+        assert_eq!(
+            fs::read(p.voices_dir.join("Synthetic.wav")).unwrap(),
+            inherited
+        );
+        assert_eq!(
+            fs::read(p.voices_dir.join("Synthetic 2.wav")).unwrap(),
+            b"synthetic new voice"
+        );
+        assert!(store.pending().unwrap().is_empty());
+    }
 }
