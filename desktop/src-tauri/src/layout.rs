@@ -172,6 +172,13 @@ fn package_data_directory() -> Result<PathBuf, String> {
     })
 }
 
+/// A Windows release carrying the production payload uses it independently
+/// of files left beside the EXE. An explicit development root always wins.
+#[cfg(any(windows, test))]
+pub fn prefers_embedded_windows_resources(embedded: bool, debug: bool, explicit_root: bool) -> bool {
+    embedded && !debug && !explicit_root
+}
+
 pub fn resolve() -> Result<Layout, String> {
     let exe_dir = executable_directory();
 
@@ -283,6 +290,30 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn embedded_release_keeps_the_existing_portable_data_root_without_copying_legacy_ui() {
+        let root = scratch("embedded-root");
+        let fallback = root.join("fallback");
+        let work = root.join("work");
+        fs::create_dir_all(work.join("frontend/dist")).unwrap();
+        fs::create_dir_all(work.join("crates")).unwrap();
+        fs::write(work.join(PORTABLE_MARKER), b"").unwrap();
+        fs::write(work.join("frontend/dist/index.html"), b"previous build").unwrap();
+        assert!(installed_layout(&work));
+        assert!(prefers_embedded_windows_resources(true, false, false));
+        assert_eq!(choose_data_directory(&work, true, Some(&fallback)).unwrap(), work);
+        assert_eq!(fs::read(work.join("frontend/dist/index.html")).unwrap(), b"previous build");
+        assert!(!fallback.exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn non_embedded_debug_and_explicit_windows_launches_keep_the_legacy_resolver() {
+        assert!(!prefers_embedded_windows_resources(false, false, false));
+        assert!(!prefers_embedded_windows_resources(true, true, false));
+        assert!(!prefers_embedded_windows_resources(true, false, true));
     }
 
     #[test]

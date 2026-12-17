@@ -428,16 +428,20 @@ fn sync_autostart(app: &tauri::AppHandle, repo_root: &std::path::Path) {
 
 #[cfg(windows)]
 fn prepare_windows_layout(
-    base: layout::Layout, assets: &dyn tauri::Assets<tauri::Wry>,
+    assets: &dyn tauri::Assets<tauri::Wry>,
 ) -> Result<(layout::Layout, Option<PathBuf>), String> {
     let exe_dir = layout::executable_directory();
-    if base.redirect_temp || base.server_root != exe_dir || std::env::var_os("SPEECH_STUDIO_ROOT").is_some()
-        || exe_dir.join("crates").is_dir() || cfg!(debug_assertions) {
-        return Ok((base, None));
-    }
-    if !standalone::available() {
+    let explicit = std::env::var_os("SPEECH_STUDIO_ROOT").is_some();
+    if !layout::prefers_embedded_windows_resources(standalone::available(), cfg!(debug_assertions), explicit) {
+        let base = layout::resolve()?;
+        if base.redirect_temp || base.server_root != exe_dir || explicit
+            || exe_dir.join("crates").is_dir() || cfg!(debug_assertions) {
+            return Ok((base, None));
+        }
         return Err("This standalone EXE has no embedded Windows resources. Use the regular installer or build with scripts/build-windows.ps1 -Standalone.\nВ этом EXE нет ресурсов автономной сборки Windows. Используйте установщик или соберите с -Standalone.".into());
     }
+    // A standalone release owns its managed UI even beside a checkout or an
+    // older install. Do not copy or serve an unrelated frontend/dist.
     if tauri::webview_version().is_err() {
         return Err("Microsoft Edge WebView2 Runtime is missing. Use the regular Speech Studio installer or install WebView2 from Microsoft and restart.\nСреда Microsoft Edge WebView2 не найдена. Используйте установщик Speech Studio или установите WebView2 с сайта Microsoft.".into());
     }
@@ -500,12 +504,14 @@ pub fn run() {
     #[cfg(windows)]
     hide_console_window();
     speech_server::diagnostics::init_logging();
-    let placed = layout::resolve().unwrap_or_else(|e| layout::fatal(&e));
     #[cfg(windows)]
-    let (placed, web_root) = prepare_windows_layout(placed, context.assets())
+    let (placed, web_root) = prepare_windows_layout(context.assets())
         .unwrap_or_else(|e|layout::fatal(&e));
     #[cfg(not(windows))]
-    let web_root = None::<PathBuf>;
+    let (placed, web_root) = (
+        layout::resolve().unwrap_or_else(|e| layout::fatal(&e)),
+        None::<PathBuf>,
+    );
     layout::apply_environment(&placed).unwrap_or_else(|e|layout::fatal(&e));
     let repo_root = placed.server_root;
     speech_server::diagnostics::log_to_file(&repo_root);
