@@ -9,3 +9,10 @@ The [pure comparator](../crates/speech-server/src/performance/score.rs) consumes
 5. The local comparator caps 64 spans and 256 events per side, 16 KiB per reading, 4 million DP cells per pair and polls cancellation during alignment. It does not schedule models or track their runtime. Caller retains actual G6 resource measurements and enforces render budget. Recheck cancellation before any persistence.
 
 [Tests](../crates/speech-server/src/performance/score_tests.rs): run cargo test --locked -p speech-server --lib performance::score:: after module registration. Fixtures and embeddings are synthetic. No real ASR, speaker accuracy, transition playback, listener approval, model skill, M2 line timing or pilot G1–G6 result is claimed.
+## Native K7 evidence
+
+The post-choice service in crates/speech-server/src/speech/acting/evidence.rs reports independently measured diagnostics from the original retained cuts, not the loudness-matched preview or the chapter export. The caller validates the blind comparison and rechecks its live fingerprint before reveal. No comparison evidence is an adoption token.
+
+Each side permits one entire retained window of at most 8 seconds from a source of at most 16 MiB. The service does not silently truncate. The shared raw decoder checks and hashes the bytes of one open file before and after decode, with bounded reads and cancellation. It does not save transcripts, audio, or embeddings.
+
+Legacy and unmatched takes provide only available per-side observations. A comparative report requires both immutable render records, common style_pair_control/style_pair_budget, complementary style_pair_arm values, and concordant engine, voice, reference, seed, neighbors and language. Eligibility on paper does not imply measured acoustic agreement or identity. Missing goals, local ASR, independent speaker evidence and listener checks stay missing; therefore the adapter does not produce an automatic winner, even for a matched pair.
