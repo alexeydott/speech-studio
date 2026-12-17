@@ -233,6 +233,36 @@ it("requires two freshly reviewed session samples and explicitly opens a style d
   expect(s.apply).not.toHaveBeenCalled();
 });
 
+it.each([false, true])("requires a new private plan once a style measurement starts (fails: %s)", async fails => {
+  const s = scope();
+  s.line.measureStyle = vi.fn(async () => {
+    if (fails) throw new Error("measurement did not finish");
+    return {status:"neutral_ready"};
+  });
+  s.line.privateAudition = {
+    preview: vi.fn(async () => ({
+      plan:{id:"private",engine:"qwen3-tts",route:"tts_line",voiceId:"voice",commands:[],losses:[]},
+      limitations:[],listenOnly:true,canAudition:true,
+    })),
+    audition: vi.fn(),
+  };
+  const m = await mount(s);
+  await m.capture();
+  await m.click("actingLine.align");
+  await m.check(" actingLine.confirmLanguages");
+  await m.check(" actingLine.confirmPronunciation");
+  await m.click("actingPrivate.preview");
+  expect(m.button("actingPrivate.render")).toBeDefined();
+  await m.personCheck(" actingStyleMeasure.sameSpeaker");
+  await m.personClick("actingStyleMeasure.neutral");
+  expect(s.line.measureStyle).toHaveBeenCalledOnce();
+  expect(m.button("actingPrivate.render")).toBeUndefined();
+  expect(s.line.privateAudition.audition).not.toHaveBeenCalled();
+  await m.click("actingPrivate.preview");
+  expect(s.line.privateAudition.preview).toHaveBeenCalledTimes(2);
+  expect(m.button("actingPrivate.render")).toBeDefined();
+});
+
 it("rejects malformed or mislabeled measurement replies", () => {
   expect(checkLineStyleMeasurement("demonstrated",measuredTiming)).toBe(true);
   expect(checkLineStyleMeasurement("demonstrated",{status:"neutral_ready"})).toBe(false);

@@ -92,6 +92,7 @@ function LineWorkspace({ pid, block, scope, onCompare, onMeasuredStyle }: Props 
   const [style, setStyle] = useState<string[]>();
   const [neutralReview, setNeutralReview] = useState<string>();
   const [sameSpeaker, setSameSpeaker] = useState(false);
+  const [privatePlanGeneration, setPrivatePlanGeneration] = useState(0);
   const [timingStyle, setTimingStyle] = useState<{analysis: StyleTimingAnalysis; style: StyleRevision}>();
   const [busy, setBusy] = useState(false);
   const [issue, setIssue] = useState<LineIssue>();
@@ -175,6 +176,9 @@ function LineWorkspace({ pid, block, scope, onCompare, onMeasuredStyle }: Props 
     if (!line.measureStyle || !review || !onMeasuredStyle || !sessionRecording || dirty ||
         !sameSpeaker || !language || !pronunciation || !canPlanLine(review)) return;
     if (role === "demonstrated" && (!neutralReview || neutralReview === review.id)) return;
+    // The transport retires the pending private audition before requesting
+    // measurement. Drop its plan and local audio even if measurement fails.
+    setPrivatePlanGeneration(previous => previous + 1);
     const result = await line.measureStyle(review.id,role,signal);
     if (signal.aborted) return;
     if (result.status === "neutral_ready") {
@@ -318,7 +322,7 @@ function LineWorkspace({ pid, block, scope, onCompare, onMeasuredStyle }: Props 
         {line.live && <p>{t(line.live.retained ? "actingLine.reopened" : projectConsent && line.retain ? "actingLine.retainHint" :
           line.privateAudition && sessionRecording ? "actingPrivate.session" : "actingLine.sessionOnly")}</p>}
         {line.privateAudition && sessionRecording && !dirty && canPlanLine(review) && language && pronunciation &&
-          <PrivateLineAudition key={review.id} review={review.id} driver={line.privateAudition} />}
+          <PrivateLineAudition key={JSON.stringify([review.id, privatePlanGeneration])} review={review.id} driver={line.privateAudition} />}
         {preview && <div className="space-y-1">
           <p>{preview.plan.engine} · {preview.plan.voiceId}</p>
           {[...new Set([...preview.plan.commands,...preview.plan.losses,...preview.limitations].map(item => styleDetail(t,item)))].map(detail => <p key={detail}>{detail}</p>)}
