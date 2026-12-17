@@ -233,19 +233,19 @@ pub(in crate::speech) fn boundary(
     Some((&lang.effective, profile))
 }
 
-pub(super) fn compatible_indexed(
-    p: &SpeechProject,
+pub(super) fn compatible_indexed<'p>(
+    p: &'p SpeechProject,
     (left, take): Source<'_>,
     right: &Block,
     drama: bool,
-    index: Option<&KeyIndex<'_>>,
+    index: Option<&KeyIndex<'p>>,
 ) -> bool {
-    fn test(
-        p: &SpeechProject,
+    fn test<'p>(
+        p: &'p SpeechProject,
         (left, take): Source<'_>,
         right: &Block,
         drama: bool,
-        index: Option<&KeyIndex<'_>>,
+        index: Option<&KeyIndex<'p>>,
     ) -> Option<bool> {
         let a = indexed_context(p, left, index)?;
         let b = indexed_context(p, right, index)?;
@@ -340,12 +340,12 @@ pub(in crate::speech) fn annotate(c: &Context<'_>, plan: &mut PerformancePlan) {
 }
 
 /// K6 freshness is an input policy, not the concrete seed or ranking targets.
-pub(super) fn update_key(
+pub(super) fn update_key<'p>(
     h: &mut blake3::Hasher,
-    p: &SpeechProject,
+    p: &'p SpeechProject,
     b: &Block,
     src: Option<Source<'_>>,
-    index: Option<&KeyIndex<'_>>,
+    index: Option<&KeyIndex<'p>>,
 ) {
     let Some(binding) = indexed_binding(p, b, index) else {
         return;
@@ -426,7 +426,7 @@ mod key_index_tests {
         p.performance = Some(perf);
         assert_eq!(p.blocks().count(), 5000);
         let index = KeyIndex::new(&p).unwrap();
-        fn key(p: &SpeechProject, b: &Block, index: Option<&KeyIndex<'_>>) -> String {
+        fn key<'p>(p: &'p SpeechProject, b: &Block, index: Option<&KeyIndex<'p>>) -> String {
             super::super::indexed_key(
                 p, b, "voice", "engine", 4., "prep", None, false, false, index,
             )

@@ -238,8 +238,8 @@ fn key_calculator<'a>(
     }
 }
 
-fn compatible_key(
-    project: &SpeechProject,
+fn compatible_key<'p>(
+    project: &'p SpeechProject,
     block: &Block,
     tags: &VoiceTags,
     engine: &str,
@@ -248,7 +248,7 @@ fn compatible_key(
     opts: &preparation::Opts<'_>,
     source: Option<(&Block, &Take)>,
     compiled: &crate::text::pron_dict::Compiled,
-    index:Option<&sp::acting::KeyIndex<'_>>,
+    index:Option<&sp::acting::KeyIndex<'p>>,
 ) -> String {
     let key = |tag: &str, v1| sp::indexed_key(project, block, tag, engine, limit, prep, source, v1, tags.portable,index);
     let current = key(&tags.current, false);

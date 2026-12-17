@@ -1147,12 +1147,12 @@ pub(crate) fn synth_key_v1(project: &SpeechProject, b: &Block, voice_tag: &str, 
     synth_key_with_version(project, b, voice_tag, engine, ref_limit, prep, LEGACY_KEY_VERSION, continuation_source(project, b), false, None)
 }
 
-pub(super) fn indexed_key(project: &SpeechProject, b: &Block, voice_tag: &str, engine: &str, ref_limit: f64, prep: &str, source: Option<Source<'_>>, legacy: bool, portable: bool, index:Option<&acting::KeyIndex<'_>>) -> String {
+pub(super) fn indexed_key<'p>(project: &'p SpeechProject, b: &Block, voice_tag: &str, engine: &str, ref_limit: f64, prep: &str, source: Option<Source<'_>>, legacy: bool, portable: bool, index:Option<&acting::KeyIndex<'p>>) -> String {
     let version = if legacy { LEGACY_KEY_VERSION } else { KEY_VERSION };
     synth_key_with_version(project, b, voice_tag, engine, ref_limit, prep, version, source, portable, index)
 }
 
-fn synth_key_with_version(project: &SpeechProject, b: &Block, voice_tag: &str, engine: &str, ref_limit: f64, prep: &str, version: &str, source: Option<Source<'_>>, portable: bool, index:Option<&acting::KeyIndex<'_>>) -> String {
+fn synth_key_with_version<'p>(project: &'p SpeechProject, b: &Block, voice_tag: &str, engine: &str, ref_limit: f64, prep: &str, version: &str, source: Option<Source<'_>>, portable: bool, index:Option<&acting::KeyIndex<'p>>) -> String {
     let p = project.params_of(b);
     let local = !crate::engines::is_cloud(project.engine_of(b));
     let seed = match p.seed_mode.as_str() {
