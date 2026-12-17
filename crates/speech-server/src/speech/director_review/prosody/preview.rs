@@ -19,6 +19,7 @@ pub(in crate::speech) enum Side {
 
 #[derive(Clone, Copy)]
 pub(super) enum Access<'a> {
+    #[cfg(test)]
     None,
     Observe(Uuid),
     Listen {
@@ -32,6 +33,7 @@ pub(super) enum Access<'a> {
 impl Access<'_> {
     pub(super) fn owner(self) -> Option<Uuid> {
         match self {
+            #[cfg(test)]
             Self::None => None,
             Self::Observe(owner) | Self::Listen { owner, .. } => Some(owner),
         }

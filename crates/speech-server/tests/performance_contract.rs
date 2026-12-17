@@ -1,6 +1,8 @@
 #[allow(dead_code)]
 #[path = "../src/performance/types.rs"]
 mod types;
+#[path = "../src/performance/focus_range.rs"]
+mod focus_range;
 use serde_json::{Value, from_str, from_value, json, to_value};
 use types::Status::*;
 use types::*;
