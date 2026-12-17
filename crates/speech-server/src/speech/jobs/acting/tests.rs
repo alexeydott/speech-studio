@@ -1705,3 +1705,259 @@ fn private_line_ticket_is_one_shot_including_host_failure() {
     assert!(session_job(&s, &d, |_| Err("synthetic fault".into()), |_| {}).is_err());
     assert!(session_job(&s, &d, |_| panic!("must never retry"), |_| {}).is_err());
 }
+
+#[test]
+fn approved_acting_history_survives_neighbours_export_and_archive() {
+    check_acting_history_export_archive(3);
+}
+
+#[test]
+#[ignore = "long chapter acceptance check; uses local ffmpeg"]
+fn approved_acting_history_survives_ten_minute_chapter_and_archive() {
+    assert!(check_acting_history_export_archive(201) >= 600);
+}
+
+fn check_acting_history_export_archive(sentinel_seconds: u32) -> u32 {
+    use crate::speech::{director_review, package};
+    let (s, _, mut private, private_bytes, _, _) = line_fixture(Storage::Session);
+    private.storage = Storage::Project;
+    private.transcript.as_mut().unwrap().text =
+        r"PRIVATE_DEMO_FIXTURE C:\PRIVATE_DEMO_FIXTURE\demo.wav".into();
+    let tone = |hz: f32, secs: u32| {
+        (0..secs * SR)
+            .map(|i| {
+                let phase = (i % SR) as f32 * hz * std::f32::consts::TAU / SR as f32;
+                phase.sin() * 0.10
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut p = s.load();
+    p.settings.loudness = "off".into();
+    p.settings.breaths = false;
+    p.settings.room_tone = false;
+    p.settings.pause_same_ms = 0;
+    p.settings.pause_switch_ms = 0;
+    p.block_mut("b17").unwrap().pause_ms = Some(0);
+    p.settings.tidy_pauses = false;
+    p.settings.level_pieces = false;
+    p.dictionary = vec![crate::text::pron_dict::Entry {
+        id: "roundtrip-dict".into(),
+        find: "synthetic".into(),
+        say: "artificial".into(),
+        ..Default::default()
+    }];
+    p.performance.as_mut().unwrap().samples = Some(vec![private.clone()]);
+    let takes = takes_dir(&s.p, &s.pid);
+    fs::create_dir_all(&takes).unwrap();
+    for (pos, id, speaker, hz) in [
+        (0, "left", "A", 318.),
+        (2, "right", "B", 522.),
+        (3, "last", "A", 618.),
+    ] {
+        let file = format!("{id}.wav");
+        let samples = tone(hz, sentinel_seconds);
+        crate::audio::wavio::write_mono_f32(&takes.join(&file), &samples, SR).unwrap();
+        let b = Block {
+            id: id.into(),
+            text: format!("Synthetic {id}."),
+            speaker: speaker.into(),
+            active: Some(1),
+            approved_take: Some(1),
+            review: "approved".into(),
+            takes: vec![Take {
+                n: 1,
+                file,
+                duration: f64::from(sentinel_seconds),
+                key: format!("fixture-{id}"),
+                source: "synth".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        p.chapters[0].blocks.insert(pos, b);
+    }
+    storage::save_samples(&s.p.workspace, &s.pid, &p, &[(&private, &private_bytes)]).unwrap();
+    let first_ticket = s.preview();
+    s.run(&first_ticket, backend).unwrap();
+    s.use_first(&first_ticket).unwrap();
+    let candidate = s.preview();
+    s.run(&candidate, |req| {
+        let mut synth = backend(req)?;
+        synth.samples = tone(704., 2);
+        Ok(synth)
+    })
+    .unwrap();
+    let n = candidate.number;
+    let id = candidate.plan.id.clone();
+    drop(candidate);
+    let rev = crate::app::revision(&s.pid);
+    let before = s.load();
+    let old = block(&before, "b17").unwrap().clone();
+    assert_eq!(old.approved_take, None);
+    let selected = old.takes.iter().find(|t| t.n == n).unwrap();
+    let expected = source::hash(&takes.join(&selected.file)).unwrap();
+    let d =
+        attestation::reopen(&s.p, &s.pid, "b17", rev, &id, n, Default::default(), true).unwrap();
+    let proof = director_review::acting_neighbors(&s.p, &s.pid, "b17", n).unwrap();
+    assert_eq!(proof["mode"], "neighbors");
+    assert_eq!(proof["can_accept"], true);
+    assert_eq!(proof["identical_audio"], false);
+    assert_eq!(proof["reference_take"], 1);
+    let previews = proof["sides"].as_array().unwrap();
+    assert_eq!(previews.len(), 2);
+    for side in previews {
+        let token = side["audio_url"]
+            .as_str()
+            .unwrap()
+            .rsplit('/')
+            .next()
+            .unwrap();
+        assert!(token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit()));
+        let wav =
+            s.p.workspace
+                .join(&s.pid)
+                .join("director-review")
+                .join(format!("{token}.wav"));
+        let (x, rate) = crate::audio::wavio::read_mono_f32(&wav).unwrap();
+        assert_eq!(rate, SR);
+        // Two seconds from each neighbour plus the whole two-second take,
+        // with no configured inter-block gap.
+        assert_eq!(x.len(), 6 * SR as usize);
+        assert_eq!(side["anchor"], 2.);
+        assert_eq!(side["duration"], 2.);
+        assert_eq!(side["playback_duration"], 6.);
+    }
+    let mut req = first(&d);
+    req.expected_revision = rev;
+    req.selection = Selection::Approve;
+    req.approved_take = Some(1);
+    req.mode = Some(ComparisonMode::Neighbors);
+    req.comparison = proof["comparison"].as_str().map(str::to_owned);
+    req.fingerprint = proof["fingerprint"].as_str().map(str::to_owned);
+    let verify = |p: &SpeechProject, b: &Block, t: &Take, r: &Accept| {
+        director_review::verify_performance_pair(&s.p, &s.pid, p, b, t, r)
+    };
+    let mut forged = req.clone();
+    forged.fingerprint = Some("different".into());
+    assert!(accept(&s.p, &s.pid, "b17", &d, &forged, verify).is_err());
+    assert_eq!(s.load(), before);
+    accept(&s.p, &s.pid, "b17", &d, &req, verify).unwrap();
+    let accepted = s.load();
+    assert_eq!(block(&accepted, "b17").unwrap().approved_take, Some(n));
+    assert_eq!(block(&accepted, "b17").unwrap().active, Some(n));
+    for id in ["left", "right", "last"] {
+        assert_eq!(block(&accepted, id).unwrap(), block(&before, id).unwrap());
+    }
+    let verify_export = |paths: &SpeechPaths, pid: &str, chapter: String| {
+        let opts = ExportOpts {
+            format: "wav".into(),
+            chapter: Some(chapter),
+            per_block: false,
+            part_minutes: None,
+            per_chapter: false,
+            stems: false,
+            allow_duration: false,
+            allow_unvoiced: false,
+            quality: crate::audio::media::Quality {
+                rate: Some(SR),
+                ..Default::default()
+            },
+        };
+        let out = export(paths, pid, &opts, &|_| {}).unwrap();
+        assert_eq!(out["skipped"], 0);
+        let e = paths.workspace.join(pid).join("exports");
+        let timing: Value =
+            serde_json::from_slice(&fs::read(e.join(out["timings"].as_str().unwrap())).unwrap())
+                .unwrap();
+        let rows = timing["blocks"].as_array().unwrap();
+        assert_eq!(rows.len(), 4);
+        let (audio, rate) =
+            crate::audio::wavio::read_mono_f32(&e.join(out["file"].as_str().unwrap())).unwrap();
+        let expected_seconds = 3 * sentinel_seconds + 2;
+        assert_eq!(rate, SR);
+        assert_eq!(audio.len(), (expected_seconds * SR) as usize);
+        assert!(audio.iter().all(|v| v.is_finite()));
+        let speakers = ["A", "A", "B", "A"];
+        for (i, (row, hz)) in rows.iter().zip([318_f64, 704., 522., 618.]).enumerate() {
+            assert_eq!(row["speaker"], speakers[i]);
+            let (a, z) = (row["start"].as_f64().unwrap(), row["end"].as_f64().unwrap());
+            if i > 0 {
+                assert!(a >= rows[i - 1]["end"].as_f64().unwrap() - 0.02);
+            }
+            let from = ((a + z) * 0.5 * SR as f64) as usize;
+            let window = &audio[from..from + SR as usize / 5];
+            let upward = window
+                .windows(2)
+                .filter(|w| w[0] <= 0. && w[1] > 0.)
+                .count();
+            assert!(
+                (upward as f64 * 5. - hz).abs() < 12.,
+                "marker mismatch at {i}: {upward}"
+            );
+        }
+        (timing["blocks"].clone(), expected_seconds)
+    };
+    let timing = verify_export(&s.p, &s.pid, accepted.chapters[0].id.clone());
+    let (filename, _) = package::pack(&s.p, &s.pid, true).unwrap();
+    let bytes = fs::read(s.p.workspace.join(&s.pid).join("exports").join(filename)).unwrap();
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+    assert!(zip.file_names().all(|raw| {
+        let n = raw.unwrap();
+        !n.starts_with("performance/")
+            && !n.contains("witness")
+            && !n.contains("director-review")
+            && !n.contains(':')
+    }));
+    let mut project_json = String::new();
+    use std::io::Read;
+    zip.by_name("project.json")
+        .unwrap()
+        .read_to_string(&mut project_json)
+        .unwrap();
+    assert!(
+        !project_json.contains("PRIVATE_DEMO_FIXTURE") && !project_json.contains("Original words")
+    );
+    let dst = tempfile::tempdir().unwrap();
+    let imported_paths = SpeechPaths {
+        repo_root: dst.path().into(),
+        workspace: dst.path().join("workspace"),
+        voices_dir: dst.path().join("voices"),
+        models_root: dst.path().join("models"),
+    };
+    let (pid, _) = package::unpack(&imported_paths, &bytes).unwrap();
+    let loaded = storage::load(&imported_paths.workspace, &pid).unwrap();
+    let selected = block(&loaded, "b17").unwrap();
+    assert_eq!(selected.approved_take, Some(n));
+    assert_eq!(selected.active, Some(n));
+    assert_eq!(
+        source::hash(
+            &takes_dir(&imported_paths, &pid)
+                .join(&selected.takes.iter().find(|t| t.n == n).unwrap().file)
+        )
+        .unwrap(),
+        expected
+    );
+    assert_eq!(loaded.dictionary, accepted.dictionary);
+    assert_eq!(
+        loaded
+            .performance
+            .as_ref()
+            .unwrap()
+            .samples
+            .as_ref()
+            .unwrap()[0]
+            .availability,
+        Availability::Detached
+    );
+    assert!(!imported_paths
+        .workspace
+        .join(&pid)
+        .join(".acting-local")
+        .exists());
+    assert_eq!(
+        verify_export(&imported_paths, &pid, loaded.chapters[0].id.clone()),
+        timing
+    );
+    assert_eq!(s.load(), accepted);
+    timing.1
+}
