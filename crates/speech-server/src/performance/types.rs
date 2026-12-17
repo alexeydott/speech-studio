@@ -1,0 +1,588 @@
+//! Detached V1 wire contracts. See contracts/performance-v1 before wiring project persistence.
+use serde::{Deserialize, Deserializer, Serialize, de::Error};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+
+#[path = "dto.rs"]
+mod dto;
+pub use dto::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "u8", into = "u8")]
+pub struct Version;
+impl From<Version> for u8 {
+    fn from(_: Version) -> u8 {
+        1
+    }
+}
+impl TryFrom<u8> for Version {
+    type Error = &'static str;
+    fn try_from(n: u8) -> Result<Self, Self::Error> {
+        if n == 1 {
+            Ok(Self)
+        } else {
+            Err("unknown performance version")
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "u16", into = "u16")]
+pub enum Status {
+    Invalid = 400,
+    Stale = 409,
+    Inapplicable = 422,
+}
+impl From<Status> for u16 {
+    fn from(s: Status) -> u16 {
+        s as u16
+    }
+}
+impl TryFrom<u16> for Status {
+    type Error = &'static str;
+    fn try_from(n: u16) -> Result<Self, Self::Error> {
+        match n {
+            400 => Ok(Self::Invalid),
+            409 => Ok(Self::Stale),
+            422 => Ok(Self::Inapplicable),
+            _ => Err("unknown performance error"),
+        }
+    }
+}
+use Status::*;
+
+pub fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+fn is_hash(v: &str) -> bool {
+    v.len() == 64
+        && v.bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+}
+
+macro_rules! checks {
+    ($($name:ident : $ty:ty => $test:expr),+ $(,)?)=>{
+        mod required {
+            use super::*;
+            $(pub fn $name<'de,D:Deserializer<'de>>(d:D)->Result<$ty,D::Error>{
+                let value=<$ty>::deserialize(d)?;
+                if !($test)(&value){return Err(D::Error::custom(concat!("invalid ",stringify!($name))))}
+                Ok(value)
+            })+
+        }
+        mod present {
+            use super::*;
+            $(pub fn $name<'de,D:Deserializer<'de>>(d:D)->Result<Option<$ty>,D::Error>{
+                required::$name(d).map(Some)
+            })+
+        }
+    }
+}
+checks! {
+    positive:u32 => |v:&u32|*v>0,
+    revision:u64 => |v:&u64|*v < (1u64<<53),
+    seed:String => |v:&str|v.parse::<u64>().is_ok_and(|n|n.to_string()==v),
+    string:String => |v:&str| !v.trim().is_empty(),
+    hash:String => |v:&str|is_hash(v),
+    hash_list:Vec<String> => |v:&[String]|v.iter().all(|s|is_hash(s)),
+    string_list:Vec<String> => |v:&[String]|v.iter().all(|s|!s.trim().is_empty()),
+    string_map:BTreeMap<String,String> => |v:&BTreeMap<String,String>|v.values().all(|s|!s.trim().is_empty()),
+    unit:f64 => |v:&f64|(0.0..=1.0).contains(v),
+}
+
+pub fn digest(text: &str) -> String {
+    use std::fmt::Write;
+    let mut hex = String::with_capacity(64);
+    for byte in Sha256::digest(text.as_bytes()) {
+        write!(hex, "{byte:02x}").expect("writing to a string");
+    }
+    hex
+}
+
+pub fn omit_performance(section: &Option<Performance>) -> bool {
+    section.as_ref().is_none_or(Performance::is_empty)
+}
+
+impl Performance {
+    pub fn is_empty(&self) -> bool {
+        self.characters.as_ref().is_none_or(Vec::is_empty)
+            && self.styles.as_ref().is_none_or(Vec::is_empty)
+            && self.samples.as_ref().is_none_or(Vec::is_empty)
+            && self.scenes.as_ref().is_none_or(Vec::is_empty)
+            && self.bindings.as_ref().is_none_or(Vec::is_empty)
+            && self.plans.as_ref().is_none_or(Vec::is_empty)
+            && self.takes.as_ref().is_none_or(Vec::is_empty)
+    }
+}
+
+impl JobSnapshot {
+    pub fn check(&self, current: &Self) -> Result<(), Status> {
+        if self == current { Ok(()) } else { Err(Stale) }
+    }
+}
+
+/// Ephemeral only: do not persist the private transcript in the recipe.
+#[derive(Debug, PartialEq)]
+pub struct PreparedReference<'a> {
+    pub effective: Effective,
+    pub ref_text: Option<&'a str>,
+    pub x_vector_only_mode: Option<bool>,
+}
+pub fn prepare_reference<'a>(
+    engine: &str,
+    kind: VoiceKind,
+    request: Option<Requested>,
+    excerpt_text: Option<&'a str>,
+) -> Result<Option<PreparedReference<'a>>, Status> {
+    let mode = request.unwrap_or(Requested::Auto);
+    if kind != VoiceKind::Clone || !matches!(engine, "qwen3-tts" | "qwen3-tts-ru") {
+        return if mode == Requested::Auto {
+            Ok(None)
+        } else {
+            Err(Inapplicable)
+        };
+    }
+    let text = excerpt_text.filter(|s| !s.trim().is_empty());
+    if mode == Requested::InContext && text.is_none() {
+        return Err(Inapplicable);
+    }
+    if mode == Requested::XVectorOnly || text.is_none() {
+        Ok(Some(PreparedReference {
+            effective: Effective::XVectorOnly,
+            ref_text: None,
+            x_vector_only_mode: Some(true),
+        }))
+    } else {
+        Ok(Some(PreparedReference {
+            effective: Effective::InContext,
+            ref_text: text,
+            x_vector_only_mode: None,
+        }))
+    }
+}
+impl ReferencePolicy {
+    pub fn check(&self, sent: &PreparedReference<'_>, audio: &AudioSlice) -> Result<(), Status> {
+        if self.effective != sent.effective
+            || self.transcript_hash != sent.ref_text.map(digest)
+            || self.audio != *audio
+            || self.audio.from >= self.audio.to
+            || self.effective == Effective::InContext
+                && (sent.ref_text.is_none() || sent.x_vector_only_mode.is_some())
+            || self.effective == Effective::XVectorOnly
+                && (sent.ref_text.is_some() || sent.x_vector_only_mode != Some(true))
+            || matches!(
+                (self.requested, self.effective),
+                (Requested::InContext, Effective::XVectorOnly)
+                    | (Requested::XVectorOnly, Effective::InContext)
+            )
+        {
+            Err(Stale)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+pub fn scalar_slice(text: &str, [from, to]: [u32; 2]) -> Result<&str, Status> {
+    if from > to {
+        return Err(Invalid);
+    }
+    let byte = |n: u32| {
+        text.char_indices()
+            .map(|(i, _)| i)
+            .chain([text.len()])
+            .nth(n as usize)
+            .ok_or(Invalid)
+    };
+    Ok(&text[byte(from)?..byte(to)?])
+}
+
+impl Focus {
+    pub fn check(&self, text: &str) -> Result<(), Status> {
+        if self.from >= self.to {
+            return Err(Invalid);
+        }
+        if scalar_slice(text, [self.from, self.to])? != self.expected {
+            return Err(Stale);
+        }
+        Ok(())
+    }
+}
+
+impl TextMap {
+    pub fn check(&self, src: &str, dst: &str) -> Result<(), Status> {
+        if self.src_hash != digest(src) || self.dst_hash != digest(dst) {
+            return Err(Stale);
+        }
+        let offsets = |s: &str| {
+            s.char_indices()
+                .map(|(i, _)| i)
+                .chain([s.len()])
+                .collect::<Vec<_>>()
+        };
+        let src_offsets = offsets(src);
+        let dst_offsets = offsets(dst);
+        let mut pos = [0, 0];
+        for step in &self.steps {
+            if [step.src[0], step.dst[0]] != pos {
+                return Err(Invalid);
+            }
+            let range = |offsets: &[usize], [from, to]: [u32; 2]| {
+                if from > to || to as usize >= offsets.len() {
+                    return Err(Invalid);
+                }
+                Ok(offsets[from as usize]..offsets[to as usize])
+            };
+            let a = &src[range(&src_offsets, step.src)?];
+            let b = &dst[range(&dst_offsets, step.dst)?];
+            let valid = match step.kind {
+                MapKind::Copy => !a.is_empty() && a == b,
+                MapKind::Replace => !a.is_empty() && !b.is_empty(),
+                MapKind::Insert => a.is_empty() && !b.is_empty(),
+                MapKind::Delete => !a.is_empty() && b.is_empty(),
+            };
+            if !valid {
+                return Err(Invalid);
+            }
+            if let Some([start, end]) = step.owner {
+                if step.kind != MapKind::Insert
+                    || start >= end
+                    || !(start..=end).contains(&step.src[0])
+                {
+                    return Err(Invalid);
+                }
+                let unit = &src[range(&src_offsets, [start, end])?];
+                if unit.trim() != unit || unit.contains(['<', '>']) {
+                    return Err(Invalid);
+                }
+            }
+            pos = [step.src[1], step.dst[1]];
+        }
+        if pos != [src.chars().count() as u32, dst.chars().count() as u32] {
+            return Err(Invalid);
+        }
+        Ok(())
+    }
+    /// Reject partial atomic replacements rather than choosing a nearby occurrence.
+    pub fn project(&self, src: &str, dst: &str, [a, b]: [u32; 2]) -> Result<[u32; 2], Status> {
+        self.check(src, dst)?;
+        if a >= b || b as usize > src.chars().count() {
+            return Err(Invalid);
+        }
+        let mut out = None;
+        for step in &self.steps {
+            let [x, y] = step.src;
+            if step.kind == MapKind::Insert {
+                // The position alone cannot distinguish a prefix from a suffix or markup.
+                if let Some([left, right]) = step.owner {
+                    if b <= left || right <= a {
+                        continue;
+                    }
+                    if a > left || b < right {
+                        return Err(Inapplicable);
+                    }
+                } else {
+                    if a < x && x < b {
+                        return Err(Inapplicable);
+                    }
+                    continue;
+                }
+            } else if b <= x || y <= a {
+                continue;
+            }
+            let [u, v] = step.dst;
+            let span = match step.kind {
+                MapKind::Copy => [u + (a.max(x) - x), u + (b.min(y) - x)],
+                MapKind::Replace if a > x || b < y => return Err(Inapplicable),
+                MapKind::Delete => continue,
+                _ => [u, v],
+            };
+            let bounds = out.get_or_insert(span);
+            bounds[1] = span[1];
+        }
+        out.ok_or(Inapplicable)
+    }
+}
+
+/// The caller supplies UAX #29 + markup + pronunciation-group boundaries from the reading profile.
+impl LanguagePlan {
+    pub fn check(
+        &self,
+        text: &str,
+        reading: &Reading,
+        permitted: &impl Fn(u32) -> bool,
+    ) -> Result<(), Status> {
+        if reading.requires_translation
+            && (!reading.approved || reading.original == reading.selected)
+        {
+            return Err(Inapplicable);
+        }
+        if digest(text) != reading.selected.digest {
+            return Err(Stale);
+        }
+        if reading.original != reading.selected && !reading.approved {
+            return Err(Inapplicable);
+        }
+        let mut end = 0;
+        for segment in &self.segments {
+            if segment.from < end || segment.from >= segment.to {
+                return Err(Invalid);
+            }
+            if scalar_slice(text, [segment.from, segment.to])? != segment.expected {
+                return Err(Stale);
+            }
+            if !permitted(segment.from) || !permitted(segment.to) {
+                return Err(Inapplicable);
+            }
+            end = segment.to;
+        }
+        Ok(())
+    }
+    pub fn speech_at(&self, offset: u32) -> &Language {
+        self.segments
+            .iter()
+            .find(|s| (s.from..s.to).contains(&offset))
+            .map_or(&self.speech_lang, |s| &s.speech_lang)
+    }
+}
+
+impl PerformanceSample {
+    pub fn check(&self) -> Result<(), Status> {
+        if self.audio.from >= self.audio.to
+            || (self.purpose == Purpose::Line) != self.reading.is_some()
+        {
+            return Err(Invalid);
+        }
+        if self.availability == Availability::Available {
+            if self.asset_id.is_none() {
+                return Err(Invalid);
+            }
+        } else if self.asset_id.is_some() || self.transcript.is_some() {
+            return Err(Invalid);
+        }
+        let mut end = self.audio.from;
+        for part in &self.segments {
+            if part.from < end || part.from >= part.to || part.to > self.audio.to {
+                return Err(Invalid);
+            }
+            end = part.to;
+        }
+        Ok(())
+    }
+}
+
+impl PerformancePlan {
+    /// Structural and eligibility checks only. Never certifies a handler or approves audio.
+    pub fn check(&self, sample: Option<&PerformanceSample>) -> Result<(), Status> {
+        let snap = &self.snapshot;
+        let link = &snap.transition;
+        if link.unavailable.is_some() {
+            return Err(Inapplicable);
+        }
+        if !matches!(
+            (link.mode, link.source, &link.previous),
+            (
+                LinkMode::Explicit | LinkMode::Live,
+                Source::MatchPrevious,
+                Some(_)
+            ) | (LinkMode::Automatic, Source::Continuation, Some(_))
+                | (LinkMode::Off, Source::OwnRef | Source::Library, None)
+        ) {
+            return Err(Invalid);
+        }
+        let qwen = self.voice_kind == VoiceKind::Clone
+            && matches!(self.engine.as_str(), "qwen3-tts" | "qwen3-tts-ru");
+        if !qwen && snap.reference_mode != Requested::Auto {
+            return Err(Inapplicable);
+        }
+        if qwen != self.reference_policy.is_some() {
+            return Err(Invalid);
+        }
+        if let Some(policy) = &self.reference_policy {
+            if policy.requested != snap.reference_mode
+                || policy.source != link.source
+                || policy.speech_lang != snap.language_plan.speech_lang.effective
+                || snap
+                    .language_plan
+                    .voice_ref_lang
+                    .as_ref()
+                    .is_none_or(|l| l.effective != policy.voice_ref_lang)
+                || !snap.references.contains(&policy.audio.hash)
+            {
+                return Err(Stale);
+            }
+            if policy.audio.from >= policy.audio.to
+                || (policy.effective == Effective::InContext) != policy.transcript_hash.is_some()
+                || matches!(
+                    (policy.requested, policy.effective),
+                    (Requested::InContext, Effective::XVectorOnly)
+                        | (Requested::XVectorOnly, Effective::InContext)
+                )
+            {
+                return Err(Invalid);
+            }
+        }
+        if self.sample.is_some() != sample.is_some() {
+            return Err(Inapplicable);
+        }
+        if let Some(s) = sample {
+            s.check()?;
+            if self
+                .sample
+                .as_ref()
+                .is_none_or(|r| r.id != s.id || r.purpose != s.purpose)
+            {
+                return Err(Stale);
+            }
+            if self
+                .reference_policy
+                .as_ref()
+                .is_some_and(|policy| policy.audio.hash == s.audio.hash)
+            {
+                return Err(Inapplicable);
+            }
+            if s.purpose == Purpose::Line {
+                if s.reading.as_ref() != Some(&snap.reading.selected) {
+                    return Err(Stale);
+                }
+                if s.sample_lang != snap.language_plan.speech_lang.effective
+                    && s.segments.is_empty()
+                {
+                    return Err(Inapplicable);
+                }
+            }
+        }
+        if (self.route == Route::VoiceConversion) != self.conversion.is_some() {
+            return Err(Invalid);
+        }
+        match self.route {
+            Route::TtsStyle if sample.is_some_and(|s| s.purpose != Purpose::Style) => {
+                Err(Inapplicable)
+            }
+            Route::TtsLine | Route::VoiceConversion
+                if sample.is_none_or(|s| s.purpose != Purpose::Line) =>
+            {
+                Err(Inapplicable)
+            }
+            Route::VoiceConversion => {
+                let vc = self.conversion.as_ref().ok_or(Invalid)?;
+                let s = sample.ok_or(Inapplicable)?;
+                if s.id != vc.sample_id
+                    || s.rev != vc.sample_rev
+                    || s.audio != vc.input
+                    || s.storage != vc.storage
+                {
+                    return Err(Stale);
+                }
+                if !vc.consent
+                    || !s.consent
+                    || !vc.full_line
+                    || !vc.transcript_confirmed
+                    || s.transcript.as_ref().is_none_or(|t| !t.confirmed)
+                    || s.availability != Availability::Available
+                    || link.source != Source::Library
+                    || self.reference_policy.is_some()
+                    || !self.commands.is_empty()
+                    || vc.target.from >= vc.target.to
+                    || vc.target.hash == vc.input.hash
+                {
+                    return Err(Inapplicable);
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+impl Candidate {
+    pub fn check(&self, plan: &PerformancePlan) -> Result<(), Status> {
+        let s = &plan.snapshot;
+        if self.expected_revision != s.revision || self.performance.plan_id != plan.id {
+            return Err(Stale);
+        }
+        if self.performance.route != plan.route
+            || self.rate.is_some_and(|r| !(0.7..=1.3).contains(&r))
+            || self.match_previous.is_some() && (self.voice.is_some() || self.rate.is_some())
+        {
+            return Err(Invalid);
+        }
+        if plan.route == Route::VoiceConversion
+            && (self.voice.is_some() || self.rate.is_some() || self.match_previous.is_some())
+        {
+            return Err(Inapplicable);
+        }
+        if self.voice.as_ref().is_some_and(|v| *v != plan.voice_id) {
+            return Err(Stale);
+        }
+        if let Some(m) = &self.match_previous {
+            if s.transition.source != Source::MatchPrevious {
+                return Err(Inapplicable);
+            }
+            if s.transition
+                .previous
+                .as_ref()
+                .is_none_or(|p| p.block != m.block || p.take != m.take)
+            {
+                return Err(Stale);
+            }
+        } else if s.transition.mode == LinkMode::Explicit {
+            return Err(Invalid);
+        }
+        Ok(())
+    }
+}
+impl Accept {
+    pub fn check(
+        &self,
+        plan: &PerformancePlan,
+        current: &JobSnapshot,
+        can_accept: bool,
+    ) -> Result<(), Status> {
+        plan.snapshot.check(current)?;
+        if self.expected_revision != current.revision || self.plan_id != plan.id {
+            return Err(Stale);
+        }
+        if !self.confirmed || !can_accept {
+            return Err(Inapplicable);
+        }
+        let first = current.selected.active.is_none() && current.selected.approved.is_none();
+        match self.selection {
+            Selection::UseFirst
+                if first
+                    && self.comparison.is_none()
+                    && self.approved_take.is_none()
+                    && self.fingerprint.is_none() =>
+            {
+                Ok(())
+            }
+            Selection::Approve
+                if !first
+                    && self.comparison.is_some()
+                    && self.fingerprint.is_some()
+                    && self.approved_take
+                        == current.selected.approved.or(current.selected.active) =>
+            {
+                Ok(())
+            }
+            _ => Err(Inapplicable),
+        }
+    }
+}
+
+/// Absence of new choices is not a request to re-resolve a legacy project.
+pub fn resolve_speech<'a>(
+    legacy: &'a Language,
+    project: Option<&'a Language>,
+    character: Option<&'a Language>,
+    block: Option<&'a Language>,
+    segment: Option<&'a Language>,
+) -> &'a Language {
+    segment
+        .or(block)
+        .or(character)
+        .or(project)
+        .unwrap_or(legacy)
+}
