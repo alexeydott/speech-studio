@@ -569,3 +569,49 @@ Bundled release news and GitHub updates do not use this API.
 # Text spelling
 
 `POST /text/spell-numerals` takes `{locale, blocks: [{text, lang, engine}]}` and returns `{blocks: (string | null)[]}` in request order. Pass each block's effective language or project language as `lang` and the user's locale as `locale` for automatic language and regional conventions. `null` indicates an unsupported language. The operation expands numerals, calendar dates and degrees for the editor; it does not write the project or run synthesis.
+
+## Acting editor (opt-in, local, v1)
+
+Set `SPEECH_STUDIO_ACTING=1` before starting the server. Otherwise the editor routes are absent (404).
+This is a trial UI, not a quality certification. Saved performance metadata and checked-take guards remain
+in force when disabled. An incompatible client must refresh or open a separate compatible copy, never strip metadata.
+
+`POST /projects` also accepts the embedded spoken-only corpora `ru_acting` (24 blocks) and `zh_acting` (18).
+No private voice is auto-selected for those fixtures. Unknown nonempty IDs return 400; `ru_hard` is unchanged.
+
+Let P be `/projects/{pid}/performance`. All responses are no-store. The existing origin guard applies.
+Only the local editor opens a lease with GET P, the window UUID header `x-speech-window` and a fresh
+`x-acting-editor` UUID. The response contains revision, styles, block scopes and a process-local nonce.
+Pass it back as `x-acting-nonce`. Never put it in URLs, reports or logs. Window IDs correlate requests;
+they are not credentials. Local native clients with OS access are not sandboxed by this protocol.
+MCP may read GET P/status (saved counts, assignment modes and take QC), not acquire a recording or approval lease.
+
+Each editor action is POST relative to P unless stated otherwise. Include `request_id` (new UUID) and
+`expected_revision` (exact project revision) in JSON. Reuse the same ID and payload only to retry the
+same action. In-flight, differently scoped or mismatched retries conflict; completed actions replay their
+original receipt within the lease. Keys are scoped by project and operation. Per-process limits: 32 leases,
+512 receipts per lease, 8,192 project-operation reservations (24-hour retention before pressure eviction).
+After restart or expiration, reload the project before deciding on any new action. Pulse and listen are
+live reads, not replayed. The idle lease expires after ten minutes. POST /close drops that editor's
+temporary data even after a revision change. No automatic approval, retry or model download.
+
+* /record/start accepts intent (style purpose, sampleLang, storage and explicit consent) plus optional device;
+  /record/pulse and /record/stop use session. /record/cancel takes token. The microphone requires a person.
+* /upload multipart: first meta (UTF-8 JSON with intent and both request fields), then file (WAV, up to 32 MiB,
+  120 s). /stage takes intent, block and take, never a client file path. /listen accepts asset and returns WAV.
+* /samples takes asset, trim in native samples [from,to) and consent:true. The result is a draft sample_id.
+  /samples/{sample_id}/analyze returns job_id. Follow the standard job events; the terminal result contains
+  a measured style. Project retention publishes the raw recording only via a checked explicit block assignment.
+  Session and parameter-only analysis never put raw audio into project JSON. DELETE /samples/{id} requires
+  confirmed:true and the same request fields. Deleted audio is not restored by assignment undo.
+* /plan accepts block and edit (StyleEdit), or chapter and scenes (ScenePlan array). A manual plan has manual:true,
+  scope, opaque id and losses, no authority to render. Trial render eligibility is returned separately. Review
+  affected and blocked IDs. /apply takes plan_id, selected_ids and accepted_losses (including empty lists).
+  For scenes, selected_ids are scene IDs. To undo that assignment, send undo_id instead, with the current
+  revision and a new request ID. No whole-project rollback or implicit audio deletion.
+* /candidate takes block, plan_id and accepted_losses. Follow job_id to candidate_take. A first candidate
+  is not approved: POST /accept with block, plan_id, candidate_take, selection:use_first and confirmed:true,
+  never a fake reference. Otherwise use the existing block director comparison in neighbors mode, then
+  POST /accept with selection:approve, confirmed:true, mode, fresh comparison and fingerprint plus
+  approved_take (current comparison reference). Neither a prior comparison nor a generic PUT authorizes this.
+  Changed revisions, recipes, sources and previews require a fresh plan. Remain in listen-only mode when unsure.

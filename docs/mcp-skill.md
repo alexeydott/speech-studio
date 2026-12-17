@@ -310,3 +310,11 @@ wav, flac, aac, pcm; beyond OpenAI's fields the project settings of the engine, 
 `response_format` json, text, srt, vtt, verbose_json) and `GET /v1/models`. With a key (`SPEECH_STUDIO_API_TOKEN`, or
 one the user made in Settings, API) send `Authorization: Bearer <key>`. Settings, API also shows examples and the latest
 requests with their answers (`ui_open_settings` with section api).
+
+### Acting projects (optional)
+
+Read `project_get` first. If available, `project_performance_status` reports the saved revision, assignment
+modes, number of style revisions and retained take QC without a private recording or editor grant. Keep
+`performance` and `reading_revisions` unchanged in ordinary edits. A conflict means reread, not remove fields.
+A performance candidate is not a legacy take to activate, pin or approve. Use the studio window for an explicit
+human choice after listening. No microphone, consent, disclosure, publication or background acceptance via MCP.
