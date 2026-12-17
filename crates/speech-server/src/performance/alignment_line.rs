@@ -317,6 +317,40 @@ impl Comparison {
         Ok((left, right))
     }
 
+    /// Read-only observation between the exact components of a protected
+    /// compound. This never grants an authored pause boundary or allowance.
+    pub(crate) fn observe_compound_words(&self, after: u32, compound: Span) -> Option<[[f64; 2]; 2]> {
+        if !self.exact() || self.protected_pause_seams.binary_search(&after).is_err() {
+            return None;
+        }
+        let mut ends = self.changes.iter().enumerate()
+            .filter(|(_, c)| c.source.is_some_and(|s| s[1] == after));
+        let (i, left) = ends.next()?;
+        if ends.next().is_some() {
+            return None;
+        }
+        let right = self.changes.get(i + 1)?;
+        let [left_from, _] = left.source?;
+        let [right_from, right_to] = right.source?;
+        if left_from < compound[0] || right_from != after.checked_add(1)? || right_to > compound[1] {
+            return None;
+        }
+        self.observed_adjacent(left.word?, right.word?)
+    }
+
+    /// Punctuation is a separate observation at a permitted lexical edge.
+    pub(crate) fn observe_punctuation_words(&self, after: u32) -> Option<[[f64; 2]; 2]> {
+        let (left, right) = self.gap_words(after).ok()?;
+        self.observed_adjacent(left, right)
+    }
+
+    fn observed_adjacent(&self, left: usize, right: usize) -> Option<[[f64; 2]; 2]> {
+        if left.checked_add(1)? != right {
+            return None;
+        }
+        Some([*self.times.get(left)?, *self.times.get(right)?])
+    }
+
     /// A timing allowance can change only one actual adjacent ASR word gap.
     pub(crate) fn adjacent_gap_index(&self, after: u32) -> Result<usize, Status> {
         let (left, right) = self.gap_words(after)?;

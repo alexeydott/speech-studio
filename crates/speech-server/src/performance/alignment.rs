@@ -30,6 +30,7 @@ pub struct Projection {
     pub map: RangeMap,
     boundaries: Vec<bool>,
     protected_pause_seams: Vec<u32>,
+    pub(crate) protected_compounds: Vec<ProtectedCompound>,
 }
 
 static ATOM: LazyLock<Regex> = LazyLock::new(|| {
@@ -46,23 +47,32 @@ static RU_HYPHENATED: LazyLock<Regex> = LazyLock::new(|| {
         .expect("hyphenated Russian reading")
 });
 
-fn protected_pause_seams(text: &str, ru: bool) -> Vec<u32> {
-    let mut seams = Vec::new();
+#[derive(Debug)]
+pub(crate) struct ProtectedCompound {
+    pub(crate) source: Span,
+    pub(crate) seams: Vec<u32>,
+}
+
+fn protected_compounds(text: &str, ru: bool) -> Vec<ProtectedCompound> {
+    let mut compounds = Vec::new();
     if !ru {
-        return seams;
+        return compounds;
     }
     let (mut byte, mut scalar) = (0, 0);
     for m in RU_HYPHENATED.find_iter(text) {
         scalar += len(&text[byte..m.start()]);
+        let start = scalar;
+        let mut seams = Vec::new();
         for ch in m.as_str().chars() {
             if matches!(ch, '-' | '\u{2010}' | '\u{2011}' | '\u{00ad}') {
-                seams.extend([scalar, scalar + 1]);
+                seams.push(scalar);
             }
             scalar += 1;
         }
         byte = m.end();
+        compounds.push(ProtectedCompound { source: [start, scalar], seams });
     }
-    seams
+    compounds
 }
 
 fn boundaries(text: &str, ru: bool) -> Vec<bool> {
@@ -443,6 +453,10 @@ impl Projection {
                 boundaries[step.src[0] as usize + 1..step.src[1] as usize].fill(false);
             }
         }
+        let protected_compounds = protected_compounds(source, ru);
+        let protected_pause_seams = protected_compounds.iter()
+            .flat_map(|compound| compound.seams.iter().flat_map(|&after| [after, after + 1]))
+            .collect();
         Ok(Self {
             source: source.into(),
             normalized: n.into(),
@@ -455,7 +469,8 @@ impl Projection {
                 ue,
             },
             boundaries,
-            protected_pause_seams: protected_pause_seams(source, ru),
+            protected_pause_seams,
+            protected_compounds,
         })
     }
 
