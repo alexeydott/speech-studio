@@ -7,7 +7,7 @@ use super::{
 };
 use crate::performance::{
     scenes::{self, ChapterInput, Link},
-    types::{digest, Mode, PerformancePlan, Qc, Route, Status, TakePerformance},
+    types::{digest, BlockBinding, Mode, PerformancePlan, Qc, Route, Status, TakePerformance},
 };
 use serde::Serialize;
 use std::{
@@ -74,6 +74,7 @@ pub(crate) struct Batch {
 /// input. A loss, paid call count or compile status is not supplied by the UI.
 pub(crate) struct Goal<'a> {
     pub plan: &'a PerformancePlan,
+    pub binding: &'a BlockBinding,
     pub cost: u32,
 }
 pub(crate) struct Next<'a> {
@@ -272,6 +273,14 @@ fn prepared<'a>(
             reason.into()
         } else if let Some(g) = goals.get(line.id) {
             let binding = bindings[line.id];
+            let mut authorized = binding.clone();
+            if let (Some(original), Some(prepared)) = (&mut authorized.reading, &g.binding.reading)
+            {
+                original.prepared_digest = prepared.prepared_digest.clone();
+            }
+            if &authorized != g.binding {
+                return Err(Status::Stale);
+            }
             if g.plan.snapshot.project_id != input.project
                 || g.plan.snapshot.block_id != line.id
                 || g.plan.snapshot.revision != input.revision
@@ -465,7 +474,14 @@ mod tests {
         resume: Option<&str>,
         verify: impl FnMut(&Take) -> Option<String>,
     ) -> Result<Batch, scene_persistence::SceneError> {
-        let goals = BTreeMap::from([("b3", Goal { plan, cost: 1 })]);
+        let goals = BTreeMap::from([(
+            "b3",
+            Goal {
+                plan,
+                binding: &p.performance.as_ref().unwrap().bindings.as_ref().unwrap()[0],
+                cost: 1,
+            },
+        )]);
         scene_persistence::read(p, "pid", "chapter", rev, |input| {
             prepared(input, p, selected, resume, &goals, verify)
         })
