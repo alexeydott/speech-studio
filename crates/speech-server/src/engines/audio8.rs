@@ -99,7 +99,7 @@ impl Model {
     }
 
     /// Synthesize a phrase from a voice reference and deliver its audio as it arrives.
-    pub fn speak(&self, text: &str, lang: &str, reference: Option<&Path>, reference_text: Option<&str>, mut options: Map<String, Value>, piece: &mut dyn FnMut(&[f32])) -> Result<Vec<f32>, String> {
+    pub(super) fn speak(&self, policy: acpp::Attempts, text: &str, lang: &str, reference: Option<&Path>, reference_text: Option<&str>, mut options: Map<String, Value>, piece: &mut dyn FnMut(&[f32])) -> Result<Vec<f32>, String> {
         let reference = reference.ok_or_else(|| t!("render-audio8-needs-voice"))?;
         let token = Arc::new(AtomicBool::new(false));
         *self.cancel.lock().unwrap_or_else(|p| p.into_inner()) = token.clone();
@@ -127,7 +127,7 @@ impl Model {
                     let mut emit = |samples: &[f32]| {
                         if tx.send(SpeechEvent::Audio(samples.to_vec())).is_ok() { Flow::Continue } else { Flow::Stop }
                     };
-                    Self::ask_stream(&server, &request, &cancel, &mut emit)?;
+                    Self::ask_stream(policy, &server, &request, &cancel, &mut emit)?;
                 } else {
                     let url = format!("{}/v1/audio/speech", acpp::loopback_base(&server)?);
                     let mut body = serde_json::json!({
@@ -136,7 +136,7 @@ impl Model {
                     });
                     if let Some(reference_text) = request.reference_text { body["reference_text"] = reference_text.into(); }
                     if let Some(language) = request.language { body["language"] = language.into(); }
-                    let mut samples = Self::ask_wav(&server, &url, &body, &cancel)?;
+                    let mut samples = Self::ask_wav(policy, &server, &url, &body, &cancel)?;
                     samples.truncate(spoken(samples.len(), rate));
                     let _ = tx.send(SpeechEvent::Audio(samples));
                 }
@@ -162,7 +162,7 @@ impl Model {
         }
     }
 
-    fn ask_stream(server: &Server, request: &SpeechRequest, cancel: &AtomicBool, emit: &mut dyn FnMut(&[f32]) -> Flow) -> Result<(), String> {
+    fn ask_stream(policy: acpp::Attempts, server: &Server, request: &SpeechRequest, cancel: &AtomicBool, emit: &mut dyn FnMut(&[f32]) -> Flow) -> Result<(), String> {
         let mut attempt = 1;
         loop {
             if cancel.load(Ordering::SeqCst) {
@@ -175,7 +175,7 @@ impl Model {
             });
             match result {
                 Ok(_) => return Ok(()),
-                Err(AcppError::Io(ref error)) if !emitted && attempt < ATTEMPTS && !cancel.load(Ordering::SeqCst) && server.check_alive().is_ok() => {
+                Err(AcppError::Io(ref error)) if !emitted && !policy.exhausted(attempt, ATTEMPTS) && !cancel.load(Ordering::SeqCst) && server.check_alive().is_ok() => {
                     tracing::warn!("audiocpp_server dropped the Audio8 stream before its first piece ({error}); attempt {attempt} of {ATTEMPTS}");
                 }
                 Err(error) => return Err(crate::engines::acpp::localize(&error)),
@@ -184,7 +184,7 @@ impl Model {
         }
     }
 
-    fn ask_wav(server: &Server, url: &str, body: &Value, cancel: &AtomicBool) -> Result<Vec<f32>, String> {
+    fn ask_wav(policy: acpp::Attempts, server: &Server, url: &str, body: &Value, cancel: &AtomicBool) -> Result<Vec<f32>, String> {
         let mut attempt = 1;
         loop {
             if cancel.load(Ordering::SeqCst) {
@@ -193,7 +193,7 @@ impl Model {
             match acpp::request_wav(url, body, PHRASE_TIMEOUT, cancel) {
                 Err(e) if e == crate::jobs::CANCELLED => return Err(e),
                 Ok(samples) => return Ok(samples),
-                Err(e) if attempt >= ATTEMPTS || server.check_alive().is_err() => return Err(e),
+                Err(e) if policy.exhausted(attempt, ATTEMPTS) || server.check_alive().is_err() => return Err(e),
                 Err(e) => tracing::warn!("audiocpp_server Audio8 WAV request failed ({e}); attempt {attempt} of {ATTEMPTS}"),
             }
             attempt += 1;

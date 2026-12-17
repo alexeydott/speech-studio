@@ -38,7 +38,7 @@ pub fn installed(models_root: &Path) -> bool {
 
 /// The options the engine takes: the sampling of the studio's request is not VoxCPM2's (temperature and top-k would be
 /// refused as unknown), so only what the model spec names is sent, with its own flow-matching defaults.
-pub fn request_options(requested: &Map<String, Value>, clone_with_text: bool) -> Map<String, Value> {
+fn request_options(requested: &Map<String, Value>, clone_with_text: bool, policy: acpp::Attempts) -> Map<String, Value> {
     let mut out = Map::new();
     if let Some(seed) = requested.get("seed") {
         out.insert("seed".into(), seed.clone());
@@ -48,7 +48,7 @@ pub fn request_options(requested: &Map<String, Value>, clone_with_text: bool) ->
     }
     out.insert("num_inference_steps".into(), serde_json::json!(10));
     out.insert("guidance_scale".into(), serde_json::json!(2.0));
-    out.insert("retry_badcase".into(), serde_json::json!(true));
+    out.insert("retry_badcase".into(), serde_json::json!(policy == acpp::Attempts::Legacy));
     if clone_with_text {
         out.insert("ultimate_clone".into(), serde_json::json!(true));
     }
@@ -101,7 +101,7 @@ impl Model {
     /// One phrase, the whole audio in the answer, every piece handed to `piece` once it is ready. With a reference WAV
     /// and its transcript the model clones that voice (the reference as the continuation prompt, its best mode). A
     /// phrase the engine dropped is asked once more, as a restart would only reload the same weights.
-    pub fn speak(&self, text: &str, lang: &str, reference: Option<&Path>, reference_text: Option<&str>, options: Map<String, Value>, piece: &mut dyn FnMut(&[f32])) -> Result<Vec<f32>, String> {
+    pub(super) fn speak(&self, policy: acpp::Attempts, text: &str, lang: &str, reference: Option<&Path>, reference_text: Option<&str>, options: Map<String, Value>, piece: &mut dyn FnMut(&[f32])) -> Result<Vec<f32>, String> {
         if reference.is_none() {
             return Err(t!("render-voxcpm-needs-voice"));
         }
@@ -124,7 +124,7 @@ impl Model {
         if let Some(lang) = Some(lang).filter(|l| !l.is_empty() && *l != "auto") {
             body["language"] = serde_json::json!(lang);
         }
-        body["options"] = Value::Object(request_options(&options, told.is_some()));
+        body["options"] = Value::Object(request_options(&options, told.is_some(), policy));
         let url = format!("{}/v1/audio/speech", acpp::loopback_base(&server)?);
         let mut attempt = 0;
         loop {
@@ -140,7 +140,7 @@ impl Model {
                 }
                 Err(e) => {
                     tracing::warn!("audiocpp_server dropped the VoxCPM2 phrase ({e}); attempt {attempt} of {ATTEMPTS}");
-                    if attempt >= ATTEMPTS || server.check_alive().is_err() {
+                    if policy.exhausted(attempt, ATTEMPTS) || server.check_alive().is_err() {
                         return Err(e);
                     }
                 }
@@ -194,14 +194,18 @@ mod tests {
         let requested = serde_json::json!({
             "temperature": 1.0, "top_k": 50, "top_p": 0.95, "max_tokens": 0, "seed": 7, "allow_incomplete_generation": true,
         });
-        let opts = request_options(requested.as_object().unwrap(), false);
+        let opts = request_options(requested.as_object().unwrap(), false, super::acpp::Attempts::Legacy);
+        assert_eq!(opts["retry_badcase"], true);
+        let single = request_options(requested.as_object().unwrap(), true, super::acpp::Attempts::Once);
+        assert_eq!(single["retry_badcase"], false);
+        assert_eq!(single["ultimate_clone"], true);
         assert_eq!(opts.get("seed"), Some(&serde_json::json!(7)));
         assert_eq!(opts.get("num_inference_steps"), Some(&serde_json::json!(10)));
         assert_eq!(opts.get("guidance_scale"), Some(&serde_json::json!(2.0)));
         assert!(!opts.contains_key("temperature") && !opts.contains_key("top_k"), "VoxCPM2 refuses the studio's sampling");
         assert!(!opts.contains_key("max_tokens"), "zero asks the model's own length");
         assert!(!opts.contains_key("ultimate_clone"), "no transcript, no ultimate clone");
-        let cloned = request_options(requested.as_object().unwrap(), true);
+        let cloned = request_options(requested.as_object().unwrap(), true, super::acpp::Attempts::Legacy);
         assert_eq!(cloned.get("ultimate_clone"), Some(&serde_json::json!(true)));
     }
 }

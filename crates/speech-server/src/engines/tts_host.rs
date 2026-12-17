@@ -778,6 +778,7 @@ pub struct Request<'a> {
 
 /// One attempt at a phrase, owned by the guarded synthesis thread.
 struct Call {
+    policy: super::acpp::Attempts,
     text: String,
     lang: String,
     ref_wav: Option<PathBuf>,
@@ -812,7 +813,7 @@ fn run_guarded(engine: &Tts, call: Call, timeout: Duration, live: Option<Arc<cra
                 return;
             }
         }
-        let Call { text: t, lang, ref_wav: rw, ref_text: rt, preset, instruct, opts: op, drama: dp, max_tokens, steps, speed, seed } = call;
+        let Call { policy, text: t, lang, ref_wav: rw, ref_text: rt, preset, instruct, opts: op, drama: dp, max_tokens, steps, speed, seed } = call;
         // an engine that does not stream gives the window the whole take once it is done
         let mut streamed = false;
         let r = match (&eng, rw) {
@@ -820,7 +821,7 @@ fn run_guarded(engine: &Tts, call: Call, timeout: Duration, live: Option<Arc<cra
                 streamed = live.is_some();
                 let sr = e.sample_rate();
                 serde_json::from_str::<serde_json::Map<String, Value>>(&op).map_err(|e| e.to_string()).and_then(|opts| {
-                    e.speak(&t, rw.as_deref(), rt.as_deref(), opts, &mut |piece| {
+                    e.speak_bounded(policy, &t, rw.as_deref(), rt.as_deref(), opts, &mut |piece| {
                         if let Some(phrase) = &live {
                             phrase.chunk(piece, sr);
                         }
@@ -836,7 +837,7 @@ fn run_guarded(engine: &Tts, call: Call, timeout: Duration, live: Option<Arc<cra
                 streamed = live.is_some();
                 let sr = e.sample_rate();
                 serde_json::from_str::<serde_json::Map<String, Value>>(&op).map_err(|e| e.to_string()).and_then(|opts| {
-                    e.speak(&t, &lang, rw.as_deref(), rt.as_deref(), opts, &mut |piece| {
+                    e.speak(policy, &t, &lang, rw.as_deref(), rt.as_deref(), opts, &mut |piece| {
                         if let Some(phrase) = &live {
                             phrase.chunk(piece, sr);
                         }
@@ -848,7 +849,7 @@ fn run_guarded(engine: &Tts, call: Call, timeout: Duration, live: Option<Arc<cra
                 streamed = live.is_some();
                 let sr = e.sample_rate();
                 serde_json::from_str::<serde_json::Map<String, Value>>(&op).map_err(|e| e.to_string()).and_then(|opts| {
-                    e.speak(&t, &lang, rw.as_deref(), rt.as_deref(), opts, &mut |piece| {
+                    e.speak(policy, &t, &lang, rw.as_deref(), rt.as_deref(), opts, &mut |piece| {
                         if let Some(phrase) = &live {
                             phrase.chunk(piece, sr);
                         }
@@ -1041,6 +1042,15 @@ fn note_pace(engine: &str, expected: f64, took: Duration, finished: bool) {
 /// дефолтах движка: на совсем низкой температуре движок уходит за конец фразы каждый раз. Фраза, которая звучит вслух
 /// по мере синтеза (агент говорит), — одна попытка, принятая и с дефектом: её уже услышали, повтор прозвучал бы второй раз.
 pub fn synth(engine: &Tts, req: &Request) -> Result<Synth, String> {
+    synth_bounded(engine, req, super::acpp::Attempts::Legacy)
+}
+
+/// One metered phrase, including the transport and model-side bad-case loops.
+pub(crate) fn synth_once(engine: &Tts, req: &Request) -> Result<Synth, String> {
+    synth_bounded(engine, req, super::acpp::Attempts::Once)
+}
+
+fn synth_bounded(engine: &Tts, req: &Request, policy: super::acpp::Attempts) -> Result<Synth, String> {
     req.params.checked()?;
     if matches!(engine, Tts::Drama(_)) && DramaWorkerLease::is_stuck(&DRAMA_WORKERS) {
         return Err(drama_previous_call_error());
@@ -1053,7 +1063,7 @@ pub fn synth(engine: &Tts, req: &Request) -> Result<Synth, String> {
     let cap = if req.params.max_tokens > 0 { req.params.max_tokens as usize } else { token_cap(chars, pace_lang(req.text, req.lang)) as usize };
     let fixed = req.params.seed_mode != "random";
     let aloud = played_aloud(&req.live);
-    let tries = if fixed || aloud { 1 } else { 3 };
+    let tries = if fixed || aloud || policy == super::acpp::Attempts::Once { 1 } else { 3 };
     let mut defects = Vec::new();
     let mut kept: Option<(u8, Synth)> = None;
     // where this phrase starts: a dropped attempt is taken back to it, not the whole block's phrase, which may have the
@@ -1074,6 +1084,7 @@ pub fn synth(engine: &Tts, req: &Request) -> Result<Synth, String> {
         })
         .to_string();
         let call = Call {
+            policy,
             text: prompt.clone(),
             lang: req.lang.to_string(),
             ref_wav: req.ref_wav.map(Path::to_path_buf),

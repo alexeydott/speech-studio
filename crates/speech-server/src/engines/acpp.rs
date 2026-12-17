@@ -655,9 +655,34 @@ fn after_drop(heard: usize, aloud: bool) -> AfterDrop {
     }
 }
 
+/// Local admission policy; never populated from model request options.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Attempts {
+    Legacy,
+    Once,
+}
+
+impl Attempts {
+    pub(super) fn exhausted(self, attempted: usize, normal: usize) -> bool {
+        self == Self::Once || attempted >= normal
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn stream_phrase(
+    ask: impl FnMut(&mut dyn FnMut(&[f32])) -> Result<(), String>,
+    again: impl FnMut() -> Result<(), String>,
+    alive: impl FnMut() -> Result<(), String>,
+    aloud: bool,
+    rewind: &dyn Fn(),
+) -> Result<Vec<f32>, String> {
+    stream_bounded(Attempts::Legacy, ask, again, alive, aloud, rewind)
+}
+
 /// Retries a phrase dropped by audio.cpp. A render can rewind pieces already queued; a live player cannot safely hear
 /// the same prefix again, so it gives up once any samples reached it.
-pub(crate) fn stream_phrase(
+fn stream_bounded(
+    policy: Attempts,
     mut ask: impl FnMut(&mut dyn FnMut(&[f32])) -> Result<(), String>,
     mut again: impl FnMut() -> Result<(), String>,
     mut alive: impl FnMut() -> Result<(), String>,
@@ -673,7 +698,7 @@ pub(crate) fn stream_phrase(
             Ok(()) => return Ok(all),
             Err(error) => error,
         };
-        if dropped == crate::jobs::CANCELLED {
+        if dropped == crate::jobs::CANCELLED || policy == Attempts::Once {
             return Err(dropped);
         }
         let heard = all.len();
@@ -742,7 +767,12 @@ impl Higgs {
     /// pieces it already gave are taken back with `rewind` first, or the consumer's player would sound the prefix twice,
     /// and a server that ended is started again. A phrase played aloud as it comes is given up instead once a piece of
     /// it reached a live player: it has heard that prefix, and a second take would say the phrase again over it.
+    #[cfg(test)]
     pub fn speak(&self, text: &str, reference: Option<&Path>, reference_text: Option<&str>, options: Map<String, Value>, piece: &mut dyn FnMut(&[f32]), aloud: bool, rewind: &dyn Fn()) -> Result<Vec<f32>, String> {
+        self.speak_bounded(Attempts::Legacy, text, reference, reference_text, options, piece, aloud, rewind)
+    }
+
+    pub(super) fn speak_bounded(&self, policy: Attempts, text: &str, reference: Option<&Path>, reference_text: Option<&str>, options: Map<String, Value>, piece: &mut dyn FnMut(&[f32]), aloud: bool, rewind: &dyn Fn()) -> Result<Vec<f32>, String> {
         self.cancel.store(false, Ordering::SeqCst);
         // A cancel that arrives while the gate is held by someone else must not be thrown away when the gate opens.
         let speaking = one_at_a_time_or_cancel(backend_key(self.backend()), &self.cancel)?;
@@ -768,13 +798,30 @@ impl Higgs {
         };
         let mut again = || connection.under_gate(&speaking).map(|_| ());
         let mut alive = || connection.bound().check_alive().map_err(|e| localize(&e));
-        stream_phrase(&mut ask, &mut again, &mut alive, aloud, rewind)
+        stream_bounded(policy, &mut ask, &mut again, &mut alive, aloud, rewind)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{out_of_memory, VOXCPM2, UnloadClass};
+
+    #[test]
+    fn a_metered_request_never_replays_a_dropped_phrase() {
+        for partial in [false, true] {
+            let mut calls = 0;
+            let err = super::stream_bounded(
+                super::Attempts::Once,
+                |piece| {
+                    calls += 1;
+                    if partial { piece(&[0.1]); }
+                    Err("transport failed".into())
+                },
+                || panic!("reopened"), || panic!("probed for retry"), false, &|| panic!("replayed"),
+            ).unwrap_err();
+            assert_eq!((calls, err.as_str()), (1, "transport failed"));
+        }
+    }
 
     #[test]
     fn smart_turn_does_not_wait_for_its_own_live_asr_phrase() {

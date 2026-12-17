@@ -29,7 +29,7 @@ pub(super) fn native(
         }
     }
     crate::jobs::check_cancelled()?;
-    tts_host::synth(&engine, req)
+    tts_host::synth_once(&engine, req)
 }
 
 pub(super) fn synth(
