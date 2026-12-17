@@ -103,6 +103,7 @@ pub struct Input<'a> {
     pub route: Route,
     pub engine: &'a str,
     pub version: &'a str,
+    pub base_speed: f64,
     pub kind: VoiceKind,
     pub voice: &'a str,
     pub synthesis: Evidence,
@@ -375,7 +376,7 @@ struct Resolved<'a> {
     revision: Option<&'a str>,
     intent: Option<&'a str>,
     intensity: Option<f64>,
-    axes: BTreeMap<String, (f64, usize)>,
+    axes: BTreeMap<String, (f64, usize, bool)>,
     focus: &'a [Focus],
     pauses: &'a [Pause],
     sample: Option<&'a SampleRef>,
@@ -418,9 +419,9 @@ fn resolve<'a>(req: &Input<'a>, plan: &mut PerformancePlan) -> Result<Resolved<'
             }
             state.revision = Some(id);
             for (axis, f) in &rev.features {
-                if axis == "pace_ratio"
-                    && rev.analyzer_version == "acting-relative-rhythm-v1"
-                    && rev.sample_lang != req.snapshot.language_plan.speech_lang.effective
+                let relative = axis == "pace_ratio"
+                    && rev.analyzer_version == "acting-relative-rhythm-v1";
+                if relative && rev.sample_lang != req.snapshot.language_plan.speech_lang.effective
                 {
                     loss(plan, axis, "manual", "pace_requires_language_calibration");
                     continue;
@@ -431,7 +432,7 @@ fn resolve<'a>(req: &Input<'a>, plan: &mut PerformancePlan) -> Result<Resolved<'
                 }
                 state
                     .axes
-                    .insert(axis.clone(), (f.low * 0.5 + f.high * 0.5, i));
+                    .insert(axis.clone(), (f.low * 0.5 + f.high * 0.5, i, relative));
             }
         }
         state.intent = b.intent.as_deref().or(state.intent);
@@ -444,7 +445,7 @@ fn resolve<'a>(req: &Input<'a>, plan: &mut PerformancePlan) -> Result<Resolved<'
             state.pauses = pauses
         }
         for (name, target) in b.axes.iter().flatten() {
-            state.axes.insert(name.clone(), (*target, i));
+            state.axes.insert(name.clone(), (*target, i, false));
         }
     }
     plan.constraints.sort();
@@ -575,7 +576,7 @@ fn controls(
                 }
             }
         }
-        for (axis, &(target, layer)) in &state.axes {
+        for (axis, &(target, layer, relative)) in &state.axes {
             if axis.starts_with("pause:")
                 || axis.starts_with("focus:")
                 || matches!(
@@ -602,7 +603,12 @@ fn controls(
                 .get(axis)
                 .copied()
                 .unwrap_or(if tempo { 1. } else { 0. });
-            let x = if tempo {
+            let x = if relative {
+                if !req.base_speed.is_finite() || req.base_speed <= 0. || target <= 0. {
+                    return Err(error(Invalid, UnsupportedMode));
+                }
+                req.base_speed * target.powf(alpha)
+            } else if tempo {
                 if base <= 0. || target <= 0. {
                     return Err(error(Invalid, UnsupportedMode));
                 }

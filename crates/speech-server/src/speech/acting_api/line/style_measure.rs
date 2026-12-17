@@ -19,6 +19,7 @@ struct Key {
 pub(super) struct Neutral {
     key: Key,
     audio: String,
+    reviewed_pcm: blake3::Hash,
     sample_id: String,
     rhythm: ReviewedRhythm,
 }
@@ -27,7 +28,7 @@ fn unavailable() -> Error {
     Error::Sample("style_rhythm_unverified".into())
 }
 
-fn observations(r: &Review, wav: &[u8]) -> Result<(Key, ReviewedRhythm), Error> {
+fn observations(r: &Review, wav: &[u8]) -> Result<(Key, ReviewedRhythm, blake3::Hash), Error> {
     let c = r.comparison()?;
     if !c.exact() {
         return Err(unavailable());
@@ -80,9 +81,20 @@ fn observations(r: &Review, wav: &[u8]) -> Result<(Key, ReviewedRhythm), Error> 
     let reader = hound::WavReader::new(std::io::Cursor::new(cut_wav)).map_err(|_| unavailable())?;
     let pcm = reader
         .into_samples::<i16>()
-        .map(|x| x.map(|x| f32::from(x) / 32768.))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| unavailable())?;
+    // Capture identity covers the full upload. Also recognize identical
+    // reviewed audio in a different upload; zero edge padding is not evidence
+    // of a separate performance. Keep this digest only in the scoped editor.
+    let pcm_start = pcm.iter().position(|&x| x != 0).ok_or_else(unavailable)?;
+    let pcm_end = pcm.iter().rposition(|&x| x != 0).ok_or_else(unavailable)?;
+    let mut hash = blake3::Hasher::new();
+    hash.update(&a.sample_rate.to_le_bytes());
+    for x in &pcm[pcm_start..=pcm_end] {
+        hash.update(&x.to_le_bytes());
+    }
+    let reviewed_pcm = hash.finalize();
+    let pcm: Vec<_> = pcm.into_iter().map(|x| f32::from(x) / 32768.).collect();
     let acoustics = features::analyze_rhythm(&pcm, a.sample_rate).map_err(|_| unavailable())?;
     let mut units = Vec::with_capacity(groups.len());
     for (_, index) in &groups {
@@ -109,6 +121,7 @@ fn observations(r: &Review, wav: &[u8]) -> Result<(Key, ReviewedRhythm), Error> 
             groups: hash.to_hex().to_string(),
         },
         rhythm,
+        reviewed_pcm,
     ))
 }
 
@@ -156,13 +169,14 @@ pub(super) fn dispatch(
     )?;
     let p = current(st, s)?;
     let (sample, _) = prove(r, &now, &p, s, &wav)?;
-    let (key, rhythm) = observations(r, &wav)?;
+    let (key, rhythm, reviewed_pcm) = observations(r, &wav)?;
     e.check()?;
     current(st, s)?;
     if mode == "neutral" {
         state.neutral_rhythm = Some(Neutral {
             key,
             audio: sample.audio.hash,
+            reviewed_pcm,
             sample_id: sample.id,
             rhythm,
         });
@@ -171,6 +185,7 @@ pub(super) fn dispatch(
     let neutral = state.neutral_rhythm.as_ref().ok_or_else(unavailable)?;
     if !neutral.key.compatible(&key)
         || neutral.audio == sample.audio.hash
+        || neutral.reviewed_pcm == reviewed_pcm
         || neutral.sample_id == sample.id
     {
         return Err(unavailable());
@@ -329,17 +344,18 @@ mod tests {
             owner: editor.nonce,
             expected_revision: rev,
         };
-        let capture = |long: bool, wrong_word: bool| {
-            let reading = source(&st, &s, &bid, "ru@1", None)
+        let capture = |s: &Scope, long: bool, wrong_word: bool, pad: u32, keep_pad: bool| {
+            let rev = s.expected_revision;
+            let reading = source(&st, s, &bid, "ru@1", None)
                 .unwrap()
                 .seed
                 .reading
                 .selected;
             let end = if long { 24000 } else { 16000 };
             let second = if long { 11840 } else { 8000 };
-            let mono: Vec<_> = (0..end)
+            let mono: Vec<_> = (0..end + pad)
                 .map(|i| {
-                    if (4800..second).contains(&i) {
+                    if (4800..second).contains(&i) || i >= end {
                         0.
                     } else {
                         (i as f32 * 0.13).sin() * 0.2
@@ -358,13 +374,13 @@ mod tests {
             let sample = editor
                 .capture
                 .confirm(
-                    &s,
+                    s,
                     &asset.asset_id,
-                    [0, end],
+                    [0, if keep_pad { end + pad } else { end }],
                     true,
                     |sample, wav, signal| {
                         editor.replace_capture_draft(
-                            &s,
+                            s,
                             Draft {
                                 target: Some(bid.clone()),
                                 revision: rev,
@@ -383,7 +399,7 @@ mod tests {
                 current: Arc::new(AtomicBool::new(true)),
                 id: id.clone(),
                 rev,
-                src: source(&st, &s, &bid, "ru@1", Some("ru")).unwrap(),
+                src: source(&st, s, &bid, "ru@1", Some("ru")).unwrap(),
                 sample,
                 retained: false,
                 text: text.to_owned(),
@@ -405,16 +421,34 @@ mod tests {
             })
         };
         let call = |v| super::super::dispatch(&st, &editor, &s, "line/style-measure", &v);
-        let neutral = capture(false, false);
+        let neutral = capture(&s, false, false, 0, false);
         assert!(call(req(&neutral, "neutral", false)).is_err());
         assert_eq!(
             call(req(&neutral, "neutral", true)).unwrap()["status"],
             "neutral_ready"
         );
         assert!(call(req(&neutral, "demonstrated", true)).is_err());
-        let bad = capture(true, true);
+        for (pad, keep_pad) in [(320, false), (640, true)] {
+            let padded = capture(&s, false, false, pad, keep_pad);
+            {
+                let state = editor.line.lock().unwrap();
+                let r = state.review.as_ref().unwrap();
+                let neutral = state.neutral_rhythm.as_ref().unwrap();
+                let wav = r.verified_audio(&st, &editor, &s).unwrap();
+                let (key, _, reviewed_pcm) = observations(r, &wav).unwrap();
+                assert_ne!(r.sample.audio.hash, neutral.audio);
+                assert_ne!(r.sample.id, neutral.sample_id);
+                assert!(neutral.key.compatible(&key));
+                assert_eq!(reviewed_pcm, neutral.reviewed_pcm);
+            }
+            assert!(matches!(
+                call(req(&padded, "demonstrated", true)),
+                Err(Error::Sample(reason)) if reason == "style_rhythm_unverified"
+            ));
+        }
+        let bad = capture(&s, true, true, 0, false);
         assert!(call(req(&bad, "demonstrated", true)).is_err());
-        let good = capture(true, false);
+        let good = capture(&s, true, false, 0, false);
         let result = call(req(&good, "demonstrated", true)).unwrap();
         assert_eq!(result["status"], "measured");
         assert!((result["analysis"]["fullPaceRatio"].as_f64().unwrap() - 2. / 3.).abs() < 1e-12);
@@ -464,6 +498,7 @@ mod tests {
             "request_id": Uuid::new_v4().to_string(),
             "edit":{"target":"block","mode":"explicit","styleRev":format!("{id}@1"),"unlink":false}});
         let plan = app
+            .clone()
             .oneshot(
                 request("POST", &format!("{base}/plan"))
                     .header("x-acting-nonce", view["nonce"].as_str().unwrap())
@@ -489,5 +524,62 @@ mod tests {
         assert_eq!(observed_rev, rev);
         assert_eq!(saved.settings.voice.as_deref(), Some("fixture"));
         assert!(saved.performance.is_none());
+
+        let post = |op: &str, v: Value| {
+            app.clone().oneshot(
+                request("POST", &format!("{base}/{op}"))
+                    .header("x-acting-nonce", view["nonce"].as_str().unwrap())
+                    .header("content-type", "application/json")
+                    .body(Body::from(v.to_string()))
+                    .unwrap(),
+            )
+        };
+        async fn success(resp: axum::response::Response) -> Value {
+            let status = resp.status();
+            let body = to_bytes(resp.into_body(), 256 * 1024).await.unwrap();
+            assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+            serde_json::from_slice(&body).unwrap()
+        }
+        let mut rev = rev;
+        let mut plan = plan;
+        for pair in 0..2 {
+            let scope = Scope {
+                expected_revision: rev,
+                ..s.clone()
+            };
+            if pair == 1 {
+                let call =
+                    |v| super::super::dispatch(&st, &editor, &scope, "line/style-measure", &v);
+                let neutral = capture(&scope, false, false, 0, false);
+                assert_eq!(
+                    call(req(&neutral, "neutral", true)).unwrap()["status"],
+                    "neutral_ready"
+                );
+                let demonstrated = capture(&scope, true, false, 0, false);
+                let measured = call(req(&demonstrated, "demonstrated", true)).unwrap();
+                plan = success(post("plan", json!({"block":other,"expected_revision":rev,
+                    "request_id":Uuid::new_v4().to_string(),
+                    "edit":{"target":"block","mode":"explicit","styleRev":format!("{}@1",measured["style"]["id"].as_str().unwrap()),"unlink":false}})).await.unwrap()).await;
+            }
+            let asset = editor
+                .draft
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .sample
+                .asset_id
+                .clone()
+                .unwrap();
+            assert!(editor.capture.listen(&scope, &asset).is_ok());
+            let apply = json!({"expected_revision":rev,"request_id":Uuid::new_v4().to_string(),
+                "selected_ids":[other],"plan_id":plan["plan"]["id"],"accepted_losses":plan["plan"]["losses"]});
+            let receipt = success(post("apply", apply.clone()).await.unwrap()).await;
+            assert!(editor.capture.listen(&scope, &asset).is_err());
+            assert_eq!(success(post("apply", apply).await.unwrap()).await, receipt);
+            rev += 1;
+            assert_eq!(receipt["revision"], rev);
+            assert!(receipt["undo_id"].is_string());
+        }
     }
 }

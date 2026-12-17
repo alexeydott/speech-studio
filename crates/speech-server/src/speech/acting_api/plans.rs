@@ -200,6 +200,7 @@ pub(super) fn apply(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<V
         .as_ref()
         .filter(|(id, _)| id == &request.plan_id)
         .ok_or(Error::Conflict)?;
+    let mut draft = e.draft.lock().map_err(|_| Error::Busy)?;
     let receipt = match pending {
         Pending::Scene(chapter, view) => {
             if !request.accepted_losses.is_empty() {
@@ -214,7 +215,6 @@ pub(super) fn apply(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<V
             if request.accepted_losses != *losses {
                 return Err(Error::Conflict);
             }
-            let draft = e.draft.lock().map_err(|_| Error::Busy)?;
             let material = if let Some(id) = sample {
                 let d = draft
                     .as_ref()
@@ -233,6 +233,8 @@ pub(super) fn apply(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<V
     let id = Uuid::new_v4().simple().to_string();
     plans.pending = None;
     plans.undo = Some((id.clone(), receipt));
-    *e.draft.lock().map_err(|_| Error::Busy)? = None;
+    let old = draft.take();
+    drop(draft);
+    e.release_capture_draft(s, old);
     Ok(json!({"revision":rev+1,"undo_id":id}))
 }

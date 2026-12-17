@@ -74,6 +74,11 @@ struct Draft {
 impl Editor {
     fn replace_capture_draft(&self, scope: &Scope, draft: Draft) -> Result<(), String> {
         let old = self.draft.lock().map_err(|_| "sample_state")?.replace(draft);
+        self.release_capture_draft(scope, old);
+        Ok(())
+    }
+
+    fn release_capture_draft(&self, scope: &Scope, old: Option<Draft>) {
         if let Some(old) = old.filter(|d| d.sample.storage == Storage::Session) {
             if let Some(token) = old.sample.asset_id {
                 // The previous confirmed source is no longer reachable from
@@ -83,7 +88,6 @@ impl Editor {
                 let _ = self.capture.cancel(&old_scope, &token);
             }
         }
-        Ok(())
     }
 
     fn live(&self) -> Result<std::sync::MutexGuard<'_, ()>, Error> {

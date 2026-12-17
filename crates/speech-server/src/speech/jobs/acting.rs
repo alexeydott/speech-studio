@@ -831,6 +831,7 @@ fn preview_impl(
         },
         engine: &engine,
         version: &o.version,
+        base_speed: params.speed,
         kind,
         voice: &voice,
         synthesis: o.evidence,
