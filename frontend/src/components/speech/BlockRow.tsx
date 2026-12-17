@@ -218,7 +218,7 @@ function RetakeNote({ take, busy, onRun }: { take: Take; busy: boolean; onRun: (
   );
 }
 
-export default function BlockRow({ pid, engine, projectEngine, projectLang, speakerEngine, voice, block, index, state, fit, rendering, playing, playingTake, playhead, simple, variants, inheritedParams, tint, stressing, doubts, selected, selecting, open, side, a, found = null, foundHere = false }: {
+export default function BlockRow({ pid, engine, projectEngine, projectLang, speakerEngine, voice, block, index, state, fit, rendering, playing, playingTake, playhead, simple, variants, inheritedParams, tint, stressing, doubts, selected, selecting, open, side, managedTakes, a, found = null, foundHere = false }: {
   /** The project search's pattern, highlighted in the text; foundHere: the block the search last went to. */
   found?: RegExp | null;
   foundHere?: boolean;
@@ -239,6 +239,7 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
   side: HTMLElement | null;
   fit?: "fits" | "tight" | "impossible";
   block: Block;
+  managedTakes?: ReadonlySet<number>;
   stressing: boolean;
   doubts: StressWord[];
   index: number;
@@ -272,6 +273,16 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
     registerRowPanel(block.id, el);
   }, [block.id]);
   const take = activeTake(block);
+  const controlledNumbers = useMemo(() => {
+    const ids = new Set(managedTakes);
+    for (const tk of block.takes) {
+      if (tk.source === "acting" || tk.source === "acting_candidate") ids.add(tk.n);
+    }
+    return ids;
+  }, [block.takes, managedTakes]);
+  const controlledActive = block.active != null && controlledNumbers.has(block.active);
+  const controlledTakes = controlledNumbers.size > 0;
+  const cannotPin = block.active == null || (controlledActive && block.pinned !== block.active);
   const sounding = (playingTake != null ? block.takes.find((tk) => tk.n === playingTake) : null) ?? take;
   const reading = useSpokenWord(playhead, block.text, sounding, playing);
   const caps = useEngines()?.find((e) => e.id === engine);
@@ -311,15 +322,22 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
         </label>
         <label className="text-[11px] text-[var(--color-muted)]">{t("speech.takes")} <Hint text={t("hint.takes")} />
           <div className="mt-1 flex items-center gap-1">
-            <select value={block.active ?? ""} onChange={(e) => a.patch({ active: e.target.value ? Number(e.target.value) : null })} disabled={!block.takes.length} aria-label={t("speech.takes")}
+            <select value={block.active ?? ""} onChange={(e) => {
+              const active = e.target.value ? Number(e.target.value) : null;
+              if (active !== block.active && (active == null || !controlledNumbers.has(active))) a.patch({ active });
+            }} disabled={!block.takes.length} aria-label={t("speech.takes")}
               className="flex-1 min-w-0 bg-[var(--color-surface)] border border-[var(--color-border)] rounded-md px-2 py-1 text-[12px]">
               {!block.takes.length && <option value="">—</option>}
-              {[...block.takes].reverse().map((tk) => <option key={tk.n} value={tk.n}>#{tk.n} · {tk.duration.toFixed(1)}{t("settings.sec")}{tk.qc ? ` · ${t("speech.takeWer", { wer: Math.round(tk.qc.wer * 100) })}` : ""}{tk.n === block.pinned ? ` · ${t("speech.pinned")}` : ""}</option>)}
+              {[...block.takes].reverse().map((tk) => <option key={tk.n} value={tk.n} disabled={tk.n !== block.active && controlledNumbers.has(tk.n)}>#{tk.n} · {tk.duration.toFixed(1)}{t("settings.sec")}{tk.qc ? ` · ${t("speech.takeWer", { wer: Math.round(tk.qc.wer * 100) })}` : ""}{tk.n === block.pinned ? ` · ${t("speech.pinned")}` : ""}</option>)}
             </select>
-            <button onClick={() => a.patch({ pinned: block.pinned === block.active ? null : block.active })} disabled={block.active == null} aria-pressed={block.pinned != null && block.pinned === block.active}
+            <button onClick={() => { if (!cannotPin) a.patch({ pinned: block.pinned === block.active ? null : block.active }); }} disabled={cannotPin} aria-pressed={block.pinned != null && block.pinned === block.active}
               className={`p-1 rounded-md ${block.pinned != null && block.pinned === block.active ? "text-[var(--color-accent)]" : "text-[var(--color-muted)]"} hover:text-[var(--color-text)] disabled:opacity-30`} {...named(t("speech.pinTake"))}><Pin size={13} /></button>
           </div>
         </label>
+        {controlledTakes && <div className="col-span-full text-[11px] text-[var(--color-muted)]">
+          <span>{t(acting ? "review.managedTake" : "review.managedTakeOff")}</span>
+          {simple && <button type="button" className="ml-1 underline" onClick={a.directorReview} disabled={!block.text.trim()}>{t("directorReview.openCompare")}</button>}
+        </div>}
         {variants && caps?.clone !== "none" && <VoiceVariants choices={variants} voice={voice} language={targetReferenceLanguage(block.lang, projectLang)}
           hasOwnReference={!!block.match_previous || !!block.own_ref?.file} needsTranscript={!!caps?.ref_text_required} onSelect={(name) => a.patch({ voice: name })} />}
         {!simple && (
@@ -363,7 +381,7 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
       <div role="radiogroup" aria-label={t("review.title")} className="flex flex-wrap items-center gap-1 text-[11px]">
         <span className="text-[var(--color-muted)] mr-1">{t("review.title")} <Hint text={t("hint.review")} /></span>
         {(["", "approved", "fix"] as const).map((r) => (
-          <button key={r || "none"} role="radio" aria-checked={(block.review ?? "") === r} onClick={() => a.patch({ review: r })}
+          <button key={r || "none"} role="radio" aria-checked={(block.review ?? "") === r} disabled={r === "approved" && controlledActive} onClick={() => { if (r !== "approved" || !controlledActive) a.patch({ review: r }); }}
             className={`px-2 py-0.5 rounded-md border ${(block.review ?? "") === r ? "border-[var(--color-accent)] text-[var(--color-text)]" : "border-[var(--color-border)] text-[var(--color-muted)] hover:text-[var(--color-text)]"}`}>{t(r ? `review.${r}` : "review.none")}</button>
         ))}
       </div>

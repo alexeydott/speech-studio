@@ -2812,6 +2812,9 @@
     "punct_hint": "Palavras e etiquetas ficam: só vírgulas, travessões e pontos onde a fala pausa. O marcado substitui o texto; Desfazer reverte."
   },
   "review": {
+    "managedTake": "As tomadas do Acting passam pela revisão em Direção; não são selecionadas, fixadas nem aprovadas aqui.",
+    "managedTakeOff": "O Acting está desativado. Ative-o para revisar estas tomadas; aqui elas não podem ser selecionadas, fixadas ou aprovadas.",
+    "managedBulk": "A seleção contém uma tomada do Acting. Revise-a em Direção ou selecione apenas tomadas comuns.",
     "title": "Revisão",
     "none": "não revisado",
     "approved": "aprovado",

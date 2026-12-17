@@ -27,6 +27,7 @@ import { comboOf, matches, modalOpen, typingIn, unclaimedDelete, useShortcuts } 
 import { currentUiZoom, menuPlacement } from "../../lib/uiScale";
 import DirectorAsk from "./DirectorAsk";
 import { ActingContext, type AuditionPair } from "../../lib/performance/editor";
+import { managedTake, managedTakeIndex } from "../../lib/performance/managedTake";
 import { useActingSession } from "../../lib/performance/session";
 import DeliveryDialog from "./DeliveryDialog";
 import EnrichDialog, { type EnrichChange, type EnrichMode } from "./EnrichDialog";
@@ -435,6 +436,12 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
   const blocks = useMemo(() => (project ? blockList(project) : []), [project]);
   // id -> flat index, so the block list does not do blocks.indexOf(b) per row (O(n^2) on 5000+ block books)
   const blockIndex = useMemo(() => new Map(blocks.map((b, i) => [b.id, i])), [blocks]);
+  const recordedTakes = project?.performance?.takes;
+  const managedTakesByBlock = useMemo(() => managedTakeIndex(recordedTakes), [recordedTakes]);
+  const managedActiveIn = (ids: string[]) => ids.some((id) => {
+    const b = blocks[blockIndex.get(id) ?? -1];
+    return !!b && managedTake(b, b.active, managedTakesByBlock.get(id));
+  });
   const speakers = useMemo(() => [...new Set(blocks.map((b) => b.speaker).filter(Boolean))], [blocks]);
   const tintOf = (s: string) => SPEAKER_TINTS[Math.max(0, speakers.indexOf(s)) % SPEAKER_TINTS.length];
   const stateOf = (b: Block): BlockState => project?.status?.[b.id]?.state ?? "pending";
@@ -1538,6 +1545,8 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     };
   });
   const markReview = (ids: string[], review: "approved" | "fix") => edit((p) => {
+    const records = managedTakeIndex(p.performance?.takes);
+    if (review === "approved" && blockList(p).some(b => ids.includes(b.id) && managedTake(b, b.active, records.get(b.id)))) return p;
     for (const b of blockList(p)) if (ids.includes(b.id)) {
       b.review = review;
       if (review === "approved") b.approved_take = activeTake(b)?.n ?? null;
@@ -1588,6 +1597,11 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
       const at = locate(p, b.id);
       if (at) {
         const block = p.chapters[at[0]].blocks[at[1]];
+        const records = managedTakeIndex(p.performance?.takes).get(b.id);
+        if ((change.active !== undefined && change.active !== block.active && managedTake(block, change.active, records)) ||
+            (change.pinned !== undefined && change.pinned !== block.pinned && managedTake(block, change.pinned, records)) ||
+            ((change.review === "approved" || change.approved_take !== undefined) &&
+                managedTake(block, change.review === "approved" ? (change.active === undefined ? block.active : change.active) : change.approved_take, records))) return p;
         Object.assign(block, change);
         if (Object.prototype.hasOwnProperty.call(change, "review")) {
           if (change.review === "approved") block.approved_take = activeTake(block)?.n ?? null;
@@ -1699,6 +1713,8 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     return true;
   }
   const menuIdList = menuIds().filter((id) => blockIndex.has(id));
+  const managedSelection = managedActiveIn(selected);
+  const managedMenuSelection = managedActiveIn(menuIdList);
   const menuTarget = menu ? blocks.find((b) => b.id === menu.id) : undefined;
   const deliveryBlock = delivery ? blocks.find((b) => b.id === delivery) : undefined;
   const menuCanVoice = !!menuTarget && menuIdList.some((id) => (project.status?.[id]?.state ?? "pending") !== "skipped");
@@ -1803,7 +1819,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
               {emotions.map((v) => <option key={v} value={v}>{t(`tags.${v}` as "tags.anger", { defaultValue: v })}</option>)}
             </select>
           )}
-          <button title={t("hint.approveSelected")} onClick={() => markReview(selected, "approved")} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[var(--color-border)] text-[12px] hover:border-[var(--color-accent)]">{t("review.approveSelected")}</button>
+          <button title={t(managedSelection ? "review.managedBulk" : "hint.approveSelected")} disabled={managedSelection} onClick={() => markReview(selected, "approved")} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[var(--color-border)] text-[12px] hover:border-[var(--color-accent)]">{t("review.approveSelected")}</button>
           <button title={t("hint.voiceSelected")} onClick={() => void runSynth({ ids: selected, force: true })} disabled={!!job} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[var(--color-accent)] text-[var(--color-on-accent)] text-[12px] font-medium disabled:opacity-40"><Sparkles size={12} />{t("speech.voiceSelected")}</button>
           <button title={t("hint.stressSelected")} onClick={() => void stressBlocks(selected)} className="px-2.5 py-1 rounded-md border border-[var(--color-border)] text-[12px] hover:border-[var(--color-accent)]">{t("speech.stressBlock")}</button>
           <button title={t("hint.spellNumeralsSelected")} onClick={() => void spellNumerals()} disabled={spellingNumerals}
@@ -1945,7 +1961,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
                   const index = blockIndex.get(b.id) ?? 0;
                   const rendering = !!job && runCovers(job, b, stateOf(b));
                   const note = notes[b.id];
-                  const row = () => <BlockRow key={b.id} pid={pid} engine={engineOf(project, b)} projectEngine={project.settings.engine} projectLang={project.settings.lang} speakerEngine={project.cast_engines?.[b.speaker] || null} voice={voiceOf(project, b)} block={b} index={index} state={stateOf(b)} fit={project.status?.[b.id]?.fit} rendering={rendering} playing={playing === b.id} playingTake={playing === b.id ? playingTake : null} playhead={playing === b.id ? audio : undefined} simple={simple} variants={variantsFor(b)} inheritedParams={(project.settings.one_voice ? undefined : project.cast_params?.[b.speaker]) ?? project.settings.params} tint={tintOf(b.speaker)}
+                  const row = () => <BlockRow key={b.id} managedTakes={managedTakesByBlock.get(b.id)} pid={pid} engine={engineOf(project, b)} projectEngine={project.settings.engine} projectLang={project.settings.lang} speakerEngine={project.cast_engines?.[b.speaker] || null} voice={voiceOf(project, b)} block={b} index={index} state={stateOf(b)} fit={project.status?.[b.id]?.fit} rendering={rendering} playing={playing === b.id} playingTake={playing === b.id ? playingTake : null} playhead={playing === b.id ? audio : undefined} simple={simple} variants={variantsFor(b)} inheritedParams={(project.settings.one_voice ? undefined : project.cast_params?.[b.speaker]) ?? project.settings.params} tint={tintOf(b.speaker)}
                     stressing={!!stressing?.includes(b.id)} doubts={note && note.text === b.text ? note.words : []}
                     selected={selected.includes(b.id)} selecting={selected.length > 0} open={panel === b.id} side={wide ? side : null} a={actions(b)}
                     found={found.re} foundHere={found.current === b.id} />;
@@ -2110,7 +2126,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
                 <ArrowLeft size={13} className="-rotate-90" />{t("speech.insertAfter")}
               </button>
               <div className="my-1 border-t border-[var(--color-border)]" />
-              <button role="menuitem" className={menuItem} onClick={() => { setMenu(null); markReview(menuIdList, "approved"); }}>
+              <button role="menuitem" className={menuItem} title={managedMenuSelection ? t("review.managedBulk") : undefined} disabled={managedMenuSelection} onClick={() => { setMenu(null); markReview(menuIdList, "approved"); }}>
                 <Check size={13} />{t("review.approveSelected")}
               </button>
               <button role="menuitem" className={menuItem} onClick={() => { setMenu(null); markReview(menuIdList, "fix"); }}>

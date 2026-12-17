@@ -2812,6 +2812,9 @@
     "punct_hint": "Les mots et les balises restent : seulement des virgules, tirets et points là où la parole marque une pause. Ce que vous gardez remplace le texte ; Annuler le reprend."
   },
   "review": {
+    "managedTake": "Les prises Acting se vérifient dans la régie, sans sélection, épinglage ni approbation ici.",
+    "managedTakeOff": "Acting est désactivé. Activez-le pour vérifier ces prises ; elles ne peuvent pas être sélectionnées, épinglées ou approuvées ici.",
+    "managedBulk": "La sélection comprend une prise Acting. Vérifiez-la dans la régie ou sélectionnez uniquement des prises ordinaires.",
     "title": "Relecture",
     "none": "non relu",
     "approved": "validé",

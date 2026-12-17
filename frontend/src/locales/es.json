@@ -2812,6 +2812,9 @@
     "punct_hint": "Las palabras y etiquetas no cambian: solo comas, rayas y puntos donde el habla hace pausa. Lo marcado reemplaza el texto; Deshacer lo revierte."
   },
   "review": {
+    "managedTake": "Las tomas de Acting se revisan en Dirección; no se seleccionan, fijan ni aprueban aquí.",
+    "managedTakeOff": "Acting está desactivado. Actívalo para revisar estas tomas; aquí no se pueden seleccionar, fijar ni aprobar.",
+    "managedBulk": "La selección incluye una toma de Acting. Revísala en Dirección o selecciona solo tomas normales.",
     "title": "Revisión",
     "none": "sin revisar",
     "approved": "aprobado",

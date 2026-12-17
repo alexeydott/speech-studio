@@ -2812,6 +2812,9 @@
     "punct_hint": "Words and tags stay: only commas, dashes and full stops where speech pauses. The ones you keep replace the blocks' text; Undo takes it back."
   },
   "review": {
+    "managedTake": "Acting takes use the checked Director workflow, not ordinary selection, pinning or approval.",
+    "managedTakeOff": "Acting is off. Enable it for checked review; these takes cannot be selected, pinned or approved here.",
+    "managedBulk": "Selection includes an Acting take. Review it in Director or select only ordinary takes.",
     "title": "Review",
     "none": "not reviewed",
     "approved": "approved",
