@@ -192,13 +192,14 @@ pub(in crate::speech) fn staged_line_pcm(
     if hash_open_take(&mut file, bytes, cancelled)? != expected_hash {
         return Err(DECODE.into());
     }
-    let (samples, rate, admissible) = flac(
+    let (samples, rate, quality) = flac(
         file.try_clone().map_err(|_| DECODE)?,
         bytes,
         take,
         cancelled,
+        Some(expected_hash),
     )?;
-    if !admissible
+    if !quality.acoustic
         || rate != expected_rate
         || samples.len() != expected_frames
         || hash_open_take(&mut file, bytes, cancelled)? != expected_hash
