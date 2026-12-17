@@ -951,7 +951,7 @@ fn fetch_voice_locked(
     if let Err(error) = publish_voice_files(ready.path(), &staged) {
         if error.starts_with("voice_rollback_failed:") {
             // The recovery path in the error must outlive the failed request.
-            ready.keep();
+            let _ = ready.keep();
         }
         return Err(error);
     }
