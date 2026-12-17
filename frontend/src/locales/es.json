@@ -264,6 +264,7 @@
     "confidence": "Confianza",
     "intensity": "Intensidad",
     "intent": "Intención",
+    "confirmRussianIntent": "Confirmo que esta indicación interpretativa está en ruso (Drama 3, solo voz en ruso)",
     "addressee": "Destinatario",
     "focus": "Enfatizar selección",
     "selection": "Selecciona caracteres completos.",

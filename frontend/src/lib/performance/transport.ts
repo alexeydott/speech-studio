@@ -395,8 +395,11 @@ export const actingTransport: ActingTransport = {
         const result = await job<{ style: StyleRevision }>(post(s, "/samples/" + encodeURIComponent(sample) + "/analyze", {}), signal, "analyze");
         return result.style;
       },
-      async preview(edit: StyleEdit, signal, pair) {
-        const result = await send<StylePreview>("/plan", { block, edit, ...(pair ? { variant: "pair", budget: 2 } : {}) }, signal);
+      async preview(edit: StyleEdit, signal, pair, instructionLanguage) {
+        const result = await send<StylePreview>("/plan", {
+          block, edit, ...(pair ? { variant: "pair", budget: 2 } : {}),
+          ...(instructionLanguage ? { instruction_language: instructionLanguage } : {}),
+        }, signal);
         if (protectedBlock) result.canApply = false;
         if ("manual" in result.plan) result.canAudition = false;
         previewed.clear();

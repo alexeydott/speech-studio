@@ -264,6 +264,7 @@
     "confidence": "置信度",
     "intensity": "强度",
     "intent": "意图",
+    "confirmRussianIntent": "我确认这条演绎指令使用俄语（仅限 Drama 3 的俄语语音）",
     "addressee": "对话对象",
     "focus": "强调所选文本",
     "selection": "请选中完整字符。",

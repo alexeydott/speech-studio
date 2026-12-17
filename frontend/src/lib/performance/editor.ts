@@ -57,7 +57,7 @@ export interface ActingScope {
   line?: LineScope;
   openLine?(profile: LineProfile, signal: AbortSignal): Promise<LineScope>;
   analyze(signal: AbortSignal): Promise<StyleRevision>;
-  preview(edit: StyleEdit, signal: AbortSignal, pair?: true): Promise<StylePreview>;
+  preview(edit: StyleEdit, signal: AbortSignal, pair?: true, instructionLanguage?: "ru"): Promise<StylePreview>;
   apply(planId: string, acceptedLosses: string[], signal: AbortSignal): Promise<void>;
   audition(planId: string, acceptedLosses: string[], signal: AbortSignal): Promise<number | AuditionPair>;
 }

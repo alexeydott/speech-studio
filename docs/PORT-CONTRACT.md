@@ -613,6 +613,13 @@ temporary data even after a revision change. No automatic approval, retry or mod
   affected and blocked IDs. /apply takes plan_id, selected_ids and accepted_losses (including empty lists).
   For scenes, selected_ids are scene IDs. To undo that assignment, send undo_id instead, with the current
   revision and a new request ID. No whole-project rollback or implicit audio deletion.
+  For a block's new written Drama 3 intent, an optional local editor
+  `instruction_language: "ru"` confirms the language of that exact cue.
+  The server checks the effective Russian speech language and cue; absent or
+  invalid new confirmation yields a manual, non-auditionable preview. Inherited
+  mode can use a written cue without a recording or measured style. The proof
+  is scoped to this plan and editor lease, not a saved consent, and may not be
+  supplied by MCP, candidate bodies or scene plans.
 * /suggest accepts chapter and block. This explicit, local-only request returns job_id for an analysis job.
   The terminal result contains cue (possibly null). An unavailable local component reports missing_model,
   not a remote fallback. Reviewing a cue never writes a scene, assignment or take.

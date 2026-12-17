@@ -586,7 +586,7 @@ fn envelope<'a>(op: &'a str, v: &Value) -> Result<Option<&'a str>, Error> {
         "samples" => &["asset", "trim", "consent", "target_block"],
         "suggest" => &["chapter", "block"],
         "plan" if v.get("scenes").is_some() => &["chapter", "scenes"],
-        "plan" => &["block", "edit", "variant", "budget"],
+        "plan" => &["block", "edit", "variant", "budget", "instruction_language"],
         "candidate" => &["block", "plan_id", "accepted_losses", "variant", "budget"],
         "apply" if v.get("undo_id").is_some() => &["undo_id"],
         "apply" => &["plan_id", "selected_ids", "accepted_losses"],

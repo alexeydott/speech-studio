@@ -264,6 +264,7 @@
     "confidence": "Confiance",
     "intensity": "Intensité",
     "intent": "Intention",
+    "confirmRussianIntent": "Je confirme que cette consigne d’interprétation est en russe (Drama 3, voix russe uniquement)",
     "addressee": "Destinataire",
     "focus": "Accentuer la sélection",
     "selection": "Sélectionnez des caractères entiers.",

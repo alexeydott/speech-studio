@@ -172,6 +172,14 @@ its only copy in an older build that cannot read the metadata.
    Local component availability, supported controls and audible quality are
    separate questions.
 
+For a written instruction without a recording, keep **Inherited** selected in
+the block editor, type the intent, and confirm that it is in Russian. This
+currently works only for Drama 3 with Russian speech; no sample or new voice is
+needed. Preview must show the instruction as an engine command before you
+audition it. Changing the editor inputs clears the confirmation. The generated
+candidate does not replace the active or approved take. Other languages and
+unsupported cues remain manual rather than being rendered with a silent fallback.
+
 ### Install and update local Acting components
 
 In **Settings → Models → Models by task**, open **Acting checks (local)** to

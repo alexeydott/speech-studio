@@ -221,6 +221,10 @@ does not queue synthesis, control a microphone, authorize storage, write a
 scene, or approve a take. A timing or style proposal is not an acoustic-quality
 pass. The person completes the relevant checked workflow in the editor:
 
+For a written Drama 3 cue in a Russian block, the person can confirm the cue
+language in the editor without recording or inventing a measured style. The
+agent cannot submit that confirmation or the cue on the person's behalf.
+
 | Task | What the agent can propose when advertised | What remains in the editor |
 |---|---|---|
 | Role and style | Open a relevant role or style workflow; identify a block using stable IDs. | Pick a voice independently, choose or revise style, confirm its losses, and explicitly apply if desired. |

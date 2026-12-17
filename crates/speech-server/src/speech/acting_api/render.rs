@@ -45,12 +45,68 @@ pub(super) fn variant(v: &Value) -> Result<(&'static str, u32), Error> {
         _ => Err(Error::Invalid),
     }
 }
+// This one-revision attestation comes only from the checked local editor
+// plan action. Never persist or accept it in a recipe, candidate or MCP body.
+fn check_instruction(
+    engine_id: &str,
+    binding: &BlockBinding,
+    saved_intent: Option<&str>,
+    language: Option<&str>,
+) -> Result<bool, Error> {
+    let cue = binding.intent.as_deref();
+    if language.is_none() {
+        return if cue.is_some()
+            && cue != saved_intent
+            && binding.mode != Mode::Off
+            && binding.intensity.unwrap_or(1.) > 0.
+        {
+            Err(Error::Sample("unverified_instruction_language".into()))
+        } else {
+            Ok(false)
+        };
+    }
+    let p = binding
+        .language_plan
+        .as_ref()
+        .ok_or_else(|| Error::Sample("instruction_language_mismatch".into()))?;
+    let speech = &p.speech_lang;
+    let russian = |lang: &Language| {
+        lang.effective
+            .split('-')
+            .next()
+            .is_some_and(|x| x.eq_ignore_ascii_case("ru"))
+            && lang.source != LanguageSource::Unknown
+    };
+    if language != Some("ru")
+        || engine_id != "drama3"
+        || !russian(speech)
+        || speech.engine_code.as_deref() != Some("ru")
+        || p.segments.iter().any(|s| !russian(&s.speech_lang))
+    {
+        return Err(Error::Sample("instruction_language_mismatch".into()));
+    }
+    let cue = cue.ok_or_else(|| Error::Sample("instruction_text_invalid".into()))?;
+    let is_ru = |c: char| matches!(c, 'А'..='Я' | 'а'..='я' | 'Ё' | 'ё');
+    if cue.chars().count() > 120
+        || !cue.chars().any(is_ru)
+        || cue
+            .chars()
+            .any(|c| !is_ru(c) && !c.is_ascii_digit() && !" ,.!?:;–—-()".contains(c))
+        || binding.mode == Mode::Off
+        || binding.intensity.unwrap_or(1.) == 0.
+    {
+        return Err(Error::Sample("instruction_text_invalid".into()));
+    }
+    Ok(true)
+}
+
 pub(super) fn prepare(
     st: &AppState,
     e: &Editor,
     s: &Scope,
     preview: &style::Preview,
     variant: &str,
+    instruction_language: Option<&str>,
 ) -> Result<Ticket, Error> {
     let p = current(st, s)?;
     let mut binding = preview.binding.clone();
@@ -67,6 +123,22 @@ pub(super) fn prepare(
         )
         .map_err(plans::failure)?,
     );
+    let checked = check_instruction(
+        p.engine_of(b),
+        &binding,
+        crate::speech::project::acting::binding(&p, b).and_then(|saved| saved.intent.as_deref()),
+        instruction_language,
+    )?;
+    if checked {
+        let plan = binding.language_plan.as_mut().ok_or(Error::Invalid)?;
+        plan.direction_lang = Some(plan.speech_lang.clone());
+    }
+    let native_cue = checked.then(|| {
+        format!(
+            "instruction:{}",
+            binding.intent.as_deref().unwrap_or_default()
+        )
+    });
     binding.reading.get_or_insert_with(|| Reading {
         original: preview.original.clone(),
         selected: preview.original.clone(),
@@ -82,13 +154,24 @@ pub(super) fn prepare(
         binding,
         previous: None,
         evidence: Evidence::Trial,
-        instruction_language_checked: false,
+        instruction_language_checked: checked,
         version: format!("{}:acting-v1", env!("CARGO_PKG_VERSION")),
         seed: None,
         variant: variant.into(),
     };
     let mut prepared = engine::preview(&api::paths(st), &s.pid, &b.id, s.expected_revision, opts)
         .map_err(plans::failure)?;
+    if native_cue.as_ref().is_some_and(|command| {
+        prepared
+            .plan
+            .provenance
+            .get("axis:direction")
+            .map(String::as_str)
+            != Some("native")
+            || !prepared.plan.commands.contains(command)
+    }) {
+        return Err(Error::Sample("instruction_not_native".into()));
+    }
     e.check()?;
     prepared.lease = Some(e.closed.clone());
     Ok(Arc::new(prepared))

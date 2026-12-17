@@ -71,6 +71,10 @@ pub(super) fn plan(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<Va
         (Pending::Scene(chapter.into(), view), reply)
     } else {
         let (variant, _) = render::variant(v)?;
+        let instruction_language = v
+            .get("instruction_language")
+            .map(|value| value.as_str().ok_or(Error::Invalid))
+            .transpose()?;
         let bid = field(v, "block")?;
         let edit = serde_json::from_value(v["edit"].clone()).map_err(|_| Error::Invalid)?;
         let draft = e.draft.lock().map_err(|_| Error::Busy)?;
@@ -105,7 +109,7 @@ pub(super) fn plan(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<Va
             && sample.is_none()
             && losses.is_empty();
         if can_try {
-            match render::prepare(st, e, s, &preview, variant) {
+            match render::prepare(st, e, s, &preview, variant, instruction_language) {
                 Ok(ticket) => {
                     if protected {
                         blocked.clear()

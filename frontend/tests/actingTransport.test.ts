@@ -342,3 +342,21 @@ it("a missing proposal listing stays quiet instead of claiming an operation", as
   await expect(actingTransport.proposals(initial,vi.fn()).list(new AbortController().signal)).resolves.toBeNull();
   expect(request).toHaveBeenCalledOnce();
 });
+
+it("sends the author's explicit Russian-language confirmation only on the current style preview", async () => {
+  const planned = { plan:{id:"p"}, blocked:[], canAudition:true };
+  const request = vi.spyOn(globalThis,"fetch").mockResolvedValueOnce(json(planned))
+    .mockResolvedValueOnce(json({job_id:"audition"})).mockResolvedValueOnce(json(planned));
+  vi.mocked(followJob).mockResolvedValueOnce({candidate_take:2});
+  const signal = new AbortController().signal;
+  const scope = make();
+  const edit = {target:"block", mode:"inherit", intent:"Говорить спокойно", unlink:false} as const;
+  await scope.preview(edit,signal,undefined,"ru");
+  await expect(scope.audition("p",[],signal)).resolves.toBe(2);
+  await scope.preview(edit,signal);
+  const body = (index:number) => JSON.parse(String(request.mock.calls[index][1]!.body));
+  expect(body(0)).toMatchObject({instruction_language:"ru",expected_revision:4,edit});
+  expect(body(1)).toMatchObject({plan_id:"p",expected_revision:4});
+  expect(body(1)).not.toHaveProperty("instruction_language");
+  expect(body(2)).not.toHaveProperty("instruction_language");
+});

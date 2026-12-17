@@ -678,7 +678,10 @@ async fn restored_routes_never_authorize_copied_identity_or_closed_editor() {
     call(
         &app,
         post("/close", &a),
-        Body::from(json!({"request_id":Uuid::new_v4().to_string(),"expected_revision":before.1}).to_string()),
+        Body::from(
+            json!({"request_id":Uuid::new_v4().to_string(),"expected_revision":before.1})
+                .to_string(),
+        ),
         StatusCode::OK,
     )
     .await;
@@ -862,4 +865,138 @@ async fn reattested_history_jev_requires_assisted_fresh_comparison_and_never_ado
             .approved_take,
         Some(n)
     );
+}
+
+#[tokio::test]
+async fn editor_confirms_russian_author_intent_without_a_sample_and_rejects_stale_or_agent_requests()
+ {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = AppState::new(tmp.path());
+    // A short synthetic clone fixture; plan preparation only, no native call.
+    st.voices_dir = tmp.path().join("voices");
+    std::fs::create_dir_all(&st.voices_dir).unwrap();
+    let pcm = (0..48_000)
+        .map(|i| (i as f32 * 0.03).sin() * 0.2)
+        .collect::<Vec<_>>();
+    crate::audio::wavio::write_mono_f32(&st.voices_dir.join("Test.wav"), &pcm, 24_000).unwrap();
+    crate::voices::write_transcript(&st.voices_dir, "Test", "Проверка голоса.").unwrap();
+    let pid = Uuid::new_v4().simple().to_string();
+    let mut p = project::from_text("Test", "Вот первый пример.", "N");
+    p.settings.engine = "drama3".into();
+    p.settings.one_voice = true;
+    p.settings.voice = Some("Test".into());
+    p.settings.lang = "ru".into();
+    p.settings.auto_stress = false;
+    p.settings.params.seed_mode = "fixed".into();
+    p.settings.params.seed = 17;
+    let bid = p.chapters[0].blocks[0].id.clone();
+    storage::save(&st.workspace, &pid, &p).unwrap();
+    let app = enabled().with_state(st.clone());
+    let base = format!("/projects/{pid}/performance");
+    let window = Uuid::new_v4().to_string();
+    let editor = Uuid::new_v4().to_string();
+    let req = |http: &str, path: &str| {
+        Request::builder()
+            .method(http)
+            .uri(path)
+            .header("host", "localhost:8797")
+            .header("origin", "http://localhost:8797")
+            .header("x-speech-window", &window)
+            .header("x-acting-editor", &editor)
+    };
+    let begun = call(&app, req("GET", &base), Body::empty(), StatusCode::OK).await;
+    let rev = begun["revision"].as_u64().unwrap();
+    let nonce = begun["nonce"].as_str().unwrap();
+    let path = format!("{base}/plan");
+    let post = || {
+        req("POST", &path)
+            .header("content-type", "application/json")
+            .header("x-acting-nonce", nonce)
+    };
+    let data = |intent: &str| {
+        json!({"block":bid,"edit":{"target":"block","mode":"inherit","intent":intent,"unlink":false},
+       "request_id": Uuid::new_v4().to_string(),"expected_revision":rev})
+    };
+    let cue = "Спокойно и твёрдо";
+    let bare = call(
+        &app,
+        post(),
+        Body::from(data(cue).to_string()),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(bare["canAudition"], false);
+    assert_eq!(bare["plan"]["reason"], "unverified_instruction_language");
+
+    for (lang, word, reason) in [
+        ("en", cue, "instruction_language_mismatch"),
+        ("ru", "fast", "instruction_text_invalid"),
+        ("ru", "Тише [шум]", "instruction_text_invalid"),
+    ] {
+        let mut request = data(word);
+        request["instruction_language"] = json!(lang);
+        let failed = call(
+            &app,
+            post(),
+            Body::from(request.to_string()),
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(failed["canAudition"], false);
+        assert_eq!(failed["plan"]["reason"], reason);
+    }
+    let mut request = data(cue);
+    request["instruction_language"] = json!("ru");
+    call(
+        &app,
+        post().header("x-speech-agent", "1"),
+        Body::from(request.to_string()),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    call(
+        &app,
+        req("POST", &path).header("content-type", "application/json"),
+        Body::from(request.to_string()),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    let qualified = call(
+        &app,
+        post(),
+        Body::from(request.to_string()),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(qualified["canAudition"], true, "{qualified}");
+    assert_eq!(qualified["plan"]["voiceId"], "Test");
+    assert_eq!(qualified["plan"]["provenance"]["axis:direction"], "native");
+    assert_eq!(
+        qualified["plan"]["commands"],
+        json!([format!("instruction:{cue}")])
+    );
+    assert_eq!(
+        qualified["plan"]["snapshot"]["languagePlan"]["directionLang"]["effective"],
+        "ru"
+    );
+    assert_eq!(storage::load(&st.workspace, &pid).unwrap(), p);
+    call(
+        &app,
+        req("POST", &format!("{base}/close"))
+            .header("x-acting-nonce", nonce)
+            .header("content-type", "application/json"),
+        Body::from(
+            json!({"request_id":Uuid::new_v4().to_string(),"expected_revision":rev}).to_string(),
+        ),
+        StatusCode::OK,
+    )
+    .await;
+    let mut replay = data(cue);
+    replay["instruction_language"] = json!("ru");
+    let rejected = app
+        .clone()
+        .oneshot(post().body(Body::from(replay.to_string())).unwrap())
+        .await
+        .unwrap();
+    assert_ne!(rejected.status(), StatusCode::OK);
 }

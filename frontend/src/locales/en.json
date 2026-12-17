@@ -264,6 +264,7 @@
     "confidence": "Confidence",
     "intensity": "Intensity",
     "intent": "Intent",
+    "confirmRussianIntent": "I confirm this delivery instruction is in Russian (Drama 3, Russian speech only)",
     "addressee": "Addressee",
     "focus": "Emphasize selection",
     "selection": "Select whole characters in the line.",

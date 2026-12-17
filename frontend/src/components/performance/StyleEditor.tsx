@@ -53,6 +53,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare }: Props) {
   const [paired, setPaired] = useState(false);
   const [preview, setPreview] = useState<StylePreview>();
   const [accepted, setAccepted] = useState(false);
+  const [confirmedRussianIntent, confirmRussianIntent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [ms, setMs] = useState(300);
@@ -66,11 +67,14 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare }: Props) {
   const manual = plan && "manual" in plan ? plan : undefined;
   const rendered = plan && !("manual" in plan) ? plan : undefined;
   const languages = rendered?.snapshot.languagePlan;
+  const showInstructionConfirmation = !character && edit.mode !== "off" && !!edit.intent?.trim() && (edit.intensity ?? 1) > 0;
+  const personAudition = (scope.personOnly && paired) || (confirmedRussianIntent && !!languages?.directionLang);
   const canProceed = (!plan?.losses.length || accepted) && !rendered?.snapshot.transition.unavailable;
   const change = (patch: Partial<StyleEdit>) => {
     setPreview(undefined);
     setAccepted(false);
     setError("");
+    confirmRussianIntent(false);
     setEdit({ ...edit, ...patch, ...(Object.hasOwn(patch, "styleRev") && patch.styleRev !== edit.styleRev ? { axesOff: undefined } : {}) });
   };
   const mark = (pause: boolean) => {
@@ -101,7 +105,9 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare }: Props) {
       } else if (action === "preview") {
         setPreview(undefined);
         setAccepted(false);
-        const result = paired ? await scope.preview(edit, op.signal, true) : await scope.preview(edit, op.signal);
+        const result = confirmedRussianIntent && showInstructionConfirmation
+          ? await scope.preview(edit, op.signal, paired ? true : undefined, "ru")
+          : paired ? await scope.preview(edit, op.signal, true) : await scope.preview(edit, op.signal);
         if (op.signal.aborted) return;
         if ("manual" in result.plan) {
           const p = result.plan;
@@ -175,6 +181,15 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare }: Props) {
         {edit.mode !== "off" && <label>{t("styleEditor.intensity")} {edit.intensity}
           <input {...help.control("style")} type="range" min="0" max="1" step="0.05" value={edit.intensity} onChange={e => change({ intensity: e.target.valueAsNumber })} /></label>}
         <label>{t("styleEditor.intent")} <input {...help.control("style")} className={control} value={edit.intent ?? ""} onChange={e => change({ intent: e.target.value || undefined })} /></label>
+        {showInstructionConfirmation && <label>
+          <input {...help.control("style")} {...PERSON_ONLY} type="checkbox" checked={confirmedRussianIntent} onChange={e => {
+            if (!byPerson(e)) return;
+            setPreview(undefined);
+            setAccepted(false);
+            setError("");
+            confirmRussianIntent(e.target.checked);
+          }} /> {t("styleEditor.confirmRussianIntent")}
+        </label>}
         <label>{t("styleEditor.addressee")} <input {...help.control("style")} className={control} value={edit.addressee ?? ""} onChange={e => change({ addressee: e.target.value || undefined })} /></label>
         <div className="flex gap-2 flex-wrap">
           <button {...help.control("style")} type="button" className={control} onClick={() => mark(false)}>{t("styleEditor.focus")}</button>
@@ -208,7 +223,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare }: Props) {
         {[...preview.axes, ...rendered?.commands ?? [], ...rendered?.constraints ?? [], ...plan.losses, ...preview.blocked].map((item,i) => <p key={i}>{item}</p>)}
         {plan.losses.length > 0 && <label><input {...help.control("losses")} type="checkbox" checked={accepted} onChange={e => setAccepted(e.target.checked)} /> {t("styleEditor.losses")}</label>}
         <button {...help.control("style")} type="button" className={control} {...(scope.personOnly ? PERSON_ONLY : {})} disabled={scope.protectedBlock || !canProceed || !preview.canApply || !!preview.blocked.length} onClick={e => { if (!scope.personOnly || byPerson(e)) void run("apply"); }}>{t("styleEditor.apply")}</button>
-        <button {...help.control("style")} type="button" className={control} disabled={!canProceed || !preview.canAudition || !!manual || !!preview.blocked.length} {...(scope.personOnly && paired ? PERSON_ONLY : {})} onClick={e => { if (!paired || !scope.personOnly || byPerson(e)) void run("audition"); }}>{t("directorReview.newCandidate")}</button>
+        <button {...help.control("style")} type="button" className={control} disabled={!canProceed || !preview.canAudition || !!manual || !!preview.blocked.length} {...(personAudition ? PERSON_ONLY : {})} onClick={e => { if (!personAudition || byPerson(e)) void run("audition"); }}>{t("directorReview.newCandidate")}</button>
       </>}
     </fieldset>
     {busy && <button {...help.control("style")} type="button" className={control} onClick={() => { active.current?.abort(); active.current = null; setBusy(false); setPreview(undefined); }}>{t("audioTools.cancel")}</button>}
