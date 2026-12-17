@@ -76,12 +76,19 @@ fn recover_one(
     placement: &control::Placement,
     fault: impl Fn() -> io::Result<()>,
 ) -> io::Result<bool> {
-    let (journal_dir, workspace_private, library_private) = stores.staging_roots()?;
-    let roots = PairRoots {
-        journal: journal_dir,
-        workspace_private,
-        library_private,
-    };
+    // A genuine completion is authoritative for recovery even if the private
+    // stages have already been cleaned or the user later edited/deleted their
+    // published project. Never re-open a completed stage for materialization.
+    if stores
+        .lock_namespace()?
+        .retire_if_completed(&p.workspace, placement)?
+    {
+        if let Ok(roots) = pair_roots(stores) {
+            cleanup_private(&roots, &placement.tx);
+        }
+        return Ok(true);
+    }
+    let roots = pair_roots(stores)?;
     let journal = journal::Journal::open(&roots.journal)?;
     let committed = match journal.decision(&placement.tx)? {
         journal::Decision::Committed(manifest) => manifest,
@@ -110,6 +117,15 @@ fn recover_one(
     Ok(true)
 }
 
+fn pair_roots(stores: &control::ArchiveStores) -> io::Result<PairRoots> {
+    let (journal, workspace_private, library_private) = stores.staging_roots()?;
+    Ok(PairRoots {
+        journal,
+        workspace_private,
+        library_private,
+    })
+}
+
 fn cleanup_private(roots: &PairRoots, tx: &journal::Id) {
     if roots.retire_private(tx).is_err() {
         tracing::warn!(
@@ -123,8 +139,15 @@ pub(super) fn recover(p: &SpeechPaths) -> io::Result<()> {
     let stores = control::ArchiveStores::open(&p.workspace, &p.voices_dir)?;
     let mut result = Ok(());
     for placement in stores.pending()? {
-        let Some(_operation) = stores.try_operation_lock(&placement.tx)? else {
-            continue;
+        let _operation = match stores.try_operation_lock(&placement.tx) {
+            Ok(Some(guard)) => guard,
+            Ok(None) => continue,
+            Err(error) => {
+                // A broken per-transaction lock must not prevent recovery of
+                // unrelated, independently owned archives in this workspace.
+                result = Err(error);
+                continue;
+            }
         };
         if !stores.pending()?.contains(&placement) {
             continue;
@@ -548,5 +571,141 @@ mod tests {
             b"synthetic new voice"
         );
         assert!(store.pending().unwrap().is_empty());
+    }
+    #[test]
+    fn package_interruption_before_owner_token_install_retries_without_a_partial_token() {
+        let (_root, p, package, inherited) = fixture();
+        let store = control::ArchiveStores::open(&p.workspace, &p.voices_dir).unwrap();
+        let calls = Cell::new(0);
+        let result = crate::speech::import_archive_fixture_with_hook(&p, &package, || {
+            calls.set(calls.get() + 1);
+            // Fixture projects exactly transcript and audio before writing the
+            // owner's synced temp bytes. Stop just before the no-clobber install.
+            if calls.get() == 3 {
+                let pending = store.pending()?.pop().expect("pending reservation");
+                let (_, workspace_stage, _) = store.staging_roots()?;
+                let operation = workspace_stage.join(pending.tx.as_str());
+                assert!(p.voices_dir.join("Synthetic 2.wav").is_file());
+                assert!(p.voices_dir.join("Synthetic 2.txt").is_file());
+                assert!(!p.workspace.join(&pending.pid).exists());
+                assert!(!operation.join("project-owner-token").exists());
+                return Err(io::Error::other(
+                    "injected interruption before owner token install",
+                ));
+            }
+            Ok(())
+        });
+        assert!(result.unwrap_err().contains("finalization pending"));
+        assert_eq!(calls.get(), 3);
+        let [pending]: [control::Placement; 1] = store.pending().unwrap().try_into().unwrap();
+        let (_, workspace_stage, library_stage) = store.staging_roots().unwrap();
+        assert!(!workspace_stage
+            .join(pending.tx.as_str())
+            .join("project-owner-token")
+            .exists());
+        recover(&p).unwrap();
+        assert!(store.pending().unwrap().is_empty());
+        assert!(!workspace_stage.join(pending.tx.as_str()).exists());
+        assert!(!library_stage.join(pending.tx.as_str()).exists());
+        assert_eq!(
+            fs::read(p.voices_dir.join("Synthetic.wav")).unwrap(),
+            inherited
+        );
+        let (project, revision) =
+            super::super::super::storage::load_with_revision(&p.workspace, &pending.pid).unwrap();
+        assert_eq!(project.settings.voice.as_deref(), Some("Synthetic 2"));
+        assert_eq!(revision, 1);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn package_completed_retirement_retry_leaves_edited_or_deleted_projects_alone() {
+        use std::{cell::RefCell, os::windows::fs::OpenOptionsExt};
+
+        for delete in [false, true] {
+            let (_root, p, package, inherited) = fixture();
+            let store = control::ArchiveStores::open(&p.workspace, &p.voices_dir).unwrap();
+            let retirement_block = RefCell::new(None);
+            let result = crate::speech::import_archive_fixture_with_hook(&p, &package, || {
+                let pending = store.pending()?.pop().expect("pending reservation");
+                if p.workspace
+                    .join(&pending.pid)
+                    .join("project.json")
+                    .is_file()
+                {
+                    let index = store.authority().join("placements.json");
+                    // FILE_SHARE_READ | FILE_SHARE_WRITE, not FILE_SHARE_DELETE:
+                    // finish can read the index and persist the completion, but not
+                    // replace placements.json after clearing the local claim.
+                    let file = std::fs::OpenOptions::new()
+                        .read(true)
+                        .share_mode(3)
+                        .open(index)?;
+                    *retirement_block.borrow_mut() = Some(file);
+                }
+                Ok(())
+            });
+            assert!(result.unwrap_err().contains("finalization pending"));
+            let [pending]: [control::Placement; 1] = store.pending().unwrap().try_into().unwrap();
+            assert!(
+                retirement_block.borrow().is_some(),
+                "projection reached completion"
+            );
+            assert_eq!(
+                control::project_visibility_unbound(&p.workspace, &pending.pid).unwrap(),
+                control::ImportVisibility::Legacy
+            );
+            assert_eq!(
+                store.voice_visibility("Synthetic 2").unwrap(),
+                control::ImportVisibility::Ready
+            );
+            drop(retirement_block.into_inner());
+
+            let project_dir = p.workspace.join(&pending.pid);
+            let edited = if delete {
+                // All directories and contents are owned by this test fixture.
+                fs::remove_dir_all(&project_dir).unwrap();
+                None
+            } else {
+                let mut project =
+                    super::super::super::storage::load(&p.workspace, &pending.pid).unwrap();
+                project.name = "User edit after completion".into();
+                super::super::super::storage::save(&p.workspace, &pending.pid, &project).unwrap();
+                Some(fs::read(project_dir.join("project.json")).unwrap())
+            };
+
+            let receipt = store
+                .authority()
+                .join("complete")
+                .join(format!("{}.json", pending.tx.as_str()));
+            let genuine = fs::read(&receipt).unwrap();
+            fs::write(&receipt, b"{}").unwrap();
+            assert!(recover(&p).is_err());
+            assert_eq!(store.pending().unwrap(), [pending.clone()]);
+            fs::write(&receipt, genuine).unwrap();
+
+            let (_, workspace_stage, library_stage) = store.staging_roots().unwrap();
+            recover(&p).unwrap();
+            recover(&p).unwrap();
+            assert!(store.pending().unwrap().is_empty());
+            assert!(!workspace_stage.join(pending.tx.as_str()).exists());
+            assert!(!library_stage.join(pending.tx.as_str()).exists());
+            if let Some(bytes) = edited {
+                assert_eq!(fs::read(project_dir.join("project.json")).unwrap(), bytes);
+            } else {
+                assert!(
+                    !project_dir.exists(),
+                    "completed deletion must not be replayed"
+                );
+            }
+            assert_eq!(
+                fs::read(p.voices_dir.join("Synthetic.wav")).unwrap(),
+                inherited
+            );
+            assert_eq!(
+                fs::read(p.voices_dir.join("Synthetic 2.wav")).unwrap(),
+                b"synthetic new voice"
+            );
+        }
     }
 }

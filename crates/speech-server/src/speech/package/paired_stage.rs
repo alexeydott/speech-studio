@@ -550,6 +550,43 @@ fn ensure_owned_directory(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+fn ensure_owner_token(
+    target: &Path,
+    tx: &Id,
+    before_install: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    let expected = tx.as_str().as_bytes();
+    let check_existing = || {
+        let metadata = root_metadata(target)?;
+        if !metadata.is_file() || metadata.len() != expected.len() as u64 {
+            return Err(io_invalid("invalid private project owner token"));
+        }
+        let mut contents = Vec::new();
+        std::fs::File::open(target)?
+            .take(expected.len() as u64 + 1)
+            .read_to_end(&mut contents)?;
+        if contents != expected {
+            return Err(io_invalid("invalid private project owner token"));
+        }
+        Ok(())
+    };
+    match root_metadata(target) {
+        Ok(_) => check_existing(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            match super::super::archive_import::persist_bytes(
+                target,
+                expected,
+                false,
+                before_install,
+            ) {
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => check_existing(),
+                result => result,
+            }
+        }
+        Err(e) => Err(e),
+    }
+}
+
 impl PairView {
     // All operations are no-clobber. Keep the sealed private links until after
     // the derived complete receipt so a resumed process can prove object
@@ -596,20 +633,7 @@ impl PairView {
             .parent()
             .ok_or_else(|| io_invalid("missing transaction stage"))?;
         let source = operation.join("project-owner-token");
-        match std::fs::File::create_new(&source) {
-            Ok(mut token) => {
-                token.write_all(placement.tx.as_str().as_bytes())?;
-                token.sync_all()?;
-            }
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                if !root_metadata(&source)?.is_file()
-                    || std::fs::read(&source)? != placement.tx.as_str().as_bytes()
-                {
-                    return Err(io_invalid("invalid private project owner token"));
-                }
-            }
-            Err(e) => return Err(e),
-        }
+        ensure_owner_token(&source, &placement.tx, &fault)?;
         let project_folder = workspace.join(pid);
         let anchor = format!(".archive-owner-{}", placement.tx.as_str());
         let box_dir = self

@@ -479,13 +479,25 @@ fn persist_document<T: Serialize>(
     if bytes.len() as u64 > max {
         return Err(invalid("archive authority record exceeds limit"));
     }
+    persist_bytes(target, &bytes, replace, || Ok(()))
+}
+
+/// Publish an already validated private record only after its complete bytes
+/// have been flushed. Never expose a truncated final-name token on interruption.
+pub(super) fn persist_bytes(
+    target: &Path,
+    bytes: &[u8],
+    replace: bool,
+    before_install: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
     let dir = target
         .parent()
         .ok_or_else(|| invalid("invalid archive authority destination"))?;
     let mut temp = tempfile::NamedTempFile::new_in(dir)?;
     use std::io::Write;
-    temp.write_all(&bytes)?;
+    temp.write_all(bytes)?;
     temp.as_file().sync_all()?;
+    before_install()?;
     let temp_path = temp.into_temp_path();
     #[cfg(windows)]
     {
@@ -706,6 +718,21 @@ impl NamespaceGuard {
             None => persist_document(&target, &body, false, MAX_RECORD)?,
         }
         self.retire(workspace, placement)
+    }
+
+    /// Completion is the irreversible end of materialization, even if a
+    /// previous process could not remove the last private reservation. A visible
+    /// project or voice may already have been intentionally edited or removed.
+    pub(super) fn retire_if_completed(
+        &self,
+        workspace: &Path,
+        placement: &Placement,
+    ) -> io::Result<bool> {
+        if !complete(&self.root, placement)? {
+            return Ok(false);
+        }
+        self.retire(workspace, placement)?;
+        Ok(true)
     }
 
     pub(super) fn abort_before_commit(
