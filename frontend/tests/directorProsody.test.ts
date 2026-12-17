@@ -37,12 +37,13 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 async function mount(value:TakeProsody) {
-  const start = vi.fn(async () => value);
+  const start = vi.fn<(signal: AbortSignal) => Promise<TakeProsody>>(async () => value);
   const flush = vi.fn(async () => {});
   const div = document.createElement("div"), root = createRoot(div);
   cleanups.push(() => act_(() => root.unmount()));
   await act_(() => root.render(createElement(DirectorProsody,{pid:"book",bid:"line",take:2,revision:4,flush,inspect:start})));
-  return {div,start,flush,click:(person=true)=>act_(() => div.querySelector("button")!.dispatchEvent(
+  const button = (key:string) => [...div.querySelectorAll("button")].find(button => button.textContent === key)!;
+  return {div,start,flush,button,click:(person=true)=>act_(() => button("directorProsody.check").dispatchEvent(
     new MouseEvent("click",{bubbles:true,detail:person?1:0}))) };
 }
 
@@ -67,6 +68,26 @@ it("runs only after a click and keeps compound, punctuation, rhythm and pitch ob
   expect(m.div.textContent).toContain("directorProsody.listen:2");
   expect(m.div.querySelectorAll("button")).toHaveLength(1);
   expect(m.div.querySelector("audio")).toBeNull();
+});
+
+it("requests cancellation, discards a late report and does not retry until it settles",async () => {
+  const m = await mount(measured);
+  let finish!: (value:TakeProsody) => void;
+  m.start.mockImplementationOnce(() => new Promise(resolve => { finish=resolve; }));
+  await m.click();
+  expect(m.start).toHaveBeenCalledTimes(1);
+  await act_(() => m.button("audioTools.cancel").click());
+  expect(m.start.mock.calls[0][0].aborted).toBe(true);
+  expect(m.button("directorProsody.check").disabled).toBe(true);
+  expect(m.button("audioTools.cancel").disabled).toBe(true);
+  await m.click();
+  expect(m.start).toHaveBeenCalledTimes(1);
+  await act_(() => finish(measured));
+  expect(m.div.textContent).not.toContain("directorProsody.pitchSpan");
+  expect(m.button("directorProsody.check").disabled).toBe(false);
+  await m.click();
+  expect(m.start).toHaveBeenCalledTimes(2);
+  expect(m.div.textContent).toContain("directorProsody.pitchSpan:2.55");
 });
 
 it("displays version 2 observations without inventing an uncertain active span",async () => {

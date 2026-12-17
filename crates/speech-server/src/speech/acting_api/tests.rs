@@ -1896,6 +1896,21 @@ async fn prosody_http_checks_revealed_take_from_real_comparison_without_publishi
     let _isolated = crate::speech::director_review::prosody::PROSODY_TEST_LOCK
         .lock()
         .await;
+    let cancelled_id = Uuid::new_v4().to_string();
+    let cancel_path = format!("{lease}/prosody/cancel");
+    let cancellation = || Body::from(json!({
+        "request_id":Uuid::new_v4().to_string(), "expected_revision":rev,
+        "target_request_id":cancelled_id,
+    }).to_string());
+    let unauthenticated = call(&app, request("POST", &cancel_path), cancellation(), StatusCode::FORBIDDEN).await;
+    assert_eq!(unauthenticated["error"], "acting_forbidden");
+    assert_eq!(call(&app, request("POST", &cancel_path).header("x-acting-nonce",nonce), cancellation(), StatusCode::OK).await, json!({}));
+    let early = Body::from(json!({
+        "request_id":cancelled_id, "expected_revision":rev,
+        "block":bid, "take":1, "comparison":comparison,
+    }).to_string());
+    assert_eq!(call(&app,post(),early,StatusCode::CONFLICT).await["error"],"acting_conflict");
+
     let unscoped = call(
         &app,
         request("POST", &check_path),

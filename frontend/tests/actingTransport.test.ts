@@ -366,6 +366,33 @@ it("sends the author's explicit Russian-language confirmation only on the curren
   expect(body(2)).not.toHaveProperty("instruction_language");
 });
 
+it("sends the keyed prosody cancellation on the same lease, and ignores a late successful receipt", async () => {
+  const indicator = {
+    fingerprint:"fingerprint",comparison:"a".repeat(64),approved_take:1,candidate_take:2,reference_take:1,
+    mode:"line" as const,approved_inferred:false,duration_delta:0,text_changed:false,can_accept:true,baseline_chapter:null,
+    prosody_ready:true as const,sides:[{take:1,audio_url:"",duration:1,playback_duration:1,anchor:0,qc:null,reference:true}],
+  };
+  let complete!: (value:Response)=>void;
+  const request=vi.spyOn(globalThis,"fetch")
+    .mockReturnValueOnce(new Promise(resolve => { complete=resolve; }))
+    .mockResolvedValueOnce(json({}));
+  const controller=new AbortController();
+  const s=make();
+  const pending=s.checkProsody!(1,indicator,controller.signal);
+  const denied=expect(pending).rejects.toThrow();
+  controller.abort();
+  const [check,cancel]=request.mock.calls;
+  const id=JSON.parse(String(check[1]?.body)).request_id;
+  expect(String(check[0])).toMatch(/\/prosody\/check$/);
+  expect(check[1]?.signal).toBeUndefined();
+  expect(String(cancel[0])).toMatch(/\/prosody\/cancel$/);
+  expect(cancel[1]?.keepalive).toBe(true);
+  expect(new Headers(cancel[1]?.headers).get("x-acting-nonce")).toBe(initial.nonce);
+  expect(JSON.parse(String(cancel[1]?.body))).toEqual({request_id:expect.any(String),target_request_id:id,expected_revision:4});
+  complete(json({schema:1,status:"ready",snapshot:{projectId:"book",blockId:"b",take:1,revision:4}}));
+  await denied;
+});
+
 it("sends prosody only for the indicated comparison and keeps its receipt out of global jobs",async () => {
   const s=make();
   const comparison = {

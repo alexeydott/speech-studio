@@ -10,9 +10,13 @@ export default function DirectorProsody({pid,bid,take,revision,flush,inspect}: P
   const {t,i18n} = useTranslation();
   const [result,setResult] = useState<TakeProsody>();
   const [busy,setBusy] = useState(false);
+  const [cancelling,setCancelling] = useState(false);
   const [error,setError] = useState("");
   const operation = useRef<AbortController | null>(null);
-  useLayoutEffect(() => () => { operation.current?.abort(); }, []);
+  useLayoutEffect(() => () => {
+    operation.current?.abort();
+    operation.current = null;
+  }, []);
   const number = new Intl.NumberFormat(i18n.language,{maximumFractionDigits:2});
   const percent = new Intl.NumberFormat(i18n.language,{style:"percent",maximumFractionDigits:0});
   const current = result && result.snapshot.revision === revision && result.snapshot.projectId === pid &&
@@ -22,7 +26,7 @@ export default function DirectorProsody({pid,bid,take,revision,flush,inspect}: P
     if (operation.current) return;
     const active = new AbortController();
     operation.current = active;
-    setBusy(true); setError(""); setResult(undefined);
+    setBusy(true); setCancelling(false); setError(""); setResult(undefined);
     try {
       await flush();
       active.signal.throwIfAborted();
@@ -36,7 +40,7 @@ export default function DirectorProsody({pid,bid,take,revision,flush,inspect}: P
     } finally {
       if (operation.current === active) {
         operation.current = null;
-        if (!active.signal.aborted) setBusy(false);
+        setBusy(false);
       }
     }
   }
@@ -67,8 +71,9 @@ export default function DirectorProsody({pid,bid,take,revision,flush,inspect}: P
       onClick={e => { if (byPerson(e)) void run(); }} disabled={busy}>
       {t("directorProsody.check")}
     </button>
-    {busy && <button type="button" className={reviewButton} title={t("hint.cancelWork")} onClick={() => {
-      operation.current?.abort(); operation.current = null; setBusy(false);
+    {busy && <button type="button" className={reviewButton} title={t("hint.cancelWork")} disabled={cancelling} onClick={() => {
+      setCancelling(true);
+      operation.current?.abort();
     }}>{t("audioTools.cancel")}</button>}
     {error && <p role="alert">{error}</p>}
     {result && !current && <p role="status">{t("directorProsody.stale")}</p>}

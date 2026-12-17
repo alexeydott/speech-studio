@@ -29,6 +29,7 @@ mod batch;
 mod batch_route;
 mod line;
 mod plans;
+mod prosody_cancel;
 mod reading;
 mod reattest;
 mod render;
@@ -54,6 +55,7 @@ struct Editor {
     replay: Replay,
     plans: Mutex<plans::Plans>,
     reading: Mutex<reading::Slot>,
+    prosody: prosody_cancel::ProsodyRequests,
     batch: Mutex<batch_route::Slot>,
     ticket: Mutex<Option<render::Ticket>>,
     restored_proof: Mutex<Option<reattest::Proof>>,
@@ -147,6 +149,7 @@ impl Editor {
             replay: Replay::default(),
             plans: Mutex::default(),
             reading: Mutex::default(),
+            prosody: prosody_cancel::ProsodyRequests::default(),
             batch: Mutex::default(),
             ticket: Mutex::default(),
             restored_proof: Mutex::default(),
@@ -638,6 +641,7 @@ fn envelope<'a>(op: &'a str, v: &Value) -> Result<Option<&'a str>, Error> {
         "line/reading" => &["block", "profile"],
         "line/rhythm-proposals" => &["block", "style_rev"],
         "prosody/check" => &["block", "take", "comparison"],
+        "prosody/cancel" => &["target_request_id"],
         "reading/view" => &["block"],
         "reading/preview" => &["block", "text", "profile", "translation_confirmed", "annotation_only", "segments"],
         "reading/apply" => &["block", "plan_id", "confirmed"],
@@ -804,7 +808,19 @@ async fn command(
     if matches!(op.as_str(), "reference/review" | "reference/audio") {
         return blocking(move || reference_for_editor(&st, &e, &s, &v, op == "reference/audio")).await;
     }
+    if op == "prosody/cancel" {
+        e.check()?;
+        let target = Uuid::parse_str(field(&v,"target_request_id")?).map_err(|_| Error::Invalid)?;
+        if target.is_nil() || target == id {
+            return Err(Error::Invalid);
+        }
+        // A cancellation may arrive after a revision changed. Its exact old
+        // revision can cancel only that old operation, never current work.
+        e.prosody.cancel(s.expected_revision,target)?;
+        return Ok(Json(json!({})).into_response());
+    }
     if op == "prosody/check" {
+        let active = e.prosody.begin(s.expected_revision,id)?;
         let out = blocking(move || {
             e.check()?;
             let bid = field(&v, "block")?;
@@ -812,8 +828,12 @@ async fn command(
             let proof = field(&v, "comparison")?;
             let paths = api::paths(&st);
             let report = super::director_review::prosody::run_checked(
-                &paths, &s.pid, bid, s.expected_revision, take, proof, || e.check().is_err(),
+                &paths, &s.pid, bid, s.expected_revision, take, proof,
+                || active.is_cancelled() || e.check().is_err(),
             ).map_err(|error| if error == "prosody_busy" { Error::Busy } else { Error::Conflict })?;
+            if active.is_cancelled() {
+                return Err(Error::Conflict);
+            }
             e.check()?;
             Ok(report)
         }).await?;

@@ -19,6 +19,8 @@ in the original saved take, not a chapter timecode or a recommendation to edit.
 No match, or not measured, is not a pass. Pitch does not measure intent, lexical
 stress, accent, or voice quality. This view does not change or approve a take.
 
+Cancel asks the current editor to stop the local check and discards any late result. Wait for it to settle before retrying.
+
 An authorized MCP operator can request the block through the advertised
 `prosody` handoff. It opens an unselected comparison only; the person chooses
 and reveals the takes. No observations, media or approvals are available by
@@ -40,6 +42,8 @@ polling the proposal.
 начала сохранённого дубля, а не главы. Неподтверждённый результат не означает,
 что проблем нет. Высота тона не оценивает замысел, ударения, акцент или качество
 голоса. Проверка ничего не редактирует и не утверждает.
+
+Кнопка «Отмена» останавливает проверку в текущем редакторе и скрывает результат, если он пришёл поздно. Дождитесь завершения перед новым запуском.
 
 Если режим `prosody` доступен через MCP, агент может предложить открыть сравнение
 указанного блока без выбора дубля. Стороны выбирает и раскрывает человек.
@@ -63,6 +67,8 @@ Un resultado sin verificar no es un visto bueno. El tono no evalúa la intenció
 la acentuación, el acento ni la calidad de la voz. No se cambia ni se aprueba
 ninguna toma.
 
+Cancelar solicita detener la comprobación local y descarta resultados tardíos. Espera a que termine antes de repetirla.
+
 Cuando MCP anuncie `prosody`, un agente autorizado puede pedir que se abra la
 comparación de un bloque sin preseleccionar una toma. La persona elige y revela
 los lados. El estado de la propuesta no devuelve observaciones, audio ni
@@ -84,6 +90,8 @@ le rythme physique et la hauteur relative restent distincts. Les repères parten
 du début de la prise, non du chapitre. Un résultat non vérifié n’est pas un
 feu vert. La hauteur ne juge ni l’intention, ni l’accentuation, ni l’accent, ni
 la qualité de la voix. Aucune prise n’est modifiée ni approuvée.
+
+Annuler demande l’arrêt de la vérification locale et écarte tout résultat tardif. Attendez sa fin avant de réessayer.
 
 Lorsque MCP annonce `prosody`, un agent autorisé peut proposer d’ouvrir la
 comparaison d’un bloc sans présélectionner de prise. La personne choisit et
@@ -107,6 +115,8 @@ salva, não no capítulo. Um resultado não verificado não é um sinal de aprov
 O tom não mede intenção, tonicidade, sotaque ou qualidade vocal. Nenhuma tomada
 é alterada ou aprovada.
 
+Cancelar solicita a interrupção da verificação local e descarta resultados tardios. Aguarde o fim antes de tentar de novo.
+
 Quando o MCP anunciar `prosody`, um agente autorizado pode propor abrir a
 comparação de um bloco sem selecionar uma tomada. A pessoa escolhe e revela os
 lados. O estado da proposta não devolve observações, áudio nem autorização de
@@ -123,6 +133,8 @@ aprovação.
 词语时间、俄语复合词内部的安静区间、标点、声学节奏和相对音高分别显示。提示时间
 从已保存版本的开头算起，不是章节或拼接预览的时间。未验证并不代表通过。音高不评判
 表达意图、重音、口音或音质；检查不会修改或批准版本。
+
+选择“取消”会请求停止当前编辑器的本地检查，并丢弃迟到的结果。请等当前检查结束后再重试。
 
 只有 MCP 为当前文本块公布 `prosody` 时，获授权的代理才能提议打开对比，不能预选
 版本。由用户选择版本并揭示两侧。查询提议状态不会得到观测结果、音频或审批权限。

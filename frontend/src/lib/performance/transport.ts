@@ -320,7 +320,21 @@ export const actingTransport: ActingTransport = {
         guard(); signal.throwIfAborted();
         if (comparison.prosody_ready !== true || comparison.text_changed || comparison.baseline_chapter ||
             !comparison.sides.some(side => side.take === take) || !/^[0-9a-f]{64}$/u.test(comparison.comparison)) throw fail();
-        const report = await send<TakeProsody>("/prosody/check", {block,take,comparison:comparison.comparison},signal);
+        const id = crypto.randomUUID();
+        const cancel = () => {
+          // Do not abort the check fetch: its settlement acknowledges the
+          // bounded worker has exited. The authenticated cancel changes only it.
+          void post(s,"/prosody/cancel",{target_request_id:id},undefined,undefined,true)
+            .catch(() => {}); // A disconnect cannot make a late response visible.
+        };
+        signal.addEventListener("abort",cancel,{once:true});
+        let report: TakeProsody;
+        try {
+          const response = await post(s,"/prosody/check",{block,take,comparison:comparison.comparison},undefined,undefined,false,id);
+          report = await response.json() as TakeProsody;
+        } finally {
+          signal.removeEventListener("abort",cancel);
+        }
         guard(); signal.throwIfAborted();
         if (report?.schema !== 1 || report.snapshot?.projectId !== s.pid || report.snapshot.blockId !== block ||
             report.snapshot.take !== take || report.snapshot.revision !== s.revision) throw fail();
