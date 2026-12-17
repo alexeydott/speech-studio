@@ -90,6 +90,16 @@ pub(crate) fn decode_kept_take(
     pid: &str,
     take: &Take,
 ) -> Result<(Vec<f32>, u32), String> {
+    let (file, bytes, format) = open_take(paths, pid, take, MAX_BYTES as u64)?;
+    decode(file, bytes, &format, take)
+}
+
+fn open_take(
+    paths: &SpeechPaths,
+    pid: &str,
+    take: &Take,
+    max_bytes: u64,
+) -> Result<(File, u64, String), String> {
     declared(take)?;
     if !crate::platform::workspace::is_pid(pid) {
         return Err(FORMAT.into());
@@ -131,10 +141,54 @@ pub(crate) fn decode_kept_take(
     if !m.is_file() || bytes == 0 || (take.bytes != 0 && take.bytes != bytes) {
         return Err(FORMAT.into());
     }
-    if bytes > MAX_BYTES as u64 {
+    if bytes > max_bytes {
         return Err(LIMIT.into());
     }
-    if format.as_deref() == Some("wav") {
+    Ok((file, bytes, format.ok_or(FORMAT)?))
+}
+
+pub(super) fn decode_kept_take_hashed(
+    paths: &SpeechPaths,
+    pid: &str,
+    take: &Take,
+    max_bytes: u64,
+) -> Result<(Vec<f32>, u32, String), String> {
+    use sha2::{Digest, Sha256};
+    let (mut file, bytes, format) = open_take(paths, pid, take, max_bytes)?;
+    let hash = |f: &mut File| -> Result<String, String> {
+        f.rewind().map_err(|_| DECODE)?;
+        let mut hash = Sha256::new();
+        let mut buf = [0u8; 65536];
+        let mut seen = 0u64;
+        loop {
+            crate::jobs::check_cancelled()?;
+            let n = f.read(&mut buf).map_err(|_| DECODE)?;
+            if n == 0 {
+                break;
+            }
+            seen += n as u64;
+            if seen > bytes {
+                return Err(DECODE.into());
+            }
+            hash.update(&buf[..n]);
+        }
+        if seen != bytes {
+            return Err(DECODE.into());
+        }
+        f.rewind().map_err(|_| DECODE)?;
+        Ok(format!("{:x}", hash.finalize()))
+    };
+    let before = hash(&mut file)?;
+    // Only use sequentially: duplicate handles share a cursor, and hash() rewinds.
+    let (pcm, rate) = decode(file.try_clone().map_err(|_| DECODE)?, bytes, &format, take)?;
+    if before != hash(&mut file)? {
+        return Err(DECODE.into());
+    }
+    Ok((pcm, rate, before))
+}
+
+fn decode(file: File, bytes: u64, format: &str, take: &Take) -> Result<(Vec<f32>, u32), String> {
+    if format == "wav" {
         return wav(BufReader::new(file), bytes, take);
     }
     flac(file, bytes, take)
@@ -318,6 +372,45 @@ mod tests {
                 }
             })
             .collect()
+    }
+
+    #[test]
+    fn evidence_reads_native_cut_and_hashes_original_open_file() {
+        use sha2::{Digest, Sha256};
+        let (_tmp, paths) = fixture();
+        let file = "trace.wav";
+        let src = jobs::takes_dir(&paths, "a03raw").join(file);
+        let pcm = signal(24000);
+        crate::audio::wavio::write_mono_f32(&src, &pcm, 24000).unwrap();
+        let bytes = fs::read(&src).unwrap();
+        let expected = format!("{:x}", Sha256::digest(&bytes));
+        let mut take = Take {
+            file: file.into(),
+            duration: 1.,
+            cut: Some([49. / 24000., 175. / 24000.]),
+            bytes: bytes.len() as u64,
+            ..Take::default()
+        };
+        let (kept, sr, hash) =
+            decode_kept_take_hashed(&paths, "a03raw", &take, take.bytes).unwrap();
+        assert_eq!(
+            (kept, sr, hash),
+            (pcm[49..175].to_vec(), 24000, expected.clone())
+        );
+        assert_eq!(
+            decode_kept_take_hashed(&paths, "a03raw", &take, take.bytes - 1).unwrap_err(),
+            LIMIT
+        );
+        take.bytes += 1;
+        assert!(decode_kept_take_hashed(&paths, "a03raw", &take, take.bytes).is_err());
+        take.bytes -= 1;
+        crate::audio::wavio::write_mono_f32(&src, &vec![0.; 24000], 24000).unwrap();
+        assert_ne!(
+            decode_kept_take_hashed(&paths, "a03raw", &take, take.bytes)
+                .unwrap()
+                .2,
+            expected
+        );
     }
 
     #[test]

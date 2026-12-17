@@ -1,25 +1,18 @@
 //! Post-choice diagnostics only. The K7 caller validates and rechecks the pair's
 //! live fingerprint around this adapter. This module never writes a take or token.
-use crate::audio::{media, wavio};
+use super::raw_take::decode_kept_take_hashed;
 use crate::jobs::{cancelled, check_cancelled};
 use crate::performance::{
     features, score,
     types::{digest, PerformancePlan},
 };
 use crate::speech::{
-    jobs::{SpeechPaths, SR},
+    jobs::SpeechPaths,
     project::{Block, SpeechProject, Take},
-    review_montage::take_path,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::{
-    collections::BTreeMap,
-    fs::File,
-    io::{Read, Write},
-    path::Path,
-    sync::Mutex,
-};
+use std::{collections::BTreeMap, sync::Mutex};
 
 const LIMIT: u64 = 16 * 1024 * 1024;
 const SECONDS: f64 = 8.;
@@ -65,47 +58,9 @@ struct Observed {
     style: Option<features::StyleReport>,
 }
 
-fn interval(take: &Take) -> Option<(f64, f64)> {
-    let [start, end] = take
-        .cut
-        .unwrap_or([0., ((take.duration * 1000.).ceil() + 1.) / 1000.]);
-    // FFmpeg's existing range adapter has ms precision. Never claim a rounded cut was analyzed.
-    let ms = |v: f64| (v * 1000.).round();
-    (start.is_finite()
-        && end.is_finite()
-        && start >= 0.
-        && end > start
-        && end <= SECONDS
-        && (end - start) >= 0.001
-        && [start, end]
-            .into_iter()
-            .all(|v| ((v * 1000.) - ms(v)).abs() < 1e-8))
-    .then_some((start, end))
-}
-
-fn copy_source(input: &Path, mut output: File) -> Result<Option<String>, String> {
-    let mut r = File::open(input).map_err(|_| DISPLAY)?;
-    if r.metadata().map_err(|_| DISPLAY)?.len() > LIMIT {
-        return Ok(None);
-    }
-    let mut hash = Sha256::new();
-    let mut buf = [0u8; 65536];
-    let mut len = 0u64;
-    loop {
-        check_cancelled()?;
-        let n = r.read(&mut buf).map_err(|_| DISPLAY)?;
-        if n == 0 {
-            break;
-        }
-        len += n as u64;
-        if len > LIMIT {
-            return Ok(None);
-        }
-        output.write_all(&buf[..n]).map_err(|_| DISPLAY)?;
-        hash.update(&buf[..n]);
-    }
-    output.flush().map_err(|_| DISPLAY)?;
-    Ok(Some(format!("{:x}", hash.finalize())))
+fn within_budget(take: &Take) -> bool {
+    let length = take.cut.map_or(take.duration, |[a, z]| z - a);
+    length.is_finite() && length > 0. && length <= SECONDS && take.bytes <= LIMIT
 }
 
 fn observe(
@@ -125,68 +80,33 @@ fn observe(
         retained: String::new(),
         style: None,
     };
-    let Some((a, z)) = interval(t) else {
-        if t.cut.map_or(t.duration, |c| c[1]) > SECONDS {
-            o.side.audio_status = AudioStatus::OverBudget;
-        }
-        return Ok(o);
-    };
-    let path = take_path(p, pid, t)?;
-    let parent = path
-        .parent()
-        .ok_or(DISPLAY)?
-        .canonicalize()
-        .map_err(|_| DISPLAY)?;
-    let path = path.canonicalize().map_err(|_| DISPLAY)?;
-    if path.parent() != Some(parent.as_path()) || !path.is_file() {
-        return Err(DISPLAY.into());
-    }
-    // Freeze exact bytes locally before decoding. Avoid handing an external playlist to ffmpeg.
-    let tmp = tempfile::tempdir().map_err(|_| DISPLAY)?;
-    let src = tmp.path().join("source");
-    let Some(hash) = copy_source(&path, File::create(&src).map_err(|_| DISPLAY)?)? else {
+    if !within_budget(t) {
         o.side.audio_status = AudioStatus::OverBudget;
         return Ok(o);
-    };
-    let mut magic = [0u8; 12];
-    if File::open(&src)
-        .and_then(|mut f| f.read_exact(&mut magic))
-        .is_err()
-        || !(magic.starts_with(b"fLaC") || (magic.starts_with(b"RIFF") && &magic[8..] == b"WAVE"))
-    {
-        return Ok(o);
     }
-    check_cancelled()?;
-    let wav = tmp.path().join("retained.wav");
-    if media::slice_window(&src, &wav, a, z, SR).is_err() {
-        return Ok(o);
-    }
-    check_cancelled()?;
-    let limit = (SECONDS * SR as f64) as usize;
-    let Ok((pcm, rate)) = wavio::read_mono_f32_head(&wav, limit + 1) else {
-        return Ok(o);
-    };
-    let expected = ((z - a) * rate as f64).round() as usize;
-    if pcm.is_empty()
-        || pcm.len() > limit
-        || rate != SR
-        || pcm.len().abs_diff(expected)
-            > if t.cut.is_some() {
-                1
-            } else {
-                SR as usize / 500 + 1
+    let (pcm, rate, hash) = match decode_kept_take_hashed(p, pid, t, LIMIT) {
+        Ok(x) => x,
+        Err(reason) => {
+            check_cancelled()?;
+            if reason == "sample_limit" {
+                o.side.audio_status = AudioStatus::OverBudget;
             }
-    {
+            return Ok(o);
+        }
+    };
+    if pcm.len() as f64 > SECONDS * f64::from(rate) {
+        o.side.audio_status = AudioStatus::OverBudget;
         return Ok(o);
     }
     let mut retained = Sha256::new();
     retained.update(hash.as_bytes());
-    for x in [
-        rate.to_le_bytes().as_slice(),
-        a.to_le_bytes().as_slice(),
-        z.to_le_bytes().as_slice(),
-    ] {
-        retained.update(x);
+    retained.update(rate.to_le_bytes());
+    if let Some([a, z]) = t.cut {
+        retained.update([1]);
+        retained.update(a.to_le_bytes());
+        retained.update(z.to_le_bytes());
+    } else {
+        retained.update([0]);
     }
     for &v in &pcm {
         retained.update(v.to_le_bytes());
@@ -402,34 +322,17 @@ pub(in crate::speech) fn after_choice(
 mod tests {
     use super::*;
     #[test]
-    fn refuses_rounding_and_oversized_windows() {
+    fn refuses_oversized_windows_without_truncation() {
         let mut t = Take {
-            duration: 2.0,
+            duration: 9.0,
             ..Take::default()
         };
-        assert_eq!(interval(&t), Some((0., 2.001)));
-        t.cut = Some([0.001, 1.567]);
-        assert_eq!(interval(&t), Some((0.001, 1.567)));
-        for cut in [
-            [0.0011, 2.],
-            [-0.1, 2.],
-            [0., 8.1],
-            [1., f64::NAN],
-            [1., 1.],
-        ] {
-            t.cut = Some(cut);
-            assert!(interval(&t).is_none());
-        }
-    }
-    #[test]
-    fn source_snapshot_hashes_the_bytes_copied() {
-        let d = tempfile::tempdir().unwrap();
-        let a = d.path().join("a");
-        let b = d.path().join("b");
-        std::fs::write(&a, b"test").unwrap();
-        let hash = copy_source(&a, File::create(&b).unwrap()).unwrap().unwrap();
-        assert_eq!(hash, digest("test"));
-        std::fs::write(a, b"changed").unwrap();
-        assert_eq!(std::fs::read(b).unwrap(), b"test");
+        assert!(!within_budget(&t));
+        t.cut = Some([0.012345, 8.012345]);
+        assert!(within_budget(&t));
+        t.cut = Some([0.012345, 8.012346]);
+        assert!(!within_budget(&t));
+        t.cut = Some([0., f64::NAN]);
+        assert!(!within_budget(&t));
     }
 }
