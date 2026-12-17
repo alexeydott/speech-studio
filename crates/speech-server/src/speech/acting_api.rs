@@ -22,6 +22,8 @@ use std::sync::{
     Arc, Mutex,
 };
 use uuid::Uuid;
+mod agent;
+pub(crate) use agent::{run as agent_tool, Proposals};
 mod batch;
 mod batch_route;
 mod line;
@@ -546,7 +548,8 @@ fn fields(v: &Value, permitted: &[&str]) -> Result<(), Error> {
 }
 fn envelope<'a>(op: &'a str, v: &Value) -> Result<Option<&'a str>, Error> {
     let permitted: &[&str] = match op {
-        "close" => &[],
+        "close" | "agent/list" => &[],
+        "agent/respond" => &["proposal_id", "decision"],
         "batch/preview" => &["chapter", "selected_ids", "resume"],
         "batch/start" => &["batch_plan_id", "accepted"],
         "batch/status" | "batch/cancel" => &["batch_id"],
@@ -616,7 +619,7 @@ async fn command(
         let bytes = blocking(move || line::listen(&st, &e, &s, &v)).await?;
         return Ok(([("content-type", "audio/wav")], bytes).into_response());
     }
-    if matches!(op.as_str(), "line/reading" | "line/result") {
+    if matches!(op.as_str(), "line/reading" | "line/result" | "agent/list") {
         let result = blocking(move || dispatch(&st, &rt, &e, &s, &op, &v, &h)).await?;
         return Ok(Json(result).into_response());
     }
@@ -735,6 +738,7 @@ fn dispatch(
         o if o.starts_with("line/") => line::dispatch(st, e, s, o, v)?,
         "plan" => plans::plan(st, e, s, v)?,
         "batch/preview" => batch_route::preview(st, e, s, v)?,
+        "agent/list" | "agent/respond" => agent::person(st, e, s, op, v)?,
         "reattest" => reattest::attach(st, e, s, v)?,
         "accept" => render::accept(st, e, s, v)?,
         "apply" => plans::apply(st, e, s, v)?,

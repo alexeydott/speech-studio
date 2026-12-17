@@ -1,0 +1,52 @@
+//! MCP-specific typed operations. Never construct a browser request or editor lease.
+use super::*;
+pub(super) const PREFIX: &str = "composite:acting/";
+static STATE: OnceLock<crate::AppState> = OnceLock::new();
+pub(crate) fn install(st: crate::AppState) {
+    let _ = STATE.set(st);
+}
+pub(super) async fn run(op: &str, args: Value) -> Result<Value, String> {
+    let st = STATE.get().ok_or("acting_unavailable")?.clone();
+    let op = op.to_owned();
+    tokio::task::spawn_blocking(move || crate::speech::acting_api::agent_tool(&st, &op, args))
+        .await
+        .map_err(|_| "acting_unavailable".to_owned())?
+}
+fn target() -> Value {
+    object(
+        json!({
+            "mode":{"type":"string","enum":["style","role","scenes","cue","line","line_private","batch","blind","paired_style","restored_history","evidence"]},
+            "bid":{"type":"string","maxLength":96},"chapter":{"type":"string","maxLength":96},
+            "take":{"type":"integer","minimum":1},
+            "selected_ids":{"type":"array","minItems":1,"maxItems":32,"uniqueItems":true,"items":{"type":"string","maxLength":96}},
+            "profile":{"type":"string","enum":["ru@1","zh@1"]}
+        }),
+        &["mode"],
+    )
+}
+pub(super) fn tools() -> Vec<Tool> {
+    if !crate::speech::acting_api::available() {
+        return vec![];
+    }
+    vec![
+        Tool{name:"project_performance_capabilities",description:"Read acting modes at a saved project revision. No samples, transcripts or editor authority. Open the project first with project_get.",
+             schema:||object(json!({"pid":pid(),"expected_revision":{"type":"integer","minimum":0},"bid":{"type":"string","maxLength":96}}),&["pid","expected_revision"]),
+             call:|_|composite("acting/caps")},
+        Tool{name:"project_performance_preview",description:"Validate a saved project selection without a write or model run. Mode style/role/paired_style needs bid; scenes needs chapter; cue needs chapter and bid; batch needs chapter and selected_ids; blind/restored_history/evidence need bid and take; line/line_private need bid and explicit profile. This is a dry run, not render or approval.",
+             schema:||object(json!({"pid":pid(),"expected_revision":{"type":"integer","minimum":0},"target":target()}),&["pid","expected_revision","target"]),
+             call:|_|composite("acting/preview")},
+        Tool{name:"project_performance_request",description:"Propose a validated acting selection to the user in the matching project editor. It does not run a model, record, play private audio, collect consent, apply changes or choose a take. Use a new UUID v4 per intent. Keep proposal_id for status/cancel.",
+             schema:||object(json!({"pid":pid(),"expected_revision":{"type":"integer","minimum":0},"target":target(),"request_id":{"type":"string","format":"uuid"}}),&["pid","expected_revision","target","request_id"]),
+             call:|_|composite("acting/submit")},
+        Tool{name:"project_performance_request_status",description:"Poll a proposal you submitted. Opened means the person opened the editor, not that any acting action ran. Never returns recording, reading or editor token.",
+             schema:status_schema,call:|_|composite("acting/status")},
+        Tool{name:"project_performance_request_cancel",description:"Withdraw a pending acting proposal. Cannot cancel jobs or undo changes made by the person in their editor.",
+             schema:status_schema,call:|_|composite("acting/cancel")},
+    ]
+}
+fn status_schema() -> Value {
+    object(
+        json!({"pid":pid(),"proposal_id":{"type":"string","format":"uuid"}}),
+        &["pid", "proposal_id"],
+    )
+}

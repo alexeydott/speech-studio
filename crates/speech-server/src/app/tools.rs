@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 use tower::ServiceExt;
 
 mod activity;
+mod acting_tools;
 pub(crate) mod assistant;
 mod atomic;
 mod catalog;
@@ -43,6 +44,8 @@ static API: OnceLock<Router> = OnceLock::new();
 /// the MCP endpoints are guarded and the tools' own calls do not go through it.
 /// The tools' requests still carry `Host: 127.0.0.1`, so they pass the guard
 /// should it be put inside this router.
+pub(crate) use acting_tools::install as install_acting;
+
 pub fn install(api: Router) {
     let _ = API.set(api);
 }
@@ -409,6 +412,7 @@ async fn run_tool(tool: &'static Tool, args: &Value, caller: Caller) -> Result<A
             payload: Payload::Window { command, args, seconds },
             ..
         } => Answer::Window(window::ask_window(command, args, seconds).await?),
+        call if call.path.starts_with(acting_tools::PREFIX) => Answer::Json(acting_tools::run(&call.path[acting_tools::PREFIX.len()..],args.clone()).await?),
         call if call.path == "composite:status" => Answer::Json(status_summary().await),
         call if call.path == "composite:wait" => Answer::Json(wait_for(args).await?),
         call if call.path == "composite:questions" => Answer::Json(assistant::wait_for_questions(args).await),

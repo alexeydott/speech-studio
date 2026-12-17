@@ -9,7 +9,7 @@ mod credential_migration;
 pub mod diagnostics;
 mod endpoints;
 mod higgs_merge;
-mod events;
+pub(crate) mod events;
 mod google_speech;
 mod guard;
 mod hub;

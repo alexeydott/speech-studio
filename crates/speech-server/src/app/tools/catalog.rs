@@ -592,6 +592,7 @@ pub(super) fn tools() -> &'static [Tool] {
             },
         ];
         all.extend(speech_tools::tools());
+        all.extend(acting_tools::tools());
         all.extend(atomic::tools());
         all.extend(window::tools());
         all.extend(studio_tools::tools());
