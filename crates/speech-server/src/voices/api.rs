@@ -640,9 +640,28 @@ pub fn import_zip_mapped(dir: &Path, bytes: &[u8]) -> Result<(Vec<(String, Strin
         f.read_to_end(&mut data).map_err(|e| e.to_string())?;
         groups.entry(name).or_default().push((ext, data));
     }
+    // Parse every importable group's optional cards before touching the library.
+    // Metadata-only groups remain ignored, like groups with an unknown extension.
+    let validated = groups
+        .into_iter()
+        .filter(|(_, files)| files.iter().any(|(ext, _)| lib::AUDIO_EXTS.contains(&ext.as_str())))
+        .map(|(name, files)| {
+            let cards = files
+                .iter()
+                .enumerate()
+                .filter(|(_, (ext, _))| ext == "json")
+                .map(|(index, (_, data))| {
+                    serde_json::from_slice::<lib::VoiceCard>(data)
+                        .map(|card| (index, card))
+                        .map_err(|err| format!("{name}.json: {err}"))
+                })
+                .collect::<Result<std::collections::BTreeMap<_, _>, _>>()?;
+            Ok((name, files, cards))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let (mut added, mut same) = (Vec::new(), Vec::new());
-    for (name, files) in groups {
+    for (name, files, cards) in validated {
         let Some((audio_ext, audio)) = files.iter().find(|(e, _)| lib::AUDIO_EXTS.contains(&e.as_str())) else { continue };
         if let Some(existing) = lib::audio_path(dir, &name) {
             let transcript = files.iter().find(|(ext, _)| ext == "txt")
@@ -655,10 +674,10 @@ pub fn import_zip_mapped(dir: &Path, bytes: &[u8]) -> Result<(Vec<(String, Strin
         }
         let target = lib::free_name(dir, &name);
         std::fs::write(dir.join(format!("{target}.{audio_ext}")), audio).map_err(|e| format!("{target}: {e}"))?;
-        for (ext, data) in files.iter().filter(|(e, _)| !lib::AUDIO_EXTS.contains(&e.as_str())) {
+        for (index, (ext, data)) in files.iter().enumerate().filter(|(_, (e, _))| !lib::AUDIO_EXTS.contains(&e.as_str())) {
             if ext == "json" {
-                let card: lib::VoiceCard = serde_json::from_slice(data).map_err(|e| format!("{name}.json: {e}"))?;
-                lib::write_card(dir, &target, &card)?;
+                let card = cards.get(&index).ok_or("missing validated voice card")?;
+                lib::write_card(dir, &target, card)?;
             } else {
                 std::fs::write(dir.join(format!("{target}.{ext}")), data).map_err(|e| format!("{target}: {e}"))?;
             }

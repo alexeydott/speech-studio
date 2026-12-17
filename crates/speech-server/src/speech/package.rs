@@ -411,6 +411,19 @@ fn pack_inner(
 }
 
 /// Разобрать `.speechproj` в новый проект; ответ — его id и голоса, добавленные в библиотеку.
+// Check the destination before importing any global voice data. The disposable
+// probe cannot reserve later writes or make the two stores transactional.
+fn preflight_import_workspace(workspace: &Path) -> Result<(), String> {
+    let failure = |e: std::io::Error| format!("speechproj: workspace is not writable: {e}");
+    std::fs::create_dir_all(workspace).map_err(failure)?;
+    let probe_dir = tempfile::tempdir_in(workspace).map_err(failure)?;
+    let mut probe = tempfile::NamedTempFile::new_in(probe_dir.path()).map_err(failure)?;
+    probe.write_all(b"speechproj").map_err(failure)?;
+    probe.as_file().sync_all().map_err(failure)?;
+    probe.close().map_err(failure)?;
+    probe_dir.close().map_err(failure)
+}
+
 pub fn unpack(p: &SpeechPaths, bytes: &[u8]) -> Result<(String, Vec<String>), String> {
     unpack_reviewed(p, bytes, &[], None)
 }
@@ -506,6 +519,7 @@ pub fn unpack_reviewed(
     }
     let mut added = Vec::new();
     if let Some(zip) = entries.get("voices.zip") {
+        preflight_import_workspace(&p.workspace)?;
         let (mapped, _same) = crate::voices::http::import_zip_mapped(&p.voices_dir, zip)?;
         let rename: BTreeMap<_, _> = mapped.into_iter().filter(|(from, to)| from != to).collect();
         added = rename.values().cloned().collect();

@@ -309,3 +309,69 @@ fn portable_destinations_include_windows_trailing_equivalence_and_directory_conf
     }
     assert!(check_portable_destinations(["refs/Voice.wav", "media/voice.wav"].map(str::to_owned)).is_ok());
 }
+
+fn archive_with_voice_members(members: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut source: SpeechProject = serde_json::from_slice(LEGACY).unwrap();
+    source.settings.voice = Some("Fixture".into());
+    let mut voices = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, data) in members {
+        voices
+            .start_file(*name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        voices.write_all(data).unwrap();
+    }
+    let wire = serde_json::to_vec(&source).unwrap();
+    let zip = voices.finish().unwrap().into_inner();
+    legacy_package(&wire, &[("voices.zip", &zip), ("audio/old.flac", b"saved take")])
+}
+
+#[test]
+fn package_preflight_blocks_unwritable_workspace_before_voice_import() {
+    let root = tempfile::tempdir().unwrap();
+    let p = paths(root.path());
+    std::fs::create_dir(&p.voices_dir).unwrap();
+    let existing = p.voices_dir.join("Fixture.wav");
+    std::fs::write(&existing, b"existing reference").unwrap();
+    std::fs::write(&p.workspace, b"not a directory").unwrap();
+    let archive = archive_with_voice_members(&[("Fixture.wav", b"imported reference")]);
+
+    let err = unpack(&p, &archive).unwrap_err();
+    assert!(err.starts_with("speechproj: workspace is not writable:"));
+    assert_eq!(std::fs::read(&p.workspace).unwrap(), b"not a directory");
+    assert_eq!(std::fs::read(existing).unwrap(), b"existing reference");
+    assert_eq!(std::fs::read_dir(&p.voices_dir).unwrap().count(), 1);
+}
+
+#[test]
+fn package_voice_preflight_checks_all_relevant_cards_before_library_writes() {
+    let root = tempfile::tempdir().unwrap();
+    let p = paths(root.path());
+    std::fs::create_dir(&p.voices_dir).unwrap();
+    let existing = p.voices_dir.join("Fixture.wav");
+    std::fs::write(&existing, b"existing reference").unwrap();
+    let invalid = archive_with_voice_members(&[
+        ("Fixture.wav", b"imported reference"),
+        ("Zulu.wav", b"second reference"),
+        ("Zulu.json", b"invalid card"),
+    ]);
+    let err = unpack(&p, &invalid).unwrap_err();
+    assert!(err.starts_with("Zulu.json:"));
+    assert_eq!(std::fs::read(&existing).unwrap(), b"existing reference");
+    assert_eq!(std::fs::read_dir(&p.voices_dir).unwrap().count(), 1);
+    assert_eq!(std::fs::read_dir(&p.workspace).unwrap().count(), 0);
+
+    // No card on an actual recording is valid; metadata-only groups are ignored.
+    let valid = archive_with_voice_members(&[
+        ("Fixture.wav", b"imported reference"),
+        ("Unused.json", b"ignored without audio"),
+    ]);
+    let (pid, added) = unpack(&p, &valid).unwrap();
+    assert_eq!(added, ["Fixture 2"]);
+    assert_eq!(
+        crate::speech::load(&p.workspace, &pid).unwrap().settings.voice.as_deref(),
+        Some("Fixture 2")
+    );
+    assert_eq!(std::fs::read(existing).unwrap(), b"existing reference");
+    assert_eq!(std::fs::read(p.voices_dir.join("Fixture 2.wav")).unwrap(), b"imported reference");
+    assert_eq!(std::fs::read(p.workspace.join(pid).join("takes/old.flac")).unwrap(), b"saved take");
+}
