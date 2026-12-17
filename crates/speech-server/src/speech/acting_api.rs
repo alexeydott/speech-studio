@@ -404,6 +404,10 @@ async fn command(
         rt.sessions.close(&e)?;
         return Ok(Json(json!({})).into_response());
     }
+    if op == "evidence" {
+        let result = blocking(move || render::evidence(&st, &e, &s, &v)).await?;
+        return Ok(Json(result).into_response());
+    }
     if op == "listen" {
         let audio = blocking(move || {
             current(&st, &s)?;

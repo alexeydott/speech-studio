@@ -175,3 +175,54 @@ pub(super) fn present(
     }
     pair
 }
+
+/// A verified listening choice grants inspection only, never selection or approval.
+pub(super) fn evidence(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<Value, Error> {
+    let bid = field(v, "block")?;
+    let ticket = checked(e, bid, v)?;
+    let mut body = v.clone();
+    body.as_object_mut().ok_or(Error::Invalid)?.remove("block");
+    let proof: Accept = serde_json::from_value(body).map_err(|_| Error::Invalid)?;
+    if !proof.confirmed || proof.selection != Selection::Approve {
+        return Err(Error::Forbidden);
+    }
+    if ticket.plan.snapshot.revision.checked_add(1) != Some(s.expected_revision) {
+        return Err(Error::Conflict);
+    }
+    let paths = api::paths(st);
+    let verify = |p: &project::SpeechProject, measure: bool| -> Result<Value, Error> {
+        let b = p.blocks().find(|b| b.id == bid).ok_or(Error::Conflict)?;
+        let candidate = b
+            .takes
+            .iter()
+            .find(|t| t.n == proof.candidate_take)
+            .ok_or(Error::Conflict)?;
+        let reference = b
+            .takes
+            .iter()
+            .find(|t| Some(t.n) == proof.approved_take)
+            .ok_or(Error::Conflict)?;
+        if !p
+            .performance
+            .iter()
+            .flat_map(|x| x.takes.iter().flatten())
+            .any(|r| r.block_id == bid && r.take == candidate.n && r.plan_id == proof.plan_id)
+        {
+            return Err(Error::Conflict);
+        }
+        director_review::verify_performance_pair(&paths, &s.pid, p, b, candidate, &proof)
+            .map_err(plans::failure)?;
+        e.check()?;
+        if !measure {
+            return Ok(Value::Null);
+        }
+        let report = crate::speech::acting::evidence::after_choice(
+            &paths, &s.pid, p, b, reference, candidate,
+        )
+        .map_err(|_| Error::Sample("evidence_unavailable".into()))?;
+        Ok(json!({"evidence":report}))
+    };
+    let result = verify(&current(st, s)?, true)?;
+    verify(&current(st, s)?, false)?;
+    Ok(result)
+}
