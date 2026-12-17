@@ -1,6 +1,6 @@
 import type { CaptureDriver } from "../../components/performance/SampleCapture";
 import { toSelection } from "./ranges";
-import type { AudioSlice, Focus, LanguagePlan, PerformancePlan, TextRevision } from "./types";
+import type { AudioSlice, Focus, LanguagePlan, PerformancePlan, StyleRevision, TextRevision } from "./types";
 
 export type LineProfile = "ru@1" | "zh@1";
 export type LineIssue = "differentLine" | "wrongLanguage" | "missingAnchor" | "ambiguousAnchor" | "staleReading" | "unavailable";
@@ -54,7 +54,32 @@ export interface PrivateLineAudition {
   preview(review: string, signal: AbortSignal): Promise<PrivateLinePlan>;
   audition(preview: PrivateLinePlan, acceptedLosses: string[], signal: AbortSignal): Promise<Blob>;
 }
+export type StyleMeasureRole = "neutral" | "demonstrated";
+export const stylePauseClasses = ["between_words", "clause", "sentence"] as const;
+export type StylePauseClass = typeof stylePauseClasses[number];
+export type StyleTimingAnalysis = {
+  fullPaceRatio: number;
+  activePaceRatio: number;
+  pauseClasses: Partial<Record<StylePauseClass, { observedBoundaries: number; withAcousticQuiet: number; medianQuietFraction: number }>>;
+};
+export type LineStyleMeasurement = { status: "neutral_ready" } | { status: "measured"; style: StyleRevision; analysis: StyleTimingAnalysis };
+
+export function checkLineStyleMeasurement(role: StyleMeasureRole, reply: LineStyleMeasurement) {
+  if (role === "neutral") return reply?.status === "neutral_ready";
+  if (reply?.status !== "measured" || reply.style?.purpose !== "style" ||
+      typeof reply.style.id !== "string" || !reply.style.id || !Number.isSafeInteger(reply.style.rev) ||
+      reply.style.rev < 1 || !reply.style.features || !reply.analysis) return false;
+  const { fullPaceRatio, activePaceRatio, pauseClasses } = reply.analysis;
+  if (![fullPaceRatio, activePaceRatio].every(x => Number.isFinite(x) && x > 0) ||
+      !pauseClasses || Array.isArray(pauseClasses) || typeof pauseClasses !== "object") return false;
+  return Object.entries(pauseClasses).every(([axis,m]) => stylePauseClasses.some(x => x === axis) && !!m &&
+    Number.isSafeInteger(m.observedBoundaries) && m.observedBoundaries > 0 &&
+    Number.isSafeInteger(m.withAcousticQuiet) && m.withAcousticQuiet >= 0 && m.withAcousticQuiet <= m.observedBoundaries &&
+    Number.isFinite(m.medianQuietFraction) && m.medianQuietFraction >= 0);
+}
+
 export interface LineScope {
+  measureStyle?(review: string, role: StyleMeasureRole, signal: AbortSignal): Promise<LineStyleMeasurement>;
   privateAudition?: PrivateLineAudition;
   voiceFingerprint: string;
   reading: LineReading;

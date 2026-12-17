@@ -55,6 +55,31 @@
     "pitch": "Faixa tonal de {{value}} semitons",
     "noApproval": "As medições não aprovam a tomada."
   },
+  "actingModeSetting": {
+    "desktopOnly": "Abra a aplicação de desktop para alterar esta configuração.",
+    "title": "Modo de interpretação experimental",
+    "hint": "Mostra perfis de interpretação e ferramentas de fala exata em Fala → Interpretação da fala. A conversão de voz (R1) continua indisponível.",
+    "restart": "Reinicie o Speech Studio para aplicar a alteração.",
+    "unavailable": "Não foi possível ler a configuração do modo de interpretação.",
+    "saveFailed": "Não foi possível guardar a configuração do modo de interpretação."
+  },
+  "actingStyleMeasure": {
+    "rhythmUnverified": "As gravações verificadas não estabelecem um perfil comparável.",
+    "fullPace": "Ritmo com pausas",
+    "noVerifiedControl": "O motor não tem um controlo verificado para este parâmetro rítmico.",
+    "needsLanguageCalibration": "O ritmo relativo precisa de calibração na língua da fala.",
+    "hint": "Grave a mesma fala duas vezes: primeiro de forma neutra e depois com a interpretação desejada. Só são medidos o ritmo relativo e as pausas. A voz da personagem não muda.",
+    "sameSpeaker": "A mesma pessoa interpreta as duas gravações",
+    "neutral": "Definir a amostra neutra",
+    "neutralReady": "A amostra neutra está pronta. Grave e verifique outra versão da mesma fala.",
+    "measure": "Medir a interpretação",
+    "ready": "Ritmo em relação à amostra neutra: {{active}}% sem pausas e {{full}}% com pausas. O projeto não foi alterado.",
+    "choose": "Selecionar a interpretação medida para prévia",
+    "pauseClass": "{{kind}}: há pausas em {{quiet}} de {{total}} limites",
+    "between_words": "Entre palavras",
+    "clause": "Entre orações",
+    "sentence": "Entre frases"
+  },
   "actingLine": {
     "voiceConversionTitle": "Conversão de voz",
     "voiceConversionUnavailable": "Não é possível alterar o timbre de uma gravação: esta versão não inclui um mecanismo local aprovado para conversão de voz. A síntese de voz não é usada como alternativa.",

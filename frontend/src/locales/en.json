@@ -55,6 +55,31 @@
     "pitch": "Pitch span {{value}} semitones",
     "noApproval": "Evidence does not approve a take."
   },
+  "actingModeSetting": {
+    "desktopOnly": "Open in the desktop app to change this setting.",
+    "title": "Experimental acting mode",
+    "hint": "Show delivery profiles and exact-line tools under Speech → Line delivery. Voice conversion (R1) stays unavailable.",
+    "restart": "Restart Speech Studio to apply this change.",
+    "unavailable": "Could not read the acting-mode setting.",
+    "saveFailed": "Could not save the acting-mode setting."
+  },
+  "actingStyleMeasure": {
+    "rhythmUnverified": "The reviewed recordings do not establish a comparable delivery profile.",
+    "fullPace": "Pace with pauses",
+    "noVerifiedControl": "The engine has no verified control for this rhythm measure.",
+    "needsLanguageCalibration": "Relative pace needs a calibration for this spoken language.",
+    "hint": "Record the same line twice, first neutrally and then with the delivery you want. Only relative pace and pause patterns are measured; the character's voice is unchanged.",
+    "sameSpeaker": "The same person performs both recordings",
+    "neutral": "Set neutral sample",
+    "neutralReady": "Neutral sample ready. Record and check a new version of the same line.",
+    "measure": "Measure delivery",
+    "ready": "Timing measured: {{active}}% of neutral while speaking, {{full}}% with pauses. The project has not changed.",
+    "choose": "Select measured delivery for preview",
+    "pauseClass": "{{kind}}: {{quiet}} of {{total}} boundaries contain quiet",
+    "between_words": "Between words",
+    "clause": "Between clauses",
+    "sentence": "Between sentences"
+  },
   "actingLine": {
     "voiceConversionTitle": "Voice conversion",
     "voiceConversionUnavailable": "Changing the timbre of a recording is unavailable: this build has no approved local voice conversion handler. Speech synthesis is not used as a fallback.",

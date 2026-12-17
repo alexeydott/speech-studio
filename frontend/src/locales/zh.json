@@ -55,6 +55,31 @@
     "pitch": "音高跨度 {{value}} 半音",
     "noApproval": "测量结果不会批准录音。"
   },
+  "actingModeSetting": {
+    "desktopOnly": "请打开桌面应用以更改此设置。",
+    "title": "实验性演绎模式",
+    "hint": "在语音 → 台词演绎中显示演绎风格和逐句工具。声音转换（R1）仍不可用。",
+    "restart": "请重启 Speech Studio 以应用更改。",
+    "unavailable": "无法读取演绎模式设置。",
+    "saveFailed": "无法保存演绎模式设置。"
+  },
+  "actingStyleMeasure": {
+    "rhythmUnverified": "已核对的录音不足以建立可比较的演绎风格。",
+    "fullPace": "含停顿的语速",
+    "noVerifiedControl": "当前引擎没有经过验证的此项节奏控制。",
+    "needsLanguageCalibration": "相对语速需要在台词的语言中校准。",
+    "hint": "录制同一句台词两次：先用中性语气，再用想要的演绎方式。只测量相对语速和停顿特点，角色的声音不变。",
+    "sameSpeaker": "两段录音由同一人演绎",
+    "neutral": "设为中性样本",
+    "neutralReady": "中性样本已就绪。请录制并核对同一句台词的另一种演绎。",
+    "measure": "测量演绎方式",
+    "ready": "相对中性样本的语速：不含停顿 {{active}}%，含停顿 {{full}}%。项目没有更改。",
+    "choose": "选择测得的演绎方式以预览",
+    "pauseClass": "{{kind}}：{{total}} 处边界中有 {{quiet}} 处检测到停顿",
+    "between_words": "词与词之间",
+    "clause": "分句之间",
+    "sentence": "句子之间"
+  },
   "actingLine": {
     "voiceConversionTitle": "语音转换",
     "voiceConversionUnavailable": "无法改变录音的音色：此版本未提供获准使用的本地语音转换处理器。不会改用语音合成。",

@@ -8,7 +8,7 @@ import { proposalFrom, type ProposalActions } from "./proposals";
 import { actingError } from "./errors";
 import type { ActingScope, AuditionPair, SceneActions, SceneCue, ScenePreview, StyleEdit, StylePreview, TakeEvidence, StyleUndoReceipt } from "./editor";
 import type { CaptureDriver } from "../../components/performance/SampleCapture";
-import { sameRevision, type LineReading, type LineReview, type LineScope, type PrivateLinePlan } from "./lineEditor";
+import { checkLineStyleMeasurement, sameRevision, type LineReading, type LineReview, type LineScope, type LineStyleMeasurement, type PrivateLinePlan } from "./lineEditor";
 import { exactBatchSelection, MAX_BATCH_BLOCKS, type BatchActions, type BatchPreview, type BatchStatus } from "./batch";
 import type { Storage, StyleRevision } from "./types";
 
@@ -44,7 +44,7 @@ async function check(response: Response, onExpired?: () => void, reading = false
     error === "line_retention_required" ? i18n.t("actingLine.retainHint") :
     error === "wrong_language" ? i18n.t("actingLine.wrongLanguage") :
     (error === "sample_purpose" || error === "unsupported_mode") && response.url.includes("/performance/line/") ? i18n.t("actingLine.unavailable") : undefined;
-  throw new Error(response.status === 409 ? i18n.t("speech.deliveryChanged") : lineError ?? ((error && (actingError(error) ?? error)) || i18n.t("styleEditor.unavailable")));
+  throw new Error(response.status === 409 ? i18n.t("speech.deliveryChanged") : (error === "style_rhythm_unverified" ? i18n.t("actingStyleMeasure.rhythmUnverified") : lineError) ?? ((error && (actingError(error) ?? error)) || i18n.t("styleEditor.unavailable")));
 }
 
 async function read(pid: string, editor: string, signal: AbortSignal, nonce?: string): Promise<ContextRead | null> {
@@ -349,7 +349,7 @@ export const actingTransport: ActingTransport = {
       capture: driver(id => { sample = id; }),
       openLine: lineEnabled ? async (profile, signal): Promise<LineScope> => {
         if (profile !== "ru@1" && profile !== "zh@1") throw fail();
-        const { reading, voiceFingerprint } = await send<{reading: LineReading; voiceFingerprint: string}>("/line/reading",{block,profile},signal);
+        const { reading, voiceFingerprint, styleMeasureEnabled } = await send<{reading: LineReading; voiceFingerprint: string; styleMeasureEnabled?: boolean}>("/line/reading",{block,profile},signal);
         signal.throwIfAborted();
         guard();
         if (!reading?.reading?.digest || !voiceFingerprint || !reading.languages?.speechLang?.effective) throw fail();
@@ -407,6 +407,17 @@ export const actingTransport: ActingTransport = {
               if (!audio.size || audio.size > 8 * 1024 * 1024) throw fail();
               return audio;
             },
+          } : undefined,
+          measureStyle: styleMeasureEnabled === true && !retained ? async (review,role,signal) => {
+            guard(); signal.throwIfAborted();
+            if (draftStorage !== "session") throw fail();
+            ticket = undefined; privatePlan = undefined;
+            const reply = await send<LineStyleMeasurement>("/line/style-measure", {
+              block,review,role,language:true,pronunciation:true,same_speaker:true,
+            },signal);
+            guard(); signal.throwIfAborted();
+            if (!checkLineStyleMeasurement(role,reply) || (reply.status === "measured" && reply.style.sampleLang !== sampleLang)) throw fail();
+            return reply;
           } : undefined,
           reading, voiceFingerprint,
           live: { retained: !!retained, canRetain, sampleLang },

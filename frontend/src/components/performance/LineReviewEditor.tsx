@@ -4,8 +4,9 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { useTranslation } from "react-i18next";
 import type { Block } from "../../lib/speech";
 import type { ActingScope } from "../../lib/performance/editor";
-import { canPlanLine, checkLineReview, sameRevision, verifyAudioRange,
-  type AnchorEdit, type LineIssue, type LineProfile, type LineReview, type LineScope } from "../../lib/performance/lineEditor";
+import type { StyleRevision } from "../../lib/performance/types";
+import { canPlanLine, checkLineReview, sameRevision, stylePauseClasses, verifyAudioRange,
+  type AnchorEdit, type LineIssue, type LineProfile, type LineReview, type LineScope, type StyleMeasureRole, type StyleTimingAnalysis } from "../../lib/performance/lineEditor";
 import { fromSelection } from "../../lib/performance/ranges";
 import { byPerson, PERSON_ONLY } from "../../lib/person";
 import { errorText } from "../../lib/voices";
@@ -14,11 +15,11 @@ import SampleCapture from "./SampleCapture";
 import VoiceConversionUnavailable from "./VoiceConversionUnavailable";
 import { reviewButton } from "../speech/directorReviewUi";
 
-type Props = { startOpen?: boolean; initialProfile?: LineProfile; pid: string; block: Block; scope: ActingScope; onCompare?: (take: number) => void };
+type Props = { startOpen?: boolean; initialProfile?: LineProfile; pid: string; block: Block; scope: ActingScope; onCompare?: (take: number) => void; onMeasuredStyle?: (style: StyleRevision) => void };
 const profiles: LineProfile[] = ["ru@1","zh@1"];
 const inputStyle = "rounded border border-[var(--color-border)] p-1 bg-[var(--color-surface)]";
 
-export default function LineReviewEditor({ pid, block, scope, onCompare, startOpen, initialProfile }: Props) {
+export default function LineReviewEditor({ pid, block, scope, onCompare, onMeasuredStyle, startOpen, initialProfile }: Props) {
   const help = useActingHelp("line");
   const { t } = useTranslation();
   const [open, setOpen] = useState(!!startOpen);
@@ -27,12 +28,12 @@ export default function LineReviewEditor({ pid, block, scope, onCompare, startOp
     <button {...help.control("line")} type="button" className={reviewButton} aria-expanded={open} onClick={() => setOpen(!open)}>{t("actingLine.title")}</button>
     {open && <>
       <VoiceConversionUnavailable />
-      <LineSetup key={scope.key} initialProfile={initialProfile} pid={pid} block={block} scope={scope} onCompare={onCompare} />
+      <LineSetup key={scope.key} initialProfile={initialProfile} pid={pid} block={block} scope={scope} onCompare={onCompare} onMeasuredStyle={onMeasuredStyle} />
     </>}
   </section>;
 }
 
-function LineSetup({ pid, block, scope, onCompare, initialProfile }: Props) {
+function LineSetup({ pid, block, scope, onCompare, onMeasuredStyle, initialProfile }: Props) {
   const help = useActingHelp("line");
   const { t } = useTranslation();
   const [profile, setProfile] = useState<LineProfile | "">(initialProfile ?? "");
@@ -53,7 +54,7 @@ function LineSetup({ pid, block, scope, onCompare, initialProfile }: Props) {
     finally { op.current = null; if (!request.signal.aborted) setBusy(false); }
   }
   const line = opened ?? (initialProfile ? undefined : scope.line);
-  if (line) return <LineWorkspace pid={pid} block={block} scope={{ ...scope,line }} onCompare={onCompare} />;
+  if (line) return <LineWorkspace pid={pid} block={block} scope={{ ...scope,line }} onCompare={onCompare} onMeasuredStyle={onMeasuredStyle} />;
   return <section className="grid gap-2">
     <ActingHelpNotes help={help} visible="line" />
     <label>{t("actingLine.profile")} <select {...help.control("line")} value={profile} disabled={busy} onChange={e => setProfile(e.target.value as typeof profile)}>
@@ -64,7 +65,7 @@ function LineSetup({ pid, block, scope, onCompare, initialProfile }: Props) {
   </section>;
 }
 
-function LineWorkspace({ pid, block, scope, onCompare }: Props & {scope: ActingScope & {line: LineScope}}) {
+function LineWorkspace({ pid, block, scope, onCompare, onMeasuredStyle }: Props & {scope: ActingScope & {line: LineScope}}) {
   const line = scope.line;
   const help = useActingHelp("line", "anchors", "retain", "losses");
   const { t } = useTranslation();
@@ -83,6 +84,9 @@ function LineWorkspace({ pid, block, scope, onCompare }: Props & {scope: ActingS
   const [pronunciation, setPronunciation] = useState(false);
   const [preview, setPreview] = useState<Awaited<ReturnType<LineScope["preview"]>>>();
   const [style, setStyle] = useState<string[]>();
+  const [neutralReview, setNeutralReview] = useState<string>();
+  const [sameSpeaker, setSameSpeaker] = useState(false);
+  const [timingStyle, setTimingStyle] = useState<{analysis: StyleTimingAnalysis; style: StyleRevision}>();
   const [busy, setBusy] = useState(false);
   const [issue, setIssue] = useState<LineIssue>();
   const [error, setError] = useState("");
@@ -105,7 +109,7 @@ function LineWorkspace({ pid, block, scope, onCompare }: Props & {scope: ActingS
   }
 
   function invalidate() {
-    setAccepted(false); setDirty(true); setLanguage(false); setPronunciation(false); setPreview(undefined); setStyle(undefined);
+    setAccepted(false); setDirty(true); setLanguage(false); setPronunciation(false); setSameSpeaker(false); setPreview(undefined); setStyle(undefined); setTimingStyle(undefined);
     setIssue(undefined); setError("");
     releaseAudio();
   }
@@ -159,6 +163,22 @@ function LineWorkspace({ pid, block, scope, onCompare }: Props & {scope: ActingS
     if (result.id === review.id) { setIssue("staleReading"); return; }
     if (correction) setAnchors([]);
     install(result);
+  }
+
+  async function measureStyle(role: StyleMeasureRole, signal: AbortSignal) {
+    if (!line.measureStyle || !review || !onMeasuredStyle || !sessionRecording || dirty ||
+        !sameSpeaker || !language || !pronunciation || !canPlanLine(review)) return;
+    if (role === "demonstrated" && (!neutralReview || neutralReview === review.id)) return;
+    const result = await line.measureStyle(review.id,role,signal);
+    if (signal.aborted) return;
+    if (result.status === "neutral_ready") {
+      setNeutralReview(review.id);
+      setTimingStyle(undefined);
+    } else {
+      setTimingStyle({analysis: result.analysis,style: result.style});
+      setNeutralReview(undefined);
+    }
+    setSameSpeaker(false);
   }
 
   async function listen(from: number, to: number, signal: AbortSignal) {
@@ -256,6 +276,25 @@ function LineWorkspace({ pid, block, scope, onCompare }: Props & {scope: ActingS
             disabled={!language || !pronunciation} onClick={e => { if (byPerson(e)) void run(signal => line.retain!(review.id,signal)); }}>
             {t("actingLine.retain")}</button>}
         </>}
+        {line.measureStyle && onMeasuredStyle && sessionRecording && !dirty && canPlanLine(review) && <section className="grid gap-1 rounded border p-2">
+          <p>{t("actingStyleMeasure.hint")}</p>
+          <label><input {...help.control("line")} {...PERSON_ONLY} type="checkbox" checked={sameSpeaker}
+            onChange={e => { if (byPerson(e)) setSameSpeaker(e.target.checked); }} /> {t("actingStyleMeasure.sameSpeaker")}</label>
+          <button {...help.control("line")} {...PERSON_ONLY} type="button" className={reviewButton} disabled={!sameSpeaker || !language || !pronunciation}
+            onClick={e => { if (byPerson(e)) void run(signal => measureStyle("neutral",signal)); }}>{t("actingStyleMeasure.neutral")}</button>
+          {neutralReview && <p role="status">{t("actingStyleMeasure.neutralReady")}</p>}
+          <button {...help.control("line")} {...PERSON_ONLY} type="button" className={reviewButton}
+            disabled={!neutralReview || neutralReview === review.id || !sameSpeaker || !language || !pronunciation}
+            onClick={e => { if (byPerson(e)) void run(signal => measureStyle("demonstrated",signal)); }}>{t("actingStyleMeasure.measure")}</button>
+          {timingStyle && <div role="status">
+            <p>{t("actingStyleMeasure.ready",{ active: Math.round(timingStyle.analysis.activePaceRatio * 100), full: Math.round(timingStyle.analysis.fullPaceRatio * 100) })}</p>
+            {stylePauseClasses.map(kind => { const value = timingStyle.analysis.pauseClasses[kind]; return value && <p key={kind}>
+              {t("actingStyleMeasure.pauseClass",{ kind: t(`actingStyleMeasure.${kind}`), quiet: value.withAcousticQuiet, total: value.observedBoundaries })}
+            </p>; })}
+            <button {...help.control("line")} {...PERSON_ONLY} type="button" className={reviewButton}
+              onClick={e => { if (byPerson(e)) onMeasuredStyle(timingStyle.style); }}>{t("actingStyleMeasure.choose")}</button>
+          </div>}
+        </section>}
         {!dirty && review.issues.length > 0 && line.previewStyle && <button {...help.control("line")} type="button" className={reviewButton} {...trusted}
           onClick={e => { if (!scope.personOnly || byPerson(e)) void run(async signal => {
             const result = await line.previewStyle!(review.id,signal);

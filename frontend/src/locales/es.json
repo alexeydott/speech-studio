@@ -55,6 +55,31 @@
     "pitch": "Rango tonal de {{value}} semitonos",
     "noApproval": "Las mediciones no aprueban la toma."
   },
+  "actingModeSetting": {
+    "desktopOnly": "Abre la aplicación de escritorio para cambiar este ajuste.",
+    "title": "Modo de interpretación experimental",
+    "hint": "Muestra los perfiles de interpretación y las herramientas de frase exacta en Voz → Interpretación de la frase. La conversión de voz (R1) sigue sin estar disponible.",
+    "restart": "Reinicia Speech Studio para aplicar el cambio.",
+    "unavailable": "No se pudo leer el ajuste del modo de interpretación.",
+    "saveFailed": "No se pudo guardar el ajuste del modo de interpretación."
+  },
+  "actingStyleMeasure": {
+    "rhythmUnverified": "Las grabaciones revisadas no permiten crear un perfil comparable.",
+    "fullPace": "Ritmo con pausas",
+    "noVerifiedControl": "El motor no tiene un control verificado para este parámetro rítmico.",
+    "needsLanguageCalibration": "El ritmo relativo necesita una calibración en el idioma de la frase.",
+    "hint": "Graba la misma frase dos veces: primero de forma neutra y luego con la interpretación deseada. Solo se miden el ritmo relativo y las pausas. La voz del personaje no cambia.",
+    "sameSpeaker": "La misma persona interpreta ambas grabaciones",
+    "neutral": "Definir la muestra neutra",
+    "neutralReady": "Muestra neutra lista. Graba y revisa otra versión de la misma frase.",
+    "measure": "Medir la interpretación",
+    "ready": "Ritmo respecto a la muestra neutra: {{active}}% sin pausas y {{full}}% con pausas. El proyecto no ha cambiado.",
+    "choose": "Seleccionar la interpretación medida para previsualizarla",
+    "pauseClass": "{{kind}}: {{quiet}} de {{total}} límites contienen una pausa",
+    "between_words": "Entre palabras",
+    "clause": "Entre cláusulas",
+    "sentence": "Entre oraciones"
+  },
   "actingLine": {
     "voiceConversionTitle": "Conversión de voz",
     "voiceConversionUnavailable": "No se puede cambiar el timbre de una grabación: esta versión no incluye un procesador local de conversión de voz aprobado. No se recurre a la síntesis de voz como alternativa.",

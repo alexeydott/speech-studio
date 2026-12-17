@@ -32,7 +32,7 @@ export function ActingSource({ source, previous, masked, reason }: {
 }
 
 type Props = {
-  startOpen?: boolean;
+  startOpen?: boolean; measuredStyle?: StyleRevision;
   initialGoal?: "role" | "paired_style";
   referenceCard?: ReferenceCard;
   roleManners?: readonly SavedRoleManners[];
@@ -51,7 +51,7 @@ export default function StyleEditor(props: Props) {
   </section>;
 }
 
-function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, referenceCard, roleManners }: Props) {
+function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, referenceCard, roleManners, measuredStyle }: Props) {
   const help = useActingHelp("style", "source", "losses");
   const { t } = useTranslation();
   const b = scope.binding;
@@ -60,13 +60,16 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
   const reading = b?.reading;
   const alternateReading = !!reading && (reading.requiresTranslation ||
     !reading.original?.digest || reading.original.digest !== reading.selected?.digest);
-  const [edit, setEdit] = useState<StyleEdit>(() => initialGoal === "role" ? {
+  const [edit, setEdit] = useState<StyleEdit>(() => measuredStyle ? {
+    target: "block", mode: "explicit", styleRev: revision(measuredStyle), intensity: b?.intensity ?? 1,
+    intent: b?.intent, focus: b?.focus, pauses: b?.pauses, unlink: false,
+  } : initialGoal === "role" ? {
     target: "character", mode: "explicit", styleRev: scope.characterStyle ?? scope.effectiveStyle, unlink: false,
   } : { target: "block", mode: b?.mode ?? "inherit",
     styleRev: b?.styleRev, intensity: b?.intensity ?? 1, intent: b?.intent, focus: b?.focus, pauses: b?.pauses, unlink: false });
   const [capture, setCapture] = useState(false);
   const [sample, setSample] = useState(false);
-  const [measured, setMeasured] = useState<StyleRevision>();
+  const [measured, setMeasured] = useState(measuredStyle);
   const [paired, setPaired] = useState(initialGoal === "paired_style");
   const [referenceMode, setReferenceMode] = useState<ReferenceMode>("auto");
   const [referenceHeard, setReferenceHeard] = useState(false);

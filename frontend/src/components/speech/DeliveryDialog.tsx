@@ -13,6 +13,7 @@ import ReadingEditor from "../performance/ReadingEditor";
 import LineReviewEditor from "../performance/LineReviewEditor";
 import StyleEditor from "../performance/StyleEditor";
 import type { SavedRoleManners } from "../../lib/performance/roleStyles";
+import type { StyleRevision } from "../../lib/performance/types";
 import BlockVoiceFx from "./BlockVoiceFx";
 import TagPalette from "./TagPalette";
 
@@ -35,6 +36,8 @@ export default function DeliveryDialog({ initialActingPane, actingLeaseNotice, p
   const [text, setText] = useState(start.block?.text ?? "");
   const [direction, setDirection] = useState(start.block?.direction ?? "");
   const [fx, setFx] = useState(start.block?.fx ?? "");
+  const [measuredDraft, setMeasuredDraft] = useState<{ scope: string; style: StyleRevision }>();
+  const timingStyle = scope && measuredDraft?.scope === scope.key ? measuredDraft.style : undefined;
   const input = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => { input.current?.setSelectionRange(0, 0); }, []);
   const caps = useEngines()?.find((e) => e.id === start.engine);
@@ -93,10 +96,10 @@ export default function DeliveryDialog({ initialActingPane, actingLeaseNotice, p
           <p className="text-[var(--color-muted)]">{t("hint.voiceFx")}</p>
           </fieldset>
           {scope && block && !changed && !Object.keys(patch).length &&
-            <StyleEditor startOpen={(proposal?.section ?? initialActingPane) === "style"} initialGoal={proposal?.section === "style" ? proposal.goal : undefined} referenceCard={referenceCard} roleManners={roleManners} key={scope.key} pid={pid} scope={scope} block={block} input={input} onSaved={onClose} onCompare={onCompare} />}
+            <StyleEditor measuredStyle={timingStyle} startOpen={!!timingStyle || (proposal?.section ?? initialActingPane) === "style"} initialGoal={proposal?.section === "style" ? proposal.goal : undefined} referenceCard={referenceCard} roleManners={roleManners} key={scope.key + (timingStyle ? ":timing:" + timingStyle.id + "@" + timingStyle.rev : "")} pid={pid} scope={scope} block={block} input={input} onSaved={onClose} onCompare={onCompare} />}
           {block && <ReadingEditor focusOpen={proposal?.section === "reading"} action={!changed && !Object.keys(patch).length && block.review !== "approved" && !scope?.protectedBlock ? scope?.reading : undefined} />}
           {(scope?.line || scope?.openLine) && block && !changed && !Object.keys(patch).length &&
-            <LineReviewEditor startOpen={(proposal?.section ?? initialActingPane) === "line"} initialProfile={proposal?.section === "line" ? proposal.profile : undefined} key={scope.key + ":line-review"} pid={pid} block={block} scope={scope} onCompare={onCompare} />}
+            <LineReviewEditor startOpen={(proposal?.section ?? initialActingPane) === "line"} initialProfile={proposal?.section === "line" ? proposal.profile : undefined} key={scope.key + ":line-review"} pid={pid} block={block} scope={scope} onCompare={onCompare} onMeasuredStyle={style => setMeasuredDraft({scope: scope.key,style})} />}
         </div>
         <div className="flex items-center gap-3 px-5 py-3 border-t border-[var(--color-border)]">
           {changed ? <p role="alert" className="text-xs text-[var(--color-warn)]">{t("speech.deliveryChanged")}</p>

@@ -55,6 +55,31 @@
     "pitch": "Étendue de hauteur : {{value}} demi-tons",
     "noApproval": "Les mesures ne valident pas la prise."
   },
+  "actingModeSetting": {
+    "desktopOnly": "Ouvrez l’application de bureau pour modifier ce réglage.",
+    "title": "Mode de jeu expérimental",
+    "hint": "Affiche les profils de jeu et les outils de réplique exacte dans Parole → Jeu de la réplique. La conversion de voix (R1) reste indisponible.",
+    "restart": "Redémarrez Speech Studio pour appliquer la modification.",
+    "unavailable": "Impossible de lire le réglage du mode de jeu.",
+    "saveFailed": "Impossible d’enregistrer le réglage du mode de jeu."
+  },
+  "actingStyleMeasure": {
+    "rhythmUnverified": "Les enregistrements vérifiés ne permettent pas d’établir un profil comparable.",
+    "fullPace": "Débit avec pauses",
+    "noVerifiedControl": "Le moteur n’a pas de commande vérifiée pour ce paramètre rythmique.",
+    "needsLanguageCalibration": "Le débit relatif nécessite un étalonnage dans la langue de la réplique.",
+    "hint": "Enregistrez deux fois la même réplique : d’abord de façon neutre, puis avec le jeu souhaité. Seuls le débit relatif et les pauses sont mesurés. La voix du personnage ne change pas.",
+    "sameSpeaker": "La même personne réalise les deux enregistrements",
+    "neutral": "Définir l’extrait neutre",
+    "neutralReady": "Extrait neutre prêt. Enregistrez et vérifiez une autre version de la même réplique.",
+    "measure": "Mesurer le jeu",
+    "ready": "Débit par rapport à l’extrait neutre : {{active}} % sans pauses et {{full}} % avec pauses. Le projet n’a pas changé.",
+    "choose": "Sélectionner le jeu mesuré pour l’aperçu",
+    "pauseClass": "{{kind}} : {{quiet}} pauses sur {{total}} limites",
+    "between_words": "Entre les mots",
+    "clause": "Entre les propositions",
+    "sentence": "Entre les phrases"
+  },
   "actingLine": {
     "voiceConversionTitle": "Conversion de voix",
     "voiceConversionUnavailable": "Le changement de timbre d’un enregistrement est indisponible : cette version n’intègre aucun moteur local de conversion de voix approuvé. La synthèse vocale n’est pas utilisée en remplacement.",
