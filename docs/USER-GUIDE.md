@@ -188,6 +188,21 @@ After ten minutes of inactivity, an expired Acting session can be reopened
 from the project or the dialog. Unsaved private samples and previews cannot
 be recovered. Reopening does not retry the last action or approve a take.
 
+### Edit the reading without replacing the book text
+
+On a block with a saved Acting assignment, open **Reading & language**.
+The original stays visible and unchanged. To use different words, enter and
+confirm your own checked reading or translation, then choose a Russian or
+Mandarin reading profile. This tool does not translate the text. A protected
+take or an existing timing anchor can make this editor unavailable.
+
+Select ranges on the chosen reading. Preview the source, effective speech
+language and the limits of the selected engine before saving. A language map
+the current path cannot render can be saved as an annotation only. It will
+not be split automatically, sent to another engine or replaced with the
+original text. Saving leaves existing takes and authorizations intact.
+Undo is available only in the same editor session and before a later edit.
+
 ### Choose how Qwen uses a voice reference
 
 A compatible local Qwen Base block can audition a whole, permitted WAV from

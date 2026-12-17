@@ -17,6 +17,8 @@ release notes on GitHub are taken from the release's section.
 
 - **Reviewed Qwen Base reference auditions** can use a permitted whole WAV with its exact reviewed transcript, or use the recording for the voice only. An explicit reference choice does not rewrite a block or approve audio.
 
+- **Reading and language review** lets authors keep the book's original text while explicitly approving an alternate Russian or Mandarin reading and annotating language ranges. Unsupported mixed-language maps are kept as annotations, not rendered with a fallback.
+
 ### Fixed
 
 - **Recent projects** list names and summary information without hashing pronunciation dictionaries or recalculating Speech take readiness before a project opens.

@@ -773,6 +773,25 @@ player should revoke its temporary object URL. Starting and playback never write
 sample, take or transcript into the project; retained candidate workflows above are
 separate. The result uses the assigned voice, never the demonstrator as a clone input.
 
+### Private block reading and language review
+
+When a block advertises readingEnabled, the local editor may read /reading/view
+with block in its normal nonce/revision scope. The response distinguishes
+sourceText from selectedText and reports language, profile, segments and
+annotationOnly. No synthetic voices or original texts are changed.
+
+POST /reading/preview takes block, text, profile (ru@1 or zh@1),
+translation_confirmed, optional annotation_only and segments. Each segment
+takes from, to, expected and profile, against the selected text using
+Unicode scalar offsets. The server verifies exact substrings, safe
+boundaries, non-overlap and the chosen profile. A draft can request
+annotation-only storage; when the route cannot execute the map, it does not
+prepare or submit a render. The response carries plan_id. Save with
+/reading/apply (block, plan_id, confirmed:true); use /reading/undo (block,
+undo_id, confirmed:true) in the same session at the current revision.
+Both are independent of take selection or approval. No generic project PUT,
+agent credential or MCP proposal can author or confirm the reading.
+
 ### Reopen a local acting candidate (U08)
 With acting enabled, a history row may advertise canReattest:true (advisory). Explicitly
 POST /reattest with {block,plan_id,candidate_take,expected_revision,request_id} under the
