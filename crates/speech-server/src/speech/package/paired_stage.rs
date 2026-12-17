@@ -480,7 +480,7 @@ fn install_link(source: &Path, target: &Path) -> io::Result<()> {
     }
 }
 
-fn rename_owned_directory(from: &Path, to: &Path) -> io::Result<()> {
+pub(super) fn rename_owned_directory(from: &Path, to: &Path) -> io::Result<()> {
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt;

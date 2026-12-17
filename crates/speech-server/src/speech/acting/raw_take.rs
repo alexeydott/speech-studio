@@ -296,15 +296,15 @@ fn decode(
     if format == "wav" {
         return wav(BufReader::new(file), bytes, take, cancelled);
     }
-    flac(file, bytes, take, cancelled)
+    flac(file, bytes, take, cancelled,None)
 }
 
 /// Read back an internally staged, bounded mono round-trip, before publication.
-pub(in crate::speech) fn staged_mono_flac(path: &Path, take: &Take, cancelled: &dyn Fn() -> bool) -> Result<(Vec<f32>, u32), String> {
+pub(in crate::speech) fn staged_mono_flac(path: &Path, take: &Take, expected:&str,cancelled: &dyn Fn() -> bool) -> Result<(Vec<f32>, u32), String> {
     let f = File::open(path).map_err(|_| DECODE)?;
     let n = f.metadata().map_err(|_| DECODE)?.len();
     if n == 0 || n > 8*1024*1024 || take.cut.is_some() || !(0.1..=30.).contains(&take.duration) { return Err(LIMIT.into()); }
-    let (samples, rate, channels, clean) = flac(f,n,take,cancelled)?;
+    let (samples, rate, channels, clean) = flac(f,n,take,cancelled,Some(expected))?;
     if channels != 1 || !clean { return Err(FORMAT.into()); }
     Ok((samples,rate))
 }
@@ -379,8 +379,9 @@ fn wav<T: Read + Seek>(
 // Preserve the same byte cap and exact-length check while allowing an editor
 // request to stop across bounded reads. A single kernel I/O call is synchronous.
 fn copy_until(
-    input: impl Read, mut output: impl Write, cap: u64, cancelled: &dyn Fn() -> bool,
+    input: impl Read, mut output: impl Write, cap: u64, cancelled: &dyn Fn() -> bool,mut digest:Option<&mut sha2::Sha256>,
 ) -> Result<u64, String> {
+    use sha2::Digest;
     let mut input = input.take(cap);
     let mut buf = [0u8; 65536];
     let mut copied = 0;
@@ -395,6 +396,7 @@ fn copy_until(
             return Ok(copied);
         }
         output.write_all(&buf[..n]).map_err(|_| DECODE)?;
+        if let Some(h)=digest.as_deref_mut(){h.update(&buf[..n]);}
         copied += n as u64;
     }
 }
@@ -414,8 +416,9 @@ pub(in crate::speech) fn flac_streaminfo(mut input:impl Read)->Result<(u32,u16,u
 }
 
 fn flac(
-    mut file: File, bytes: u64, take: &Take, cancelled: &dyn Fn() -> bool,
+    mut file: File, bytes: u64, take: &Take, cancelled: &dyn Fn() -> bool,expected:Option<&str>,
 ) -> Result<(Vec<f32>, u32, u16, bool), String> {
+    use sha2::Digest;
     let (rate,channels,total)=flac_streaminfo(&mut file)?;
     let kept = window(take, rate, channels, total)?;
     let work = tempfile::tempdir().map_err(|_| DECODE)?;
@@ -425,7 +428,9 @@ fn flac(
     // admitted compressed byte count, never decode a whole take to an intermediate WAV.
     file.seek(SeekFrom::Start(0)).map_err(|_| DECODE)?;
     let mut snapshot = File::create_new(&input).map_err(|_| DECODE)?;
-    if copy_until(file, &mut snapshot, bytes + 1, cancelled)? != bytes {
+    let mut digest=expected.map(|_|sha2::Sha256::new());
+    if copy_until(file, &mut snapshot, bytes + 1, cancelled,digest.as_mut())? != bytes
+        || expected.zip(digest).is_some_and(|(expected,actual)|format!("{:x}",actual.finalize())!=expected) {
         return Err(FORMAT.into());
     }
     drop(snapshot);
@@ -475,7 +480,7 @@ fn flac(
     let _guard = dub_core::proc::track(child.id());
     wait_decoder(&mut child, Instant::now() + Duration::from_secs(20), cancelled)?;
     let mut raw = Vec::with_capacity(want as usize);
-    if copy_until(File::open(output).map_err(|_| DECODE)?, &mut raw, want + 1, cancelled)? != want {
+    if copy_until(File::open(output).map_err(|_| DECODE)?, &mut raw, want + 1, cancelled,None)? != want {
         return Err(DECODE.into());
     }
     let mut result = Vec::with_capacity(kept.len());

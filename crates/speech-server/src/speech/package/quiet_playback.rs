@@ -8,7 +8,10 @@ use std::fs::{self,File};
 
 type Words=Vec<(String,f64,f64)>;
 pub(super) type Captions=BTreeMap<String,Words>;
-const ERROR:&str="performance: archived take audio does not match its playback record";
+#[derive(Clone,Copy)]
+struct PlaybackError;
+const ERROR:PlaybackError=PlaybackError;
+impl From<PlaybackError> for String{fn from(_:PlaybackError)->String{t!("speechproj-take-playback-mismatch")}}
 const RATE:u32=24000;
 const LIMIT:u64=8*1024*1024;
 
@@ -54,20 +57,17 @@ fn attributes(path:&Path)->Result<(String,u64),String>{
 // monotonic times. Archive text can never certify stresses, tone or authorship.
 fn valid_words(words:&Words,t:&Take,frames:u64)->bool{
     if words.is_empty(){return true;}
-    fn normalized(s:&str)->Vec<String>{
-        s.split(|c:char|!c.is_alphanumeric()).filter(|s|!s.is_empty())
-            .map(|s|s.to_lowercase().replace('ё',"е")).collect()
-    }
+    use crate::performance::alignment::line::caption_units;
     let mut prev=0.;let limit=frames as f64/f64::from(RATE);
     words.len()<=256 && words.iter().all(|(w,a,z)|{
-        let ok=!w.is_empty() && w.len()<=256 && a.is_finite() && z.is_finite() && *a>=prev && *z>*a && *z<=limit;
+        let ok=!w.is_empty() && !w.contains(['<','[']) && w.len()<=256 && a.is_finite() && z.is_finite() && *a>=prev && *z>*a && *z<=limit;
         prev=*z;ok
-    }) && words.iter().flat_map(|(w,_,_)|normalized(w)).eq(normalized(&t.spoken))
+    }) && words.iter().flat_map(|(w,_,_)|caption_units(w)).eq(caption_units(&t.spoken))
 }
 impl Media{
     pub(in crate::speech) fn decode(&self,path:&Path,t:&Take)->Result<Vec<f32>,String>{
         let mut whole=t.clone();whole.cut=None;whole.duration=self.frames as f64/f64::from(RATE);
-        let (pcm,rate)=raw_take::staged_mono_flac(path,&whole,&crate::jobs::cancelled)?;
+        let (pcm,rate)=raw_take::staged_mono_flac(path,&whole,&self.digest,&crate::jobs::cancelled)?;
         if rate!=RATE || pcm.len() as u64!=self.frames || hash(path)?!=self.digest {return Err(ERROR.into());}
         Ok(pcm)
     }
@@ -103,7 +103,11 @@ pub(super) fn captions(p:&SpeechProject,dir:&Path)->Result<Captions,String>{
             super::super::jobs::acting::target_rhythm::verified_output(p,b,t,&path,true)?
                 .ok_or(ERROR)?.words
         };
-        if out.insert(key(b,t,plan)?,words).is_some(){return Err(ERROR.into());}
+        let (_,frames)=attributes(&path)?;
+        // If a later engine representation cannot express the checked words,
+        // transport the audio intact, but do not export unverified captions.
+        let transport=if valid_words(&words,t,frames){words}else{Vec::new()};
+        if out.insert(key(b,t,plan)?,transport).is_some(){return Err(ERROR.into());}
     }}
     Ok(out)
 }
@@ -144,4 +148,18 @@ pub(super) fn import(dir:&Path,p:&SpeechProject,m:&Manifest)->Result<(),String>{
     }}
     if m.quiet_captions.keys().any(|k|!seen.contains(k)){return Err(ERROR.into());}
     Ok(())
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]
+    fn target_quiet_archive_captions_share_russian_engine_mark_and_word_boundaries(){
+        let take=|s:&str|Take{spoken:s.into(),..Default::default()};
+        let words=vec![("Замок".into(),0.,0.2),("ёж".into(),0.21,0.4),("A1".into(),0.41,0.7)];
+        for text in ["З+амок, ёж A1","За\u{0301}мок, ёж A1","За\u{0301}мок, е\u{0308}ж A1"]{
+            assert!(valid_words(&words,&take(text),24000),"{text}");
+        }
+        for text in ["Зам ок, ёж A1","Замок, еж A1","Замок, ёж A2"]{assert!(!valid_words(&words,&take(text),24000));}
+    }
 }

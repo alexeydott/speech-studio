@@ -23,6 +23,11 @@ pub(in crate::speech) struct VerifiedQuiet {
     digest:String,
 }
 impl VerifiedQuiet {
+    pub(in crate::speech) fn decode(&self,path:&Path,t:&Take)->Result<Vec<f32>,String>{
+        let mut whole=t.clone();whole.cut=None;
+        let (pcm,rate)=raw_take::staged_mono_flac(path,&whole,&self.digest,&crate::jobs::cancelled)?;
+        if rate!=SR{return Err(stale());} self.confirm(path)?;Ok(pcm)
+    }
     pub(in crate::speech) fn confirm(&self,path:&Path)->Result<(),String>{
         if source::hash(path)?!=self.digest {return Err(stale());} Ok(())
     }

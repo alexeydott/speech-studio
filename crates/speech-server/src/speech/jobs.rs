@@ -2774,14 +2774,13 @@ fn decoded_for_mix(project:&SpeechProject,b:&Block,take:&Take,src:&Path,wav:&Pat
         return Ok(DecodedForMix{samples,keep_pauses:true,target_words:Some(media.words)});
     }
     let verified=acting::target_rhythm::verified_output(project,b,take,src,audition)?;
-    crate::audio::media::extract_audio(src,wav,SR,1)?;
-    let (samples,rate)=crate::audio::wavio::read_mono_f32(wav)?;
-    if let Some(proof)=&verified {
-        if rate!=SR {return Err("acting_qc_failed".into());}
-        proof.confirm(src)?;
+    if let Some(proof)=verified {
+        return Ok(DecodedForMix{samples:proof.decode(src,take)?,keep_pauses:true,target_words:Some(proof.words)});
     }
-    let keep_pauses=verified.is_some() || crate::text::markup::has_explicit_pause(&b.text) || keeps_line_pauses(project,b,take);
-    Ok(DecodedForMix{samples,keep_pauses,target_words:verified.map(|v|v.words)})
+    crate::audio::media::extract_audio(src,wav,SR,1)?;
+    let (samples,_rate)=crate::audio::wavio::read_mono_f32(wav)?;
+    let keep_pauses=crate::text::markup::has_explicit_pause(&b.text) || keeps_line_pauses(project,b,take);
+    Ok(DecodedForMix{samples,keep_pauses,target_words:None})
 }
 
 pub(super) fn voice_clip(project: &SpeechProject, b: &Block, take: &Take, src: &Path, wav: &Path) -> Result<VoiceClip, String> {

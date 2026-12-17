@@ -430,7 +430,7 @@ fn pack_with_limits(
             let path = takes.join(file);
             let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             if checked_audio.get(file.as_str()).is_some_and(|expected|sha(&bytes)!=*expected){
-                return Err("performance: archived take audio changed during export".into());
+                return Err(t!("speechproj-take-playback-mismatch"));
             }
             files.push((format!("audio/{file}"), bytes));
         }
@@ -665,8 +665,20 @@ fn unpack_reader<R: Read + Seek>(
     }
     let pid = sp::new_id();
     let project_dir = p.workspace.join(&pid);
+    if !prepared.manifest.quiet_captions.is_empty() || !quiet_playback::digests(&prepared.project)?.is_empty(){
+        // A failed media/header/caption/receipt/project write must not leave a
+        // new id or a take tree. Stage on the destination volume, just as in
+        // paired project/voice imports, then publish the whole staged folder.
+        std::fs::create_dir_all(&p.workspace).map_err(|e|e.to_string())?;
+        let tmp=tempfile::Builder::new().prefix(".speech-import-").tempdir_in(&p.workspace).map_err(|e|e.to_string())?;
+        let dir=tmp.path().join(&pid);std::fs::create_dir(&dir).map_err(|e|e.to_string())?;
+        materialize_assets(&dir,&prepared.assets,&prepared.archive)?;
+        quiet_playback::import(&dir,&prepared.project,&prepared.manifest)?;
+        super::storage::write_private_import(tmp.path(),&pid,&prepared.project,&prepared.recording_bytes())?;
+        super::storage::publish_new_import(&p.workspace,&pid,||paired_stage::rename_owned_directory(&dir,&project_dir).map_err(|e|e.to_string()))?;
+        return Ok((pid,Vec::new()));
+    }
     materialize_assets(&project_dir, &prepared.assets, &prepared.archive)?;
-    quiet_playback::import(&project_dir,&prepared.project,&prepared.manifest)?;
     super::storage::save_samples(&p.workspace,&pid,&prepared.project,&prepared.recording_bytes())?;
     Ok((pid, Vec::new()))
 }

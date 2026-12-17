@@ -1011,6 +1011,7 @@ speech-no-voice-blocks = Ces blocs n'ont pas de voix, et leur moteur ne parle qu
 speech-no-voice-library-empty = Ces blocs n'ont pas de voix, et leur moteur ne parle qu'avec une voix de la bibliothèque, qui n'en a pas encore : { $blocks }. Ajoutez une voix dans l'onglet Voix (depuis un fichier, un enregistrement ou un pack) ou choisissez un moteur qui a ses propres voix.
 speech-unknown-voice-blocks = Ces blocs ont une voix qui n'est ni dans la bibliothèque ni une voix propre de leur moteur (souvent une voix intégrée d'un autre moteur) : { $blocks }. Choisissez une voix pour le projet, le locuteur ou le bloc.
 speechproj-not-a-package = Ce n’est pas un fichier de projet Speech Studio (.speechproj)
+speechproj-take-playback-mismatch = Le fichier audio de la prise ou ses données de lecture ont changé ou sont endommagés. Le projet d’origine n’a pas été modifié.
 speechproj-bad-path = Le fichier de projet contient un chemin hors de son dossier : { $path }
 speechproj-bad-manifest = La description du fichier de projet est endommagée : { $detail }
 speechproj-too-new = Le fichier de projet vient d’un Speech Studio plus récent (format { $version }, version { $app }) : mettez le studio à jour

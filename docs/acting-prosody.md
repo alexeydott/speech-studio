@@ -4,6 +4,8 @@
 
 ## English
 
+When a project is saved with audio, the recorded pause and available captions stay with the take. Import checks the file hash and audio header; playback decodes the whole recording. The private guide and local approval are not transferred.
+
 A preset has no recorded voice sample for a voice-similarity check. If that check is on, the app offers suggestions only; it does not switch the check off. A long pause may require matching text from two different installed recognizers. If the normal checks cannot confirm it, no new take is published.
 
 After you choose between takes, **Show post-choice evidence** lists the original pause, the requested duration, and what was measured before and after the adjustment. This changes that take only, not the block's pause settings. Export keeps the verified pause in the chosen take.
@@ -50,6 +52,8 @@ polling the proposal.
 
 ## Русский
 
+Если сохранить проект со звуком, записанная пауза и доступные субтитры остаются в дубле. При импорте проверяются хэш и заголовок файла, при прослушивании декодируется вся запись. Образец подачи и право подтвердить исполнение не переносятся.
+
 У предустановленного голоса нет записи для проверки сходства тембра. Если эта проверка включена, приложение покажет только подсказки и не отключит проверку. Для длинной паузы может понадобиться подтверждение текста двумя разными установленными распознавателями. Если обычные проверки не прошли, новый дубль не появится.
 
 После выбора между дублями нажмите **Показать измерения после выбора**. Вы увидите, какой была пауза, что запросили и что получилось до и после правки. Меняется только этот дубль, не настройки пауз блока. При экспорте проверенная пауза выбранного дубля сохраняется.
@@ -95,6 +99,8 @@ polling the proposal.
 Статус запроса не передаёт наблюдения, аудио или право утверждать дубль.
 
 ## Español
+
+Al guardar el proyecto con audio se conservan la pausa grabada y los subtítulos disponibles. Al importar se comprueban el hash y la cabecera; al reproducir se decodifica toda la toma. No se transfieren la grabación guía ni la autorización local.
 
 Una voz predefinida no tiene audio de referencia para comprobar su parecido. Si esa comprobación está activada, solo verás sugerencias; la aplicación no la desactiva. Para una pausa larga puede ser necesario que dos reconocedores distintos ya instalados confirmen el texto. Si la comprobación habitual no pasa, no se guarda una toma nueva.
 
@@ -146,6 +152,8 @@ permisos de aprobación.
 
 ## Français
 
+Si le projet est enregistré avec l’audio, la pause enregistrée et les sous-titres disponibles sont conservés. À l’importation, l’empreinte et l’en-tête sont vérifiés ; la lecture décode la prise entière. L’enregistrement guide et l’autorisation locale ne sont pas transférés.
+
 Une voix prédéfinie ne fournit pas d’enregistrement pour vérifier la ressemblance. Si cette vérification est activée, seules des suggestions sont proposées, sans la désactiver. Une longue pause peut nécessiter que deux reconnaisseurs différents déjà installés confirment le texte. Si les vérifications habituelles échouent, aucune nouvelle prise n’est enregistrée.
 
 Après avoir choisi entre les prises, affichez les mesures pour voir la pause initiale, la durée demandée et les durées réellement mesurées avant et après ajustement. Seule cette prise change, pas les réglages de pauses du bloc. L’export conserve la pause vérifiée dans la prise choisie.
@@ -195,6 +203,8 @@ aucune autorisation d’approbation.
 
 ## Português
 
+Ao salvar o projeto com áudio, a pausa gravada e as legendas disponíveis ficam na tomada. A importação verifica o hash e o cabeçalho; a reprodução decodifica toda a gravação. A gravação de referência e a autorização local não são transferidas.
+
 Uma voz predefinida não tem uma gravação de referência para verificar a semelhança vocal. Com essa verificação ativada, o aplicativo oferece apenas sugestões, sem desativá-la. Uma pausa longa pode precisar da confirmação do texto por dois reconhecedores diferentes já instalados. Se as verificações normais falharem, nenhuma nova tomada será salva.
 
 Depois de escolher entre as tomadas, abra as medições para ver a pausa original, a duração solicitada e as durações medidas antes e depois do ajuste. Só essa tomada muda, não os ajustes de pausas do bloco. A exportação preserva a pausa verificada na tomada escolhida.
@@ -243,6 +253,8 @@ lados. O estado da proposta não devolve observações, áudio nem autorização
 aprovação.
 
 ## 简体中文
+
+保存包含音频的项目时，录制的停顿和可用字幕会保留在片段中。导入时检查文件哈希值与音频头，播放时解码完整录音。示范录音与原设备上的确认权限不会转移。
 
 预置声音没有可用于音色相似度检查的参考录音。启用这项检查时，应用只提供建议，不会将其关闭。较长的停顿可能需要两个不同的已安装识别器确认文本。常规检查未通过时，不会保存新的试录。
 

@@ -18,7 +18,8 @@ pub(in crate::speech) fn seed(p:&SpeechPaths,pid:&str,proj:&mut SpeechProject)->
     proj.settings.qc.asr_check=false;proj.settings.qc.similarity=false;
     proj.settings.qc.heuristics.clear();proj.settings.qc.takes=1;
     let mut b=proj.chapters[0].blocks[0].clone();
-    let bid=sp::new_id();b.id=bid.clone();b.text=TEXT.into();b.voice=Some("F5".into());b.engine=Some("supertonic".into());
+    const MARKED:&str="Я же сказал, что верн+усь";
+    let bid=sp::new_id();b.id=bid.clone();b.text=MARKED.into();b.voice=Some("F5".into());b.engine=Some("supertonic".into());
     let dir=takes_dir(p,pid);fs::create_dir_all(&dir).unwrap();let file=dir.join("rhythm-baseline.wav");
     crate::audio::wavio::write_mono_f32(&file,&target_pcm(),SR).unwrap();
     let digest=source::hash(&file).unwrap();let timed=times(900);
@@ -27,7 +28,7 @@ pub(in crate::speech) fn seed(p:&SpeechPaths,pid:&str,proj:&mut SpeechProject)->
     let b=proj.blocks().find(|b|b.id==bid).unwrap();
     let key=block_key(p,proj,b).unwrap();
     let take=Take{n:1,file:"rhythm-baseline.wav".into(),duration:2.,fit_stretch:1.,native_speed:1.,voice:"F5".into(),
-        bytes:fs::metadata(file).unwrap().len(),source:"synth".into(),text:TEXT.into(),spoken:TEXT.into(),key,qc:Some(qc),..Default::default()};
+        bytes:fs::metadata(file).unwrap().len(),source:"synth".into(),text:MARKED.into(),spoken:"Я же сказал, что верну\u{0301}сь".into(),key,qc:Some(qc),..Default::default()};
     let b=proj.block_mut(&bid).unwrap();b.takes.push(take);b.active=Some(1);
     bid
 }
@@ -135,8 +136,28 @@ pub(in crate::speech) fn roundtrip(p:&SpeechPaths,pid:&str,bid:&str,d:&Prepared)
     // regenerate/reattest is transported.
     let (name,_)=crate::speech::package::pack(p,pid,true).unwrap();
     let bytes=fs::read(p.workspace.join(pid).join("exports").join(name)).unwrap();
-    let zip=zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
-    assert!(zip.file_names().all(|name|name.is_ok_and(|name|!name.contains(".acting-local"))));drop(zip);
+    let mut zip=zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+    assert!(zip.file_names().all(|name|name.is_ok_and(|name|!name.contains(".acting-local"))));
+    // Valid member hashes and audio, invalid target caption in the manifest:
+    // rejection takes place after media preparation, leaves no visible ID,
+    // private directory or recording/library changes on the unpaired path.
+    use std::io::{Read,Write};
+    let mut invalid=zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for i in 0..zip.len(){let mut f=zip.by_index(i).unwrap();let path=f.name().unwrap().to_string();let mut data=Vec::new();
+        f.read_to_end(&mut data).unwrap();
+        if path=="voices.zip"{continue;}
+        if path=="manifest.json"{
+            let mut m:Value=serde_json::from_slice(&data).unwrap();
+            let rows=m["quiet_captions"].as_object_mut().unwrap();
+            rows.values_mut().next().unwrap()[0][0]=json!("unrelated");
+            m["assets"].as_array_mut().unwrap().retain(|x|x["path"]!="voices.zip");
+            m["voices"]=json!([]);data=serde_json::to_vec(&m).unwrap();
+        }
+        invalid.start_file(path,zip::write::SimpleFileOptions::default()).unwrap();invalid.write_all(&data).unwrap();
+    }
+    let invalid=invalid.finish().unwrap().into_inner();drop(zip);
+    let list=||fs::read_dir(&p.workspace).unwrap().map(|e|e.unwrap().file_name()).collect::<std::collections::BTreeSet<_>>();
+    let entries=list();assert!(crate::speech::package::unpack(p,&invalid).is_err());assert_eq!(list(),entries);
     let (imported,_)=crate::speech::package::unpack(p,&bytes).unwrap();assert_ne!(imported,pid);
     let (copy,copy_rev)=crate::speech::load_with_revision(&p.workspace,&imported).unwrap();
     let cb=block(&copy,bid).unwrap();let ct=cb.takes.iter().find(|x|x.n==selected).unwrap();
@@ -146,12 +167,13 @@ pub(in crate::speech) fn roundtrip(p:&SpeechPaths,pid:&str,bid:&str,d:&Prepared)
     assert!(attestation::reattest(p,&imported,bid,copy_rev,&d.plan.id,selected,
         std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false))).is_err());
     let copied=voice_clip(&copy,cb,ct,&cfile,&dir.path().join("transported.wav")).unwrap();
-    assert_eq!(copied.words,clip.words);assert_eq!(copied.samples.len(),clip.samples.len());
+    assert_eq!(copied.words,clip.words);assert_eq!(copied.samples,clip.samples);
     assert!(copied.samples[gap_start..gap_end].iter().all(|v|v.abs()<0.0001));
     let files=export_clips(p,&imported,&copy,&[cb],&opts,dir.path(),&|_|{}).unwrap();
     let path=p.workspace.join(&imported).join("exports").join(files["files"][0].as_str().unwrap());
     let (copy_wav,_)=crate::audio::wavio::read_mono_f32(&path).unwrap();
-    assert_eq!(copy_wav.len(),wav.len());
+    assert_eq!(copy_wav,wav);
+    assert!(crate::speech::acting::raw_take::staged_mono_flac(&cfile,ct,&"0".repeat(64),&||false).is_err());
     let mut bad=fs::read(&cfile).unwrap();let end=bad.len()-1;bad[end]^=1;fs::write(&cfile,bad).unwrap();
     assert!(voice_clip(&copy,cb,ct,&cfile,&dir.path().join("foreign-damaged.wav")).is_err());
     // Same filename and length, changed bytes: refuse export before decoding,

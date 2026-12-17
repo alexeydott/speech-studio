@@ -53,6 +53,22 @@ fn units(s: &str) -> Vec<(Span, String)> {
     out
 }
 
+fn lexical_units(input:&str,russian_stress_marks:bool)->Vec<(Span,String)>{
+    let mut result=units(input);
+    if russian_stress_marks {
+        for (_,word) in &mut result {
+            if word.chars().any(|c|matches!(c,'а'..='я'|'ё')){word.retain(|c|c!='\u{0301}');}
+        }
+    }
+    result
+}
+/// Text-only transport captions, not performance control. Use the same lexical
+/// units as the line matcher; preserve Russian ё, numbers and word boundaries.
+pub(crate) fn caption_units(s:&str)->Vec<String>{
+    use unicode_normalization::UnicodeNormalization;
+    lexical_units(&s.nfc().collect::<String>(),true).into_iter().map(|(_,word)|word).collect()
+}
+
 // Reverse a lexical unit to all contributing source scalars. A word inside
 // an expansion belongs to the entire atomic source expression.
 fn origin(map: &TextMap, [a, b]: Span) -> Result<Span, Status> {
@@ -123,17 +139,7 @@ fn compare_until(
     russian_stress_marks: bool,
     cancelled: &impl Fn() -> bool,
 ) -> Result<Comparison, Status> {
-    let lexical_units = |input: &str| {
-        let mut result = units(input);
-        if russian_stress_marks {
-            for (_, word) in &mut result {
-                if word.chars().any(|c| matches!(c, 'а'..='я' | 'ё')) {
-                    word.retain(|c| c != '\u{0301}');
-                }
-            }
-        }
-        result
-    };
+    let lexical_units=|input:&str|lexical_units(input,russian_stress_marks);
     if cancelled() {
         return Err(Stale);
     }
