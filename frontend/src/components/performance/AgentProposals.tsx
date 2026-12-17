@@ -8,17 +8,17 @@ import Hint from "../Hint";
 import { reviewButton } from "../speech/directorReviewUi";
 
 type Notice = "unavailable" | "stale" | "opened" | "declined";
-type Props = { pid: string; project: SpeechProject; actions?: ProposalActions; open: (destination: ProposalDestination) => boolean };
+type Props = { pid: string; project: SpeechProject; actions?: ProposalActions; canOpen?: (destination: ProposalDestination) => boolean; open: (destination: ProposalDestination) => boolean };
 
-export default function AgentProposals({ pid, project, actions, open }: Props) {
+export default function AgentProposals({ pid, project, actions, canOpen, open }: Props) {
   const { t } = useTranslation();
   const [listed, setListed] = useState<{ owner: ProposalActions; rows: ActingProposal[] }>();
   const [notice, setNotice] = useState<{owner: ProposalActions; value: Notice}>();
   const [busy, setBusy] = useState<ProposalActions>();
   const [wake, setWake] = useState(0);
   const task = useRef<AbortController | null>(null);
-  const current = useRef({actions,project,open});
-  useLayoutEffect(() => { current.current = {actions,project,open}; }, [actions,project,open]);
+  const current = useRef({actions,project,canOpen,open});
+  useLayoutEffect(() => { current.current = {actions,project,canOpen,open}; }, [actions,project,canOpen,open]);
   useChanged(PERFORMANCE_REQUESTS_CHANGED, (event) => { if (actions && event.pid === pid) setWake(n => n + 1); });
 
   useEffect(() => () => { task.current?.abort(); task.current = null; }, [actions]);
@@ -59,7 +59,7 @@ export default function AgentProposals({ pid, project, actions, open }: Props) {
   async function respond(row: ActingProposal, choice: ProposalDecision) {
     if (!actions || task.current || current.current.actions !== actions) return;
     const before = choice === "open" && proposalDestination(current.current.project,row);
-    if (choice === "open" && !before) { setNotice({owner:actions,value:"stale"}); return; }
+    if (choice === "open" && (!before || current.current.canOpen?.(before) === false)) { setNotice({owner:actions,value:"stale"}); return; }
     const operation = new AbortController();
     task.current = operation;
     setBusy(actions); setNotice(undefined);
@@ -100,7 +100,7 @@ export default function AgentProposals({ pid, project, actions, open }: Props) {
         {row.take != null && <span>{t("actingProposal.take", { number: row.take })}</span>}
         {row.profile && <span>{row.profile}</span>}
         {!!row.selected_ids?.length && <span>{t("actingProposal.count", { number: row.selected_ids.length })}</span>}
-        <button type="button" className={reviewButton} title={t("actingProposal.safe")} {...PERSON_ONLY} disabled={!target || busy === actions}
+        <button type="button" className={reviewButton} title={t("actingProposal.safe")} {...PERSON_ONLY} disabled={!target || canOpen?.(target) === false || busy === actions}
           onClick={e => { if (byPerson(e)) void respond(row,"open"); }}>{t("actingProposal.open")}</button>
         <button type="button" className={reviewButton} {...PERSON_ONLY} disabled={busy === actions}
           onClick={e => { if (byPerson(e)) void respond(row,"decline"); }}>{t("actingProposal.decline")}</button>

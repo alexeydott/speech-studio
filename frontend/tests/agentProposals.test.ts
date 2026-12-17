@@ -18,12 +18,12 @@ const row = {proposal_id:"9d1527f4-d24b-47cc-8701-afdfa0677895",mode:"style" as 
 const project = speechProject({chapters:[chapter("c",[block("b","private manuscript")])]});
 const cleanups: (()=>Promise<void>)[] = [];
 afterEach(async () => {for(const cleanup of cleanups.splice(0)) await cleanup(); vi.restoreAllMocks();});
-async function mount(actions: ProposalActions) {
+async function mount(actions: ProposalActions, canOpen?: () => boolean) {
   vi.spyOn(document,"hasFocus").mockReturnValue(true);
   const el = document.createElement("div"), root = createRoot(el);
   document.body.append(el);
   const open = vi.fn(() => true);
-  const draw = (actions?: ProposalActions) => act_(() => root.render(createElement(AgentProposals,{pid:"p",project,actions,open})));
+  const draw = (actions?: ProposalActions) => act_(() => root.render(createElement(AgentProposals,{pid:"p",project,actions,canOpen,open})));
   cleanups.push(async () => {await act_(() => root.unmount());el.remove();});
   await draw(actions);
   const button = (key: string) => [...el.querySelectorAll("button")].find(b => b.textContent === key)!;
@@ -86,6 +86,15 @@ it("rejects malformed, overbroad, or private fields", () => {
   expect(proposalFrom({...row,bid:"/untrusted"})).toBeUndefined();
   expect(proposalFrom({...row,mode:"batch",chapter:"c",selected_ids:["b","b"]})).toBeUndefined();
   expect(proposalFrom({...row,mode:"blind",take:0})).toBeUndefined();
+});
+
+it("does not consume an otherwise valid proposal while its local editor destination is unavailable", async () => {
+  const actions: ProposalActions = { list:vi.fn(async () => [row]), respond:vi.fn(async () => row) };
+  const m = await mount(actions, () => false);
+  expect(m.button("actingProposal.open").disabled).toBe(true);
+  await m.click("actingProposal.open",true);
+  expect(actions.respond).not.toHaveBeenCalled();
+  expect(m.open).not.toHaveBeenCalled();
 });
 
 it("carries exact batch IDs, line profile, role and paired-style intent only to the scoped destination", () => {

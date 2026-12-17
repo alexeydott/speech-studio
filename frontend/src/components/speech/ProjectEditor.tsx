@@ -1685,19 +1685,24 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
       </main>
     );
   }
-  function openProposal(destination: ProposalDestination) {
+  function canOpenProposal(destination: ProposalDestination) {
     if (!acting.value || delivery || directorCompare) return false;
     if (destination.pane === "delivery") {
       const scope = acting.value.blocks.get(destination.bid);
-      if (!scope || (destination.section === "line" && !scope.openLine)) return false;
+      return !!scope && (destination.section === "style" || !!scope.openLine);
+    }
+    if (destination.pane === "compare") return !!acting.value.blocks.get(destination.bid)?.pairs?.has(destination.take);
+    return destination.batch ? !!acting.value.batch : !!acting.value.scenes;
+  }
+  function openProposal(destination: ProposalDestination) {
+    if (!canOpenProposal(destination)) return false;
+    if (destination.pane === "delivery") {
       setProposalDelivery(destination);
       setDelivery(destination.bid);
     } else if (destination.pane === "compare") {
-      if (!acting.value.blocks.get(destination.bid)?.pairs?.has(destination.take)) return false;
       setDirectorOpen(true);
       setDirectorCompare({block:destination.bid,audition:destination.take});
     } else {
-      if (destination.batch ? !acting.value.batch : !acting.value.scenes) return false;
       setDirectorOpen(true);
       if (destination.batch) {
         setBatchRequest(current => ({chapter:destination.chapter,serial:(current?.serial ?? 0) + 1,selectedIds:destination.selectedIds}));
@@ -1726,7 +1731,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     <ActingContext.Provider value={acting.value}>
     <main className="flex-1 min-h-0 flex flex-col" data-mcp-page={`Speech: ${project.name}`}>
       {acting.styleUndo && <StyleUndoNotice notice={acting.styleUndo} />}
-      <AgentProposals pid={pid} project={project} actions={acting.value?.proposals} open={openProposal} />
+      <AgentProposals pid={pid} project={project} actions={acting.value?.proposals} canOpen={canOpenProposal} open={openProposal} />
       {acting.error && <p role="status" className="px-3 text-xs text-[var(--color-warn)]">{t("styleEditor.unavailable")}</p>}
       <div className="flex flex-wrap lg:flex-nowrap items-center gap-x-2 gap-y-2 px-3 md:px-5 py-2.5 border-b border-[var(--color-border)] bg-[var(--color-surface)]/60">
         <button onClick={onBack} className="grid place-items-center w-9 h-9 rounded-md text-[var(--color-muted)] hover:text-[var(--color-text)]" {...named(t("speech.allProjects"))}><ArrowLeft size={16} /></button>
