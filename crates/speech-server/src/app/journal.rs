@@ -68,7 +68,10 @@ pub fn project_name(pid: &str) -> Option<String> {
     if pid.is_empty() || !pid.chars().all(|c| c.is_ascii_alphanumeric()) {
         return None;
     }
-    let text = std::fs::read_to_string(journal().ok()?.root.join("workspace").join(pid).join("project.json")).ok()?;
+    let workspace = journal().ok()?.root.join("workspace");
+    let text = crate::speech::archive_import::with_project_read_scope_unbound(&workspace, pid, || {
+        std::fs::read_to_string(workspace.join(pid).join("project.json"))
+    }).ok()?;
     serde_json::from_str::<serde_json::Value>(&text).ok()?.get("name")?.as_str().map(str::trim).filter(|n| !n.is_empty()).map(str::to_string)
 }
 

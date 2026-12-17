@@ -134,15 +134,41 @@ fn with_ext(dir: &Path, name: &str, exts: &[&str]) -> Option<(PathBuf, String)> 
     exts.iter().map(|e| (dir.join(format!("{name}.{e}")), e.to_string())).find(|(p, _)| p.is_file())
 }
 
+use crate::speech::archive_import::{voice_visibility_at, with_voice_read_scope, ImportVisibility};
+use std::io;
+
+fn read_visible<T>(dir: &Path, name: &str, read: impl FnOnce() -> T) -> io::Result<T> {
+    with_voice_read_scope(dir, |scope| match scope.voice(name)? {
+        ImportVisibility::Legacy | ImportVisibility::Ready => Ok(read()),
+        ImportVisibility::Pending => Err(io::Error::new(io::ErrorKind::WouldBlock, "voice archive import is pending")),
+    })
+}
+
+pub(crate) fn require_visible_voice(dir: &Path, name: &str) -> Result<(), String> {
+    read_visible(dir, name, || ()).map_err(|error| error.to_string())
+}
+
+pub(super) fn visibility(dir: &Path, name: &str) -> io::Result<ImportVisibility> {
+    voice_visibility_at(dir, name)
+}
+
 pub fn audio_path(dir: &Path, name: &str) -> Option<PathBuf> {
+    read_visible(dir, name, || raw_audio_path(dir, name)).ok().flatten()
+}
+
+fn raw_audio_path(dir: &Path, name: &str) -> Option<PathBuf> {
     with_ext(dir, name, &AUDIO_EXTS).map(|(p, _)| p)
 }
 
 pub fn photo_path(dir: &Path, name: &str) -> Option<PathBuf> {
-    with_ext(dir, name, &PHOTO_EXTS).map(|(p, _)| p)
+    read_visible(dir, name, || with_ext(dir, name, &PHOTO_EXTS).map(|(p, _)| p)).ok().flatten()
 }
 
 pub fn original_path(dir: &Path, name: &str) -> Option<PathBuf> {
+    read_visible(dir, name, || raw_original_path(dir, name)).ok().flatten()
+}
+
+fn raw_original_path(dir: &Path, name: &str) -> Option<PathBuf> {
     with_ext(&dir.join(ORIGINALS), name, &AUDIO_EXTS).map(|(p, _)| p)
 }
 
@@ -181,6 +207,10 @@ pub fn guess_card(name: &str) -> VoiceCard {
 }
 
 pub fn read_card(dir: &Path, name: &str) -> Result<VoiceCard, String> {
+    read_visible(dir, name, || raw_read_card(dir, name)).map_err(|e| e.to_string())?
+}
+
+fn raw_read_card(dir: &Path, name: &str) -> Result<VoiceCard, String> {
     let p = dir.join(format!("{name}.json"));
     match std::fs::read_to_string(&p) {
         Ok(text) => serde_json::from_str(&text).map_err(|e| format!("{}: {e}", p.display())),
@@ -248,6 +278,10 @@ pub fn apply_patch(card: &mut VoiceCard, patch: &Value) -> Result<(), String> {
 
 /// Транскрипт рефа: `<имя>.txt`, а у голосов войспака бывает и `<имя>.MP3.txt` и `<имя>.lab`.
 pub fn read_transcript(dir: &Path, name: &str) -> Option<String> {
+    read_visible(dir, name, || raw_read_transcript(dir, name)).ok().flatten()
+}
+
+fn raw_read_transcript(dir: &Path, name: &str) -> Option<String> {
     transcript_files(name).into_iter().find_map(|file| std::fs::read_to_string(dir.join(file)).ok())
         .map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
 }
@@ -327,17 +361,67 @@ pub(crate) fn audio_revision(audio: &Path) -> Result<AudioRevision, String> {
 }
 
 pub fn get(dir: &Path, name: &str) -> Result<Voice, String> {
+    read_visible(dir, name, || raw_get(dir, name)).map_err(|e| e.to_string())?
+}
+
+/// Scope audio identity and prompt text together, preserving the legacy cache key algorithm.
+pub(crate) fn synthesis_identity(dir: &Path, name: &str) -> io::Result<Option<(AudioRevision, Option<String>)>> {
+    read_visible(dir, name, || {
+        let audio = raw_audio_path(dir, name)?;
+        let revision = match audio_revision(&audio) {
+            Ok(revision) => revision,
+            Err(error) => {
+                tracing::warn!("{error}");
+                return None;
+            }
+        };
+        Some((revision, raw_read_transcript(dir, name)))
+    })
+}
+
+pub(crate) struct ReferenceSnapshot {
+    pub audio: PathBuf,
+    pub voice: Voice,
+    pub words: Option<Vec<crate::voices::ref_pick::Word>>,
+}
+
+pub(crate) fn reference_snapshot(dir: &Path, name: &str) -> Result<ReferenceSnapshot, String> {
+    read_visible(dir, name, || -> Result<_, String> {
+        let voice = raw_get(dir, name)?;
+        let audio = dir.join(format!("{name}.{}", voice.audio));
+        Ok(ReferenceSnapshot { audio, voice, words: raw_read_words(dir, name) })
+    }).map_err(|e| e.to_string())?
+}
+
+pub(super) type ExportSnapshot = (Vec<(String, std::fs::File)>, Option<String>);
+
+pub(super) fn export_snapshot(dir: &Path, name: &str) -> Result<ExportSnapshot, String> {
+    read_visible(dir, name, || {
+        raw_audio_path(dir, name).ok_or_else(|| t!("voice-missing", name = name.to_string()))?;
+        let mut files = Vec::new();
+        for ext in AUDIO_EXTS.iter().chain(PHOTO_EXTS.iter()).chain(["json", "words.json"].iter()).copied() {
+            let path = dir.join(format!("{name}.{ext}"));
+            if path.is_file() {
+                let handle = std::fs::File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+                files.push((ext.into(), handle));
+            }
+        }
+        Ok((files, raw_read_transcript(dir, name)))
+    }).map_err(|e| e.to_string())?
+}
+
+fn raw_get(dir: &Path, name: &str) -> Result<Voice, String> {
     let (audio, ext) = with_ext(dir, name, &AUDIO_EXTS).ok_or_else(|| format!("no voice named {name}"))?;
-    let card = read_card(dir, name)?;
+    let card = raw_read_card(dir, name)?;
     let revision = audio_revision(&audio)?;
     Ok(Voice {
         audio_revision: revision.cache_key(),
         name: name.to_string(),
         audio: ext,
         size: revision.bytes,
-        transcript: read_transcript(dir, name),
+        transcript: raw_read_transcript(dir, name),
         photo: with_ext(dir, name, &PHOTO_EXTS).map(|(_, e)| e),
-        original: original_path(dir, name).is_some(),
+        original: raw_original_path(dir, name).is_some(),
         quiet: card.lufs.is_some_and(|l| l < QUIET_LUFS),
         card,
     })
@@ -357,12 +441,16 @@ pub fn list(dir: &Path) -> (Vec<Voice>, Vec<(String, String)>) {
             }
         }
     }
+    let visible = with_voice_read_scope(dir, |scope| Ok(names.into_iter().filter(|n| {
+        matches!(scope.voice(n), Ok(ImportVisibility::Legacy | ImportVisibility::Ready))
+    }).collect::<Vec<_>>())).unwrap_or_default();
     let mut voices = Vec::new();
     let mut broken = Vec::new();
-    for n in names {
-        match get(dir, &n) {
-            Ok(v) => voices.push(v),
-            Err(e) => broken.push((n, e)),
+    for n in visible {
+        match read_visible(dir, &n, || raw_get(dir, &n)) {
+            Ok(Ok(v)) => voices.push(v),
+            Ok(Err(e)) => broken.push((n, e)),
+            Err(_) => {} // Hide the name too: not even a broken-card entry during finalization.
         }
     }
     (voices, broken)
@@ -615,11 +703,15 @@ fn replace_audio(dir: &Path, name: &str, src: &Path, expected: &str, cleaned: bo
 }
 
 pub fn read_words(dir: &Path, name: &str) -> Option<Vec<crate::voices::ref_pick::Word>> {
+    read_visible(dir, name, || raw_read_words(dir, name)).ok().flatten()
+}
+
+fn raw_read_words(dir: &Path, name: &str) -> Option<Vec<crate::voices::ref_pick::Word>> {
     std::fs::read_to_string(dir.join(format!("{name}.words.json"))).ok().and_then(|t| serde_json::from_str(&t).ok())
 }
 
 pub(super) fn read_original_words(dir: &Path, name: &str) -> Option<Vec<crate::voices::ref_pick::Word>> {
-    read_words(&dir.join(ORIGINALS), name)
+    read_visible(dir, name, || raw_read_words(&dir.join(ORIGINALS), name)).ok().flatten()
 }
 
 pub fn write_words(dir: &Path, name: &str, words: &[crate::voices::ref_pick::Word]) -> Result<(), String> {

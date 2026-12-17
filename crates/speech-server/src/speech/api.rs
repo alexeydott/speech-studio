@@ -155,6 +155,51 @@ fn index_card(dir: &Path, view: &str) -> Option<Value> {
     }))
 }
 
+/// The same gate covers REST media paths, shallow project opening and the routes reused by MCP.
+pub(crate) async fn archive_read_guard(
+    State(st): State<AppState>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    use axum::extract::{FromRequestParts, MatchedPath, RawPathParams};
+    use crate::speech::archive_import::{project_visibility_unbound, ArchiveStores, ImportVisibility};
+
+    let is_reader = request.method() == axum::http::Method::GET || request.method() == axum::http::Method::HEAD;
+    let is_project = request.extensions().get::<MatchedPath>()
+        .is_some_and(|p| p.as_str().starts_with("/projects/{pid}") || p.as_str().starts_with("/listen/{pid}"));
+    if !is_reader || !is_project {
+        return next.run(request).await;
+    }
+    let (mut parts, body) = request.into_parts();
+    let pid = RawPathParams::from_request_parts(&mut parts, &st).await.ok()
+        .and_then(|params| params.iter().find(|(k, _)| *k == "pid").map(|(_, v)| v.to_owned()));
+    let request = axum::http::Request::from_parts(parts, body);
+    let Some(pid) = pid.filter(|pid| sp::is_pid(pid)) else { return next.run(request).await };
+
+    let visibility = || {
+        let (workspace, library, pid) = (st.workspace.clone(), st.voices_dir.clone(), pid.clone());
+        tokio::task::spawn_blocking(move || {
+            // If authority cannot be opened, fail closed only for locally reserved names.
+            match ArchiveStores::open(&workspace, &library) {
+                Ok(stores) => stores.project_visibility(&pid),
+                Err(_) => project_visibility_unbound(&workspace, &pid),
+            }
+        })
+    };
+    let blocked = |result| match result {
+        Ok(Ok(ImportVisibility::Pending)) => Some(refuse(StatusCode::CONFLICT, "archive_import_pending", "project archive import is pending")),
+        Ok(Ok(ImportVisibility::Legacy | ImportVisibility::Ready)) => None,
+        _ => Some(refuse(StatusCode::SERVICE_UNAVAILABLE, "archive_import_unavailable", "project archive visibility is unavailable")),
+    };
+    if let Some(response) = blocked(visibility().await) {
+        return response;
+    }
+    let response = next.run(request).await;
+    // Do not hand a handle opened during partial finalization to a client. No authority lock
+    // spans the handler, audio stream or PUBLISH. A complete immutable projection may now be read.
+    blocked(visibility().await).unwrap_or(response)
+}
+
 /// GET /projects — legacy full project cards by default; opt-in picker views.
 pub async fn list(State(st): State<AppState>, RawQuery(query): RawQuery) -> Response {
     let view = match query.as_deref() {
@@ -168,9 +213,15 @@ pub async fn list(State(st): State<AppState>, RawQuery(query): RawQuery) -> Resp
         let global = std::cell::OnceCell::new();
         let mut out: Vec<Value> = std::fs::read_dir(&p.workspace)
             .map(|rd| rd.flatten().map(|e| e.path()).filter(|d| d.join("project.json").is_file())
-                .filter_map(|d| match view {
-                    Some(view) => index_card(&d, view),
-                    None => summary(&p, &d, &global),
+                .filter_map(|d| {
+                    let pid = d.file_name()?.to_str()?;
+                    super::storage::require_visible_project(&p.workspace, pid).ok()?;
+                    let card = match view {
+                        Some(view) => index_card(&d, view),
+                        None => summary(&p, &d, &global),
+                    }?;
+                    super::storage::require_visible_project(&p.workspace, pid).ok()?;
+                    Some(card)
                 }).collect())
             .unwrap_or_default();
         out.sort_by_key(|v| std::cmp::Reverse(v["mtime"].as_u64().unwrap_or(0)));
@@ -3082,6 +3133,62 @@ mod route_tests {
             assert_eq!(status, StatusCode::BAD_REQUEST, "{id}: {body}");
             assert_eq!(body["error"], "bad_project");
         }
+    }
+
+    #[tokio::test]
+    async fn archive_pending_project_and_voice_are_hidden_from_existing_readers() {
+        use crate::speech::archive_import::{reserve_fixture_pending, ArchiveStores};
+        let root = tempfile::tempdir().unwrap();
+        let st = crate::AppState::new(root.path());
+        let ordinary = saved_project(root.path());
+        let pending = "PendingArchive";
+        let voice = "ReservedActor";
+        let library = &st.voices_dir;
+        std::fs::create_dir_all(library).unwrap();
+        std::fs::write(library.join("Ordinary.wav"), b"ordinary wav").unwrap();
+        let stores = ArchiveStores::open(&st.workspace, library).unwrap();
+        reserve_fixture_pending(&stores, pending, &[voice]).unwrap();
+        // Intent exists, but the paired completion receipt does not. Raw public paths deliberately
+        // model the partial post-commit materialization window, not a sanctioned staging writer.
+        let dir = st.workspace.join(pending);
+        std::fs::create_dir_all(dir.join("takes")).unwrap();
+        let project = sp::from_text("Pending body", "Pending text", "Narrator");
+        std::fs::write(dir.join("project.json"), serde_json::to_vec(&project).unwrap()).unwrap();
+        std::fs::write(dir.join("takes/pending.wav"), b"reserved take").unwrap();
+        for (ext, bytes) in [("wav", "reserved wav"), ("txt", "reserved transcript"), ("png", "reserved photo"), ("words.json", "[]"), ("json", "{}")] {
+            std::fs::write(library.join(format!("{voice}.{ext}")), bytes).unwrap();
+        }
+        assert!(crate::speech::load(&st.workspace, pending).unwrap_err().contains("pending"));
+        assert!(crate::voices::get(library, voice).unwrap_err().contains("pending"));
+        assert!(crate::voices::reference_snapshot(library, voice).err().unwrap().contains("pending"));
+        assert!(crate::voices::audio_path(library, voice).is_none());
+        assert!(crate::voices::read_transcript(library, voice).is_none());
+        assert!(crate::voices::read_words(library, voice).is_none());
+        assert!(crate::voices::http::export_zip(library, &[voice.into()]).unwrap_err().contains("pending"));
+
+        let app = crate::build_router(st);
+        for uri in ["/projects", "/projects?view=picker", "/projects?view=identity", "/voices", "/voices?brief=true"] {
+            let (status, data) = send(&app, request("GET", uri, Value::Null)).await;
+            assert_eq!(status, StatusCode::OK, "{uri}: {data}");
+            let json = data.to_string();
+            assert!(!json.contains(pending) && !json.contains(voice), "{uri}: {data}");
+            assert!(json.contains(if uri.starts_with("/projects") { ordinary.as_str() } else { "Ordinary" }), "{uri}: {data}");
+        }
+        for uri in [
+            format!("/projects/{pending}"), format!("/projects/{pending}/takes/pending.wav"),
+            format!("/voices/sample?name={voice}"), format!("/voices/sample?name={voice}&original=1"),
+            format!("/voices/photo?name={voice}"),
+        ] {
+            let mut req = request("GET", &uri, Value::Null);
+            req.extensions_mut().insert(crate::app::McpCall);
+            let (status, data) = send(&app, req).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{uri}: {data}");
+            assert_eq!(data["error"], "archive_import_pending", "{uri}: {data}");
+        }
+        let (status, _) = send(&app, request("GET", &format!("/projects/{ordinary}"), Value::Null)).await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, data) = send(&app, request("GET", "/voices/sample?name=NeverReserved", Value::Null)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{data}");
     }
 
     /// A project as the window saved it: a name, settings, a cast, characters and a block whose take is on disk.

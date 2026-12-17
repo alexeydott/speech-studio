@@ -6,11 +6,10 @@ use super::{library, ref_pick};
 /// текстом (у голоса с `rotate` — кусок по очереди для дубля `take`), а без таймингов — первые `limit` секунд без
 /// текста (клон по одному звуку). Готовые куски кэшируются по размеру и времени файла.
 pub(crate) fn prepare_reference(voices: &Path, name: &str, limit: f64, take: u32) -> Result<(PathBuf, Option<String>), String> {
-    let lib = library::get(voices, name)?;
-    let audio = library::audio_path(voices, name).ok_or_else(|| t!("voice-missing", name = name.to_string()))?;
+    let snapshot = library::reference_snapshot(voices, name)?;
+    let (lib, audio, words) = (snapshot.voice, snapshot.audio, snapshot.words);
     let cache = voices.join(".work").join("refs");
     std::fs::create_dir_all(&cache).map_err(|e| format!("{}: {e}", cache.display()))?;
-    let words = library::read_words(voices, name);
     let turn = if lib.card.rotate { take.saturating_sub(1) as usize } else { 0 };
     // the text and the word timings are in the key: a piece cut before they were edited or recognised again is stale
     let timed = words.as_ref().map(|w| serde_json::to_string(w).unwrap_or_default()).unwrap_or_default();

@@ -479,15 +479,18 @@ impl VoiceTags {
 pub(super) fn voice_tags(voices: &Path, name: Option<&str>) -> VoiceTags {
     let Some(name) = name else { return VoiceTags::exact("base".into()) };
     let missing = || VoiceTags::exact(format!("missing:{name}"));
-    let Some(audio) = crate::voices::audio_path(voices, name) else { return missing() };
-    let revision = match crate::voices::audio_revision(&audio) {
-        Ok(value) => value,
+    let (revision, transcript) = match crate::voices::synthesis_identity(voices, name) {
+        Ok(Some(snapshot)) => snapshot,
+        Ok(None) => return missing(),
+        Err(error) if matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted) => {
+            return VoiceTags::exact(format!("archive-pending:{name}"));
+        }
         Err(error) => {
             tracing::warn!("{error}");
-            return missing();
+            return VoiceTags::exact(format!("archive-unavailable:{name}"));
         }
     };
-    let transcript = crate::voices::read_transcript(voices, name).unwrap_or_default();
+    let transcript = transcript.unwrap_or_default();
     let hash = blake3::hash(transcript.as_bytes()).to_hex();
     let precise = revision.synthesis_key();
     let (old, stamp) = revision.seconds_revision();

@@ -54,6 +54,9 @@ pub fn warm(p: &SpeechPaths, engine: &str, voice: Option<&str>, lang: &str) -> R
 }
 
 fn load(p: &SpeechPaths, engine: &str, voice: Option<&str>, lang: &str) -> Result<(), String> {
+    if let Some(name) = voice {
+        crate::voices::require_visible_voice(&p.voices_dir, name)?;
+    }
     let clones = voice.is_some_and(|v| crate::voices::audio_path(&p.voices_dir, v).is_some());
     if engine == crate::engines::models::DRAMA_TTS {
         tts_host::drama(&p.models_root)?;
@@ -718,6 +721,9 @@ fn synth_block_input(p: &SpeechPaths, pid: &str, project: &SpeechProject, b: &Bl
     };
     let limit = synth_ref_limit(p, own);
     let clones = preset.is_none();
+    if let Some(name) = voice.as_deref().filter(|_| clones) {
+        crate::voices::require_visible_voice(&p.voices_dir, name)?;
+    }
     let continues = manifest.as_ref().is_some_and(|m| m.continuation);
     let own_ref = own_ref_file.filter(|_| clones && matching.is_none());
     let continued = (own_ref.is_none() && clones && continues).then(|| usable_continuation(project, b, limit)).flatten();
@@ -3617,6 +3623,7 @@ fn usable_continuation<'a>(project: &'a SpeechProject, block: &Block, limit: f64
 }
 
 fn ensure_clone_transcript(p: &crate::voices::VoicePaths, voice: &str, lang: &str) -> Result<(), String> {
+    crate::voices::require_visible_voice(&p.voices_dir, voice)?;
     if crate::voices::read_transcript(&p.voices_dir, voice).is_none_or(|text| text.trim().is_empty()) {
         crate::voices::transcribe_in(p, voice, lang, &|_| {})?;
     }

@@ -9,7 +9,7 @@ mod ref_selection;
 mod reference;
 mod transfer;
 
-pub(crate) use library::{audio_revision, audio_path, check_name, rename};
+pub(crate) use library::{audio_path, check_name, rename};
 pub(crate) use reference::prepare_reference;
 
 pub(crate) use jobs::{ensure_words, transcribe_in, VoicePaths};
@@ -31,4 +31,4 @@ pub(crate) mod matching {
     pub(crate) use super::profiles::{forget, listing, matches, remember, Paths, Speaker, MAX_SECS, MIN_SECS};
 }
 
-pub(crate) use library::{get, read_words};
+pub(crate) use library::{get, read_words, reference_snapshot, require_visible_voice, synthesis_identity};

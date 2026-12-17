@@ -223,6 +223,16 @@ fn load_unlocked(workspace: &Path, pid: &str) -> Result<SpeechProject, String> {
     Ok(project)
 }
 
+/// Check the workspace-local reservation even when the caller has no bound library context.
+pub(crate) fn require_visible_project(workspace: &Path, pid: &str) -> Result<(), String> {
+    use crate::speech::archive_import::{project_visibility_unbound, ImportVisibility};
+    match project_visibility_unbound(workspace, pid) {
+        Ok(ImportVisibility::Legacy | ImportVisibility::Ready) => Ok(()),
+        Ok(ImportVisibility::Pending) => Err("project archive import is pending".into()),
+        Err(_) => Err("project archive visibility is unavailable".into()),
+    }
+}
+
 pub fn load(workspace: &Path, pid: &str) -> Result<SpeechProject, String> {
     load_with_revision(workspace, pid).map(|(project, _)| project)
 }
@@ -231,10 +241,11 @@ pub fn load(workspace: &Path, pid: &str) -> Result<SpeechProject, String> {
 /// waited for, so an answer cannot pair a list with a revision that names a different content. The whole-project and
 /// dictionary GET routes use it for the revision they answer with.
 pub fn load_with_revision(workspace: &Path, pid: &str) -> Result<(SpeechProject, u64), String> {
-    let _publishing = PUBLISH.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if !is_pid(pid) {
         return Err(format!("bad project id {pid}"));
     }
+    require_visible_project(workspace, pid)?;
+    let _publishing = PUBLISH.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let dir = workspace.join(pid);
     recover_publication(&dir)?;
     let mut project = load_unlocked(workspace, pid)?;
@@ -246,6 +257,8 @@ pub fn load_with_revision(workspace: &Path, pid: &str) -> Result<(SpeechProject,
         }
     }
     let revision = crate::app::observe_revision(pid, &dir)?;
+    drop(_publishing);
+    require_visible_project(workspace, pid)?;
     Ok((project, revision))
 }
 
@@ -256,6 +269,7 @@ pub fn attach_dictionary(workspace: &Path, pid: &str, project: &mut SpeechProjec
     if !is_pid(pid) {
         return Err(format!("bad project id {pid}"));
     }
+    require_visible_project(workspace, pid)?;
     let _publishing = PUBLISH.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let dir = workspace.join(pid);
     recover_publication(&dir)?;
@@ -268,6 +282,8 @@ pub fn attach_dictionary(workspace: &Path, pid: &str, project: &mut SpeechProjec
         }
         }
     }
+    drop(_publishing);
+    require_visible_project(workspace, pid)?;
     *project = current;
     dictionary.map(|_| ())
 }

@@ -120,12 +120,12 @@ pub(super) fn origin(
 ) -> Result<String, String> {
     match source {
         Source::Library => {
-            let card = voices::get(&p.voices_dir, v)?;
+            let snapshot = voices::reference_snapshot(&p.voices_dir, v)?;
             key(&(
-                hash(&library(p, v)?)?,
-                card.card.rotate,
-                card.transcript,
-                voices::read_words(&p.voices_dir, v),
+                hash(&snapshot.audio)?,
+                snapshot.voice.card.rotate,
+                snapshot.voice.transcript,
+                snapshot.words,
             ))
         }
         Source::OwnRef => key(&(hash(&own_path(p, pid, b)?)?, &b.own_ref)),
@@ -197,8 +197,8 @@ pub(super) fn pin(
             }
         }
         Source::Library => {
-            let file = library(p, v)?;
-            let card = voices::get(&p.voices_dir, v)?;
+            let snapshot = voices::reference_snapshot(&p.voices_dir, v)?;
+            let (file, card) = (snapshot.audio, snapshot.voice);
             let duration = media::duration(&file)?;
             let mut end = duration;
             let mut transcript = card.transcript;
@@ -206,7 +206,7 @@ pub(super) fn pin(
                 end = limit;
                 transcript = None;
                 // Only timing recognition is shared by both modes. Never modify the card.
-                let words = match voices::read_words(&p.voices_dir, v) {
+                let words = match snapshot.words {
                     Some(words) => words,
                     None => recognize(p, &file, language(lang)?)?.words,
                 };

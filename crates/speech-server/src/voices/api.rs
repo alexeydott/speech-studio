@@ -77,6 +77,15 @@ pub async fn list(State(st): State<AppState>, Query(q): Query<std::collections::
 }
 
 /// GET /voices/sample?name= with Range for playback, or profile=1 for a bounded analysis clip.
+fn archive_voice_block(dir: &Path, name: &str) -> Option<Response> {
+    use crate::speech::archive_import::ImportVisibility;
+    match lib::visibility(dir, name) {
+        Ok(ImportVisibility::Legacy | ImportVisibility::Ready) => None,
+        Ok(ImportVisibility::Pending) => Some(refuse(StatusCode::CONFLICT, "archive_import_pending", "voice archive import is pending")),
+        Err(_) => Some(refuse(StatusCode::SERVICE_UNAVAILABLE, "archive_import_unavailable", "voice archive visibility is unavailable")),
+    }
+}
+
 pub async fn sample(
     State(st): State<AppState>,
     Query(q): Query<std::collections::HashMap<String, String>>,
@@ -86,9 +95,12 @@ pub async fn sample(
         Ok(name) => name,
         Err(e) => return bad(e),
     };
+    if let Some(response) = archive_voice_block(&st.voices_dir, &name) {
+        return response;
+    }
     let original = q.get("original").is_some_and(|v| v == "1");
     let path = if original { lib::original_path(&st.voices_dir, &name) } else { lib::audio_path(&st.voices_dir, &name) };
-    match path {
+    let response = match path {
         Some(p) if q.get("profile").is_some_and(|v| v == "1") => {
             let result = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
                 let work = tempfile::tempdir().map_err(|e| e.to_string())?;
@@ -111,7 +123,8 @@ pub async fn sample(
             response
         }
         None => missing(&name),
-    }
+    };
+    archive_voice_block(&st.voices_dir, &name).unwrap_or(response)
 }
 
 /// POST /voices/design {description, sample, lang?, count?} — кандидаты голоса по описанию задачей (VoiceDesign).
@@ -235,14 +248,18 @@ pub async fn photo(
         Ok(name) => name,
         Err(e) => return bad(e),
     };
-    match lib::photo_path(&st.voices_dir, &name) {
+    if let Some(response) = archive_voice_block(&st.voices_dir, &name) {
+        return response;
+    }
+    let response = match lib::photo_path(&st.voices_dir, &name) {
         Some(p) => {
             let mut response = crate::app::serve_file_range(&p, req, None).await;
             response.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
             response
         }
-        None => refuse(StatusCode::NOT_FOUND, "no_photo", name),
-    }
+        None => refuse(StatusCode::NOT_FOUND, "no_photo", name.clone()),
+    };
+    archive_voice_block(&st.voices_dir, &name).unwrap_or(response)
 }
 
 /// POST /voices/photo (multipart: name, file) — поставить фото.
@@ -588,18 +605,12 @@ pub fn export_zip(dir: &Path, names: &[String]) -> Result<Vec<u8>, String> {
         let mut zip = zip::ZipWriter::new(&mut buf);
         let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
         for name in names {
-            lib::audio_path(dir, name).ok_or_else(|| t!("voice-missing", name = name.clone()))?;
-            let exts = lib::AUDIO_EXTS.iter().chain(lib::PHOTO_EXTS.iter()).chain(["json", "words.json"].iter()).copied();
-            for ext in exts {
-                let p = dir.join(format!("{name}.{ext}"));
-                if !p.is_file() {
-                    continue;
-                }
-                let bytes = std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+            let (files, transcript) = lib::export_snapshot(dir, name)?;
+            for (ext, mut file) in files {
                 zip.start_file(format!("{name}.{ext}"), opts).map_err(|e| e.to_string())?;
-                zip.write_all(&bytes).map_err(|e| e.to_string())?;
+                std::io::copy(&mut file, &mut zip).map_err(|e| e.to_string())?;
             }
-            if let Some(transcript) = lib::read_transcript(dir, name) {
+            if let Some(transcript) = transcript {
                 zip.start_file(format!("{name}.txt"), opts).map_err(|e| e.to_string())?;
                 zip.write_all(transcript.as_bytes()).map_err(|e| e.to_string())?;
             }
