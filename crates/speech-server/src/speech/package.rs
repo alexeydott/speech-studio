@@ -69,6 +69,7 @@ fn bounded_json(value: &impl Serialize, name: &str, max: u64) -> Result<Vec<u8>,
 }
 
 mod preparation_stage;
+pub(in crate::speech) mod quiet_playback;
 mod paired_stage;
 mod paired_import;
 mod archive_read;
@@ -124,6 +125,10 @@ pub struct Manifest {
     pub assets: Vec<Asset>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     take_keys: BTreeMap<String, TakeKey>,
+    /// Captions of the target character's included audio, not approval or a
+    /// measurement claim. No author words, WAV or local receipts are packaged.
+    #[serde(default,skip_serializing_if="BTreeMap::is_empty")]
+    quiet_captions:quiet_playback::Captions,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -377,6 +382,7 @@ fn pack_with_limits(
         if files.iter().any(|(n,_)|n==&name){return Err("performance: duplicate export selection".into());}
         files.push((name,bytes));
     }
+    let quiet_captions=if with_audio && !legacy {quiet_playback::captions(&project,&project_dir)?} else {Default::default()};
     if let Some(perf)=project.performance.as_mut() {
         super::acting::detach(perf,include,crate::performance::types::Availability::Detached);
         super::acting::redact_line_archive(perf);
@@ -410,6 +416,7 @@ fn pack_with_limits(
     }
     let mut take_keys = BTreeMap::new();
     if with_audio {
+        let checked_audio=quiet_playback::digests(&project)?;
         let takes = project_dir.join("takes");
         let current = super::jobs::keys(p, &project);
         let portable = super::jobs::keys_with_portable_voice_tag(p, &project, portable_voice_tag);
@@ -422,6 +429,9 @@ fn pack_with_limits(
         for file in take_files {
             let path = takes.join(file);
             let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            if checked_audio.get(file.as_str()).is_some_and(|expected|sha(&bytes)!=*expected){
+                return Err("performance: archived take audio changed during export".into());
+            }
             files.push((format!("audio/{file}"), bytes));
         }
     } else {
@@ -451,7 +461,7 @@ fn pack_with_limits(
         with_audio,
         voices,
         assets: files.iter().map(|(path, b)| Asset { path: path.clone(), size: b.len() as u64, sha256: sha(b) }).collect(),
-        take_keys,
+        take_keys,quiet_captions,
     };
     let manifest = bounded_json(&manifest, "manifest.json", limits.manifest)?;
     let mut buf = std::io::Cursor::new(Vec::new());
@@ -656,6 +666,7 @@ fn unpack_reader<R: Read + Seek>(
     let pid = sp::new_id();
     let project_dir = p.workspace.join(&pid);
     materialize_assets(&project_dir, &prepared.assets, &prepared.archive)?;
+    quiet_playback::import(&project_dir,&prepared.project,&prepared.manifest)?;
     super::storage::save_samples(&p.workspace,&pid,&prepared.project,&prepared.recording_bytes())?;
     Ok((pid, Vec::new()))
 }

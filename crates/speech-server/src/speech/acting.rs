@@ -411,7 +411,8 @@ pub(super) fn redact_line_archive(p:&mut Performance) {
         }).collect();
     let derived:std::collections::HashSet<_>=p.plans.iter().flatten().filter(|plan|
         plan.sample.as_ref().is_some_and(|r|r.purpose==Purpose::Line || line_ids.contains(r.id.as_str())) ||
-        plan.conversion.as_ref().is_some_and(|c|line_ids.contains(c.sample_id.as_str())))
+        plan.conversion.as_ref().is_some_and(|c|line_ids.contains(c.sample_id.as_str())) ||
+        plan.provenance.contains_key("style_quiet_result"))
         .map(|plan|plan.id.as_str()).collect();
     for take in p.takes.iter_mut().flatten().filter(|t|derived.contains(t.plan_id.as_str())){
         take.reproducible=false;

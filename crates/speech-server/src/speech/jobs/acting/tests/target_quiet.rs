@@ -119,10 +119,41 @@ pub(in crate::speech) fn roundtrip(p:&SpeechPaths,pid:&str,bid:&str,d:&Prepared)
     assert!(target_rhythm::verified_output(&after,b,t,&sound,false).unwrap().is_some());
     let after_clip=voice_clip(&after,b,t,&sound,&dir.path().join("post-check.wav")).unwrap();
     assert_eq!(clip.words,after_clip.words);assert_eq!(clip.samples,after_clip.samples);
+    // A failing or differently segmented later ASR is not a caption source for
+    // an unchanged take whose original, target-only timestamps are sealed.
+    let mut failed=t.clone();
+    let noisy=failed.qc.as_mut().unwrap();noisy.passed=false;noisy.text_checked=true;
+    noisy.timed=vec![("wrong".into(),0.,0.3)];
+    let after_failed=voice_clip(&after,b,&failed,&sound,&dir.path().join("post-failed-asr.wav")).unwrap();
+    assert_eq!(after_failed.words,clip.words);
     let repeated=export_clips(p,pid,&after,&[b],&opts,dir.path(),&|_|{}).unwrap();
     let after_file=p.workspace.join(pid).join("exports").join(repeated["files"][0].as_str().unwrap());
     assert_eq!(crate::audio::wavio::read_mono_f32(&after_file).unwrap().0,wav);
     assert_eq!(source::hash(&sound).unwrap(),retained);
+    // Normal package -> new project -> listen and export the already recorded
+    // rendition. No source sample, local approval receipt, or ability to
+    // regenerate/reattest is transported.
+    let (name,_)=crate::speech::package::pack(p,pid,true).unwrap();
+    let bytes=fs::read(p.workspace.join(pid).join("exports").join(name)).unwrap();
+    let mut zip=zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+    assert!(zip.file_names().all(|name|!name.contains(".acting-local")));drop(zip);
+    let (imported,_)=crate::speech::package::unpack(p,&bytes).unwrap();assert_ne!(imported,pid);
+    let (copy,copy_rev)=crate::speech::load_with_revision(&p.workspace,&imported).unwrap();
+    let cb=block(&copy,bid).unwrap();let ct=cb.takes.iter().find(|x|x.n==selected).unwrap();
+    let cfile=takes_dir(p,&imported).join(&ct.file);assert_eq!(source::hash(&cfile).unwrap(),retained);
+    assert!(target_rhythm::verified_output(&copy,cb,ct,&cfile,true).unwrap().is_none());
+    assert!(!ctx::frozen_with_meta(&copy,bid,selected).unwrap().1.reproducible);
+    assert!(attestation::reattest(p,&imported,bid,copy_rev,&d.plan.id,selected,
+        std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false))).is_err());
+    let copied=voice_clip(&copy,cb,ct,&cfile,&dir.path().join("transported.wav")).unwrap();
+    assert_eq!(copied.words,clip.words);assert_eq!(copied.samples.len(),clip.samples.len());
+    assert!(copied.samples[gap_start..gap_end].iter().all(|v|v.abs()<0.0001));
+    let files=export_clips(p,&imported,&copy,&[cb],&opts,dir.path(),&|_|{}).unwrap();
+    let path=p.workspace.join(&imported).join("exports").join(files["files"][0].as_str().unwrap());
+    let (copy_wav,_)=crate::audio::wavio::read_mono_f32(&path).unwrap();
+    assert_eq!(copy_wav.len(),wav.len());
+    let mut bad=fs::read(&cfile).unwrap();let end=bad.len()-1;bad[end]^=1;fs::write(&cfile,bad).unwrap();
+    assert!(voice_clip(&copy,cb,ct,&cfile,&dir.path().join("foreign-damaged.wav")).is_err());
     // Same filename and length, changed bytes: refuse export before decoding,
     // rather than falling back to the ordinary trimming policy.
     let mut changed=fs::read(&sound).unwrap();let last=changed.len()-1;changed[last]^=1;

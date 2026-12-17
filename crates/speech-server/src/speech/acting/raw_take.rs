@@ -399,11 +399,9 @@ fn copy_until(
     }
 }
 
-fn flac(
-    mut file: File, bytes: u64, take: &Take, cancelled: &dyn Fn() -> bool,
-) -> Result<(Vec<f32>, u32, u16, bool), String> {
+pub(in crate::speech) fn flac_streaminfo(mut input:impl Read)->Result<(u32,u16,u64),String>{
     let mut header = [0u8; 42];
-    file.read_exact(&mut header).map_err(|_| FORMAT)?;
+    input.read_exact(&mut header).map_err(|_| FORMAT)?;
     // First FLAC metadata block must be STREAMINFO (type 0, 34 bytes).
     if &header[..4] != b"fLaC" || header[4] & 0x7f != 0 || header[5..8] != [0, 0, 34] {
         return Err(FORMAT.into());
@@ -412,6 +410,13 @@ fn flac(
     let rate = (info >> 44) as u32;
     let channels = (((info >> 41) & 7) + 1) as u16;
     let total = info & ((1u64 << 36) - 1);
+    Ok((rate,channels,total))
+}
+
+fn flac(
+    mut file: File, bytes: u64, take: &Take, cancelled: &dyn Fn() -> bool,
+) -> Result<(Vec<f32>, u32, u16, bool), String> {
+    let (rate,channels,total)=flac_streaminfo(&mut file)?;
     let kept = window(take, rate, channels, total)?;
     let work = tempfile::tempdir().map_err(|_| DECODE)?;
     let input = work.path().join("input.flac");

@@ -279,6 +279,14 @@ aprovação.
 
 ## Authorization boundary
 
+A project package that includes audio also keeps the recorded target pause and
+its target-only captions, so the take can still be heard, compared and exported
+after import. Import checks the exact audio bytes and their format and duration.
+It does not import the private guide, the original machine's verification, or
+permission to approve, re-create, or change the performance. A changed file is
+reported rather than silently shortened. Older packages without these captions
+can still play the complete verified archive member.
+
 The comparison window hides side identities and quality summaries until the
 person chooses to reveal the sides, then offers a separate check. You can
 listen first, but the window does not verify that you played both takes.

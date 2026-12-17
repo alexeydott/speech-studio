@@ -38,6 +38,10 @@ pub(in crate::speech) fn verified_output(project:&SpeechProject,b:&Block,t:&Take
     let Some((plan,meta))=ctx::frozen_with_meta(project,&b.id,t.n) else{return Ok(None)};
     if plan.route!=Route::TtsStyle {return Ok(None);}
     let Some(json)=plan.provenance.get("style_quiet_result") else{return Ok(None)};
+    // A package never imports a local acceptance witness. Its media-only
+    // receipt is checked separately at playback, never shown as local evidence.
+    if src.parent().and_then(Path::parent).and_then(Path::file_name).and_then(|n|n.to_str())
+        !=Some(plan.snapshot.project_id.as_str()) {return Ok(None);}
     let words=attestation::output_witness(src,plan,meta,t)?;
     let r:MeasuredQuiet=serde_json::from_str(json).map_err(|_|stale())?;
     if r.format!=FORMAT || r.status!="applied" || r.sample_rate!=SR || r.inserted_frames==0

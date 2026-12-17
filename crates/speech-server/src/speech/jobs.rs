@@ -2769,6 +2769,10 @@ fn keeps_line_pauses(project:&SpeechProject,b:&Block,take:&Take)->bool{
 /// and their subtitles. Check a measured file both sides of decoding.
 struct DecodedForMix { samples:Vec<f32>, keep_pauses:bool, target_words:Option<Vec<(String,f64,f64)>> }
 fn decoded_for_mix(project:&SpeechProject,b:&Block,take:&Take,src:&Path,wav:&Path,audition:bool)->Result<DecodedForMix,String>{
+    if let Some(media)=super::package::quiet_playback::get(project,b,take,src,audition)? {
+        let samples=media.decode(src,take)?;
+        return Ok(DecodedForMix{samples,keep_pauses:true,target_words:Some(media.words)});
+    }
     let verified=acting::target_rhythm::verified_output(project,b,take,src,audition)?;
     crate::audio::media::extract_audio(src,wav,SR,1)?;
     let (samples,rate)=crate::audio::wavio::read_mono_f32(wav)?;
@@ -2807,8 +2811,9 @@ pub(super) fn voice_clip(project: &SpeechProject, b: &Block, take: &Take, src: &
     b.mix.apply(&mut samples, SR);
     let [from, to] = take.cut.unwrap_or([0.0, f64::INFINITY]);
     let place = |secs: f64| tidied.as_ref().map_or(secs, |t| t.at(secs));
-    let timings=take.qc.as_ref().map(|q|&q.timed).filter(|words|!words.is_empty())
-        .or_else(||target_words.as_ref().filter(|_|b.text==take.text));
+    let timings=target_words.as_ref().filter(|words|!words.is_empty() && b.text==take.text)
+        .or_else(||take.qc.as_ref().filter(|q|q.ok() || target_words.is_none())
+            .map(|q|&q.timed).filter(|words|!words.is_empty()));
     let words = timings.map(|times| times.iter()
         .filter(|(_, a, z)| *a >= from && *z <= to)
         .map(|(word, a, z)| (word.clone(), place(a - from), place(z - from)))
