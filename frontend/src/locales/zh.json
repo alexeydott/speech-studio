@@ -3479,6 +3479,9 @@
     "accepted": "已接受"
   },
   "directorProsody": {
+    "gapWarningUntimed": "词内可能有中断。请试听原始录音确认。",
+    "gapRemoval": "副本删除原始录音的 {{from}}–{{to}} 秒这一段，共 {{ms}} 毫秒。",
+    "gapUnavailable": "此停顿已无法生成临时副本。请重新检查录音。",
     "gapWarning": "词内可能有中断：原始录音的 {{from}}–{{to}} 秒（{{ms}} 毫秒）。请试听确认。",
     "gapCopyHint": "临时副本较短，独立于 A/B 对比。原始录音、逗号处的停顿和所选录音均不改变。",
     "gapOriginal": "定位到原始录音的停顿",

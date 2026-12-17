@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { actingTransport } from "../src/lib/performance/transport";
 import { api, projectRev, WINDOW_ID } from "../src/lib/api";
 import { followJob } from "../src/lib/followJob";
+import i18n from "../src/lib/i18n";
 
 vi.mock("../src/lib/followJob", () => ({ followJob: vi.fn() }));
 const initial = { pid: "book", editor: "editor", nonce: "nonce", revision: 4 };
@@ -441,14 +442,23 @@ it("requests an exact quiet-gap preview without timings or adoption and rejects 
   controller.abort();
   const [success, late, cancel] = request.mock.calls;
   expect(String(success[0])).toMatch(/\/projects\/book\/performance\/prosody\/preview$/);
+  expect(success[1]?.signal).toBe(controller.signal);
+  expect(late[1]?.signal).toBe(controller.signal);
   expect(new Headers(success[1]?.headers).get("x-acting-nonce")).toBe(initial.nonce);
   expect(JSON.parse(String(success[1]?.body))).toEqual({
     block:"b",take:2,comparison:comparison.comparison,seam_after:13,preview_key:key,
     expected_revision:4,request_id:expect.any(String),
   });
   expect(String(cancel[0])).toMatch(/\/prosody\/cancel$/);
+  expect(cancel[1]?.signal).toBeUndefined();
   expect(JSON.parse(String(cancel[1]?.body)).target_request_id).toBe(JSON.parse(String(late[1]?.body)).request_id);
   complete(wav());
   await denied;
+  expect(request).toHaveBeenCalledTimes(3);
+  request.mockResolvedValueOnce(json({error:"prosody_preview_unavailable"},422))
+    .mockResolvedValueOnce(json({error:"stale_comparison"},409));
+  const next = new AbortController().signal;
+  await expect(s.previewProsody!(2,comparison,13,key,next)).rejects.toThrow(i18n.t("directorProsody.gapUnavailable"));
+  await expect(s.previewProsody!(2,comparison,13,key,next)).rejects.toThrow(i18n.t("speech.deliveryChanged"));
   expect(refresh).not.toHaveBeenCalled();
 });

@@ -246,17 +246,20 @@ aprovação.
 **English.** After revealing a same-text **Line** comparison, check prosody. If
 the check confirms a quiet gap inside a word and offers the controls, open the
 original at that gap, or choose **Listen to a copy with a shorter pause**. The
-player cues the raw original or temporary copy separately from A/B, and waits
-for Play. This shortens only the verified in-word silence in the copy. It leaves
-the comma pause, original, and chosen take alone. Closing or changing comparison
-discards the copy; there is no saved take or export. No control means no edit.
+player cues both versions a little before the edit, in a separate player from
+A/B, and waits for Play. The original break interval and the exact removed
+portion are shown separately. The copy touches only verified in-word silence. It leaves
+the comma pause, original, and chosen take alone. Closing, hiding the window or
+changing comparison discards the copy; there is no saved take or export.
+No control means no edit.
 
 **Русский.** Откройте стороны сравнения **Реплика** с тем же текстом и проверьте
 паузы и интонацию. Если проверка подтвердила разрыв внутри слова и показала
 кнопки, откройте оригинал к месту паузы или нажмите **Прослушать копию с короткой
-паузой**. Это отдельный плеер, не дорожка A/B; звук не запускается сам. Сокращается
+паузой**. Отдельный плеер ставит обе версии чуть раньше правки, но не запускает
+звук. Время всей тишины и границы удаляемого участка показаны отдельно. Сокращается
 только подтверждённая тишина внутри слова в копии. Оригинал, пауза у запятой и
-выбор дубля остаются прежними. При закрытии или смене сравнения копия исчезает,
+выбор дубля остаются прежними. При закрытии, скрытии окна или смене сравнения копия исчезает,
 не сохраняется как дубль и не экспортируется. Нет кнопки — нет правки.
 
 **Español.** Revela los lados de una comparación de la misma línea y revisa la

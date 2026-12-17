@@ -3479,6 +3479,9 @@
     "accepted": "Aceito"
   },
   "directorProsody": {
+    "gapWarningUntimed": "Possível corte dentro da palavra. Escute o original para confirmar.",
+    "gapRemoval": "A cópia remove o trecho de {{from}} a {{to}} s do original ({{ms}} ms).",
+    "gapUnavailable": "Não é mais possível criar uma cópia temporária para esta pausa. Verifique a tomada novamente.",
     "gapWarning": "Possível corte dentro da palavra: {{from}}–{{to}} s no original ({{ms}} ms). Escute para confirmar.",
     "gapCopyHint": "A cópia temporária é mais curta e fica fora da comparação A/B. A tomada original, a pausa da vírgula e a tomada escolhida não mudam.",
     "gapOriginal": "Abrir o original na pausa",

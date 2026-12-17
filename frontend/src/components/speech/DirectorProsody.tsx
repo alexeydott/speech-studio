@@ -48,6 +48,13 @@ function knownCompoundRows(sourceText: string, receipt: CompoundCheck) {
   return {seams,punctuation};
 }
 
+function originalGap(evidence: CompoundEvidence | undefined, preview: {fromMs: number; toMs: number}) {
+  const fromMs = evidence?.quietFromMs, toMs = evidence?.quietToMs;
+  if (typeof fromMs === "number" && typeof toMs === "number" &&
+      Number.isFinite(fromMs) && Number.isFinite(toMs) &&
+      fromMs >= 0 && fromMs <= preview.fromMs && toMs >= preview.toMs) return {fromMs,toMs};
+}
+
 type Props = {pid:string;bid:string;take:number;revision:number;sourceText:string;flush:()=>Promise<void>;inspect:(signal:AbortSignal)=>Promise<TakeProsody>;gapAudition?:GapAudition};
 export default function DirectorProsody({pid,bid,take,revision,sourceText,flush,inspect,gapAudition}: Props) {
   const [checkedSource,setCheckedSource] = useState<string>();
@@ -138,7 +145,8 @@ export default function DirectorProsody({pid,bid,take,revision,sourceText,flush,
             /^[0-9a-f]{64}$/u.test(row.preview.key) &&
             Number.isFinite(row.preview.fromMs) && Number.isFinite(row.preview.toMs) &&
             row.preview.fromMs >= 0 && row.preview.toMs > row.preview.fromMs &&
-            <ShorterGapAudition key={row.preview.key} gap={row.preview} after={row.after} audition={gapAudition} />}
+            <ShorterGapAudition key={row.preview.key} gap={row.preview} observed={originalGap(row.evidence,row.preview)}
+              after={row.after} audition={gapAudition} />}
         </li>)}</ul> : <p>{t("directorProsody.noCompounds")}</p>}
         {showCompound.punctuation.length > 0 && <>
           <p className="font-medium">{t("directorProsody.punctuation")}</p>

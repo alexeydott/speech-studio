@@ -39,6 +39,7 @@ async function check(response: Response, onExpired?: () => void, reading = false
     throw new ActingLeaseExpired();
   }
   if (reading && response.status !== 409) throw new Error(i18n.t(readingErrorKey(error)));
+  if (response.status === 422 && error === "prosody_preview_unavailable") throw new Error(i18n.t("directorProsody.gapUnavailable"));
   const lineError = error === "transcription_requires_recheck" ? i18n.t("actingLine.recheckRequired") :
     error === "ambiguous_alignment" ? i18n.t("actingLine.ambiguousAnchor") :
     error === "pronunciation_required" ? i18n.t("actingLine.pronunciationRequired") :
@@ -356,7 +357,7 @@ export const actingTransport: ActingTransport = {
         try {
           const response = await post(s,"/prosody/preview",{
             block,take,comparison:comparison.comparison,seam_after:seamAfter,preview_key:previewKey,
-          },undefined,undefined,false,id);
+          },signal,undefined,false,id);
           guard(); signal.throwIfAborted();
           if (response.headers.get("content-type") !== "audio/wav" ||
               Number(response.headers.get("content-length")) > MAX_PROSODY_PREVIEW_BYTES) throw fail("styleEditor.unavailable");

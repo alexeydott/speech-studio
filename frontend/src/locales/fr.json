@@ -3479,6 +3479,9 @@
     "accepted": "Acceptée"
   },
   "directorProsody": {
+    "gapWarningUntimed": "Coupure possible dans le mot. Écoutez l’original pour vérifier.",
+    "gapRemoval": "La copie retire le passage de {{from}} à {{to}} s de l’original ({{ms}} ms).",
+    "gapUnavailable": "La copie temporaire n’est plus disponible pour cette pause. Vérifiez à nouveau la prise.",
     "gapWarning": "Coupure possible dans le mot : {{from}}–{{to}} s dans l’original ({{ms}} ms). Vérifiez à l’écoute.",
     "gapCopyHint": "La copie temporaire est plus courte et distincte du comparatif A/B. La prise d’origine, la pause de la virgule et la prise choisie restent inchangées.",
     "gapOriginal": "Ouvrir l’original à la pause",

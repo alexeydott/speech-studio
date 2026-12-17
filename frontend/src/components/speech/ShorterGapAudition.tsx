@@ -12,10 +12,11 @@ export type GapAudition = {
 };
 
 type Player = {src: string; kind: "original" | "copy"};
+const PREROLL_SECONDS = 0.3;
 
 /** One private player, intentionally separate from the A/B timeline. */
-export default function ShorterGapAudition({gap, after, audition}: {
-  gap: QuietGapPreview; after: number; audition: GapAudition;
+export default function ShorterGapAudition({gap, observed, after, audition}: {
+  gap: QuietGapPreview; observed?: {fromMs: number; toMs: number}; after: number; audition: GapAudition;
 }) {
   const {t, i18n} = useTranslation();
   const hint = useId();
@@ -37,12 +38,21 @@ export default function ShorterGapAudition({gap, after, audition}: {
     blobUrl.current = null;
     release.current?.(); release.current = null;
   }, []);
-  useLayoutEffect(() => dispose, [dispose]);
-  const discard = () => {
+  const discard = useCallback(() => {
     dispose(); setMedia(undefined); setBusy(false); setError("");
-  };
+  }, [dispose]);
+  useLayoutEffect(() => {
+    const whenHidden = () => { if (document.hidden) discard(); };
+    document.addEventListener("visibilitychange", whenHidden);
+    window.addEventListener("pagehide", discard);
+    return () => {
+      document.removeEventListener("visibilitychange", whenHidden);
+      window.removeEventListener("pagehide", discard);
+      dispose();
+    };
+  }, [discard,dispose]);
   const open = async (kind: Player["kind"]) => {
-    if (running.current) return;
+    if (running.current || document.hidden) return;
     discard();
     release.current = audition.claim(discard);
     if (kind === "original") {
@@ -54,7 +64,7 @@ export default function ShorterGapAudition({gap, after, audition}: {
     setBusy(true);
     try {
       const wav = await audition.makeCopy(after, gap.key, active.signal);
-      if (running.current !== active || active.signal.aborted) return;
+      if (running.current !== active || active.signal.aborted || document.hidden) return;
       const src = URL.createObjectURL(wav);
       blobUrl.current = src;
       setMedia({src,kind});
@@ -66,9 +76,13 @@ export default function ShorterGapAudition({gap, after, audition}: {
   };
   const number = new Intl.NumberFormat(i18n.language,{maximumFractionDigits:3});
   return <div className="my-1 space-y-1 rounded border border-[var(--color-border)] p-2">
-    <p>{t("directorProsody.gapWarning",{
+    <p>{observed ? t("directorProsody.gapWarning",{
+      from:number.format(observed.fromMs/1000),to:number.format(observed.toMs/1000),
+      ms:number.format(Math.round(observed.toMs-observed.fromMs)),
+    }) : t("directorProsody.gapWarningUntimed")}</p>
+    <p>{t("directorProsody.gapRemoval",{
       from:number.format(gap.fromMs/1000),to:number.format(gap.toMs/1000),
-      ms:number.format(gap.toMs-gap.fromMs),
+      ms:number.format(Math.round(gap.toMs-gap.fromMs)),
     })}</p>
     <p id={hint}>{t("directorProsody.gapCopyHint")}</p>
     <div className="flex flex-wrap gap-1">
@@ -87,8 +101,12 @@ export default function ShorterGapAudition({gap, after, audition}: {
       aria-label={t(media.kind === "copy" ? "directorProsody.gapCopyPlayer" : "directorProsody.gapOriginalPlayer")}
       onLoadedMetadata={event => {
         const target = event.currentTarget;
-        const seek = gap.fromMs / 1000;
-        if (Number.isFinite(target.duration) && seek < target.duration) target.currentTime = seek;
+        if (Number.isFinite(target.duration) && target.duration > 0) {
+          // Same native clock on both files before the splice; include some
+          // of the left context and avoid seeking past the shorter copy.
+          target.currentTime = Math.min(Math.max(0, target.duration - 0.001),
+            Math.max(0, gap.fromMs / 1000 - PREROLL_SECONDS));
+        }
       }} />}
   </div>;
 }
