@@ -584,7 +584,10 @@ Only the local editor opens a lease with GET P, the window UUID header `x-speech
 `x-acting-editor` UUID. The response contains revision, styles, block scopes and a process-local nonce.
 Pass it back as `x-acting-nonce`. Never put it in URLs, reports or logs. Window IDs correlate requests;
 they are not credentials. Local native clients with OS access are not sandboxed by this protocol.
-MCP may read GET P/status (saved counts, assignment modes and take QC), not acquire a recording or approval lease.
+MCP may read GET P/status (saved counts, assignment modes and take QC). Builds
+that advertise acting proposals also expose [separately scoped MCP tools](mcp-skill.md#acting-editor-boundary);
+they submit selections for a person to review, not browser headers, and cannot acquire
+a recording, retention, render or approval lease.
 
 Each editor action is POST relative to P unless stated otherwise. Include `request_id` (new UUID) and
 `expected_revision` (exact project revision) in JSON. Reuse the same ID and payload only to retry the
@@ -639,7 +642,8 @@ error with a stage code, never a transcript or local path. A failed audition doe
 ### Chapter audition batch
 
 GET P advertises `batchEnabled:true` for a compatible enabled editor. The batch
-routes are editor-only, not MCP operations. They use the same lease headers and
+execution routes are editor-only. A separate MCP proposal or dry run can identify
+the selection but cannot start or resume a batch. They use the same lease headers and
 common request fields.
 
 | POST relative to P | Fields and result |

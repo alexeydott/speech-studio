@@ -126,15 +126,119 @@ Call `settings_set` with `{"key":"higgs_model","value":"D:/voices/Demo"}`, subst
 
 ### Acting editor boundary
 
-When the opt-in local editor is available, `project_performance_status` reads saved
-summary information only: assignment modes, counts and take QC. This does not
-authorize a recording, style or scene change, line retention, batch start or
-performance take approval. Do not open editor leases from an agent, invoke their
-routes through a browser or HTTP request, or use generic project writes to bypass
-the editor. Existing Director tools retain their ordinary, separately checked
-behavior; do not use them as a substitute for a protected acting trial. For acting
-capture, blind preference, explicit first use and approval, guide the person to
-the [local editor](USER-GUIDE.md#experimental-acting-tools).
+Start with `studio_status`. Inspect the live MCP tool listing
+(`tools/list`) and each relevant tool's schema. An advertised tool is not evidence
+that a given project, engine, model, locale or editor lease supports the mode.
+In builds exposing only `project_performance_status`, it is a read-only saved summary
+(revision, assignment modes, counts, take QC), not a way to run acting. If a mode
+is absent, disabled, stale or missing prerequisites, explain why and offer the
+[local editor path](USER-GUIDE.md#experimental-acting-tools). Do not invent an
+endpoint or use a generic tool to simulate an acting capability.
+
+**Call sequence (only for tools present in the live listing):**
+
+1. Read `project_performance_status {"pid":"book17"}` for the saved `revision`
+   and relevant saved bindings or take numbers. Prefer IDs from the current
+   editor or the user's selection. If you must use `project_get` to resolve
+   an ID, remember that it is the ordinary whole-project read, not the
+   redacted acting summary. Read it only when needed and authorized. Do not
+   repeat or forward private text or retained metadata. `book17`, revision 12
+   and the block IDs below are synthetic; use the IDs returned by your studio.
+2. Call `project_performance_capabilities` with
+   `{"pid":"book17","expected_revision":12,"bid":"b17"}`. Check `modes`,
+   `execution:"user_editor"`, and the specific selection. `bid` is optional.
+   `source_assets:"not_shared"` and `voice_conversion:"unavailable"` are not
+   requests to look for an alternative source or model.
+3. Call `project_performance_preview` with the exact scoped selection:
+
+   ```json
+   {"pid":"book17","expected_revision":12,"target":{"mode":"style","bid":"b17"}}
+   ```
+
+   `eligible:true` and `writes_project:false` mean the hand-off can be
+   proposed, not that the model, audio, or authority is ready. Respect
+   `protected:true`. A scene preview may report a row count; a batch preview
+   may return rows. Neither can grant rendering.
+4. If the person wants the hand-off, send `project_performance_request` with
+   the same `pid`, `expected_revision`, `target`, and a newly generated UUID
+   v4 `request_id`:
+
+   ```json
+   {"pid":"book17","expected_revision":12,"target":{"mode":"style","bid":"b17"},"request_id":"c292b9e9-10ff-4776-a4b6-23a54f9937be"}
+   ```
+
+   Reuse the ID **only** for an identical transport retry. Keep the returned
+   `proposal_id` locally for the next call, not the submit UUID. It is not
+   a job, an audio locator, an editor nonce or a right to apply.
+5. Use `project_performance_request_status` with `{pid,proposal_id}`.
+   `awaiting_user` means the proposal is pending. `opened` only means the
+   person opened its editor; it does not mean a model ran or that a take was
+   approved. Respect `declined`, `cancelled`, `expired`, `stale` and
+   `editor_closed`. If asked to withdraw a **pending** proposal, use
+   `project_performance_request_cancel` with the same two fields. This
+   cannot cancel or undo a job started separately by the person. Check the
+   returned status rather than assuming it withdrew anything. Restart and
+   revision changes require a fresh read; do not replay an old decision.
+
+Pass only the fields listed for the chosen `target.mode`; never attach text,
+settings edits, audio, paths, consent or approval flags:
+
+| Mode | Required fields inside `target` besides `mode` |
+|---|---|
+| `style`, `role`, `paired_style` | `bid` |
+| `scenes` | `chapter` |
+| `cue` | `chapter`, `bid` in that chapter |
+| `line`, `line_private` | `bid`, explicit `profile:"ru@1"` or `"zh@1"` |
+| `batch` | `chapter`, `selected_ids` containing 1–32 distinct visible block IDs in it |
+| `blind`, `restored_history`, `evidence` | `bid`, positive saved candidate `take` distinct from the current reference |
+
+For example, to prepare a Russian same-line rehearsal of «Я не вернусь», preview
+`{"pid":"book17","expected_revision":12,"target":{"mode":"line_private","bid":"b17","profile":"ru@1"}}`
+only if `line_private` was advertised. The person reviews the negation in the
+editor. Use `line` instead only for an already consented **Project**-retained
+eligible recording with the requested profile. Do not substitute private mode
+to salvage a retained-source approval or offer either as a voice conversion.
+
+On `acting_conflict`, reread the project and discuss changes before proposing
+again. `acting_missing` means the feature or target is unavailable in that
+scope. `acting_invalid` means the input shape or IDs need correction;
+`acting_busy` is not permission to bypass the queue. A result such as
+`line_retention_required`, `missing_profile`, `unsupported_mode` or
+`comparison_unavailable` should be explained, not converted to another action.
+
+An acting request, when supported, queues a **proposal** for the local editor. It
+does not queue synthesis, control a microphone, authorize storage, write a
+scene, or approve a take. A timing or style proposal is not an acoustic-quality
+pass. The person completes the relevant checked workflow in the editor:
+
+| Task | What the agent can propose when advertised | What remains in the editor |
+|---|---|---|
+| Role and style | Open a relevant role or style workflow; identify a block using stable IDs. | Pick a voice independently, choose or revise style, confirm its losses, and explicitly apply if desired. |
+| Scene and cue | Target a chapter or block for review. | Review scene bounds, affected roles, transitions and cue; do not silently accept a suggestion. |
+| Recording and storage | Explain the options and open an appropriate review, not a recording. | Start the mic, import or select a take, declare consent and choose **Session**, **Project** or **Parameters only** as supported. |
+| Private same-line audition | Prepare an editor hand-off if the private line mode is advertised. | Capture and confirm the exact line, language, pronunciation and timing, then explicitly audition. Nothing becomes a take. The agent does not get the temporary FLAC, transcript, anchors or result handle. |
+| Retained line candidate | Request review of an eligible retained line source and profile when offered. | Reopen and recheck fresh evidence, accept losses, generate, then listen. Saved source and saved candidate are different; neither is approval. |
+| Blind and paired style trials | Target an eligible trial or comparison. | Listen before revealing identities, choose a side, tie or neither; choose separately whether to approve a non-neutral eligible candidate. |
+| Chapter batch | Propose an explicit chapter and set of blocks. | Verify exact ready rows, costs and losses; grant start, stop or review a fresh resume. Batch results do not choose the active take. |
+| Restored history and evidence | Target an eligible local saved candidate for review. | Verify and compare fresh neighbors, then choose. No old token, imported archive or private preview restores authority. Evidence is never acceptance. |
+| R1 voice conversion | No working conversion should be inferred from line timing, Qwen cloning or informational UI. | Report unavailable unless the live build separately advertises the approved conversion handler. No substitution. |
+
+**Negative authority examples:** “approve take 3” does not justify calling legacy
+`block_director_accept`, setting `active` or `approved_take` with `project_update`,
+or synthesizing a missing checked candidate on another engine. “Record now”
+does not justify clicking the mic in UI automation or constructing local editor
+headers/nonces over HTTP. “Export the demo” does not justify retrieving private
+audio through `project_take_file`, printing transcripts or exporting a package as
+a workaround. Only fetch the normal saved material explicitly needed for a
+separate, authorized reading or export task. Do not serialize editor nonces,
+proofs, model data, raw audio or transcripts into tool results or diagnostics.
+If a component is missing, say which one. Acting does not download or fall back
+to cloud. Use the standard Setup/Models workflow only with explicit permission.
+
+With no existing take, a person's checked **Use** can set a saved candidate active
+without approval. Do not offer that action for a private rehearsal, a neutral
+arm, or an unverified history row. Ordinary non-acting Director workflows remain
+separate.
 
 ### Director review
 
@@ -323,10 +427,6 @@ wav, flac, aac, pcm; beyond OpenAI's fields the project settings of the engine, 
 one the user made in Settings, API) send `Authorization: Bearer <key>`. Settings, API also shows examples and the latest
 requests with their answers (`ui_open_settings` with section api).
 
-### Acting projects (optional)
-
-Read `project_get` first. If available, `project_performance_status` reports the saved revision, assignment
-modes, number of style revisions and retained take QC without a private recording or editor grant. Keep
-`performance` and `reading_revisions` unchanged in ordinary edits. A conflict means reread, not remove fields.
-A performance candidate is not a legacy take to activate, pin or approve. Use the studio window for an explicit
-human choice after listening. No microphone, consent, disclosure, publication or background acceptance via MCP.
+For optional acting workflows use the [acting capability and authority matrix](#acting-editor-boundary).
+Keep `performance` and `reading_revisions` unchanged in ordinary edits. On a
+conflict reread the project; never remove these fields to force a save.
