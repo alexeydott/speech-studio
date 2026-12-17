@@ -186,7 +186,7 @@ pub(super) fn select(
         None => {
             progress(json!({"stage":"voice_transcript","msg":t!("voice-transcribing", name = name.to_owned())}));
             crate::engines::tts_host::make_room(&p.models_root);
-            let (heard, used) = recognise_reference(p, &input, &lang, "", name, asr)?;
+            let (heard, used) = recognise_reference(p, &input, &lang, name, asr)?;
             (heard.words, Some(used))
         }
     };

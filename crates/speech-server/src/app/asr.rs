@@ -137,7 +137,7 @@ pub(crate) fn transcribe_reference(
     let choice = reference_choice(repo, models, &selection, lang, what, requested, |choice| {
         reference_choice_installed(repo, models, choice)
     })?;
-    let heard = run(&choice, models, audio, lang)?;
+    let heard = run_recognition(&choice, audio, lang, None)?;
     let receipt = json!({"id":reference_id(&choice),"label":choice.label(),"language":lang});
     Ok((heard, receipt))
 }
@@ -455,12 +455,31 @@ fn recognisable_language(ranked: &[(String, f32)]) -> Option<String> {
 }
 
 fn run(choice: &crate::engines::models::AsrChoice, models_root: &Path, audio: &Path, lang: &str) -> Result<Heard, String> {
+    run_recognition(choice, audio, lang, Some(models_root))
+}
+
+fn run_recognition(
+    choice: &crate::engines::models::AsrChoice, audio: &Path, lang: &str, legacy_backend: Option<&Path>,
+) -> Result<Heard, String> {
+    if legacy_backend.is_none() { crate::jobs::check_cancelled()?; }
     let work = tempfile::Builder::new().prefix("asr-").tempdir().map_err(|e| e.to_string())?;
     let wav = work.path().join("in-16k.wav");
     crate::audio::media::to_16k_mono(audio, &wav)?;
-    std::env::set_var("DUB_ASR_BACKEND", crate::engines::models::stage_backend(models_root, "asr_backend"));
-    let mut asr = crate::engines::asr::build_engine(choice, None)?;
-    let segments = asr.transcribe(&wav, if lang.is_empty() { "auto" } else { lang }).map_err(|e| e.localize())?;
+    let mut asr = if let Some(models_root) = legacy_backend {
+        std::env::set_var("DUB_ASR_BACKEND", crate::engines::models::stage_backend(models_root, "asr_backend"));
+        crate::engines::asr::build_engine(choice, None)?
+    } else {
+        // Reference engines' build/device is explicit in AsrChoice. Do not
+        // change the process environment used by the separate ONNX path.
+        crate::jobs::check_cancelled()?;
+        match crate::jobs::current() {
+            Some(job) => crate::engines::asr::build_engine_live(choice, job.shared_cancellation_flag())?,
+            None => crate::engines::asr::build_engine(choice, None)?,
+        }
+    };
+    let segments = asr.transcribe(&wav, if lang.is_empty() { "auto" } else { lang });
+    if legacy_backend.is_none() { crate::jobs::check_cancelled()?; }
+    let segments = segments.map_err(|e| e.localize())?;
     let text = dub_asr::join_text(segments.iter().map(|s| s.text.as_str()));
     let words = segments.iter().flat_map(|s| s.words.iter()).map(|w| Word { word: w.word.clone(), start: w.start, end: w.end }).collect();
     Ok(Heard { text, words })

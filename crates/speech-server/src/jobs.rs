@@ -252,7 +252,7 @@ fn notify_completion(observer: Option<&CompletionObserver>, completion: &JobComp
 /// последнее событие, SSE-канал и запись стадии в job.json.
 pub struct JobCtl {
     committing: std::sync::Mutex<bool>,
-    cancel: AtomicBool,
+    cancel: Arc<AtomicBool>,
     children: std::sync::Mutex<HashSet<u32>>,
     last: std::sync::Mutex<Option<Value>>,
     tx: broadcast::Sender<Value>,
@@ -273,7 +273,7 @@ impl JobCtl {
         let (tx, _rx) = broadcast::channel(256);
         JobCtl {
             committing: std::sync::Mutex::new(false),
-            cancel: AtomicBool::new(false),
+            cancel: Arc::new(AtomicBool::new(false)),
             children: std::sync::Mutex::new(HashSet::new()),
             last: std::sync::Mutex::new(None),
             tx,
@@ -288,6 +288,10 @@ impl JobCtl {
 
     pub(crate) fn cancellation_flag(&self) -> &AtomicBool {
         &self.cancel
+    }
+
+    pub(crate) fn shared_cancellation_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.cancel)
     }
 
     /// Взвести отмену и убить дочерние процессы джобы.
@@ -940,6 +944,16 @@ mod tests {
         assert_eq!(last["pct"], 25);
         ctl.progress(json!({"stage":"speech_qc"}));
         assert_eq!(ctl.last.lock().unwrap().as_ref().unwrap()["stage"], "speech_qc");
+    }
+
+    #[test]
+    fn recognition_gate_flag_tracks_the_same_job_cancellation() {
+        let ctl = JobCtl::new(None);
+        let stop = ctl.shared_cancellation_flag();
+        assert!(std::ptr::eq(stop.as_ref(), ctl.cancellation_flag()));
+        assert!(!stop.load(Ordering::Relaxed));
+        assert!(ctl.request_cancel());
+        assert!(stop.load(Ordering::Relaxed));
     }
 
     #[test]

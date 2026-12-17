@@ -364,11 +364,11 @@ async fn enqueue_recognition(
                 }
                 source.audio = p.voices_dir.join(format!("{name}.wav"));
                 source.hash = hash;
-                voice_jobs::transcribe_snapshot(&p, &name, "", &source, asr, &cb)
+                voice_jobs::transcribe_snapshot(&p, &name, &source, asr, &cb)
                     .map(|t| json!({ "cleaned": cleaned, "transcript": t }))
             })
         } else {
-            voice_jobs::transcribe_snapshot(&p, &name, "", &source, asr, &cb)
+            voice_jobs::transcribe_snapshot(&p, &name, &source, asr, &cb)
         };
         crate::app::publish(json!({ "changed": "voices" }));
         res

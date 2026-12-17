@@ -522,7 +522,8 @@ requests fresh candidate analysis, not reuse of saved words. Results report
 These operations do not download ASR components, use a cloud recognizer, or
 change global settings.
 If the recording's language cannot be detected locally, set it on the voice
-card. The project language is a detection hint, not a reference language override.
+card. Automatic detection ranks all languages independently of the project
+language or recognizer and declines an ambiguous result.
 
 # Signed component catalogue
 
