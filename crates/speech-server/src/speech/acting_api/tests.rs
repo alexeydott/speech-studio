@@ -23,6 +23,82 @@ async fn call(
 }
 
 #[tokio::test]
+async fn long_batch_polls_do_not_spend_mutation_receipts_and_cancel_is_scoped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let st = AppState::new(tmp.path());
+    let pid = Uuid::new_v4().simple().to_string();
+    let p = project::from_text("Test", "Hello.", "N");
+    storage::save(&st.workspace, &pid, &p).unwrap();
+    let capture = Capture::new();
+    let rt = Arc::new(Runtime { sessions: Sessions::new(capture.clone(), false), capture });
+    let app = configured_runtime(rt.clone()).with_state(st.clone());
+    let base = format!("/projects/{pid}/performance");
+    let window = Uuid::new_v4().to_string();
+    let editor = Uuid::new_v4().to_string();
+    let other = Uuid::new_v4().to_string();
+    let req = |method, path: &str, eid: &str| {
+        Request::builder().method(method).uri(path)
+            .header("host", "localhost:8797").header("origin", "http://localhost:8797")
+            .header("x-speech-window", &window).header("x-acting-editor", eid)
+    };
+    let get = || req("GET", &base, &editor);
+    let view = call(&app, get(), Body::empty(), StatusCode::OK).await;
+    let e = rt.sessions.get(get().headers_ref().unwrap(), &pid, true).unwrap();
+    let revision = view["revision"].as_u64().unwrap();
+    let batch = Uuid::new_v4().to_string();
+    let outcome = batch_route::seed_test_run(&e, &batch, revision);
+    let body = |id: &str, revision| json!({"request_id": Uuid::new_v4().to_string(), "expected_revision": revision, "batch_id": id});
+    let post = |op: &str, eid: &str, nonce: &Value| {
+        req("POST", &format!("{base}/{op}"), eid)
+            .header("x-acting-nonce", nonce.as_str().unwrap()).header("content-type", "application/json")
+    };
+    let command = |op: &str| post(op, &editor, &view["nonce"]);
+    let foreign = call(&app, req("GET", &base, &other), Body::empty(), StatusCode::OK).await;
+    call(&app, post("batch/cancel", &other, &foreign["nonce"]), Body::from(body(&batch, revision).to_string()), StatusCode::NOT_FOUND).await;
+    call(&app, command("batch/cancel"), Body::from(body("unrelated", revision).to_string()), StatusCode::NOT_FOUND).await;
+    call(&app, command("batch/cancel"), Body::from(body(&batch, revision + 1).to_string()), StatusCode::CONFLICT).await;
+    let mut invalid = body(&batch, revision);
+    invalid["render"] = json!(true);
+    call(&app, command("batch/status"), Body::from(invalid.to_string()), StatusCode::BAD_REQUEST).await;
+
+    for _ in 0..640 {
+        let v = call(&app, command("batch/status"), Body::from(body(&batch, revision).to_string()), StatusCode::OK).await;
+        assert_eq!(v, json!({"running":true,"outcome":null,"cancel_requested":false}));
+    }
+    let finished = || batch::Outcome {
+        stop: batch::Stop::Finished, revision, published: Vec::new(), already_current: Vec::new(), next_block: None,
+    };
+    *outcome.lock().unwrap() = Some(finished());
+    let v = call(&app, command("batch/cancel"), Body::from(body(&batch, revision).to_string()), StatusCode::OK).await;
+    assert_eq!(v["outcome"]["stop"], "finished");
+    assert_eq!(v["cancel_requested"], false);
+    let chapter = &p.chapters[0];
+    let preview = call(&app, command("batch/preview"), Body::from(json!({
+        "request_id":Uuid::new_v4().to_string(),"expected_revision":revision,"chapter":chapter.id,"selected_ids":[chapter.blocks[0].id]
+    }).to_string()), StatusCode::OK).await;
+    assert!(preview["batch_plan_id"].is_string());
+
+    // Even unrelated pending mutations cannot prevent signalling cancellation.
+    for _ in 1..512 {
+        assert!(e.replay.begin("test", Uuid::new_v4(), blake3::hash(b"busy")).unwrap().is_none());
+    }
+    assert!(matches!(e.replay.begin("test", Uuid::new_v4(), blake3::hash(b"busy")), Err(Error::Busy)));
+    let next = Uuid::new_v4().to_string();
+    let outcome = batch_route::seed_test_run(&e, &next, revision);
+    call(&app, command("batch/cancel"), Body::from(body(&batch, revision).to_string()), StatusCode::NOT_FOUND).await;
+    for _ in 0..2 {
+        let v = call(&app, command("batch/cancel"), Body::from(body(&next, revision).to_string()), StatusCode::OK).await;
+        assert_eq!(v, json!({"running":true,"outcome":null,"cancel_requested":true}));
+    }
+    *outcome.lock().unwrap() = Some(batch::Outcome { stop: batch::Stop::Cancelled, ..finished() });
+    let v = call(&app, command("batch/status"), Body::from(body(&next, revision).to_string()), StatusCode::OK).await;
+    assert_eq!(v["outcome"]["stop"], "cancelled");
+    assert_eq!(v["cancel_requested"], true);
+    assert_eq!(storage::load_with_revision(&st.workspace, &pid).unwrap(), (p, revision));
+    assert!(st.jobs.list(Some(&pid)).await.is_empty());
+}
+
+#[tokio::test]
 async fn editor_reference_review_audio_routes_are_private_and_revoke_stale_tokens() {
     let tmp = tempfile::tempdir().unwrap();
     let st = AppState::new(tmp.path());

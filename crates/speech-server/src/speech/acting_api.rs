@@ -728,7 +728,7 @@ async fn command(
     if op.starts_with("line/") && !rt.sessions.supports_line() {
         return Err(Error::Missing);
     }
-    let e = if op == "agent/list" {
+    let e = if matches!(op.as_str(), "agent/list" | "batch/status" | "batch/cancel") {
         rt.sessions.peek(&h, &pid)?
     } else {
         rt.sessions.get(&h, &pid, false)?
@@ -738,6 +738,12 @@ async fn command(
         return Err(Error::Invalid);
     }
     let analyze = envelope(&op, &v)?;
+    if matches!(op.as_str(), "batch/status" | "batch/cancel") {
+        // The authorized batch ID + starting revision is the stable receipt.
+        // Polls allocate no request receipts, and cancellation is an idempotent
+        // signal to exactly that batch, also available at the replay limit.
+        return Ok(Json(batch_route::status(&e, &s, &v, op == "batch/cancel")?).into_response());
+    }
     if matches!(op.as_str(), "reference/review" | "reference/audio") {
         return blocking(move || reference_for_editor(&st, &e, &s, &v, op == "reference/audio")).await;
     }
@@ -819,8 +825,6 @@ async fn command(
         line::analyze(st, editor, s, v, op == "line/reopen").await
     } else if op == "batch/start" {
         batch_route::start(st, editor, s, v).await
-    } else if op == "batch/status" || op == "batch/cancel" {
-        batch_route::status(&editor, &v, op == "batch/cancel")
     } else if op == "evidence" {
         render::jev_advisory(st, editor, s, v).await
     } else if op == "suggest" {

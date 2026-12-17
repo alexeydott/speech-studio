@@ -21,6 +21,7 @@ struct Pending {
 }
 struct Active {
     id: String,
+    revision: u64,
     cancel: batch::Cancel,
     outcome: Arc<Mutex<Option<batch::Outcome>>>,
 }
@@ -298,6 +299,7 @@ pub(super) async fn start(
         let bid = Uuid::new_v4().to_string();
         slot.active = Some(Active {
             id: bid.clone(),
+            revision: s.expected_revision,
             cancel: cancel.clone(),
             outcome: outcome.clone(),
         });
@@ -367,18 +369,24 @@ pub(super) async fn start(
     Ok(json!({"batch_id":bid}))
 }
 
-pub(super) fn status(e: &Editor, v: &Value, stop: bool) -> Result<Value, Error> {
+pub(super) fn status(e: &Editor, s: &Scope, v: &Value, stop: bool) -> Result<Value, Error> {
     let id = field(v, "batch_id")?;
     let slot = e.batch.lock().map_err(|_| Error::Busy)?;
+    e.check()?;
     let a = slot
         .active
         .as_ref()
         .filter(|a| a.id == id)
         .ok_or(Error::Missing)?;
-    if stop {
-        a.cancel.request()
+    // Check the revision that authorized the batch, not the current project
+    // revision: each completed listening take may advance the latter.
+    if s.expected_revision != a.revision {
+        return Err(Error::Conflict);
     }
     let outcome = a.outcome.lock().map_err(|_| Error::Busy)?;
+    if stop && outcome.is_none() {
+        a.cancel.request();
+    }
     Ok(
         json!({"running":outcome.is_none(),"outcome":*outcome,"cancel_requested":a.cancel.requested()}),
     )
@@ -443,4 +451,16 @@ mod tests {
             assert!(st.jobs.list(None).await.is_empty());
         }
     }
+}
+
+#[cfg(test)]
+pub(super) fn seed_test_run(e: &Editor, id: &str, revision: u64) -> Arc<Mutex<Option<batch::Outcome>>> {
+    let outcome = Arc::new(Mutex::new(None));
+    e.batch.lock().unwrap().active = Some(Active {
+        id: id.into(),
+        revision,
+        cancel: batch::Cancel::new(),
+        outcome: outcome.clone(),
+    });
+    outcome
 }
