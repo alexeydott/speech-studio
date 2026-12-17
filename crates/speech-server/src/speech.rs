@@ -19,6 +19,7 @@ mod metrics;
 mod package;
 mod preparation;
 mod acting;
+pub(crate) mod acting_api;
 mod project;
 mod read_along;
 mod review_montage;

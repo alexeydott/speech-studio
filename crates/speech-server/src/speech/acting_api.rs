@@ -1,0 +1,428 @@
+//! Acting is deliberately opt-in. No extra recorder, routes or sessions in legacy mode.
+use super::{api, project, storage};
+use crate::{
+    jobs,
+    performance::{
+        capture::{Capture, Intent, Scope},
+        features,
+        types::*,
+    },
+    AppState,
+};
+use axum::{
+    extract::{DefaultBodyLimit, Multipart, Path, State},
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Extension, Json, Router,
+};
+use serde_json::{json, Value};
+use std::sync::{Arc, Mutex};
+use uuid::Uuid;
+mod session;
+use session::{Replay, Sessions};
+
+struct Runtime {
+    sessions: Sessions,
+    capture: Capture,
+}
+struct Editor {
+    nonce: Uuid,
+    replay: Replay,
+    draft: Mutex<Option<Draft>>,
+}
+struct Draft {
+    revision: u64,
+    sample: PerformanceSample,
+    wav: Vec<u8>,
+    signal: Option<Vec<f32>>,
+    style: Option<StyleRevision>,
+}
+impl Editor {
+    fn new() -> Self {
+        Self {
+            nonce: Uuid::new_v4(),
+            replay: Replay::default(),
+            draft: Mutex::new(None),
+        }
+    }
+}
+#[derive(Debug, Clone)]
+enum Error {
+    Forbidden,
+    Conflict,
+    Busy,
+    Invalid,
+    Missing,
+    Sample(String),
+}
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        let (status, key) = match &self {
+            Self::Forbidden => (StatusCode::FORBIDDEN, "acting_forbidden"),
+            Self::Conflict => (StatusCode::CONFLICT, "acting_conflict"),
+            Self::Invalid => (StatusCode::BAD_REQUEST, "acting_invalid"),
+            Self::Missing => (StatusCode::NOT_FOUND, "acting_missing"),
+            Self::Busy => (StatusCode::SERVICE_UNAVAILABLE, "acting_busy"),
+            Self::Sample(code) => (StatusCode::UNPROCESSABLE_ENTITY, code.as_str()),
+        };
+        (status, Json(json!({"error":key}))).into_response()
+    }
+}
+fn sample(e: String) -> Error {
+    match e.as_str() {
+        "sample_session"
+        | "sample_expired"
+        | "sample_consumed"
+        | "record_busy"
+        | "performance: stale project" => Error::Conflict,
+        "mic_only_person" => Error::Forbidden,
+        "sample_device" | "sample_state" => Error::Busy,
+        _ if e.len() <= 64 && e.bytes().all(|c| c.is_ascii_lowercase() || c == b'_') => {
+            Error::Sample(e)
+        }
+        _ => Error::Sample("sample_failed".into()),
+    }
+}
+pub(crate) fn routes() -> Router<AppState> {
+    if std::env::var("SPEECH_STUDIO_ACTING").as_deref() != Ok("1") {
+        return Router::new();
+    }
+    enabled()
+}
+fn enabled() -> Router<AppState> {
+    Router::new()
+        .route("/projects/{pid}/performance", get(open))
+        .route(
+            "/projects/{pid}/performance/upload",
+            post(upload).layer(DefaultBodyLimit::max(
+                crate::performance::capture::MAX_BYTES + 65536,
+            )),
+        )
+        .route(
+            "/projects/{pid}/performance/{*op}",
+            post(command).layer(DefaultBodyLimit::max(128 * 1024)),
+        )
+        .layer(Extension(Arc::new(Runtime {
+            sessions: Sessions::new(),
+            capture: Capture::new(),
+        })))
+        .layer(axum::middleware::map_response(
+            |mut r: Response| async move {
+                r.headers_mut().insert(
+                    "cache-control",
+                    axum::http::HeaderValue::from_static("no-store"),
+                );
+                r
+            },
+        ))
+}
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, Error> + Send + 'static,
+) -> Result<T, Error> {
+    tokio::task::spawn_blocking(crate::app::carry(f))
+        .await
+        .map_err(|_| Error::Busy)?
+}
+async fn open(
+    State(st): State<AppState>,
+    Extension(rt): Extension<Arc<Runtime>>,
+    Path(pid): Path<String>,
+    h: HeaderMap,
+) -> Result<Json<Value>, Error> {
+    let e = rt.sessions.get(&h, &pid, true)?;
+    blocking(move||{
+        let (p,rev)=storage::load_with_revision(&st.workspace,&pid).map_err(|_|Error::Missing)?;
+        let per=p.performance.as_ref();
+        let mut rows=serde_json::Map::new();
+        let mut last=None;
+        for b in p.blocks(){
+            if b.hidden{continue}
+            let role=per.and_then(|x|x.characters.as_ref()).and_then(|xs|xs.iter().find(|c|c.speaker==b.speaker));
+            let binding=per.and_then(|x|x.bindings.as_ref()).and_then(|xs|xs.iter().find(|r|r.block_id==b.id));
+            let source=if b.match_previous{Source::MatchPrevious}else if b.own_ref.is_some(){Source::OwnRef}else{Source::Library};
+            let mut row=json!({"key":format!("{}:{rev}:{}",e.nonce,b.id),"source":source});
+            if let Some(r)=binding {row["binding"]=json!(r)}
+            if let Some(style)=role.and_then(|c|c.default_style_rev.as_ref()){row["characterStyle"]=json!(style)}
+            if let Some(style)=binding.and_then(|r|r.style_rev.as_ref()).or_else(||role.and_then(|c|c.default_style_rev.as_ref())){row["effectiveStyle"]=json!(style)}
+            if b.match_previous {if let Some(v)=last.take(){row["previous"]=v}}
+            last=b.active.map(|n|json!({"block":b.id,"take":n}));
+            row["pairs"]=json!(per.into_iter().flat_map(|x|x.takes.iter().flatten()).filter(|r|r.block_id==b.id).map(|r|json!({"planId":r.plan_id,"take":r.take,"reason":"acting_conflict"})).collect::<Vec<_>>());
+            rows.insert(b.id.clone(),row);
+        }
+        Ok(Json(json!({"nonce":e.nonce.to_string(),"revision":rev,"styles":per.and_then(|x|x.styles.as_deref()).unwrap_or_default(),"blocks":rows})))
+    }).await
+}
+
+fn field<'a>(v: &'a Value, key: &str) -> Result<&'a str, Error> {
+    v.get(key)
+        .and_then(Value::as_str)
+        .filter(|x| !x.is_empty() && x.len() <= 256)
+        .ok_or(Error::Invalid)
+}
+fn intent(v: &Value) -> Result<Intent, Error> {
+    let i: Intent = serde_json::from_value(v["intent"].clone()).map_err(|_| Error::Invalid)?;
+    if i.purpose != Purpose::Style {
+        return Err(Error::Sample("sample_purpose".into()));
+    }
+    Ok(i)
+}
+fn scope(e: &Editor, pid: String, v: &Value) -> Result<(Scope, Uuid), Error> {
+    let id = Uuid::parse_str(field(v, "request_id")?).map_err(|_| Error::Invalid)?;
+    if id.is_nil() {
+        return Err(Error::Invalid);
+    }
+    Ok((
+        Scope {
+            pid,
+            owner: e.nonce,
+            expected_revision: v["expected_revision"].as_u64().ok_or(Error::Invalid)?,
+        },
+        id,
+    ))
+}
+fn current(st: &AppState, s: &Scope) -> Result<project::SpeechProject, Error> {
+    let (p, rev) =
+        storage::load_with_revision(&st.workspace, &s.pid).map_err(|_| Error::Missing)?;
+    if rev != s.expected_revision {
+        return Err(Error::Conflict);
+    }
+    Ok(p)
+}
+async fn upload(
+    State(st): State<AppState>,
+    Extension(rt): Extension<Arc<Runtime>>,
+    Path(pid): Path<String>,
+    h: HeaderMap,
+    mut form: Multipart,
+) -> Result<Json<Value>, Error> {
+    let e = rt.sessions.get(&h, &pid, false)?;
+    let mut meta = form
+        .next_field()
+        .await
+        .map_err(|_| Error::Invalid)?
+        .ok_or(Error::Invalid)?;
+    if meta.name() != Some("meta") {
+        return Err(Error::Invalid);
+    }
+    let mut raw = Vec::new();
+    while let Some(part) = meta.chunk().await.map_err(|_| Error::Invalid)? {
+        if raw.len() + part.len() > 8192 {
+            return Err(Error::Invalid);
+        }
+        raw.extend_from_slice(&part);
+    }
+    drop(meta);
+    let v: Value = serde_json::from_slice(&raw).map_err(|_| Error::Invalid)?;
+    let i = intent(&v)?;
+    let (s, id) = scope(&e, pid, &v)?;
+    let permit = rt.capture.admit(s.clone()).map_err(sample)?;
+    let file = form
+        .next_field()
+        .await
+        .map_err(|_| Error::Invalid)?
+        .ok_or(Error::Invalid)?;
+    if file.name() != Some("file") {
+        return Err(Error::Invalid);
+    }
+    let bytes = permit.upload(file).await.map_err(sample)?;
+    if form
+        .next_field()
+        .await
+        .map_err(|_| Error::Invalid)?
+        .is_some()
+    {
+        return Err(Error::Invalid);
+    }
+    blocking(move || {
+        let mut hash = blake3::Hasher::new();
+        hash.update(&raw);
+        hash.update(&bytes);
+        if let Some(v) = e.replay.begin("upload", id, hash.finalize())? {
+            return Ok(Json(v));
+        }
+        let result = current(&st, &s)
+            .and_then(|_| permit.stage(i, &bytes).map(|p| json!(p)).map_err(sample));
+        e.replay.finish("upload".into(), id, result).map(Json)
+    })
+    .await
+}
+async fn command(
+    State(st): State<AppState>,
+    Extension(rt): Extension<Arc<Runtime>>,
+    Path((pid, op)): Path<(String, String)>,
+    h: HeaderMap,
+    Json(v): Json<Value>,
+) -> Result<Response, Error> {
+    let e = rt.sessions.get(&h, &pid, false)?;
+    let (s, id) = scope(&e, pid, &v)?;
+    if op == "listen" {
+        let audio = blocking(move || {
+            current(&st, &s)?;
+            rt.capture.listen(&s, field(&v, "asset")?).map_err(sample)
+        })
+        .await?;
+        return Ok(([("content-type", "audio/wav")], audio).into_response());
+    }
+    if op == "record/pulse" {
+        return Ok(Json(
+            json!({"level":rt.capture.pulse(&s,field(&v,"session")?).map_err(sample)?}),
+        )
+        .into_response());
+    }
+    let digest = blake3::hash(&serde_json::to_vec(&v).map_err(|_| Error::Invalid)?);
+    if let Some(r) = e.replay.begin(&op, id, digest)? {
+        return Ok(Json(r).into_response());
+    }
+    let editor = e.clone();
+    let name = op.clone();
+    let result = if let Some(token) = op
+        .strip_prefix("samples/")
+        .and_then(|o| o.strip_suffix("/analyze"))
+    {
+        let job = analysis(st.clone(), s.clone(), editor, token.to_owned());
+        st.jobs
+            .enqueue(
+                jobs::JobMeta::new(jobs::JobKind::Analyze, Some(&s.pid)),
+                job,
+            )
+            .await
+            .map(|j| json!({"job_id":j}))
+            .map_err(|_| Error::Busy)
+    } else {
+        blocking(move || dispatch(&st, &rt, &editor, &s, &name, &v, &h)).await
+    };
+    Ok(Json(e.replay.finish(op, id, result)?).into_response())
+}
+fn dispatch(
+    st: &AppState,
+    rt: &Runtime,
+    e: &Editor,
+    s: &Scope,
+    op: &str,
+    v: &Value,
+    h: &HeaderMap,
+) -> Result<Value, Error> {
+    let c = &rt.capture;
+    if op == "record/cancel" {
+        c.cancel(s, field(v, "token")?).map_err(sample)?;
+        return Ok(json!({}));
+    }
+    let p = current(st, s)?;
+    Ok(match op {
+        "record/start" => {
+            let device = v["device"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            json!({"session":c.start(s.clone(),intent(v)?,device,h).map_err(sample)?})
+        }
+        "record/stop" => json!(c.stop(s, field(v, "session")?).map_err(sample)?),
+        "stage" => {
+            let i = intent(v)?;
+            let bid = field(v, "block")?;
+            let n = v["take"].as_u64().ok_or(Error::Invalid)?;
+            let b = p.blocks().find(|b| b.id == bid).ok_or(Error::Missing)?;
+            let take = b
+                .takes
+                .iter()
+                .find(|t| u64::from(t.n) == n)
+                .ok_or(Error::Missing)?;
+            let permit = c.admit(s.clone()).map_err(sample)?;
+            let paths = api::paths(st);
+            let path = super::review_montage::take_path(&paths, &s.pid, take)
+                .map_err(|_| Error::Invalid)?;
+            let dir = super::jobs::takes_dir(&paths, &s.pid);
+            let meta = path.symlink_metadata().map_err(|_| Error::Missing)?;
+            if !meta.is_file()
+                || meta.len() > crate::performance::capture::MAX_BYTES as u64
+                || !path
+                    .canonicalize()
+                    .map_err(|_| Error::Missing)?
+                    .starts_with(dir.canonicalize().map_err(|_| Error::Missing)?)
+            {
+                return Err(Error::Invalid);
+            }
+            let temp = tempfile::tempdir().map_err(|_| Error::Busy)?;
+            let out = temp.path().join("audio.wav");
+            let clip = super::jobs::voice_clip(&p, b, take, &path, &out)
+                .map_err(|_| Error::Sample("sample_decode".into()))?;
+            let wav = crate::audio::wavio::encode_wav(&clip.samples, super::jobs::SR as i32, 1);
+            json!(permit.stage(i, &wav).map_err(sample)?)
+        }
+        "samples" => {
+            let trim = serde_json::from_value(v["trim"].clone()).map_err(|_| Error::Invalid)?;
+            c.confirm(
+                s,
+                field(v, "asset")?,
+                trim,
+                v["consent"] == true,
+                |sample, wav, signal| {
+                    *e.draft.lock().map_err(|_| "sample_state")? = Some(Draft {
+                        revision: s.expected_revision,
+                        sample: sample.clone(),
+                        wav: wav.to_owned(),
+                        signal: Some(signal.to_owned()),
+                        style: None,
+                    });
+                    Ok(json!({"sample_id":sample.id}))
+                },
+            )
+            .map_err(sample)?
+        }
+        _ => return Err(Error::Missing),
+    })
+}
+fn analysis(st: AppState, s: Scope, e: Arc<Editor>, id: String) -> jobs::JobFn {
+    Box::new(move |_| {
+        jobs::check_cancelled()?;
+        current(&st, &s).map_err(|_| "acting_conflict")?;
+        let (pcm, lang) = {
+            let mut draft = e.draft.lock().map_err(|_| "acting_busy")?;
+            let d = draft
+                .as_mut()
+                .filter(|d| d.revision == s.expected_revision && d.sample.id == id)
+                .ok_or("acting_conflict")?;
+            (
+                d.signal.take().ok_or("sample_consumed")?,
+                d.sample.sample_lang.clone(),
+            )
+        };
+        let tone = match lang
+            .split('-')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "ru" | "en" | "fr" | "es" | "pt" => features::Tone::NonTonal,
+            _ => features::Tone::Review,
+        };
+        let a = features::analyze_until(&pcm, 16000, jobs::cancelled);
+        jobs::check_cancelled()?;
+        let report = a
+            .and_then(|a| a.style(&id, tone, true))
+            .map_err(|_| "sample_analysis")?;
+        if report.features.is_empty() {
+            return Err("sample_analysis".into());
+        }
+        let style = StyleRevision {
+            id: Uuid::new_v4().simple().to_string(),
+            rev: 1,
+            name: format!("{} · {}", lang, &id[..6]),
+            sample_lang: lang,
+            purpose: Purpose::Style,
+            features: report.features,
+            analyzer_version: features::VERSION.into(),
+        };
+        current(&st, &s).map_err(|_| "acting_conflict")?;
+        let mut draft = e.draft.lock().map_err(|_| "acting_busy")?;
+        let d = draft
+            .as_mut()
+            .filter(|d| d.sample.id == id)
+            .ok_or("acting_conflict")?;
+        jobs::check_cancelled()?;
+        d.style = Some(style.clone());
+        Ok(json!({"style":style}))
+    })
+}
