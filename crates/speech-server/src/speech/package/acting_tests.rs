@@ -22,6 +22,9 @@ fn fixture() -> (SpeechProject, Vec<u8>) {
         "../../../../../contracts/performance-v1/example.json"
     ))
     .unwrap();
+    // The wire example also covers a separate multi-block scene. This archive
+    // fixture represents only b17, with no scene or other chapter blocks.
+    p.scenes = None;
     let sample = &mut p.samples.as_mut().unwrap()[0];
     sample.purpose = Purpose::Style;
     sample.reading = None;
