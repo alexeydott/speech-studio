@@ -106,7 +106,7 @@ fn measure(
     [left, right]: [[f64; 2]; 2],
 ) -> Option<Evidence> {
     let sample = |t: f64| (t * f64::from(rate)).round() as u32;
-    let convert = |[from, to]| {
+    let convert = |[from, to]: [f64; 2]| {
         analysis
             .native_interval(0..native_len, rate, sample(from)..sample(to))
             .ok()
