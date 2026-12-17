@@ -93,6 +93,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
   const [error, setError] = useState("");
   const [ms, setMs] = useState(300);
   const active = useRef<AbortController | null>(null);
+  const activeTrial = useRef<AbortController | null>(null);
   const activeReference = useRef<string | undefined>(undefined);
   const incoming = measuredStyle && revision(measuredStyle);
   const [seenIncoming, setSeenIncoming] = useState(incoming);
@@ -247,6 +248,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
     const op = new AbortController();
     active.current = op;
     activeReference.current = explicitReference ? referenceKey : undefined;
+    activeTrial.current=trial && (action==="preview" || action==="audition") ? op : null;
     setBusy(true);
     setError("");
     try {
@@ -308,6 +310,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
         } else {setPreview(undefined); setError(errorText(e));}
       }
     } finally {
+      if (activeTrial.current===op) activeTrial.current=null;
       if (active.current === op) {
         if (op.signal.aborted && trial && (action==="preview" || action==="audition")) {
           setTrial(undefined);setRhythm(undefined);setAccepted(false);setPreview(undefined);setError(t("actingRhythmProposal.tryAgain"));
@@ -479,7 +482,12 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
         <button {...help.control("style")} type="button" className={control} disabled={!canProceed || !preview.canAudition || !!manual || !!preview.blocked.length} {...(personAudition ? PERSON_ONLY : {})} onClick={e => { if (!personAudition || byPerson(e)) void run("audition"); }}>{t("directorReview.newCandidate")}</button>
       </>}
     </fieldset>
-    {busy && <button {...help.control("style")} type="button" className={control} onClick={() => { active.current?.abort(); active.current = null; setBusy(false); setPreview(undefined); }}>{t("audioTools.cancel")}</button>}
+    {busy && <button {...help.control("style")} type="button" className={control} onClick={() => {
+      const wasTrial=!!active.current && active.current===activeTrial.current;
+      active.current?.abort(); active.current=null;activeReference.current=undefined;activeTrial.current=null;
+      setBusy(false); setPreview(undefined);
+      if (wasTrial) {setTrial(undefined);setRhythm(undefined);setAccepted(false);setError(t("actingRhythmProposal.tryAgain"));}
+    }}>{t("audioTools.cancel")}</button>}
     {error && <p role="alert">{styleError(t, error)}</p>}
   </>;
 }

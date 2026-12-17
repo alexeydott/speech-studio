@@ -141,6 +141,15 @@ it("discards a consumed trial on failure and offers a fresh suggestion without c
   expect(m.button("actingRhythmProposal.trial")).toBeUndefined();
   await m.click("actingRhythmProposal.suggest");expect(s.proposeRhythmPauses).toHaveBeenCalledTimes(2);
   expect(s.apply).not.toHaveBeenCalled();
+  let inFlight:AbortSignal|undefined;
+  vi.mocked(s.preview).mockImplementationOnce((_edit,signal)=>new Promise((_resolve,reject)=>{
+    inFlight=signal;signal.addEventListener("abort",()=>reject(new DOMException("Aborted","AbortError")),{once:true});
+  }));
+  await m.click("actingRhythmProposal.trial");await m.click("styleEditor.preview");
+  expect(inFlight?.aborted).toBe(false);
+  await m.click("audioTools.cancel");expect(inFlight?.aborted).toBe(true);
+  expect(m.button("actingRhythmProposal.trial")).toBeUndefined();
+  expect(m.div.textContent).toContain("actingRhythmProposal.tryAgain");
   s.proposeRhythmPauses=vi.fn(async()=>({status:"ready" as const,trialReason:"acting_similarity_reference_required" as const,
     suggestions:[{kind:"clause" as const,after:1,ms:220,baselineMs:125}]}));
   await m.click("actingRhythmProposal.suggest");
