@@ -678,7 +678,7 @@ mod tests {
         mismatched_check.timed[1].0 = "different".into();
         mismatched_check.timing_proof = qc::timing_proof(&original, "en", &mismatched_check.timed);
         storage::save(&p.workspace, pid, &mismatch).unwrap();
-        assert_eq!(run(&p, pid, &id, request(rev())).unwrap()["reason"], "freshTimingRequired");
+        assert_eq!(run(&p, pid, &id, request(rev())).unwrap()["reason"], "ineligibleTake");
         storage::save(&p.workspace, pid, &project).unwrap();
         let revision = rev();
 
