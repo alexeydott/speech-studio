@@ -1425,13 +1425,25 @@ pub(super) fn director_candidate(p: &SpeechPaths, pid: &str, id: &str, check: bo
     };
     drop(file);
     let qc_error = if check || matching.is_some() {
-        check_takes(p, pid, &BTreeMap::from([(id.to_string(), vec![number])]), true, false, progress).err()
+        let made = BTreeMap::from([(id.to_string(), vec![number])]);
+        if let Some(hash) = observation_hash.as_deref() {
+            (|| -> Result<CheckOutcome, String> {
+                let project = crate::speech::load(&p.workspace, pid)?;
+                let mut expected = project.blocks().filter(|b| &b.id == id).map(|b| (b.id.clone(), b.clone())).collect();
+                let mut observation = director_timing::Observation { bid:id, n:number, file:&candidate_file,
+                    key:&key, digest:hash, heard:None };
+                let result = check_run_observing(p, pid, &made, true, false, &mut expected, progress, Some(&mut observation));
+                if result.as_ref().is_ok_and(|outcome| !outcome.skipped.iter().any(|b| b == id)) {
+                    if let Some(block) = expected.get(id) { observation.seal(p, pid, block); }
+                }
+                result
+            })().err()
+        } else {
+            check_takes(p, pid, &made, true, false, progress).err()
+        }
     } else {
         None
     };
-    if let Some(hash) = observation_hash {
-        director_timing::observe(p, pid, id, number, &candidate_file, &key, &hash);
-    }
     crate::jobs::check_cancelled()?;
     Ok(json!({"candidate_take": number, "approved_take": approved, "reference_take":reference, "matched_rate":matched_rate, "rate":rate, "voice":voice, "qc_error": qc_error}))
 }
@@ -2010,6 +2022,13 @@ fn check_batches<T>(group: &[T], limit: usize, mut run: impl FnMut(&[T]) -> Resu
 
 fn check_run(p: &SpeechPaths, pid: &str, made: &BTreeMap<String, Vec<u32>>, recognise: bool, adopt: bool,
     expected: &mut BTreeMap<String, Block>, progress: &dyn Fn(Value)) -> Result<CheckOutcome, String> {
+    check_run_observing(p, pid, made, recognise, adopt, expected, progress, None)
+}
+
+fn check_run_observing(p: &SpeechPaths, pid: &str, made: &BTreeMap<String, Vec<u32>>, recognise: bool, adopt: bool,
+    expected: &mut BTreeMap<String, Block>, progress: &dyn Fn(Value),
+    mut observe: Option<&mut director_timing::Observation<'_>>) -> Result<CheckOutcome, String> {
+    if adopt { observe = None; }
     let initial = crate::speech::load(&p.workspace, pid)?;
     if !initial.blocks().any(|b| made.contains_key(&b.id) && expected.get(&b.id) == Some(b)) {
         return Ok(CheckOutcome { failed: Vec::new(), skipped: made.keys().cloned().collect(), checked: BTreeMap::new() });
@@ -2053,27 +2072,41 @@ fn check_run(p: &SpeechPaths, pid: &str, made: &BTreeMap<String, Vec<u32>>, reco
                 let mut files = Vec::new();
                 for &(id, take) in batch {
                     crate::jobs::check_cancelled()?;
-                    let snapshot = if super::acting::raw_take::timing_candidate(take) {
+                    let candidate = observe.as_ref().filter(|o| o.matches(id, take, &lang));
+                    let ordinary = super::acting::raw_take::timing_candidate(take);
+                    let snapshot = if ordinary || candidate.is_some() {
                         tempfile::Builder::new().prefix("qc-timing-").tempdir().ok().and_then(|dir| {
-                            super::acting::raw_take::stage_timing_input(p, pid, take, dir.path()).ok()
-                                .map(|(path, hash)| (CheckAudio { path, _work: Some(dir) }, Some(hash)))
+                            let (path, hash) = if ordinary {
+                                super::acting::raw_take::stage_timing_input(p, pid, take, dir.path()).ok()?
+                            } else {
+                                let (path, hash) = super::acting::raw_take::stage_exact_timing_bytes(p, pid, take, dir.path()).ok()?;
+                                if candidate?.digest != hash { return None; }
+                                (path,hash)
+                            };
+                            Some((CheckAudio { path, _work: Some(dir) }, Some(hash), ordinary))
                         })
                     } else { None };
-                    let (input, hash) = match snapshot {
+                    let (input, hash, ordinary) = match snapshot {
                         Some(snapshot) => snapshot,
-                        None => (CheckAudio::prepare(takes_dir(p, pid).join(&take.file), take)?, None),
+                        None => (CheckAudio::prepare(takes_dir(p, pid).join(&take.file), take)?, None, false),
                     };
                     files.push((input.path.clone(), lang.clone(), id.clone()));
-                    inputs.push((input, hash));
+                    inputs.push((input, hash, ordinary));
+
                 }
                 crate::jobs::check_cancelled()?;
                 let mut results = crate::app::recognition::transcribe_many(&p.repo_root, &p.models_root, &files)?;
-                for (&(id, take), (input, hash)) in batch.iter().zip(inputs) {
+                for (&(id, take), (input, hash, ordinary)) in batch.iter().zip(inputs) {
                     let heard = results.remove(&input.path).ok_or_else(|| format!("{}: not recognised", input.path.display()))?;
                     let hash = hash.filter(|expected| {
                         crate::setup::sha256_file(&input.path, &|| false).ok().flatten().as_ref() == Some(expected)
                     });
-                    heard_all.insert((id.clone(), take.n), (lang.clone(), heard, hash));
+                    if !ordinary {
+                        if let (Some(o), Some(sha), Ok(original)) = (observe.as_deref_mut(),hash.as_deref(),&heard) {
+                            o.record(id, take, &lang, sha, original);
+                        }
+                    }
+                    heard_all.insert((id.clone(), take.n), (lang.clone(), heard, hash.filter(|_| ordinary)));
                 }
                 Ok(())
             })?;

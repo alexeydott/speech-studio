@@ -56,35 +56,71 @@ pub(super) fn plain_request(
         && plain(project, b, t)
 }
 
-pub(super) fn observe(
-    p: &SpeechPaths,
-    pid: &str,
-    bid: &str,
-    n: u32,
-    file: &str,
-    key: &str,
-    digest: &str,
-) {
-    observe_with(p, pid, bid, n, file, key, digest, |path, lang| {
-        let (heard, _) = crate::app::recognition::transcribe_reference(
-            &p.repo_root,
-            &p.models_root,
-            path,
-            lang,
-            "Director observation",
-            None,
-        )
-        .ok()?;
-        Some(
-            heard
-                .words
-                .into_iter()
-                .map(|w| (w.word, w.start, w.end))
-                .collect(),
-        )
-    })
+pub(super) struct Observation<'a> {
+    pub(super) bid: &'a str,
+    pub(super) n: u32,
+    pub(super) file: &'a str,
+    pub(super) key: &'a str,
+    pub(super) digest: &'a str,
+    pub(super) heard: Option<(String, Words)>,
 }
 
+impl Observation<'_> {
+    pub(super) fn matches(&self, bid: &str, take: &Take, lang: &str) -> bool {
+        matches!(lang, "ru" | "zh")
+            && self.bid == bid
+            && self.n == take.n
+            && self.file == take.file
+            && self.key == take.key
+            && take.source == "director_candidate"
+            && raw_take::plain_timing_waveform(take)
+    }
+
+    pub(super) fn record(
+        &mut self,
+        bid: &str,
+        take: &Take,
+        lang: &str,
+        hash: &str,
+        original: &crate::app::recognition::Heard,
+    ) {
+        if !self.matches(bid, take, lang)
+            || self.digest != hash
+            || original.words.len() > 512
+            || original.words.iter().any(|w| w.word.len() > 256)
+            || original.words.iter().map(|w| w.word.len()).sum::<usize>() > 16 * 1024
+        {
+            return;
+        }
+        self.heard = Some((
+            lang.to_owned(),
+            original
+                .words
+                .iter()
+                .map(|w| (w.word.clone(), w.start, w.end))
+                .collect(),
+        ));
+    }
+
+    pub(super) fn seal(self, p: &SpeechPaths, pid: &str, checked: &Block) {
+        let Some((lang, words)) = self.heard else {
+            return;
+        };
+        seal_with(
+            p,
+            pid,
+            self.bid,
+            self.n,
+            self.file,
+            self.key,
+            self.digest,
+            Some(checked),
+            |actual| (actual == lang).then_some(words),
+        );
+    }
+}
+
+#[cfg(test)]
 pub(in crate::speech) fn observe_with(
     p: &SpeechPaths,
     pid: &str,
@@ -95,36 +131,62 @@ pub(in crate::speech) fn observe_with(
     digest: &str,
     recognize: impl FnOnce(&Path, &str) -> Option<Words>,
 ) {
-    // Failure does not change normal candidate QC, acceptance or the project.
-    let _ = (|| -> Option<()> {
-        crate::jobs::check_cancelled().ok()?;
-        let (project, revision) =
-            crate::speech::storage::load_with_revision(&p.workspace, pid).ok()?;
-        let block = project.blocks().find(|b| b.id == bid)?;
-        let take = block
+    seal_with(p, pid, bid, n, file, key, digest, None, |lang| {
+        let project = crate::speech::load(&p.workspace, pid).ok()?;
+        let take = project
+            .blocks()
+            .find(|b| b.id == bid)?
             .takes
             .iter()
             .find(|t| t.n == n && t.file == file && t.key == key)?;
-        let lang = take_language(&project, block);
-        if !matches!(lang.as_str(), "ru" | "zh")
-            || !plain(&project, block, take)
-        {
-            return None;
-        }
-        let (projection, expected_key) =
-            acting::author_projection_bounded(p, &project, block, &block.text, &lang, 16 * 1024)
-                .ok()?;
-        if expected_key != key { return None; }
-        let unstress = |x: &str| x.chars().filter(|&c| c != '\u{0301}').collect::<String>();
-        if unstress(&crate::speech::text::visible(&projection.engine)) != unstress(&take.spoken) {
-            return None;
-        }
         let dir = tempfile::tempdir().ok()?;
         let (path, hash) = raw_take::stage_exact_timing_bytes(p, pid, take, dir.path()).ok()?;
         if hash != digest {
             return None;
         }
-        let words = recognize(&path, &lang)?;
+        recognize(&path, lang)
+    })
+}
+
+fn seal_with(
+    p: &SpeechPaths,
+    pid: &str,
+    bid: &str,
+    n: u32,
+    file: &str,
+    key: &str,
+    digest: &str,
+    checked: Option<&Block>,
+    observation: impl FnOnce(&str) -> Option<Words>,
+) {
+    // Failure does not change normal candidate QC, acceptance or the project.
+    let _ = (|| -> Option<()> {
+        crate::jobs::check_cancelled().ok()?;
+        let (project, revision) =
+            crate::speech::storage::load_with_revision(&p.workspace, pid).ok()?;
+        let block = project
+            .blocks()
+            .find(|b| b.id == bid && checked.is_none_or(|old| old == *b))?;
+        let take = block
+            .takes
+            .iter()
+            .find(|t| t.n == n && t.file == file && t.key == key)?;
+        let lang = take_language(&project, block);
+        if !matches!(lang.as_str(), "ru" | "zh") || !plain(&project, block, take) {
+            return None;
+        }
+        let (projection, expected_key) =
+            acting::author_projection_bounded(p, &project, block, &block.text, &lang, 16 * 1024)
+                .ok()?;
+        if expected_key != key {
+            return None;
+        }
+        let unstress = |x: &str| x.chars().filter(|&c| c != '\u{0301}').collect::<String>();
+        if unstress(&crate::speech::text::visible(&projection.engine)) != unstress(&take.spoken) {
+            return None;
+        }
+        let words = observation(&lang)?;
+        let hash = digest.to_owned();
         crate::jobs::check_cancelled().ok()?;
         if !crate::performance::compound_qc::admitted_words(&words)
             || !crate::performance::alignment::line::compare(
@@ -182,9 +244,7 @@ pub(in crate::speech) fn director_candidate_timing(
     lang: &str,
     digest: &str,
 ) -> Option<Words> {
-    if !plain(project, b, t)
-        || take_language(project, b) != lang
-    {
+    if !plain(project, b, t) || take_language(project, b) != lang {
         return None;
     }
     RECEIPTS
@@ -290,6 +350,46 @@ mod tests {
         assert_eq!(
             crate::speech::storage::load_with_revision(&p.workspace, pid).unwrap(),
             (observed, rev)
+        );
+    }
+    #[test]
+    fn one_pass_record_requires_the_original_local_candidate_tuple() {
+        let mut t = Take {
+            n: 1,
+            file: "director-take.wav".into(),
+            key: "key".into(),
+            source: "director_candidate".into(),
+            duration: 1.,
+            fit_stretch: 1.,
+            native_speed: 1.,
+            ..Default::default()
+        };
+        let mut scope = Observation {
+            bid: "block",
+            n: 1,
+            file: "director-take.wav",
+            key: "key",
+            digest: "hash",
+            heard: None,
+        };
+        let original = crate::app::recognition::Heard {
+            text: "Привет".into(),
+            words: vec![crate::voices::ref_pick::Word {
+                word: "Привет".into(),
+                start: 0.2,
+                end: 0.8,
+            }],
+        };
+        scope.record("block", &t, "en", "hash", &original);
+        scope.record("block", &t, "ru", "not-the-staged-hash", &original);
+        t.source = "acting_candidate".into();
+        scope.record("block", &t, "ru", "hash", &original);
+        assert!(scope.heard.is_none());
+        t.source = "director_candidate".into();
+        scope.record("block", &t, "ru", "hash", &original);
+        assert_eq!(
+            scope.heard,
+            Some(("ru".into(), vec![("Привет".into(), 0.2, 0.8)]))
         );
     }
 }

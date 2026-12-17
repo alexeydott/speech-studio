@@ -229,6 +229,10 @@ Undo is available only in the same editor session and before a later edit.
 ### Check prosody after a comparison
 In builds with this Acting feature, listen before revealing a current
 same-wording comparison. Then choose **Check prosody** beside a saved take.
+For an eligible new Director take, prosody reuses the local recognition from
+**Check text**; it does not run a second recognizer or download models itself.
+The ordinary text check may prepare its own components as usual. If it cannot
+verify the exact audio and wording, the prosody check is unavailable.
 See [prosody review in all six interface languages](acting-prosody.md) for the
 timing requirements, what the observations mean and how to listen again.
 
