@@ -10,6 +10,8 @@ use crate::speech::{
 };
 use serde::Deserialize;
 
+mod style_measure;
+
 fn invalid(s: Status) -> Error {
     match s {
         Status::Invalid => Error::Invalid,
@@ -177,6 +179,7 @@ pub(super) struct Workspace {
     pub(super) target: Option<(u64, String, TextRevision)>,
     pub(super) draft: Option<(String, String)>,
     review: Option<Review>,
+    neutral_rhythm: Option<style_measure::Neutral>,
     pub(super) pending: Option<String>,
 }
 
@@ -203,8 +206,11 @@ pub(super) fn reading(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result
     let src = source(st, s, bid, field(v, "profile")?, None)?;
     let p = current(st, s)?;
     let b = p.blocks().find(|b| b.id == bid).ok_or(Error::Conflict)?;
-    let result = json!({"reading":{"original":b.text,"selected":src.projection.source,"prepared":src.projection.pronounced,
+    let mut result = json!({"reading":{"original":b.text,"selected":src.projection.source,"prepared":src.projection.pronounced,
         "languages":src.seed.language_plan,"reading":src.seed.reading.selected},"voiceFingerprint":src.voice});
+    if e.line_enabled {
+        result["styleMeasureEnabled"] = json!(true);
+    }
     e.check()?;
     let mut state = e.line.lock().map_err(|_| Error::Busy)?;
     let target = Some((s.expected_revision, bid.into(), src.seed.reading.selected));
@@ -711,6 +717,15 @@ fn prove(
     Ok((confirmed, evidence))
 }
 
+pub(super) fn check_style_replay(st: &AppState, e: &Editor, s: &Scope, v: &Value, response: &Value) -> Result<(), Error> {
+    current(st, s)?;
+    e.check()?;
+    let state = e.line.lock().map_err(|_| Error::Busy)?;
+    let review = state.review.as_ref().ok_or(Error::Conflict)?;
+    review.check(s, v)?;
+    style_measure::check_replay(e, &state, review, response)
+}
+
 pub(super) fn dispatch(
     st: &AppState,
     e: &Editor,
@@ -722,6 +737,9 @@ pub(super) fn dispatch(
         return reading(st, e, s, v);
     }
     let mut state = e.line.lock().map_err(|_| Error::Busy)?;
+    if op == "line/style-measure" {
+        return style_measure::dispatch(st, e, s, v, &mut state);
+    }
     let r = state.review.as_mut().ok_or(Error::Conflict)?;
     r.check(s, v)?;
     let wav = r.verified_audio(st, e, s)?;

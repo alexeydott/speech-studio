@@ -404,3 +404,39 @@ fn sample_is_never_the_target_clip_and_mode_is_resolved_before_asr() {
     r.style.sample = Some(&sample);
     assert_eq!(compile(r).err().unwrap().reason, ManualConflict);
 }
+
+#[test]
+fn reviewed_relative_pace_requires_language_calibration_and_never_sets_pause_offsets() {
+    let mut fixture = Fixture::new();
+    fixture.binding.style_rev = Some("rhythm@1".into());
+    let feature = |value| Feature {
+        low: value, high: value, confidence: 0.65, origin: Origin::Measured,
+        observations: vec!["demonstrated".into(), "neutral".into()],
+    };
+    for qualified in [true, false] {
+        let revisions = [StyleRevision {
+            id: "rhythm".into(),
+            name: "Rhythm".into(),
+            rev: 1,
+            sample_lang: if qualified { fixture.snapshot.language_plan.speech_lang.effective.clone() } else { "zh-Hans".into() },
+            purpose: Purpose::Style,
+            features: BTreeMap::from([
+                ("pace_ratio".into(), 1.25_f64),
+                ("rhythm_clause_quiet_fraction".into(), 0.17_f64),
+            ]).into_iter().map(|(axis, value)| (axis, feature(value))).collect(),
+            analyzer_version: "acting-relative-rhythm-v1".into(),
+        }];
+        let mut req = fixture.input("supertonic");
+        req.kind = VoiceKind::Preset;
+        req.voice = "F1";
+        req.sources.library = None;
+        req.style.revisions = &revisions;
+        let got = compile(req).unwrap();
+        match got.speed {
+            Some(speed) if qualified => assert!((speed - 1.25).abs() < 1e-12),
+            None if !qualified => assert!(got.plan.losses.iter().any(|loss| loss.contains("pace_requires_language_calibration"))),
+            _ => panic!("unexpected measured pace {:?}", got.speed),
+        }
+        assert!(!got.plan.targets.keys().any(|axis| axis.starts_with("pause:")));
+    }
+}

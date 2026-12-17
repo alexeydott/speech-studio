@@ -418,6 +418,13 @@ fn resolve<'a>(req: &Input<'a>, plan: &mut PerformancePlan) -> Result<Resolved<'
             }
             state.revision = Some(id);
             for (axis, f) in &rev.features {
+                if axis == "pace_ratio"
+                    && rev.analyzer_version == "acting-relative-rhythm-v1"
+                    && rev.sample_lang != req.snapshot.language_plan.speech_lang.effective
+                {
+                    loss(plan, axis, "manual", "pace_requires_language_calibration");
+                    continue;
+                }
                 if f.origin == Origin::Proposed || f.confidence == 0. || f.low > f.high {
                     loss(plan, axis, "manual", "unconfirmed_feature");
                     continue;

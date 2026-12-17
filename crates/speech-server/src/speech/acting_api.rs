@@ -632,6 +632,7 @@ fn envelope<'a>(op: &'a str, v: &Value) -> Result<Option<&'a str>, Error> {
         "line/recheck" => &["block", "review", "transcript", "timings", "anchors"],
         "line/retain" => &["block", "review", "language", "pronunciation", "confirmed"],
         "line/plan" => &["block", "review", "language", "pronunciation"],
+        "line/style-measure" => &["block", "review", "language", "pronunciation", "role", "same_speaker"],
         "record/cancel" => &["token"],
         "listen" => &["asset"],
         "stage" => &["intent", "block", "take", "target_block"],
@@ -834,6 +835,11 @@ async fn command(
                 e.check()
             })
             .await?;
+            return Ok(Json(r).into_response());
+        }
+        if op == "line/style-measure" {
+            let result = r.clone();
+            blocking(move || line::check_style_replay(&st, &e, &s, &v, &result)).await?;
             return Ok(Json(r).into_response());
         }
         if op == "line/recheck" {
@@ -1043,9 +1049,20 @@ fn analysis(st: AppState, s: Scope, e: Arc<Editor>, id: String) -> jobs::JobFn {
             jobs::cancelled() || e.closed.load(Ordering::Acquire)
         });
         jobs::check_cancelled()?;
-        let report = a
-            .and_then(|a| a.style(&id, tone, true))
-            .map_err(|_| "sample_analysis")?;
+        let a = a.map_err(|_| "sample_analysis")?;
+        let report = a.style(&id, tone, true).map_err(|_| "sample_analysis")?;
+        let (rhythm, rhythm_unavailable) = match a.rhythm_preview() {
+            Ok(preview) => (Some(preview), None),
+            Err(reason) => (None, Some(reason)),
+        };
+        let analysis_report = json!({
+            "unavailable": report.unavailable,
+            "pitchMissing": report.pitch_missing,
+            "rhythmPreview": rhythm,
+            "rhythmUnavailable": rhythm_unavailable,
+            "tempo": "requires_reviewed_reading_and_neutral",
+            "pauseCharacter": "requires_reviewed_phrase_boundaries"
+        });
         if report.features.is_empty() {
             return Err("sample_analysis".into());
         }
@@ -1067,7 +1084,7 @@ fn analysis(st: AppState, s: Scope, e: Arc<Editor>, id: String) -> jobs::JobFn {
         jobs::check_cancelled()?;
         e.check().map_err(|_| "acting_conflict")?;
         d.style = Some(style.clone());
-        Ok(json!({"style":style}))
+        Ok(json!({"style":style,"analysis":analysis_report}))
     })
 }
 #[cfg(test)]

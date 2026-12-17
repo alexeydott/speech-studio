@@ -16,7 +16,8 @@ const YIN_THRESHOLD: f64 = 0.15;
 // Pilot eligibility, not calibrated likelihoods. Bump VERSION for changes to thresholds or units.
 const MIN_FRAMES: usize = 5;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Missing {
     InvalidInput,
     Cancelled,
@@ -163,6 +164,15 @@ pub fn analyze(pcm: &[f32], sample_rate: u32) -> Result<Analysis, Missing> {
 /// Match A04's 120 s admission at every sample rate. Never silently truncate.
 /// O(100 hops per second), <= 248 x 640 differences/hop; check cancellation between hops.
 pub fn analyze_until(pcm: &[f32], sample_rate: u32, cancelled: impl Fn() -> bool) -> Result<Analysis, Missing> {
+    analyze_observation(pcm, sample_rate, cancelled, true)
+}
+
+/// Reuse precisely the same acoustic mask without extracting F0.
+pub fn analyze_rhythm(pcm: &[f32], sample_rate: u32) -> Result<Analysis, Missing> {
+    analyze_observation(pcm, sample_rate, || false, false)
+}
+
+fn analyze_observation(pcm: &[f32], sample_rate: u32, cancelled: impl Fn() -> bool, pitch: bool) -> Result<Analysis, Missing> {
     if cancelled() {
         return Err(Missing::Cancelled);
     }
@@ -236,6 +246,8 @@ pub fn analyze_until(pcm: &[f32], sample_rate: u32, cancelled: impl Fn() -> bool
         let start = frames[i].samples.start;
         frames[i].pitch = if let Err(reason) = frames[i].relative_db {
             Err(reason)
+        } else if !pitch {
+            Err(Missing::Excluded)
         } else if let Some(window) = x.get(start..start + NEEDED) {
             // Last partial hop can still supply a full YIN window. Never pad or interpolate through silence.
             let blocked = frames[i..i + NEEDED.div_ceil(STEP)]
@@ -249,7 +261,9 @@ pub fn analyze_until(pcm: &[f32], sample_rate: u32, cancelled: impl Fn() -> bool
             *db -= c;
         }
     }
-    let melody = if active < MIN_FRAMES {
+    let melody = if !pitch {
+        Err(Missing::Excluded)
+    } else if active < MIN_FRAMES {
         Err(unavailable)
     } else {
         melody(&mut frames, active)
@@ -400,6 +414,75 @@ pub fn measured_pace<'a>(
     Ok([pace(Basis::Full, analysis.samples), pace(Basis::Active, analysis.active_samples)])
 }
 
+/// Classes supplied by a confirmed reading, never inferred from quiet audio.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PauseClass {
+    BetweenWords,
+    Clause,
+    Sentence,
+}
+
+/// Normalized aggregate only. Never expose source positions or one duration per anchor.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PauseDistribution {
+    pub observed_boundaries: usize,
+    pub with_acoustic_quiet: usize,
+    pub median_quiet_fraction: f64,
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CrossTextRhythm {
+    pub full_pace_ratio: f64,
+    pub active_pace_ratio: f64,
+    pub pause_classes: BTreeMap<PauseClass, PauseDistribution>,
+}
+
+/// A single reviewed rhythm observation. No audio, F0, timing coordinates or text.
+pub struct ReviewedRhythm {
+    rates: [f64; 2],
+    pub pause_classes: BTreeMap<PauseClass, PauseDistribution>,
+}
+
+pub fn reviewed_rhythm(a: &Analysis, units: &[Range<usize>], classes: &[PauseClass], language: &str) -> Result<ReviewedRhythm, Missing> {
+    if units.len().checked_sub(1) != Some(classes.len()) {
+        return Err(Missing::Incompatible);
+    }
+    let pace = measured_pace(a, units, Unit::ReadingPerSecondV1, language, "same-reading-group-v1")?;
+    let mut quiet = vec![0usize; classes.len()];
+    for gap in a.gaps(units, &[])? {
+        if let GapKind::Between(i) = gap.kind {
+            quiet[i] += gap.samples.len();
+        }
+    }
+    let mut counts: BTreeMap<PauseClass, Vec<f64>> = BTreeMap::new();
+    for (class, samples) in classes.iter().zip(quiet) {
+        counts.entry(*class).or_default().push(samples as f64 / a.active_samples as f64);
+    }
+    let pause_classes = counts.into_iter().map(|(class, mut ratios)| {
+        ratios.sort_by(f64::total_cmp);
+        (class, PauseDistribution {
+            observed_boundaries: ratios.len(),
+            with_acoustic_quiet: ratios.iter().filter(|&&fraction| fraction > 0.).count(),
+            median_quiet_fraction: quantile(&ratios, 0.5),
+        })
+    }).collect();
+    Ok(ReviewedRhythm { rates: [pace[0].value, pace[1].value], pause_classes })
+}
+
+impl ReviewedRhythm {
+    /// Caller must prove both observations used the same authorized speaker,
+    /// lexical grouping, language and counting rules.
+    pub fn relative_to(self, neutral: &Self) -> Result<CrossTextRhythm, Missing> {
+        let [full, active] = std::array::from_fn(|i| self.rates[i] / neutral.rates[i]);
+        if [full, active].iter().any(|r| !r.is_finite() || *r <= 0.) {
+            return Err(Missing::Incompatible);
+        }
+        Ok(CrossTextRhythm { full_pace_ratio: full, active_pace_ratio: active, pause_classes: self.pause_classes })
+    }
+}
 /// Exact outputs from jobs::voice_norm. Its QC syllables may be heuristic and its pace may fall
 /// back to the entire project. Keep this out of calibrated Pace, even when voice LUFS is available.
 #[derive(Debug)]
@@ -506,7 +589,37 @@ pub struct StyleReport {
     pub unavailable: BTreeMap<String, Missing>,
 }
 
+/// A cross-text preview, not a render target. Acoustic quiet measures cannot
+/// certify which pauses are spoken, edited, or syntax-related.
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RhythmPreview {
+    pub inner_quiet_fraction: f64,
+    pub quiet_runs: usize,
+}
+
 impl Analysis {
+    pub fn rhythm_preview(&self) -> Result<RhythmPreview, Missing> {
+        if self.frames.iter().any(|f| f.relative_db == Err(Missing::Clipped)) {
+            return Err(Missing::Clipped);
+        }
+        let first = self.frames.iter().find(|f| f.relative_db.is_ok()).ok_or(Missing::Silence)?;
+        let last = self.frames.iter().rfind(|f| f.relative_db.is_ok()).ok_or(Missing::Silence)?;
+        let voiced_span = last.samples.end - first.samples.start;
+        let mut quiet_samples = 0;
+        let mut quiet_runs = 0;
+        for gap in self.gaps(&[], &[])? {
+            if gap.kind == GapKind::Unconfirmed
+                && first.samples.end <= gap.samples.start
+                && gap.samples.end <= last.samples.start
+            {
+                quiet_samples += gap.samples.len();
+                quiet_runs += 1;
+            }
+        }
+        Ok(RhythmPreview { inner_quiet_fraction: quiet_samples as f64 / voiced_span as f64, quiet_runs })
+    }
+
     /// Safe for another text. No absolute F0, local contours, demonstrator words or source audio.
     /// observation_id is the immutable sample handle. Missing/excluded axes remain in the report.
     pub fn style(&self, observation_id: &str, tone: Tone, include_pitch: bool) -> Result<StyleReport, Missing> {
