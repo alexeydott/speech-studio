@@ -56,6 +56,7 @@ struct Editor {
     restored_proof: Mutex<Option<reattest::Proof>>,
     budget: Mutex<render::Budget>,
     draft: Mutex<Option<Draft>>,
+    advisory_runs: Mutex<std::collections::BTreeSet<String>>,
     line: Mutex<line::Workspace>,
     audition: Mutex<audition::Slot>,
 }
@@ -118,6 +119,7 @@ impl Editor {
             restored_proof: Mutex::default(),
             budget: Mutex::default(),
             draft: Mutex::new(None),
+            advisory_runs: Mutex::default(),
             line: Mutex::default(),
             audition: Mutex::default(),
         }
@@ -586,7 +588,21 @@ fn envelope<'a>(op: &'a str, v: &Value) -> Result<Option<&'a str>, Error> {
         "apply" if v.get("undo_id").is_some() => &["undo_id"],
         "apply" => &["plan_id", "selected_ids", "accepted_losses"],
         "reattest" | "reattest/compare" => &["block", "plan_id", "candidate_take"],
-        "accept" | "evidence" => &[
+        "accept" => &[
+            "block",
+            "plan_id",
+            "candidate_take",
+            "approved_take",
+            "selection",
+            "confirmed",
+            "mode",
+            "fingerprint",
+            "comparison",
+            "restored_proof",
+        ],
+        "evidence" => &[
+            "advisory",
+            "view",
             "block",
             "plan_id",
             "candidate_take",
@@ -609,6 +625,17 @@ fn envelope<'a>(op: &'a str, v: &Value) -> Result<Option<&'a str>, Error> {
         }
     };
     fields(v, permitted)?;
+    if op == "evidence" {
+        match v.get("advisory") {
+            Some(advisory)
+                if (advisory == "jev" || advisory == "jev_auto")
+                    && v["view"] == "assisted"
+                    && v.get("selection").is_none()
+                    && v.get("confirmed").is_none() => {}
+            None if v.get("view").is_none() => {}
+            _ => return Err(Error::Invalid),
+        }
+    }
     Ok(None)
 }
 async fn command(
@@ -643,7 +670,7 @@ async fn command(
         blocking(move || rt.sessions.close(&e)).await?;
         return Ok(Json(json!({})).into_response());
     }
-    if op == "evidence" {
+    if op == "evidence" && v.get("advisory").is_none() {
         let result = blocking(move || render::evidence(&st, &e, &s, &v)).await?;
         return Ok(Json(result).into_response());
     }
@@ -707,6 +734,8 @@ async fn command(
         batch_route::start(st, editor, s, v).await
     } else if op == "batch/status" || op == "batch/cancel" {
         batch_route::status(&editor, &v, op == "batch/cancel")
+    } else if op == "evidence" {
+        render::jev_advisory(st, editor, s, v).await
     } else if op == "suggest" {
         suggest(st, editor, s, v).await
     } else if let Some(token) = analyze {

@@ -63,7 +63,9 @@ pub(crate) fn offline_answer(response: impl Read) -> Result<Value, String> {
         serde_json::from_reader(response.take(32 * 1024 * 1024)).map_err(|e| e.to_string())?;
     if answer["custom_schema_output"]["data"]["answers"]
         .as_object()
-        .is_none_or(|answers| answers.is_empty() || answers.values().any(|answer| !answer.is_object()))
+        .is_none_or(|answers| {
+            answers.is_empty() || answers.values().any(|answer| !answer.is_object())
+        })
     {
         return Err(t!("audio-tools-no-decision"));
     }
@@ -73,6 +75,15 @@ pub(crate) fn offline_answer(response: impl Read) -> Result<Value, String> {
 pub(crate) fn with_offline<T>(
     repo: &Path,
     root: &Path,
+    run: impl FnOnce(&dyn Fn(&Path, &str, Value) -> Result<Value, String>) -> Result<T, String>,
+) -> Result<T, String> {
+    with_offline_deadline(repo, root, Duration::from_secs(480), run)
+}
+
+pub(crate) fn with_offline_deadline<T>(
+    repo: &Path,
+    root: &Path,
+    request_timeout: Duration,
     run: impl FnOnce(&dyn Fn(&Path, &str, Value) -> Result<Value, String>) -> Result<T, String>,
 ) -> Result<T, String> {
     let (build, model) = configuration(root, false)?;
@@ -86,7 +97,8 @@ pub(crate) fn with_offline<T>(
         let base = acpp::loopback_base(&server)?;
         let client = reqwest::blocking::Client::builder()
             .no_proxy()
-            .timeout(Duration::from_secs(480))
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(request_timeout)
             .build()
             .map_err(|e| e.to_string())?;
         run(&|wav, question, options| {

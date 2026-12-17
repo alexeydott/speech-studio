@@ -30,6 +30,8 @@ use super::{
     storage,
 };
 
+mod jev;
+pub(super) use jev::advisory as acting_jev_advisory;
 const QUESTION_VERSION: u32 = 1;
 const SCHEMA: u32 = 1;
 const DEFAULT_THRESHOLD: f64 = 20.0;
@@ -521,8 +523,7 @@ fn analyze_project(
                 join.remove("jev_error");
             }
             let wav = work.path().join(format!("join-{i}.wav"));
-            let samples = crate::audio::wavio::to_16k(&samples, SR);
-            crate::audio::wavio::write_mono_f32(&wav, &samples, 16_000)?;
+            jev::audio_clip(&samples, &wav)?;
             wavs.push((*i, wav));
         }
     }
@@ -537,20 +538,11 @@ fn analyze_project(
             progress(json!({"stage":"director_review", "msg":t!("director-review-listening")}));
             let answers = audio_jev::with_offline(&p.repo_root, &p.models_root, |call| {
                 let mut results = BTreeMap::new();
-                let criteria = json!([
-                    "естественный переход",
-                    "неестественно длинная пауза",
-                    "резкий обрыв или нахлёст",
-                    "недостаточно данных"
-                ]);
+                let question = jev::transition();
                 for (i, wav) in wavs {
                     jobs::check_cancelled()?;
-                    let answer = call(
-                        &wav,
-                        "Как воспринимается переход между двумя речевыми фрагментами в этом клипе?",
-                        json!({"decision_type":"choice","criteria":criteria.to_string()}),
-                    )
-                    .map(|answer| answer["custom_schema_output"]["data"].clone());
+                    let answer = question.ask(call, &wav)
+                        .map(|answer| answer["custom_schema_output"]["data"].clone());
                     results.insert(i, answer);
                 }
                 Ok(results)
@@ -667,26 +659,12 @@ fn assess_pronunciation(p: &SpeechPaths, pid: &str, bid: &str, request: Pronunci
     let work = tempfile::tempdir().map_err(|e| e.to_string())?;
     let source = montage::take_path(p, pid, take)?;
     let clip = speech_jobs::voice_clip(&project, block, take, &source, &work.path().join("decode.wav"))?;
-    if clip.samples.is_empty() { return Err(t!("director-review-no-candidate")); }
-    let samples = &clip.samples[..clip.samples.len().min(24 * SR as usize)];
     let wav = work.path().join("pronunciation.wav");
-    crate::audio::wavio::write_mono_f32(&wav, &crate::audio::wavio::to_16k(samples, SR), 16_000)?;
+    let sample_count = jev::pronunciation_clip(&clip.samples, &wav)?;
     let lang = language(&project, block);
-    let options = |labels: [&str; 3]| json!({"decision_type":"choice","criteria":json!(labels).to_string()});
     let outcome = audio_jev::with_offline(&p.repo_root, &p.models_root, |call| {
-        let accent = if lang == "ru" {
-            "Слышен ли в этой русской речи заметный иностранный акцент в произношении слов?".to_owned()
-        } else if lang == "auto" {
-            "Is there a noticeable non-native accent in the language being spoken?".to_owned()
-        } else { format!("Is there a noticeable non-native accent in the pronunciation of this speech in language {lang}?") };
-        let clarity = if lang == "ru" { "Насколько отчётливо произнесены слова в этом отрывке русской речи?".to_owned() }
-            else if lang == "auto" { "How intelligibly are the words pronounced in this speech?".to_owned() }
-            else { format!("How intelligibly are words pronounced in this speech in language {lang}?") };
-        let answers = [
-            ("accent", call(&wav, &accent, options(if lang == "ru" { ["заметный иностранный акцент", "произношение близко к нейтральному русскому", "недостаточно данных"] } else { ["noticeable non-native accent", "pronunciation close to native", "insufficient evidence"] }))),
-            ("clarity", call(&wav, &clarity, options(if lang == "ru" { ["слова произнесены отчётливо", "часть слов трудно разобрать", "недостаточно данных"] } else { ["words pronounced clearly", "some words hard to understand", "insufficient evidence"] }))),
-        ];
-        Ok(answers.into_iter().map(|(key, answer)| {
+        Ok(jev::pronunciation(lang).into_iter().map(|(key, question)| {
+            let answer = question.ask(call, &wav);
             let decision = match answer.and_then(|value| {
                 value.pointer("/custom_schema_output/data/answers/q1")
                     .filter(|decision| decision["choice"].is_string() && decision["probabilities"].is_object())
@@ -703,7 +681,7 @@ fn assess_pronunciation(p: &SpeechPaths, pid: &str, bid: &str, request: Pronunci
     let fresh = storage::load(&p.workspace, pid)?;
     if fingerprint(p, pid, &fresh, &[take])? != expected { return Err(changed()); }
     let (jev, model_error) = match outcome { Ok(answers) => (Some(answers), None), Err(error) => (None, Some(error)) };
-    Ok(json!({"block":bid,"take":take.n,"voice":take.voice,"lang":lang,"audio_seconds":seconds(samples.len()),
+    Ok(json!({"block":bid,"take":take.n,"voice":take.voice,"lang":lang,"audio_seconds":seconds(sample_count),
         "duration":seconds(clip.samples.len()),"qc":take.qc,"jev":jev,"model_error":model_error,"question_version":1}))
 }
 
