@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 mod provenance;
 pub(crate) mod language;
+pub(crate) mod line_storage;
 pub(crate) mod raw_take;
 pub(super) mod evidence;
 pub(crate) mod style;
