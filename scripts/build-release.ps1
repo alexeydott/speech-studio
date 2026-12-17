@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param(
     # Free-text release notes for latest.json (shown by the updater).
     [string]$ReleaseNotes = "",
@@ -155,6 +155,7 @@ if ($DryRun) {
     Write-Host '[PLAN] cargo test --manifest-path desktop/src-tauri/Cargo.toml'
     Write-Host "[PLAN] stage into $stagingRoot"
     Write-Host "[PLAN] tauri build --config $bundleConfigPath (NSIS, signed)"
+    Write-Host "[PLAN] build and check a separate single-file EXE with the embedded UI and VC++ runtime"
     Write-Host "[PLAN] release\${Version}: speech-studio.exe, setup.exe (+.sig), portable zip, latest.json, SHA256SUMS.txt"
     Write-Host '[OK] dry run finished, nothing was built'
     return
@@ -233,7 +234,6 @@ try {
     $builtExe = Join-Path $releaseTarget "$binaryName.exe"
     if (-not (Test-Path $builtExe)) { Fail "the built executable is missing: $builtExe" }
     $standaloneExe = Join-Path $releaseDir "$binaryName.exe"
-    Copy-Required $builtExe $standaloneExe
     $portableRoot = Join-Path $releaseDir "Speech-Studio-$Version-portable"
     Clear-BuildDirectory $portableRoot
     New-Item -ItemType Directory -Force -Path $portableRoot | Out-Null
@@ -257,6 +257,11 @@ try {
         $zip.Dispose()
     }
     Clear-BuildDirectory $portableRoot
+
+    # Keep the original bundle/ZIP binary above. Only the single-file artifact is
+    # built with the standalone payload; installer/updater behavior stays unchanged.
+    & (Join-Path $PSScriptRoot 'build-windows.ps1') -Standalone -OutputPath $standaloneExe
+    & (Join-Path $PSScriptRoot 'check-windows-standalone.ps1') -Executable $standaloneExe
 
     $latest = [ordered]@{
         version = $Version

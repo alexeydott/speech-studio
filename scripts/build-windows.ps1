@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$Standalone)
+param([switch]$Standalone, [string]$OutputPath)
 
 $ErrorActionPreference = 'Stop'
 
@@ -48,8 +48,8 @@ function Find-StandaloneRuntime {
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $target = 'x86_64-pc-windows-msvc'
-$targetDir = Join-Path $repoRoot 'desktop/src-tauri/target'
-$output = Join-Path $repoRoot 'speech-studio.exe'
+$targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $repoRoot 'desktop/src-tauri/target' }
+$output = if ($OutputPath) { [IO.Path]::GetFullPath($OutputPath) } else { Join-Path $repoRoot 'speech-studio.exe' }
 $previousTargetDir = $env:CARGO_TARGET_DIR
 $previousCRT = $env:SPEECH_STUDIO_STANDALONE_CRT
 $previousOMP = $env:SPEECH_STUDIO_STANDALONE_OPENMP
