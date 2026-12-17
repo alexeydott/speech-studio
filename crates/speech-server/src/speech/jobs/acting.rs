@@ -1484,7 +1484,7 @@ fn execute_session(
     {
         return Err(unsupported());
     }
-    if let Some((_,hash)) = line_evidence {
+    if let Some(hash) = line_evidence.and_then(|receipt| receipt.verified_output) {
         use sha2::{Digest, Sha256};
         let actual: String = Sha256::digest(&bytes).iter().map(|byte| format!("{byte:02x}")).collect();
         if actual != hash {
