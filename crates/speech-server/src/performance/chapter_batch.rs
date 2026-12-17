@@ -68,6 +68,8 @@ pub(crate) struct Batch {
     pub chapter_id: String,
     pub rows: Vec<Entry>,
     review_key: String,
+    scope_key: String,
+    recipes: BTreeMap<String, String>,
 }
 
 /// Produced only by trusted calling code from the exact current A09 Prepared
@@ -84,6 +86,27 @@ pub(crate) struct Next<'a> {
     pub cost: u32,
 }
 impl Batch {
+    #[cfg(test)]
+    pub(crate) fn synthetic(revision: u64, rows: Vec<Entry>) -> Self {
+        let recipes = rows
+            .iter()
+            .map(|r| (r.block_id.clone(), format!("recipe:{}", r.block_id)))
+            .collect();
+        Self {
+            revision,
+            chapter_id: "chapter".into(),
+            rows,
+            review_key: String::new(),
+            scope_key: "scope".into(),
+            recipes,
+        }
+    }
+    pub(crate) fn scope_key(&self) -> &str {
+        &self.scope_key
+    }
+    pub(crate) fn recipe(&self, block: &str) -> Option<&str> {
+        self.recipes.get(block).map(String::as_str)
+    }
     /// Call with a newly reviewed batch from the same input. A match grants at
     /// most the next Ready row, not permission to skip ahead. Debit/dispatch
     /// through the existing K7 quota and one-use ticket owned by the caller.
@@ -239,6 +262,7 @@ fn prepared<'a>(
     let mut after = resume.is_none();
     let mut entries = Vec::new();
     let mut evidence = Vec::new();
+    let mut recipes = BTreeMap::new();
     for line in input.lines {
         if resume == Some(line.id) {
             after = true;
@@ -295,6 +319,10 @@ fn prepared<'a>(
                 return Err(Status::Stale);
             }
             evidence.push(hash(&(binding, g.plan, g.cost))?);
+            let mut recipe = g.plan.clone();
+            recipe.snapshot.revision = 0;
+            recipe.id.clear();
+            recipes.insert(line.id.to_owned(), hash(&(binding, recipe, g.cost))?);
             if g.plan.route != Route::TtsStyle
                 || g.cost != 1
                 || g.plan.provenance.contains_key("style_pair_mode")
@@ -340,11 +368,21 @@ fn prepared<'a>(
     // Include accepted source, text/reading/language, states, ordered hidden
     // inputs, tempo and previous-neighbor changes in the bound review.
     let review_key = hash(&(input, &selected, resume, evidence, &entries))?;
+    let scope_key = hash(&(
+        input.project,
+        input.id,
+        input.lines,
+        input.characters,
+        input.marks,
+        input.current,
+    ))?;
     Ok(Batch {
         revision: input.revision,
         chapter_id: input.id.into(),
         rows: entries,
         review_key,
+        scope_key,
+        recipes,
     })
 }
 

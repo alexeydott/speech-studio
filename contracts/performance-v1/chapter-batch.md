@@ -49,3 +49,34 @@ Still needed for product integration: route and UI ownership, authenticated edit
 token and stable seed reuse in accepted A09 preparation, installed-only JobQueue
 admission and final K7/cancellation tests through the real queue. Synthetic tests
 exercise scope, stale inputs, durability by reopen, and candidate-reuse evidence.
+
+## Bounded queue supervisor
+
+Mount `mod batch;` under `speech/acting_api.rs` as well. The route keeps the reviewed
+Batch in its authenticated editor, checks current actor and project/revision,
+and consumes one Proof issued for up to 32 explicitly selected Ready blocks
+with exact per-block loss arrays. No client may construct Proof, Child, or
+Refresh. Keep a Cancel handle linked to the editor/request; session close
+cancels further dispatch.
+
+Run the supervisor outside JobQueue. For each NextInput, obtain a fresh installed-only
+recipe and single-row review for exactly that block at the given revision.
+Construct Child only from the existing candidate-worker builder, with the same
+check_components/tts_present preflight and on-worker budget/lease/revision checks
+used by the K7 single-candidate route. Keep that builder shared; the supervisor
+does not replace or waive any of those checks. Preparation and refresh are not
+render requests. Only one existing candidate JobFn is enqueued at a time, under
+the original actor and using its normal commit/cancellation handling.
+
+The only automatic revision advance is the exact +1 returned by that child
+after its own successful publication. The scope and immutable semantic recipe
+are rechecked before each dispatch; any other drift stops. Explicit installed
+pair/line/R1 and retry remain outside this proof. Cancellation asks the currently
+queued/running child to cancel; if already committing, await its receipt and
+preserve the published listening candidate. A fresh review is required to resume.
+Never delete/approve/select retained candidates from the supervisor.
+
+The HTTP/MCP editor adapter must still pass installed-only fresh Prepared tickets
+and share the single-candidate JobFn construction before exposing a batch endpoint.
+The real-queue fake-worker test is present for the integrated gate; tests without
+the application crate provide only sequencing evidence.
