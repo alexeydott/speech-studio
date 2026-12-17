@@ -353,6 +353,7 @@
     "roleAction": "Ação para o papel",
     "clearRoleStyle": "Remover a atribuição",
     "roleResetHint": "Deixe o campo de humor em branco para remover o estilo padrão do papel ou informe um humor existente para remover apenas esse. Confira a prévia antes de salvar. A alteração pode ser desfeita.",
+    "alternateReadingAnchors": "Com uma leitura alternativa ativa, não é possível editar ênfases ou pausas a partir do original. As marcações existentes são mantidas.",
     "sceneAddresseeHint": "Escolha os destinatários entre os participantes em Cenas. Esta edição de estilo não altera os destinatários existentes.",
     "axisPace": "Ritmo",
     "axisContrast": "Contraste de volume (dB)",

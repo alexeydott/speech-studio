@@ -353,6 +353,7 @@
     "roleAction": "角色操作",
     "clearRoleStyle": "清除分配",
     "roleResetHint": "将情绪留空可清除角色默认风格；也可输入现有情绪名称，仅清除该情绪的分配。保存前请预览，修改可撤销。",
+    "alternateReadingAnchors": "启用替代读法后，不能根据原文编辑强调和停顿。已有标记会保留。",
     "sceneAddresseeHint": "请在“场景”中从参与者列表选择受话人。此风格编辑不会更改现有受话人。",
     "axisPace": "语速",
     "axisContrast": "音量对比（分贝）",

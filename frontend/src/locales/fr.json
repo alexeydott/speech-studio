@@ -353,6 +353,7 @@
     "roleAction": "Action pour le rôle",
     "clearRoleStyle": "Supprimer l’attribution",
     "roleResetHint": "Laissez l’humeur vide pour supprimer le style par défaut du rôle ou saisissez le nom d’une humeur existante pour supprimer uniquement son style. Prévisualisez avant d’enregistrer. Vous pouvez annuler la modification.",
+    "alternateReadingAnchors": "Quand une autre lecture est active, les accents et les pauses ne sont pas modifiables depuis l’original. Les repères existants sont conservés.",
     "sceneAddresseeHint": "Choisissez les destinataires parmi les participants dans Scènes. Cette modification de style laisse les destinataires existants inchangés.",
     "axisPace": "Débit",
     "axisContrast": "Contraste de volume (dB)",

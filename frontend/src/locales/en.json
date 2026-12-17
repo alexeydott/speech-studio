@@ -353,6 +353,7 @@
     "roleAction": "Role action",
     "clearRoleStyle": "Clear the assignment",
     "roleResetHint": "Leave Mood blank to clear the role default, or enter an existing mood name to clear only that mood. Preview before saving; the change can be undone.",
+    "alternateReadingAnchors": "Focus and pauses cannot be edited from the original while an alternate reading is active. Existing marks are kept.",
     "sceneAddresseeHint": "Choose addressees from the participants in Scenes. This style edit leaves existing addressees unchanged.",
     "axisPace": "Pace",
     "axisContrast": "Volume contrast (dB)",

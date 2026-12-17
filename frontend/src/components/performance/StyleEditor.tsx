@@ -55,6 +55,11 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
   const help = useActingHelp("style", "source", "losses");
   const { t } = useTranslation();
   const b = scope.binding;
+  // Delivery selects from the original. Even matching words/offsets cannot prove
+  // a focus or pause was selected in the edition the server actually validates.
+  const reading = b?.reading;
+  const alternateReading = !!reading && (reading.requiresTranslation ||
+    !reading.original?.digest || reading.original.digest !== reading.selected?.digest);
   const [edit, setEdit] = useState<StyleEdit>(() => initialGoal === "role" ? {
     target: "character", mode: "explicit", styleRev: scope.characterStyle ?? scope.effectiveStyle, unlink: false,
   } : { target: "block", mode: b?.mode ?? "inherit",
@@ -131,6 +136,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
     setEdit({ ...edit, ...patch, ...(Object.hasOwn(patch, "styleRev") && patch.styleRev !== edit.styleRev ? { axesOff: undefined } : {}) });
   };
   const mark = (pause: boolean) => {
+    if (alternateReading) return;
     const el = input.current;
     if (!el || el.value !== block.text) { setError(t("speech.deliveryChanged")); return; }
     try {
@@ -291,13 +297,19 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
           }} /> {t("styleEditor.confirmRussianIntent")}
         </label>}
         <p className="text-xs">{t("styleEditor.sceneAddresseeHint")}</p>
+        {alternateReading && <p className="text-xs text-[var(--color-warn)]">{t("styleEditor.alternateReadingAnchors")}</p>}
         <div className="flex gap-2 flex-wrap">
-          <button {...help.control("style")} type="button" className={control} onClick={() => mark(false)}>{t("styleEditor.focus")}</button>
-          <label>{t("styleEditor.pause")} <input {...help.control("style")} type="number" className={control} min={1} max={10000} value={ms} onChange={e => setMs(Number(e.target.value))} /></label>
-          <button {...help.control("style")} type="button" className={control} disabled={!Number.isInteger(ms) || ms < 1 || ms > 10000} onClick={() => mark(true)}>{t("styleEditor.after")}</button>
+          <button {...help.control("style")} type="button" className={control} disabled={alternateReading} onClick={() => mark(false)}>{t("styleEditor.focus")}</button>
+          <label>{t("styleEditor.pause")} <input {...help.control("style")} type="number" className={control} min={1} max={10000} value={ms}
+            disabled={alternateReading} onChange={e => setMs(Number(e.target.value))} /></label>
+          <button {...help.control("style")} type="button" className={control} disabled={alternateReading || !Number.isInteger(ms) || ms < 1 || ms > 10000} onClick={() => mark(true)}>{t("styleEditor.after")}</button>
         </div>
-        {edit.focus?.map((f,i) => <button {...help.control("style")} type="button" key={i} className={control} onClick={() => change({ focus: edit.focus?.filter((_,j) => i !== j) })}>{f.expected} [{f.from}, {f.to}) ×</button>)}
-        {edit.pauses?.map((p,i) => <button {...help.control("style")} type="button" key={i} className={control} onClick={() => change({ pauses: edit.pauses?.filter((_,j) => i !== j) })}>{p.after}: {p.ms} ×</button>)}
+        {edit.focus?.map((f,i) => alternateReading
+          ? <span key={i}>{f.expected} [{f.from}, {f.to})</span>
+          : <button {...help.control("style")} type="button" key={i} className={control} onClick={() => change({ focus: edit.focus?.filter((_,j) => i !== j) })}>{f.expected} [{f.from}, {f.to}) ×</button>)}
+        {edit.pauses?.map((p,i) => alternateReading
+          ? <span key={i}>{p.after}: {p.ms}</span>
+          : <button {...help.control("style")} type="button" key={i} className={control} onClick={() => change({ pauses: edit.pauses?.filter((_,j) => i !== j) })}>{p.after}: {p.ms} ×</button>)}
         {block.match_previous && <label><input {...help.control("source")} type="checkbox" checked={edit.unlink} onChange={e => change({ unlink: e.target.checked })} /> {t("styleEditor.unlink")}</label>}
       </>}
       <label><input {...help.control("style")} type="checkbox" checked={paired} onChange={e => { setPaired(e.target.checked); change({}); }} /> {t("actingPair.request")}</label>

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { createElement as h } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
@@ -105,6 +106,31 @@ it("invalidates a plan on selection edits and uses scalar offsets", async () => 
   expect(m.button("styleEditor.apply")).toBeUndefined();
   await m.click("styleEditor.preview");
   expect(s.preview).toHaveBeenLastCalledWith(expect.objectContaining({ focus: [{ from: 2, to: 8, expected: "Привет" }] }), expect.anything());
+});
+
+it("cannot add an original focus or pause when the same visible offsets also fit an alternate reading", async () => {
+  const sha = (text:string) => createHash("sha256").update(text).digest("hex");
+  const alternate = "😀 Привет?";
+  const focus = {from:2,to:8,expected:"Привет"};
+  expect(Array.from(alternate).slice(focus.from,focus.to).join("")).toBe(focus.expected);
+  const oldPauses = [{after:1,ms:450}];
+  const s = scope();
+  s.binding = { schema:1, blockId:"b", mode:"inherit", focus:[focus], pauses:oldPauses,
+    reading:{original:{id:"orig",rev:1,digest:sha(source.text)},selected:{id:"alt",rev:1,digest:sha(alternate)},
+      approved:true,requiresTranslation:false,preparedDigest:sha(alternate)} };
+  const m = await mount(s);
+  m.div.querySelector("textarea")!.setSelectionRange(3,9);
+  expect(m.button("styleEditor.focus").disabled).toBe(true);
+  expect(m.button("styleEditor.after").disabled).toBe(true);
+  expect(m.div.querySelector<HTMLInputElement>('input[type=number]')?.disabled).toBe(true);
+  expect(m.div.textContent).toContain("styleEditor.alternateReadingAnchors");
+  await m.click("styleEditor.focus");
+  await m.click("styleEditor.after");
+  await m.click("styleEditor.preview");
+  expect(s.preview).toHaveBeenLastCalledWith(expect.objectContaining({focus:[focus],pauses:oldPauses}),expect.anything());
+  await m.check("styleEditor.character");
+  await m.click("styleEditor.preview");
+  expect(s.preview).toHaveBeenLastCalledWith(expect.objectContaining({target:"character",focus:undefined,pauses:undefined}),expect.anything());
 });
 
 it("aborts stale candidate completions on revision change", async () => {

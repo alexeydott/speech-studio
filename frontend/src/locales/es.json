@@ -353,6 +353,7 @@
     "roleAction": "Acción para el rol",
     "clearRoleStyle": "Quitar la asignación",
     "roleResetHint": "Deja el estado de ánimo vacío para quitar el estilo por defecto del rol o indica un estado existente para quitar solo ese. Revisa la vista previa antes de guardar. Puedes deshacer el cambio.",
+    "alternateReadingAnchors": "Con una lectura alternativa activa, no se puede editar el énfasis ni las pausas desde el original. Se conservan las marcas existentes.",
     "sceneAddresseeHint": "Elige los destinatarios entre los participantes de Escenas. Esta edición de estilo no cambia los destinatarios existentes.",
     "axisPace": "Ritmo",
     "axisContrast": "Contraste de volumen (dB)",
