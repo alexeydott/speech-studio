@@ -408,7 +408,9 @@ mod tests {
                 )
                 .unwrap();
             let id = sid();
-            editor.line.lock().unwrap().review = Some(Review {
+            let mut workspace = editor.line.lock().unwrap();
+            workspace.draft = Some((rev, bid.clone(), sample.id.clone()));
+            workspace.review = Some(Review {
                 current: Arc::new(AtomicBool::new(true)),
                 id: id.clone(),
                 rev,
@@ -554,12 +556,15 @@ mod tests {
             serde_json::from_slice(&body).unwrap()
         }
         let mut rev = rev;
-        let mut plan = plan;
+        let mut plan = success(post("plan", json!({"block":bid,"expected_revision":rev,
+            "request_id":Uuid::new_v4().to_string(),
+            "edit":{"target":"block","mode":"explicit","styleRev":format!("{id}@1"),"unlink":false}})).await.unwrap()).await;
         for pair in 0..2 {
             let scope = Scope {
                 expected_revision: rev,
                 ..s.clone()
             };
+            let target = if pair == 0 { &bid } else { &other };
             if pair == 1 {
                 let call =
                     |v| super::super::dispatch(&st, &editor, &scope, "line/style-measure", &v);
@@ -586,7 +591,7 @@ mod tests {
                 .unwrap();
             assert!(editor.capture.listen(&scope, &asset).is_ok());
             let apply = json!({"expected_revision":rev,"request_id":Uuid::new_v4().to_string(),
-                "selected_ids":[other],"plan_id":plan["plan"]["id"],"accepted_losses":plan["plan"]["losses"]});
+                "selected_ids":[target],"plan_id":plan["plan"]["id"],"accepted_losses":plan["plan"]["losses"]});
             let mut rejected = apply.clone();
             rejected["request_id"] = json!(Uuid::new_v4().to_string());
             rejected["accepted_losses"] = json!(["unrelated-loss"]);
@@ -599,6 +604,31 @@ mod tests {
             rev += 1;
             assert_eq!(receipt["revision"], rev);
             assert!(receipt["undo_id"].is_string());
+            if pair == 0 {
+                // A stale no-anchor audio review and draft cannot prevent
+                // editing the same block after a style-only save.
+                let meta = |rev| {
+                    json!({"block":bid,"expected_revision":rev,
+                    "request_id":Uuid::new_v4().to_string()})
+                };
+                success(post("reading/view", meta(rev)).await.unwrap()).await;
+                let mut preview = meta(rev);
+                preview["text"] = json!(text);
+                preview["profile"] = json!("ru@1");
+                preview["translation_confirmed"] = json!(false);
+                let preview = success(post("reading/preview", preview).await.unwrap()).await;
+                let mut apply = meta(rev);
+                apply["plan_id"] = preview["plan_id"].clone();
+                apply["confirmed"] = json!(true);
+                let reading = success(post("reading/apply", apply).await.unwrap()).await;
+                rev += 1;
+                let mut undo = meta(rev);
+                undo["undo_id"] = reading["undo_id"].clone();
+                undo["confirmed"] = json!(true);
+                let restored = success(post("reading/undo", undo).await.unwrap()).await;
+                rev += 1;
+                assert_eq!(restored["revision"], rev);
+            }
         }
     }
 }

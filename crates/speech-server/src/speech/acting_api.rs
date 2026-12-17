@@ -1018,7 +1018,7 @@ fn dispatch(
                     }
                     let mut line = e.line.lock().map_err(|_| "sample_state")?;
                     e.clear_audition();
-                    line.draft = target.as_ref().map(|b| (b.clone(), sample.id.clone()));
+                    line.draft = target.as_ref().map(|b| (s.expected_revision, b.clone(), sample.id.clone()));
                     line.pending = None;
                     e.replace_capture_draft(s, Draft {
                         target,

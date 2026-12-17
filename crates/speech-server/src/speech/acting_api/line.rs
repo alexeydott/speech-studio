@@ -178,7 +178,7 @@ pub(super) struct Workspace {
     analysis: std::sync::Weak<()>,
     assets: std::collections::HashMap<String, String>,
     pub(super) target: Option<(u64, String, TextRevision)>,
-    pub(super) draft: Option<(String, String)>,
+    pub(super) draft: Option<(u64, String, String)>,
     review: Option<Review>,
     neutral_rhythm: Option<style_measure::Neutral>,
     pub(super) pending: Option<String>,
@@ -187,9 +187,9 @@ pub(super) struct Workspace {
 // Held by the blocking preflight and then the queued closure. A cancelled
 // request or a dropped queued job releases the permit without another callback.
 impl Workspace {
-    pub(super) fn affects(&self, block: &str) -> bool {
-        self.draft.as_ref().is_some_and(|(b, _)| b == block)
-            || self.review.as_ref().is_some_and(|r| r.src.block == block)
+    pub(super) fn affects(&self, block: &str, rev: u64) -> bool {
+        self.draft.as_ref().is_some_and(|(draft_rev, b, _)| *draft_rev == rev && b == block)
+            || self.review.as_ref().is_some_and(|r| r.rev == rev && r.src.block == block)
     }
 
     fn admit(&mut self) -> Result<Arc<()>, Error> {
@@ -434,7 +434,7 @@ pub(super) async fn analyze(
             && !state
                 .draft
                 .as_ref()
-                .is_some_and(|(b, k)| *b == src.block && *k == sample.id)
+                .is_some_and(|(rev, b, k)| *rev == check_s.expected_revision && *b == src.block && *k == sample.id)
         {
             return Err(Error::Conflict);
         }
@@ -939,11 +939,12 @@ pub(super) fn target(
 }
 pub(super) fn track(e: &Editor, token: &str, target: Option<String>) -> Result<(), Error> {
     if let Some(block) = target {
-        e.line
-            .lock()
-            .map_err(|_| Error::Busy)?
-            .assets
-            .insert(token.into(), block);
+        let mut state = e.line.lock().map_err(|_| Error::Busy)?;
+        let active = e.capture.active_tokens(e.nonce).map_err(sample)?;
+        state.assets.retain(|k, _| active.contains(k));
+        if active.contains(token) {
+            state.assets.insert(token.into(), block);
+        }
     }
     Ok(())
 }
@@ -991,6 +992,31 @@ mod tests {
     const FIRST: &str = "\u{41c}\u{430}\u{43c}\u{430}";
     const SECOND: &str = "\u{43c}\u{44b}\u{43b}\u{430}";
     const THIRD: &str = "\u{440}\u{430}\u{43c}\u{443}";
+
+    #[test]
+    fn tracked_line_assets_prune_cancelled_tokens_without_evicting_live_scopes() {
+        let capture = Capture::new();
+        let editor = Editor::new(capture.clone(), true);
+        let scope = Scope { pid: sid(), owner: editor.nonce, expected_revision: 1 };
+        let next = Scope { expected_revision: 2, ..scope.clone() };
+        let pcm: Vec<_> = (0..8000).map(|i| (i as f32 * 0.13).sin() * 0.2).collect();
+        let wav = crate::audio::wavio::encode_wav(&pcm, 16000, 1);
+        let intent = Intent { purpose: Purpose::Line, sample_lang: "ru".into(),
+            reading: Some(TextRevision { id: sid(), rev: 1, digest: digest("Fixture") }),
+            storage: Storage::Session, consent: true };
+        let old = capture.import(scope.clone(), intent.clone(), &wav).unwrap();
+        let check = json!({"target_block":"old"});
+        track(&editor, &old.asset_id, Some("old".into())).unwrap();
+        for _ in 0..16 {
+            let current = capture.import(next.clone(), intent.clone(), &wav).unwrap();
+            track(&editor, &current.asset_id, Some("new".into())).unwrap();
+            assert_eq!(editor.line.lock().unwrap().assets.len(), 2);
+            assert_eq!(check_target(&editor, &old.asset_id, &check).unwrap().as_deref(), Some("old"));
+            assert!(check_target(&editor, &current.asset_id, &check).is_err());
+            capture.cancel(&next, &current.asset_id).unwrap();
+        }
+        assert!(capture.listen(&scope, &old.asset_id).is_ok());
+    }
 
     #[test]
     fn one_queued_analysis_per_editor_released_even_before_start() {
