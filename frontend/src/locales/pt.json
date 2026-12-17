@@ -11,6 +11,8 @@
     "noApproval": "As medições não aprovam a tomada."
   },
   "actingLine": {
+    "lexicalCorrection": "Só se verificam variantes equivalentes: espaços repetidos, maiúsculas e minúsculas em russo ou ponto final. Outras mudanças exigem nova gravação.",
+    "correctAndClear": "Verificar a transcrição e limpar as âncoras",
     "profile": "Perfil de leitura explícito",
     "openReading": "Verificar a leitura escolhida",
     "asrTranscript": "Transcrição do reconhecimento local",

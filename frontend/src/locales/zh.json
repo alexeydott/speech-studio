@@ -11,6 +11,8 @@
     "noApproval": "测量结果不会批准录音。"
   },
   "actingLine": {
+    "lexicalCorrection": "仅可检查等效写法：重复空格、俄文字母大小写或末尾句号。其他改动需要重新录制。",
+    "correctAndClear": "重新检查转写并清除锚点",
     "profile": "明确选择朗读配置",
     "openReading": "检查所选朗读",
     "asrTranscript": "本地识别转写",

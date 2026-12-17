@@ -130,3 +130,36 @@ it("requires fresh review of transcript and manually projected scalar anchors", 
   expect(m.button("styleEditor.preview").disabled).toBe(true);
   expect(s.line.preview).not.toHaveBeenCalled();
 });
+
+it("only sends a capability-gated transcript correction with checked timings and cleared anchors", async () => {
+  const s = scope();
+  s.line.live = {retained:false,canRetain:false,sampleLang:"ru"};
+  s.line.analyze = async () => ({ ...result, canEditTranscript:true });
+  s.line.recheck = vi.fn(async () => ({ ...result,id:"verified2",transcript:"Не  один." }));
+  const m = await mount(s);
+  await m.capture();
+  await m.click("actingLine.align");
+  const editor = [...m.el.querySelectorAll("textarea")].find(input => !input.readOnly)!;
+  expect(editor).toBeDefined();
+  await act_(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(editor,"Не  один.");
+    editor.dispatchEvent(new Event("input",{bubbles:true}));
+  });
+  await m.click("actingLine.correctAndClear");
+  expect(s.line.recheck).toHaveBeenCalledWith({
+    review:"draft",transcript:"Не  один.",timings:result.timings.map(({id,from,to}) => ({id,from,to})),anchors:[],
+  },expect.anything());
+  expect(s.line.preview).not.toHaveBeenCalled();
+  expect(m.el.querySelectorAll("textarea:not([readonly])")).toHaveLength(0);
+});
+
+it("does not permit unadvertised transcript edits in live line review", async () => {
+  const s = scope();
+  s.line.live = {retained:false,canRetain:false,sampleLang:"ru"};
+  const m = await mount(s);
+  await m.capture();
+  await m.click("actingLine.align");
+  expect(m.el.querySelectorAll("textarea:not([readonly])")).toHaveLength(0);
+  expect(m.el.textContent).toContain("actingLine.asrTranscript");
+  expect(s.line.recheck).not.toHaveBeenCalled();
+});

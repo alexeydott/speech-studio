@@ -134,13 +134,17 @@ function LineWorkspace({ pid, block, scope, onCompare }: Props & {scope: ActingS
     });
   }
 
+  const canCorrectTranscript = !!(line.live && !line.live.retained && review?.canEditTranscript === true);
+  const correction = !!(canCorrectTranscript && review && transcript !== review.transcript);
+
   async function recheck(signal: AbortSignal) {
     if (!review) return;
     const timings = line.live ? review.timings.map(({id,from,to}) => ({id,from,to})) : Object.entries(edits).map(([id, edit]) => ({ id, ...edit }));
     if (timings.some(x => !verifyAudioRange(review.audio, x.from, x.to))) { setIssue("ambiguousAnchor"); return; }
-    const result = await line.recheck({ review: review.id, transcript, timings, anchors }, signal);
+    const result = await line.recheck({ review: review.id, transcript, timings, anchors: correction ? [] : anchors }, signal);
     if (signal.aborted) return;
     if (result.id === review.id) { setIssue("staleReading"); return; }
+    if (correction) setAnchors([]);
     install(result);
   }
 
@@ -190,8 +194,9 @@ function LineWorkspace({ pid, block, scope, onCompare }: Props & {scope: ActingS
     {controls(<>
       {ready && !review && <button type="button" className={reviewButton} onClick={() => void run(analyze)}>{t("actingLine.align")}</button>}
       {review && <>
-        <label>{t(line.live ? "actingLine.asrTranscript" : "actingLine.transcript")}<textarea readOnly={!!line.live} value={transcript} rows={2} className={inputStyle + " w-full"}
+        <label>{t(line.live && !canCorrectTranscript ? "actingLine.asrTranscript" : "actingLine.transcript")}<textarea readOnly={!!line.live && !canCorrectTranscript} value={transcript} rows={2} className={inputStyle + " w-full"}
           onChange={e => { setTranscript(e.target.value); invalidate(); }} /></label>
+        {canCorrectTranscript && <p>{t("actingLine.lexicalCorrection")}</p>}
         <ul className="space-y-1">{review.timings.map(unit => {
           const timing = edits[unit.id] ?? unit;
           function adjust(edge: "from" | "to", value: number) {
@@ -225,7 +230,7 @@ function LineWorkspace({ pid, block, scope, onCompare }: Props & {scope: ActingS
         {review.wer !== undefined && <p>{t("actingLine.wer", { percent: Math.round(review.wer * 100) })}</p>}
         {review.cer !== undefined && <p>{t("actingLine.cer", { percent: Math.round(review.cer * 100) })}</p>}
         <button type="button" className={reviewButton} disabled={!dirty || !transcript.trim()} {...trusted}
-          onClick={e => { if (!scope.personOnly || byPerson(e)) void run(recheck); }}>{t("actingLine.recheck")}</button>
+          onClick={e => { if (!scope.personOnly || byPerson(e)) void run(recheck); }}>{t(correction ? "actingLine.correctAndClear" : "actingLine.recheck")}</button>
         {!dirty && canPlanLine(review) && (!line.live || line.live.retained || (line.retain && projectConsent)) && <>
           <label><input type="checkbox" {...trusted} checked={language}
             onChange={e => { if (!scope.personOnly || byPerson(e)) { setLanguage(e.target.checked); setPreview(undefined); } }} /> {t("actingLine.confirmLanguages")}</label>

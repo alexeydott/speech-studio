@@ -27,6 +27,7 @@ export interface LineReview {
   revision: number;
   audio: AudioSlice;
   transcript: string;
+  canEditTranscript?: boolean;
   timings: Timing[];
   issues: LineIssue[];
   wer?: number;

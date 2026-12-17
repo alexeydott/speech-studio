@@ -18,8 +18,11 @@ line plus the exact TextRevision. Do not switch it to style or register a voice.
   prepares a word plus short context, and the operator separately presses play.
 - recheck validates transcript corrections and manually chosen focus/pause anchors
   against the canonical selected-to-prepared range map and actual recorded speech. Live
-  ASR transcript and per-word timings are read-only until a trusted correction
-  protocol is available. Never
+  per-word timings stay read-only. A review may explicitly advertise
+  canEditTranscript:true for lexical-equivalent formatting corrections before
+  retention only. Submit original timing rows and an empty anchor list.
+  Only a newly checked review clears the old anchors and makes the corrected
+  transcript visible; never certify language or pronunciation from the edit. Never
   accept arbitrary text as a way around a mismatch. On edited or uncertain ranges,
   verify each required group and replay protection; return a new immutable review.
 - preview requires checked evidence plus explicit user pronunciation and language

@@ -11,6 +11,8 @@
     "noApproval": "Les mesures ne valident pas la prise."
   },
   "actingLine": {
+    "lexicalCorrection": "Seules les variantes équivalentes sont vérifiées : espaces répétés, casse des lettres russes ou point final. Tout autre changement exige une nouvelle prise.",
+    "correctAndClear": "Revérifier la transcription et effacer les repères",
     "profile": "Profil de lecture explicite",
     "openReading": "Vérifier la lecture choisie",
     "asrTranscript": "Transcription de la reconnaissance locale",

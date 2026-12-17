@@ -11,6 +11,8 @@
     "noApproval": "Evidence does not approve a take."
   },
   "actingLine": {
+    "lexicalCorrection": "Only equivalent wording can be checked: repeated spaces, Russian letter case, or a final period. Other changes need a new recording.",
+    "correctAndClear": "Recheck transcript and clear anchors",
     "profile": "Explicit reading profile",
     "openReading": "Check selected reading",
     "asrTranscript": "Local recognition transcript",
