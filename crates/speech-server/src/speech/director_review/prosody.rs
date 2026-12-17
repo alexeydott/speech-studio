@@ -11,6 +11,9 @@ const MAX_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_TEXT_BYTES: usize = 16 * 1024;
 const MAX_WORDS: usize = 512;
 const ANALYSIS_RATE: u32 = 16_000;
+#[cfg(test)]
+pub(in crate::speech) static PROSODY_TEST_LOCK: tokio::sync::Mutex<()> =
+    tokio::sync::Mutex::const_new(());
 
 struct ProsodyRequest {
     take: u32,
@@ -359,6 +362,7 @@ mod tests {
 
     #[test]
     fn prosody_is_bound_to_one_verified_saved_take_and_does_not_publish() {
+        let _isolated = PROSODY_TEST_LOCK.blocking_lock();
         let root = tempfile::tempdir().unwrap();
         let p = SpeechPaths {
             workspace: root.path().join("workspace"),

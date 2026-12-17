@@ -1706,6 +1706,7 @@ async fn inherited_apply_opens_private_and_retained_line_in_both_pilot_languages
 
 #[tokio::test]
 async fn prosody_guessed_ids_and_frontend_flags_cannot_unlock_a_scoped_receipt() {
+    let _isolated = crate::speech::director_review::prosody::PROSODY_TEST_LOCK.lock().await;
     use axum::{body::{Body,to_bytes},http::Request};
     use tower::ServiceExt;
     let root = tempfile::tempdir().unwrap();
