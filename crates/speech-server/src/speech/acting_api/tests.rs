@@ -1,0 +1,150 @@
+use super::*;
+use axum::{
+    body::{to_bytes, Body},
+    http::Request,
+};
+use tower::ServiceExt;
+
+async fn call(
+    app: &Router,
+    builder: axum::http::request::Builder,
+    body: Body,
+    status: StatusCode,
+) -> Value {
+    let r = app
+        .clone()
+        .oneshot(builder.body(body).unwrap())
+        .await
+        .unwrap();
+    let got = r.status();
+    let b = to_bytes(r.into_body(), 256 * 1024).await.unwrap();
+    assert_eq!(got, status, "{}", String::from_utf8_lossy(&b));
+    serde_json::from_slice(&b).unwrap()
+}
+
+#[tokio::test]
+async fn project_capture_real_router_replay_consent_and_analysis() {
+    let tmp = tempfile::tempdir().unwrap();
+    let st = AppState::new(tmp.path());
+    let pid = Uuid::new_v4().simple().to_string();
+    let p = project::from_text("Test", "Hello.", "N");
+    storage::save(&st.workspace, &pid, &p).unwrap();
+    let app = enabled()
+        .route("/projects/{pid}", axum::routing::put(api::put))
+        .with_state(st.clone());
+    let win = Uuid::new_v4().to_string();
+    let editor = Uuid::new_v4().to_string();
+    let base = format!("/projects/{pid}/performance");
+    let req = |method: &str, path: &str| {
+        Request::builder()
+            .method(method)
+            .uri(path)
+            .header("host", "localhost:8797")
+            .header("origin", "http://localhost:8797")
+            .header("x-speech-window", &win)
+            .header("x-acting-editor", &editor)
+    };
+    let view = call(&app, req("GET", &base), Body::empty(), StatusCode::OK).await;
+    let rev = view["revision"].as_u64().unwrap();
+    let nonce = view["nonce"].as_str().unwrap();
+    let request =
+        |suffix: &str| req("POST", &format!("{base}/{suffix}")).header("x-acting-nonce", nonce);
+    let post = |suffix: &str| request(suffix).header("content-type", "application/json");
+    let meta = || json!({"expected_revision":rev,"request_id":Uuid::new_v4().to_string()});
+    call(
+        &app,
+        post("record/start").header("x-speech-agent", "1"),
+        Body::from(meta().to_string()),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    let mut upload = meta();
+    upload["intent"] =
+        json!({"purpose":"style","sampleLang":"ru","storage":"parameters","consent":true});
+    let mut data=format!("--test\r\nContent-Disposition: form-data; name=\"meta\"\r\n\r\n{upload}\r\n--test\r\nContent-Disposition: form-data; name=\"file\"; filename=\"sample.wav\"\r\nContent-Type: audio/wav\r\n\r\n").into_bytes();
+    let pcm: Vec<_> = (0..16000)
+        .map(|i| (i as f32 * 0.075).sin() * (0.2 + 0.1 * (i as f32 * 0.001).sin()))
+        .collect();
+    data.extend(crate::audio::wavio::encode_wav(&pcm, 16000, 1));
+    data.extend_from_slice(b"\r\n--test--\r\n");
+    let preview = call(
+        &app,
+        request("upload").header("content-type", "multipart/form-data; boundary=test"),
+        Body::from(data),
+        StatusCode::OK,
+    )
+    .await;
+    let mut save = meta();
+    save["asset"] = preview["assetId"].clone();
+    save["trim"] = json!([0, 16000]);
+    save["consent"] = json!(true);
+    let result = call(
+        &app,
+        post("samples"),
+        Body::from(save.to_string()),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        call(
+            &app,
+            post("samples"),
+            Body::from(save.to_string()),
+            StatusCode::OK
+        )
+        .await,
+        result
+    );
+    save["trim"] = json!([0, 8000]);
+    call(
+        &app,
+        post("samples"),
+        Body::from(save.to_string()),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let path = format!("samples/{}/analyze", result["sample_id"].as_str().unwrap());
+    let r = call(
+        &app,
+        post(&path),
+        Body::from(meta().to_string()),
+        StatusCode::OK,
+    )
+    .await;
+    let job = st
+        .jobs
+        .wait(r["job_id"].as_str().unwrap(), 20)
+        .await
+        .unwrap();
+    assert!(
+        job["result"]["style"]["features"]["contrast_db"].is_object(),
+        "{job}"
+    );
+    assert_eq!(
+        storage::load_with_revision(&st.workspace, &pid).unwrap().1,
+        rev
+    );
+    let mut body = json!(p);
+    body["name"] = json!("New title");
+    let put = || req("PUT", &format!("/projects/{pid}")).header("content-type", "application/json");
+    call(&app, put(), Body::from(body.to_string()), StatusCode::OK).await;
+    body["reading_revisions"] = json!({"forged@1":"fake"});
+    call(
+        &app,
+        put(),
+        Body::from(body.to_string()),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    call(
+        &app,
+        post("record/start"),
+        Body::from(meta().to_string()),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert_eq!(
+        storage::load(&st.workspace, &pid).unwrap().name,
+        "New title"
+    );
+}

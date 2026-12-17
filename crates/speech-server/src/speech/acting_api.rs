@@ -426,3 +426,5 @@ fn analysis(st: AppState, s: Scope, e: Arc<Editor>, id: String) -> jobs::JobFn {
         Ok(json!({"style":style}))
     })
 }
+#[cfg(test)]
+mod tests;
