@@ -289,10 +289,13 @@ fn save_recordings(workspace: &Path, pid: &str, project: &SpeechProject, staged:
     // reads wait for the whole publication, rollback included: a dictionary GET must not see rules the project rejected
     let _publishing = PUBLISH.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let dir = workspace.join(pid);
+    if (expected.is_some() || deleted.is_some()) && !dir.is_dir() {
+        return Err("performance: stale project".into());
+    }
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     recover_publication(&dir)?;
     if let Some(expected) = expected.or(deleted.map(|(_, _, revision)| revision)) {
-        if crate::app::observe_revision(pid,&dir)? != expected {
+        if !path(workspace, pid).is_file() || crate::app::observe_revision(pid,&dir)? != expected {
             return Err("performance: stale project".into());
         }
     }
@@ -420,6 +423,26 @@ mod tests {
 
     fn shown(ws: &Path, pid: &str) -> Value {
         serde_json::from_slice(&std::fs::read(path(ws, pid)).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn checked_save_never_creates_and_refuses_stale_direct_updates() {
+        let root = tempfile::tempdir().unwrap();
+        let ws = root.path();
+        let pid = "scenewriter";
+        let mut project = sp::from_text("Original", "Hello", "Narrator");
+        assert_eq!(save_checked_revision(ws, pid, &project, 0).unwrap_err(), "performance: stale project");
+        assert!(!ws.join(pid).exists());
+        save(ws, pid, &project).unwrap();
+        let (old, rev) = load_with_revision(ws, pid).unwrap();
+        project.name = "Direct writer".into();
+        save(ws, pid, &project).unwrap();
+        assert_eq!(save_checked_revision(ws, pid, &old, rev).unwrap_err(), "performance: stale project");
+        let (actual, fresh) = load_with_revision(ws, pid).unwrap();
+        assert_eq!(actual.name, "Direct writer");
+        assert!(actual.performance.is_none());
+        save_checked_revision(ws, pid, &actual, fresh).unwrap();
+        assert!(load(ws, pid).unwrap().performance.is_none());
     }
 
     #[test]
