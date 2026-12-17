@@ -1,6 +1,6 @@
 //! Local observation authority only: never persisted or accepted by adoption.
 use super::*;
-use crate::speech::acting::raw_take;
+use crate::{performance::alignment::line, speech::acting::raw_take};
 use std::{
     collections::VecDeque,
     sync::Mutex,
@@ -181,19 +181,22 @@ fn seal_with(
         if expected_key != key {
             return None;
         }
-        let unstress = |x: &str| x.chars().filter(|&c| c != '\u{0301}').collect::<String>();
-        if unstress(&crate::speech::text::visible(&projection.engine)) != unstress(&take.spoken) {
+        if !line::same_frozen_reading(
+            &crate::speech::text::visible(&projection.engine), &take.spoken, &lang,
+        ) {
             return None;
         }
         let words = observation(&lang)?;
         let hash = digest.to_owned();
         crate::jobs::check_cancelled().ok()?;
         if !crate::performance::compound_qc::admitted_words(&words)
-            || !crate::performance::alignment::line::compare(
+            || !line::compare_observation_until(
                 &projection,
                 &words,
                 Some([0., take.duration]),
                 Some([0., take.duration]),
+                &lang,
+                &crate::jobs::cancelled,
             )
             .ok()?
             .exact()
@@ -296,6 +299,87 @@ mod tests {
         }
         assert!(!raw_take::timing_candidate(&t));
     }
+    #[test]
+    fn staged_observer_reads_authored_russian_stress_without_granting_pause_edits() {
+        use crate::performance::compound_qc;
+        let words = vec![
+            ("в".to_owned(), 0.02, 0.10),
+            ("общем".to_owned(), 0.12, 0.36),
+            ("то".to_owned(), 0.68, 0.98),
+        ];
+        let pcm: Vec<f32> = (0..16_000)
+            .map(|i| if (5760..10880).contains(&i) { 0. } else { (i as f32 * 0.08).sin() * 0.25 })
+            .collect();
+        for (source, acute) in [("в о\u{0301}бщем-то.", true), ("в +общем-то.", false)] {
+            let dir = tempfile::tempdir().unwrap();
+            let p = SpeechPaths {
+                workspace: dir.path().join("workspace"),
+                repo_root: dir.path().into(),
+                models_root: dir.path().join("models"),
+                voices_dir: dir.path().join("voices"),
+            };
+            let pid = "marked-candidate";
+            let mut project = crate::speech::project::from_text("test", source, "А");
+            project.settings.lang = "ru".into();
+            project.settings.engine = "qwen3-tts".into();
+            project.settings.normalize = false;
+            project.settings.auto_stress = false;
+            let block = project.blocks().next().unwrap();
+            let bid = block.id.clone();
+            let key = block_key(&p, &project, block).unwrap();
+            let projection = acting::author_projection_bounded(
+                &p, &project, block, &block.text, "ru", 16 * 1024,
+            ).unwrap();
+            assert_eq!(projection.source, source);
+            if acute {
+                assert!(projection.pronounced.contains('\u{0301}'));
+                assert!(!line::compare(&projection, &words, None, None).unwrap().exact());
+                assert!(!line::compare_observation_until(
+                    &projection, &words, None, None, "zh", &|| false,
+                ).unwrap().exact());
+            }
+            let spoken = crate::speech::text::visible(&projection.engine);
+            let file = "marked.wav";
+            std::fs::create_dir_all(takes_dir(&p, pid)).unwrap();
+            let wav = takes_dir(&p, pid).join(file);
+            crate::audio::wavio::write_mono_f32(&wav, &pcm, 16_000).unwrap();
+            let hash = crate::setup::sha256_file(&wav, &|| false).unwrap().unwrap();
+            project.block_mut(&bid).unwrap().takes.push(Take {
+                n: 1,
+                file: file.into(),
+                source: "director_candidate".into(),
+                text: source.into(),
+                spoken,
+                key: key.clone(),
+                duration: 1.,
+                bytes: std::fs::metadata(&wav).unwrap().len(),
+                fit_stretch: 1.,
+                native_speed: 1.,
+                ..Default::default()
+            });
+            crate::speech::storage::save(&p.workspace, pid, &project).unwrap();
+            let (observed, revision) = crate::speech::storage::load_with_revision(&p.workspace, pid).unwrap();
+            let b = observed.blocks().next().unwrap();
+            let from_cache = || director_candidate_timing(
+                &p, pid, &observed, revision, b, &b.takes[0], "ru", &hash,
+            );
+            assert!(from_cache().is_none());
+            observe_with(&p, pid, &bid, 1, file, &key, &hash, |staged, lang| {
+                assert_eq!(lang, "ru");
+                assert_eq!(std::fs::read(staged).unwrap(), std::fs::read(&wav).unwrap());
+                Some(words.clone())
+            });
+            let timed = from_cache().unwrap_or_else(|| panic!("no sealed read-only timing for {source}"));
+            assert_eq!(timed, words);
+            let report = compound_qc::inspect_until(&projection, &timed, &pcm, 16_000, &|| false).unwrap();
+            let json = serde_json::to_value(report).unwrap();
+            assert_eq!(json["seams"][0]["status"], "quietBreak", "{source}: {json}");
+            assert_eq!(json["seams"][0]["compound"], serde_json::json!([2, 11]));
+            assert_eq!(json["seams"][0]["after"], 8);
+            assert!(projection.pause(8).is_err() && projection.pause(9).is_err());
+        }
+    }
+
     #[test]
     fn production_observer_seals_exact_staged_bytes_but_not_a_stale_revision_or_hash() {
         let dir = tempfile::tempdir().unwrap();

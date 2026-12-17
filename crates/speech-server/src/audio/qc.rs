@@ -85,14 +85,30 @@ pub fn normalize_in(text: &str, lang: &str) -> Vec<String> {
     words(text, lang == "ru")
 }
 
+/// Read-only exact evidence preserves ё and other lexical marks. The normal
+/// project's WER comparison keeps its own looser rules.
+pub(crate) fn normalize_observation_in(text: &str, lang: &str) -> Vec<String> {
+    words_with_policy(text, lang == "ru", false)
+}
+
 fn words(text: &str, drop_stress: bool) -> Vec<String> {
-    let visible = crate::text::markup::visible(text).to_lowercase().replace('ё', "е").replace('\u{2019}', "'").replace('\u{2018}', "'");
+    words_with_policy(text, drop_stress, true)
+}
+
+fn words_with_policy(text: &str, drop_stress: bool, legacy: bool) -> Vec<String> {
+    let visible = crate::text::markup::visible(text).to_lowercase().replace('\u{2019}', "'").replace('\u{2018}', "'");
+    let visible = if legacy { visible.replace('ё', "е") } else { visible };
     let mut words = Vec::new();
     let mut word = String::new();
+    let mut russian_base = false;
     for c in visible.chars() {
+        let observation_mark = !legacy && unicode_normalization::char::is_combining_mark(c);
+        if !legacy && !observation_mark {
+            russian_base = matches!(c, 'а'..='я' | 'ё');
+        }
         // Ударение, которое движок получил (U+0301 после гласной), — не часть слова: распознавание его не слышит. Прочие
         // диакритики (вьетнамские, разложенные) остаются в слове: сняв их, сверка потеряла бы разницу между словами.
-        if c == '\u{0301}' && drop_stress {
+        if c == '\u{0301}' && drop_stress && (legacy || russian_base) {
             continue;
         }
         if crate::audio::flags::is_cjk(c) {
@@ -100,7 +116,7 @@ fn words(text: &str, drop_stress: bool) -> Vec<String> {
                 words.push(std::mem::take(&mut word));
             }
             words.push(c.to_string());
-        } else if c.is_alphanumeric() || c == '\'' || is_combining(c) {
+        } else if c.is_alphanumeric() || c == '\'' || is_combining(c) || observation_mark {
             word.push(c);
         } else if !word.is_empty() {
             words.push(std::mem::take(&mut word));

@@ -105,6 +105,25 @@ fn a02_alignment_checks() {
     assert_eq!(n, 12);
 }
 
+
+#[test]
+fn compounds_include_only_a_licensed_leading_russian_stress_marker() {
+    for (text, expected, seam) in [
+        ("в +общем-то", [2, 11], 8),
+        ("«+общем-то»", [1, 10], 7),
+        ("x+общем-то", [2, 10], 7),
+        ("2+общем-то", [2, 10], 7),
+        ("++общем-то", [2, 10], 7),
+        ("+кто-нибудь", [1, 11], 4),
+    ] {
+        let compound = protected_compounds(text, true);
+        assert_eq!(compound.len(), 1, "{text}");
+        assert_eq!(compound[0].source, expected, "{text}");
+        assert_eq!(compound[0].seams, [seam], "{text}");
+        assert!(protected_compounds(text, false).is_empty(), "{text}");
+    }
+}
+
 #[test]
 fn insertion_belongs_to_one_unit_on_both_edges() {
     let p = prepare("А я", &opts("ru", &[]), PLAIN, |_| Ok("+А +я".into())).unwrap();

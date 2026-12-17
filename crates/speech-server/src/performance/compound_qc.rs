@@ -268,7 +268,7 @@ fn inspect_clock(
     features::admit_native_pcm(pcm, cancelled)?;
     let n = pcm.len() as u32;
     let bounds = [0., f64::from(n) / f64::from(sample_rate)];
-    let comparison = line::compare_until(projection, words, Some(bounds), Some(bounds), true, cancelled);
+    let comparison = line::compare_observation_until(projection, words, Some(bounds), Some(bounds), "ru", cancelled);
     live()?;
     let checked = match comparison {
         Ok(words) if words.exact() => {

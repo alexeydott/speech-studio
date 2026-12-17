@@ -82,7 +82,40 @@ pub fn compare(
     compare_until(p, checked, checked_cut, current_cut, false, &|| false)
 }
 
-pub(in crate::performance) fn compare_until(
+/// Read-only observation can tolerate a handwritten Russian stress mark in ASR.
+/// The mutable M2 line path continues to use compare with its original strict policy.
+pub(crate) fn compare_observation_until(
+    p: &Projection,
+    checked: &[(String, f64, f64)],
+    checked_cut: Option<[f64; 2]>,
+    current_cut: Option<[f64; 2]>,
+    language: &str,
+    cancelled: &impl Fn() -> bool,
+) -> Result<Comparison, Status> {
+    compare_until(p, checked, checked_cut, current_cut, language == "ru", cancelled)
+}
+
+/// Written Russian stress alone is not audible as a separate character. This
+/// freeze check keeps all other scalars, including ё and non-Russian marks.
+pub(crate) fn same_frozen_reading(a: &str, b: &str, language: &str) -> bool {
+    if language == "ru" {
+        fn stressless(s: &str) -> impl Iterator<Item = char> + '_ {
+            let mut russian_base = false;
+            s.chars().filter(move |&c| {
+                if unicode_normalization::char::is_combining_mark(c) {
+                    return c != '\u{0301}' || !russian_base;
+                }
+                russian_base = matches!(c, 'а'..='я' | 'А'..='Я' | 'ё' | 'Ё');
+                true
+            })
+        }
+        stressless(a).eq(stressless(b))
+    } else {
+        a == b
+    }
+}
+
+fn compare_until(
     p: &Projection,
     checked: &[(String, f64, f64)],
     checked_cut: Option<[f64; 2]>,

@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     audio::qc,
-    performance::{alignment::Projection, compound_qc, features, prosody_qc},
+    performance::{alignment::{line::same_frozen_reading, Projection}, compound_qc, features, prosody_qc},
     speech::acting::raw_take,
 };
 
@@ -240,15 +240,35 @@ fn observed_words(words: &[(String, f64, f64)], duration: f64) -> bool {
         })
 }
 
-fn exact_observed_words(words: &[(String, f64, f64)], heard: Option<&str>, spoken: &str, lang: &str) -> bool {
-    let expected = qc::normalize_in(spoken, lang);
+// Call only once the audio, reading revision and exact timing proof are bound.
+fn check_bound_reading(
+    words: &[(String, f64, f64)],
+    heard: Option<&str>,
+    spoken: &str,
+    projected: &str,
+    lang: &str,
+    duration: f64,
+) -> Result<(), &'static str> {
+    if !observed_words(words, duration) {
+        return Err("freshTimingRequired");
+    }
+    let expected = qc::normalize_observation_in(spoken, lang);
     let timed = words.iter().map(|word| word.0.as_str()).collect::<Vec<_>>().join(" ");
-    !expected.is_empty()
-        && heard.is_none_or(|text| expected == qc::normalize_in(text, lang))
-        && expected == qc::normalize_in(&timed, lang)
+    let timed = qc::normalize_observation_in(&timed, lang);
+    let heard = heard.map(|text| qc::normalize_observation_in(text, lang));
+    if expected.is_empty() || timed.is_empty() || heard.as_ref().is_some_and(Vec::is_empty) {
+        return Err("freshTimingRequired");
+    }
+    if !same_frozen_reading(projected, spoken, lang)
+        || timed != expected
+        || heard.is_some_and(|heard| heard != expected)
+    {
+        return Err("ineligibleTake");
+    }
+    Ok(())
 }
 
-fn exact_reading(
+fn projected_reading(
     p: &SpeechPaths,
     project: &SpeechProject,
     block: &Block,
@@ -266,19 +286,7 @@ fn exact_reading(
     if expected_key != take.key {
         return Err("freshTimingRequired");
     }
-    // Ignore only the combining stress annotation. Case, spelling, compound
-    // spelling and punctuation remain exact; no transcript text leaves the job.
-    same_frozen_reading(&crate::speech::text::visible(&projection.engine), &take.spoken, lang)
-        .then_some(projection)
-        .ok_or("freshTimingRequired")
-}
-
-fn same_frozen_reading(a: &str, b: &str, lang: &str) -> bool {
-    if lang == "ru" {
-        a.chars().filter(|&c| c != '\u{0301}').eq(b.chars().filter(|&c| c != '\u{0301}'))
-    } else {
-        a == b
-    }
+    Ok(projection)
 }
 
 #[cfg(test)]
@@ -334,7 +342,7 @@ fn run_bound(
     let Some(lang) = checked_language(&project, block) else {
         return unavailable("freshTimingRequired");
     };
-    let projection = match exact_reading(p, &project, block, take, &lang) {
+    let projection = match projected_reading(p, &project, block, take, &lang) {
         Ok(value) => value,
         Err(reason) => return unavailable(reason),
     };
@@ -373,10 +381,9 @@ fn run_bound(
     // The purpose is to explain existing sound defects, not require an
     // already-approved take. Neither sound flags nor similarity grant or
     // revoke trust in the exact lexical evidence for this timing proof.
-    if !observed_words(timed, duration)
-        || !exact_observed_words(timed, heard, &take.spoken, &lang)
-    {
-        return unavailable("freshTimingRequired");
+    let visible = crate::speech::text::visible(&projection.engine);
+    if let Err(reason) = check_bound_reading(timed, heard, &take.spoken, &visible, &lang, duration) {
+        return unavailable(reason);
     }
     // Clock/word evidence may still be valid for a damaged recording. Do not claim
     // acoustic measurements if a downmix or low-pass resample could hide clipping.
@@ -410,9 +417,9 @@ fn run_bound(
     if let Some(pair) = &comparison {
         pair.verify_assets(p, pid, bid, &req, &fresh, true, &cancelled_for_analysis)?;
     }
-    if !exact_reading(p, &fresh, fresh_block, fresh_take, &lang)
-        .is_ok_and(|fresh| fresh.engine == projection.engine)
-    {
+    if !projected_reading(p, &fresh, fresh_block, fresh_take, &lang).is_ok_and(|fresh| {
+        fresh.engine == projection.engine && same_frozen_reading(&visible, &fresh_take.spoken, &lang)
+    }) {
         return Err(changed());
     }
     if !raw_take::hash_kept_take_source_until(p, pid, fresh_take, MAX_BYTES, &cancelled_for_analysis)
@@ -441,6 +448,34 @@ mod tests {
         assert!(same_frozen_reading("о\u{0301}бщем-то", "общем-то", "ru"));
         assert!(!same_frozen_reading("ba\u{0301}n", "ban", "vi"));
         assert!(!same_frozen_reading("в общем-то", "в общем то", "ru"));
+    }
+
+    #[test]
+    fn known_different_reading_remains_ineligible_but_stale_intervals_require_fresh_timing() {
+        let words = vec![("Всё".into(), 0.10, 0.8)];
+        assert_eq!(
+            check_bound_reading(&words, Some("Всё"), "Всё.", "Всё\u{0301}.", "ru", 1.),
+            Ok(())
+        );
+        assert_eq!(
+            check_bound_reading(&words, Some("Все"), "Всё.", "Всё.", "ru", 1.),
+            Err("ineligibleTake")
+        );
+        let without_yo = vec![("Все".into(), 0.10, 0.8)];
+        assert_eq!(
+            check_bound_reading(&without_yo, None, "Всё.", "Всё.", "ru", 1.),
+            Err("ineligibleTake")
+        );
+        assert_eq!(
+            check_bound_reading(&words, None, "Всё.", "Все.", "ru", 1.),
+            Err("ineligibleTake")
+        );
+        assert_eq!(
+            check_bound_reading(&without_yo, None, "Всё.", "Все.", "ru", 0.6),
+            Err("freshTimingRequired")
+        );
+        assert!(!same_frozen_reading("ba\u{0301}n", "ban", "ru"));
+        assert!(!same_frozen_reading("е\u{0308}", "е", "ru"));
     }
 
     #[test]

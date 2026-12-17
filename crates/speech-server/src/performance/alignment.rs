@@ -43,7 +43,9 @@ static ATOM: LazyLock<Regex> = LazyLock::new(|| {
 // their components separate timestamps. Keep this pause policy separate from
 // the general text/focus map and from lexical comparison.
 static RU_HYPHENATED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\b(?:\+?\p{Cyrillic}\p{M}*)+(?:[-\x{2010}\x{2011}\x{00AD}](?:\+?\p{Cyrillic}\p{M}*)+)+\b")
+    // Start on a letter; + belongs to the first part only after the explicit
+    // stress/token-boundary check below (otherwise x+слово-часть could match +).
+    Regex::new(r"\b\p{Cyrillic}\p{M}*(?:\+?\p{Cyrillic}\p{M}*)*(?:[-\x{2010}\x{2011}\x{00AD}](?:\+?\p{Cyrillic}\p{M}*)+)+\b")
         .expect("hyphenated Russian reading")
 });
 
@@ -53,6 +55,26 @@ pub(crate) struct ProtectedCompound {
     pub(crate) seams: Vec<u32>,
 }
 
+/// A word-boundary regex begins at the first letter, not the non-word +.
+/// Widen only actual Russian stress spelling at a new token (not a+b or ++).
+fn leading_compound_stress(text: &str, letter: usize) -> Option<usize> {
+    let plus = letter.checked_sub(1)?;
+    if text.as_bytes().get(plus) != Some(&b'+') {
+        return None;
+    }
+    let first = text[letter..].chars().next()?;
+    if !"аеёиоуыэюяАЕЁИОУЫЭЮЯ".contains(first)
+        || !text[..plus].chars().next_back().is_none_or(|c| {
+            c.is_whitespace() || matches!(c, '«' | '“' | '„' | '"' | '(' | '—' | '–')
+        })
+    {
+        return None;
+    }
+    speech_text::markup::STRESS.find_at(text, plus)
+        .filter(|m| m.start() == plus)
+        .map(|_| plus)
+}
+
 fn protected_compounds(text: &str, ru: bool) -> Vec<ProtectedCompound> {
     let mut compounds = Vec::new();
     if !ru {
@@ -60,10 +82,13 @@ fn protected_compounds(text: &str, ru: bool) -> Vec<ProtectedCompound> {
     }
     let (mut byte, mut scalar) = (0, 0);
     for m in RU_HYPHENATED.find_iter(text) {
-        scalar += len(&text[byte..m.start()]);
+        let begin = leading_compound_stress(text, m.start())
+            .filter(|&plus| byte <= plus)
+            .unwrap_or(m.start());
+        scalar += len(&text[byte..begin]);
         let start = scalar;
         let mut seams = Vec::new();
-        for ch in m.as_str().chars() {
+        for ch in text[begin..m.end()].chars() {
             if matches!(ch, '-' | '\u{2010}' | '\u{2011}' | '\u{00ad}') {
                 seams.push(scalar);
             }
