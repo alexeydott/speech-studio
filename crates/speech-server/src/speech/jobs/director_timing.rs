@@ -318,7 +318,7 @@ mod tests {
                 models_root: dir.path().join("models"),
                 voices_dir: dir.path().join("voices"),
             };
-            let pid = "marked-candidate";
+            let pid = "markedcandidate";
             let mut project = crate::speech::project::from_text("test", source, "А");
             project.settings.lang = "ru".into();
             project.settings.engine = "qwen3-tts".into();
