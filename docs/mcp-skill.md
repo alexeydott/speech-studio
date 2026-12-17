@@ -205,10 +205,13 @@ settings edits, audio, paths, consent or approval flags:
 
 For example, to prepare a Russian same-line rehearsal of «Я не вернусь», preview
 `{"pid":"book17","expected_revision":12,"target":{"mode":"line_private","bid":"b17","profile":"ru@1"}}`
-only if `line_private` was advertised. The person reviews the negation in the
-editor. Use `line` instead only for an already consented **Project**-retained
-eligible recording with the requested profile. Do not substitute private mode
-to salvage a retained-source approval or offer either as a voice conversion.
+only if `line_private` was advertised for that exact block (include `bid` in
+capabilities). The person reviews the negation in the editor. A block bound to
+a retained Line source can only reopen it; private audition is unavailable
+(`line_private_retained_source`), even if the saved source no longer passes its
+checks. For an already consented **Project**-retained eligible recording with
+the requested profile, use `line`. Do not substitute private mode to salvage
+a retained-source approval or offer either as a voice conversion.
 
 When the operator wants to compare two recordings of the same words to capture
 pace and pauses, open the delivery tools with a `style` or `line_private`
@@ -223,7 +226,7 @@ On `acting_conflict`, reread the project and discuss changes before proposing
 again. `acting_missing` means the feature or target is unavailable in that
 scope. `acting_invalid` means the input shape or IDs need correction;
 `acting_busy` is not permission to bypass the queue. A result such as
-`line_retention_required`, `missing_profile`, `unsupported_mode` or
+`line_retention_required`, `line_private_retained_source`, `missing_profile`, `unsupported_mode` or
 `comparison_unavailable` should be explained, not converted to another action.
 
 An acting request, when supported, queues a **proposal** for the local editor. It

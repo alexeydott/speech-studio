@@ -35,7 +35,7 @@ fn catalog(enabled: bool) -> Vec<Tool> {
         return Vec::new();
     }
     vec![
-        Tool{name:"project_performance_capabilities",description:"Read acting modes at a saved project revision. No samples, transcripts or editor authority. Open the project first with project_get.",
+        Tool{name:"project_performance_capabilities",description:"Read acting modes at a saved project revision. Supply bid to discover block-scoped private audition. No samples, transcripts or editor authority. Open the project first with project_get.",
              schema:||object(json!({"pid":pid(),"expected_revision":{"type":"integer","minimum":0},"bid":{"type":"string","maxLength":96}}),&["pid","expected_revision"]),
              call:|_|composite("acting/caps")},
         Tool{name:"project_performance_preview",description:"Validate a saved project selection without a write or model run. Mode style/role/paired_style needs bid; scenes needs chapter; cue needs chapter and bid; batch needs chapter and selected_ids; blind/restored_history/evidence need bid and take; line/line_private need bid and explicit profile; reading needs bid alone and can only open Reading and language. This is a dry run, not render or approval.",
