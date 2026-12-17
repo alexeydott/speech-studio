@@ -443,3 +443,91 @@ fn every_tool_route_uses_the_same_bounded_body_cap() {
         assert_eq!(super::routing::reply_limit(path), super::routing::REPLY_LIMIT, "{path}");
     }
 }
+
+#[tokio::test]
+async fn actual_mcp_project_and_archive_hide_acting_recording_metadata_but_preserve_legacy_update() {
+    use crate::speech::http as speech;
+    use std::io::{Read, Write};
+    let dir=tempfile::tempdir().unwrap();
+    let st=crate::AppState::new(dir.path());
+    let pid=uuid::Uuid::new_v4().simple().to_string();
+    let mut original=crate::speech::from_text("Fixture","Ordinary manuscript.","A");
+    let read="Private selected line marker";
+    use sha2::{Digest,Sha256};
+    let wav=crate::audio::wavio::encode_wav(&vec![0.;24000],24000,1);
+    let mut digest=Sha256::new();
+    digest.update(b"pcm_s16le_mono\0");
+    digest.update(24000_u32.to_le_bytes());
+    digest.update(vec![0_u8;48000]);
+    let hash=digest.finalize().iter().map(|x|format!("{x:02x}")).collect::<String>();
+    let sample=serde_json::json!({"id":"private-line-id","rev":1,"purpose":"line","assetId":"private-asset-id",
+        "audio":{"hash":hash,"format":"pcm_s16le_mono","from":0,"to":24000,"sampleRate":24000},
+        "sampleLang":"ru","segments":[],"quality":[],"storage":"project","consent":true,"availability":"available",
+        "transcript":{"text":"Private spoken transcript marker","confirmed":true,"rev":1},
+        "reading":{"id":"private-reading","rev":1,"digest":crate::performance::types::digest(read)}});
+    original.performance=Some(serde_json::from_value(json!({"schema":1,"samples":[sample]})).unwrap());
+    original.reading_revisions.insert("private-reading@1".into(),read.into());
+    let sample=&original.performance.as_ref().unwrap().samples.as_ref().unwrap()[0];
+    crate::speech::storage::save_samples(&st.workspace,&pid,&original,&[(sample,&wav)]).unwrap();
+    let before=crate::speech::load(&st.workspace,&pid).unwrap();
+    let app=Router::new()
+        .route("/projects/{pid}",axum::routing::get(speech::get).put(speech::put))
+        .route("/projects/{pid}/package",axum::routing::post(speech::package))
+        .route("/projects/{pid}/exports/{file}",axum::routing::get(speech::export_file))
+        .route("/projects/{pid}/exports",axum::routing::get(speech::exports_list))
+        .with_state(st.clone());
+    let call = |name:&str,args:Value| {
+        let app=app.clone();
+        let plan=(speech_tools::tools().into_iter().chain(studio_tools::tools()).find(|t|t.name==name).unwrap().call)(&args).unwrap();
+        async move {dispatch_to(app,plan).await.unwrap()}
+    };
+    let expected=serde_json::to_value(&before).unwrap();
+    let nested=Router::new().route("/synthetic",axum::routing::get(move || {
+        let p=expected.clone();
+        async move {Json(json!({"project":p,"unrelated":{"performance":"legacy unrelated value"}}))}
+    }));
+    let nested=dispatch_to(nested,get("/synthetic".into()).unwrap()).await.unwrap();
+    let nested:Value=serde_json::from_slice(&reply_of(nested,128000).await.unwrap().bytes).unwrap();
+    assert!(nested["project"].get("performance").is_none());
+    assert_eq!(nested["unrelated"]["performance"],"legacy unrelated value");
+    let shown=reply_of(call("project_get",json!({"pid":pid})).await,128000).await.unwrap();
+    assert_eq!(shown.status,StatusCode::OK);
+    let text=reply_text(&shown);
+    for private in ["Private selected line marker","Private spoken transcript marker","private-line-id","private-asset-id","private-reading"] {
+        assert!(!text.contains(private),"{private}");
+    }
+    let raw=app.clone().oneshot(Request::builder().uri(format!("/projects/{pid}")).body(Body::empty()).unwrap()).await.unwrap();
+    let text_http=reply_text(&reply_of(raw,128000).await.unwrap());
+    assert!(text_http.contains("Private spoken transcript marker"));
+    let mut parsed:Value=serde_json::from_str(&text).unwrap();
+    assert_eq!(parsed["chapters"][0]["blocks"][0]["text"],"Ordinary manuscript.");
+    parsed["name"]=json!("Renamed normally");
+    let updated=call("project_update",json!({"pid":pid,"project":parsed})).await;
+    assert_eq!(updated.status(),StatusCode::OK);
+    let after=crate::speech::load(&st.workspace,&pid).unwrap();
+    assert_eq!(after.name,"Renamed normally");
+    assert_eq!(after.performance,before.performance);
+    assert_eq!(after.reading_revisions,before.reading_revisions);
+    let packed=call("project_package",json!({"pid":pid,"audio":false})).await;
+    assert_eq!(packed.status(),StatusCode::OK);
+    let result:Value=serde_json::from_slice(&reply_of(packed,8192).await.unwrap().bytes).unwrap();
+    let exports=st.workspace.join(&pid).join("exports");
+    let mut zip=zip::ZipArchive::new(std::fs::File::open(exports.join(result["file"].as_str().unwrap())).unwrap()).unwrap();
+    let mut view=String::new();
+    zip.by_name("project.json").unwrap().read_to_string(&mut view).unwrap();
+    assert!(view.contains("Ordinary manuscript."));
+    assert!(!view.contains("private-")&&!view.contains("Private spoken transcript marker"));
+    // A renamed private archive must not show in listings or be downloaded by
+    // the file tool; the ordinary desktop GET remains unchanged.
+    let name="renamed.speechproj";
+    let mut private=zip::ZipWriter::new(std::fs::File::create(exports.join(name)).unwrap());
+    private.start_file("performance/sample-private-asset-id.wav",zip::write::SimpleFileOptions::default()).unwrap();
+    private.write_all(b"synthetic fixture only").unwrap();
+    private.finish().unwrap();
+    let list=call("project_exports",json!({"pid":pid})).await;
+    assert!(!reply_text(&reply_of(list,8192).await.unwrap()).contains(name));
+    let got=call("project_export_file",json!({"pid":pid,"file":name})).await;
+    assert_eq!(got.status(),StatusCode::FORBIDDEN);
+    let ordinary=app.oneshot(Request::builder().uri(format!("/projects/{pid}/exports/{name}")).body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(ordinary.status(),StatusCode::OK);
+}

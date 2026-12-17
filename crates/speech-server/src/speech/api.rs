@@ -57,6 +57,18 @@ fn shown(p: &SpeechPaths, project: &SpeechProject) -> Value {
     sp::with_status(&thin, &keys)
 }
 
+fn shown_to(p: &SpeechPaths, project: &SpeechProject, agent: bool) -> Value {
+    let mut out = shown(p, project);
+    if agent {
+        if let Some(v) = out.as_object_mut() {
+            v.remove("performance");
+            v.remove("reading_revisions");
+            v.remove("readingRevisions");
+        }
+    }
+    out
+}
+
 /// Карточка проекта для списка: вид, имя, время, число блоков и готовых.
 fn summary(p: &SpeechPaths, dir: &Path, global: &std::cell::OnceCell<Vec<pron_dict::Entry>>) -> Option<Value> {
     let pid = dir.file_name()?.to_str()?.to_string();
@@ -262,7 +274,8 @@ pub async fn create(State(st): State<AppState>, Json(body): Json<Value>) -> Resp
 
 /// GET /projects/{pid} — проект Speech со статусами блоков (Listening — как записан). A Speech answer names the revision
 /// its project and its side dictionary were read at, as one snapshot.
-pub async fn get(State(st): State<AppState>, AxPath(pid): AxPath<String>) -> Response {
+pub async fn get(State(st): State<AppState>, AxPath(pid): AxPath<String>, agent: Option<axum::Extension<crate::app::McpCall>>) -> Response {
+    let agent = agent.is_some();
     let p = paths(&st);
     let res = joined(tokio::task::spawn_blocking(move || -> Result<(Value, Option<u64>), (StatusCode, String)> {
         if !sp::is_pid(&pid) {
@@ -276,7 +289,7 @@ pub async fn get(State(st): State<AppState>, AxPath(pid): AxPath<String>) -> Res
             // revision of two different saves
             let (project, rev) = crate::speech::load_with_revision(&p.workspace, &pid)
                 .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-            return Ok((shown(&p, &project), Some(rev)));
+            return Ok((shown_to(&p, &project, agent), Some(rev)));
         }
         if v.get("kind").and_then(Value::as_str) == Some(crate::listening::KIND) {
             // a Listening project names the revision its body was read at too, under the listening publication guard
@@ -301,7 +314,11 @@ pub async fn get(State(st): State<AppState>, AxPath(pid): AxPath<String>) -> Res
 }
 
 /// PUT /projects/{pid} — проект Speech целиком (окно, undo, агент). Состояние, снятое до чужого сохранения, — 409.
-pub async fn put(State(st): State<AppState>, AxPath(pid): AxPath<String>, Json(body): Json<Value>) -> Response {
+pub async fn put(State(st): State<AppState>, AxPath(pid): AxPath<String>, agent: Option<axum::Extension<crate::app::McpCall>>, Json(body): Json<Value>) -> Response {
+    let agent = agent.is_some();
+    if agent && ["performance", "reading_revisions", "readingRevisions"].iter().any(|k| body.get(*k).is_some()) {
+        return refuse(StatusCode::FORBIDDEN, "acting_forbidden", "Use the editor to change acting metadata");
+    }
     let p = paths(&st);
     let parsed: SpeechProject = match serde_json::from_value(body) {
         Ok(project) => project,
@@ -310,6 +327,10 @@ pub async fn put(State(st): State<AppState>, AxPath(pid): AxPath<String>, Json(b
     let res = joined(tokio::task::spawn_blocking(crate::app::carry(move || -> Result<Value, String> {
         let mut project = parsed;
         super::storage::edit_checked(&p.workspace, &pid, |was| {
+            if agent {
+                project.performance = was.performance.clone();
+                project.reading_revisions = was.reading_revisions.clone();
+            }
             // A take whose edges moved is checked anew: its old verdict covered different audio.
             sp::reset_moved_checks(&mut project, was);
             let old: HashMap<_, _> = was.blocks().map(|block| (block.id.as_str(), block)).collect();
@@ -335,7 +356,7 @@ pub async fn put(State(st): State<AppState>, AxPath(pid): AxPath<String>, Json(b
             project.director_annotations = std::mem::take(&mut was.director_annotations);
             project.kind = sp::KIND.into();
             *was = project;
-            Ok(shown(&p, was))
+            Ok(shown_to(&p, was, agent))
         })
     }))
     .await);
@@ -1970,17 +1991,23 @@ pub async fn export_file(State(st): State<AppState>, AxPath((pid, file)): AxPath
     if !path.is_file() {
         return refuse(StatusCode::NOT_FOUND, "no_file", file);
     }
+    if req.extensions().get::<crate::app::McpCall>().is_some() && !crate::speech::package::mcp_export_visible(&path) {
+        return refuse(StatusCode::FORBIDDEN, "acting_forbidden", "Private project archive");
+    }
     crate::app::serve_file_range(&path, req, Some(file)).await
 }
 
 /// POST /projects/{pid}/save-export {file, path} — копия файла экспорта туда, куда сказали (агент, «Сохранить как»).
-pub async fn save_export(State(st): State<AppState>, AxPath(pid): AxPath<String>, Json(body): Json<Value>) -> Response {
+pub async fn save_export(State(st): State<AppState>, AxPath(pid): AxPath<String>, agent: Option<axum::Extension<crate::app::McpCall>>, Json(body): Json<Value>) -> Response {
     let file = body.get("file").and_then(Value::as_str).unwrap_or("").to_string();
     let target = body.get("path").and_then(Value::as_str).map(str::trim).unwrap_or("").to_string();
     if !sp::is_pid(&pid) || !safe_file(&file) || target.is_empty() {
         return refuse(StatusCode::BAD_REQUEST, "bad_request", "file and path are needed");
     }
     let src = st.workspace.join(&pid).join("exports").join(&file);
+    if agent.is_some() && !crate::speech::package::mcp_export_visible(&src) {
+        return refuse(StatusCode::FORBIDDEN, "acting_forbidden", "Private project archive");
+    }
     let mut dst = std::path::PathBuf::from(&target);
     if dst.is_dir() {
         dst = dst.join(&file);
@@ -2048,13 +2075,14 @@ pub async fn direct_speech(Json(req): Json<DirectSpeechReq>) -> Response {
 }
 
 /// POST /projects/{pid}/package {audio} — файл проекта для переноса в папку экспорта проекта.
-pub async fn package(State(st): State<AppState>, AxPath(pid): AxPath<String>, Json(body): Json<Value>) -> Response {
+pub async fn package(State(st): State<AppState>, AxPath(pid): AxPath<String>, agent: Option<axum::Extension<crate::app::McpCall>>, Json(body): Json<Value>) -> Response {
     if !sp::is_pid(&pid) {
         return refuse(StatusCode::BAD_REQUEST, "bad_request", pid);
     }
+    let agent = agent.is_some();
     let audio = body.get("audio").and_then(Value::as_bool).unwrap_or(true);
     let p = paths(&st);
-    match joined(tokio::task::spawn_blocking(move || crate::speech::package::pack(&p, &pid, audio)).await) {
+    match joined(tokio::task::spawn_blocking(move || if agent { crate::speech::package::pack_mcp(&p, &pid, audio) } else { crate::speech::package::pack(&p, &pid, audio) }).await) {
         Ok(Ok((file, bytes))) => Json(json!({ "file": file, "bytes": bytes })).into_response(),
         Ok(Err(e)) => refuse(StatusCode::BAD_REQUEST, "speechproj-failed", e),
         Err(r) => r,
@@ -2416,7 +2444,7 @@ fn export_path(st: &AppState, pid: &str, file: &str) -> Option<std::path::PathBu
 }
 
 /// GET /projects/{pid}/exports — файлы экспорта проекта: имя, размер, время; новые сверху.
-pub async fn exports_list(State(st): State<AppState>, AxPath(pid): AxPath<String>) -> Response {
+pub async fn exports_list(State(st): State<AppState>, AxPath(pid): AxPath<String>, agent: Option<axum::Extension<crate::app::McpCall>>) -> Response {
     if !sp::is_pid(&pid) {
         return refuse(StatusCode::BAD_REQUEST, "bad_request", pid);
     }
@@ -2425,6 +2453,7 @@ pub async fn exports_list(State(st): State<AppState>, AxPath(pid): AxPath<String
         .map(|rd| {
             rd.flatten()
                 .filter(|e| e.path().is_file())
+                .filter(|e| agent.is_none() || crate::speech::package::mcp_export_visible(&e.path()))
                 .filter_map(|e| {
                     let meta = e.metadata().ok()?;
                     let mtime = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
@@ -2481,8 +2510,10 @@ pub async fn renders(State(st): State<AppState>) -> Response {
 }
 
 /// POST /projects/{pid}/exports/{file}/reveal — показать файл в проводнике.
-pub async fn export_reveal(State(st): State<AppState>, AxPath((pid, file)): AxPath<(String, String)>) -> Response {
+pub async fn export_reveal(State(st): State<AppState>, AxPath((pid, file)): AxPath<(String, String)>, agent: Option<axum::Extension<crate::app::McpCall>>) -> Response {
     match export_path(&st, &pid, &file) {
+        Some(p) if agent.is_some() && !crate::speech::package::mcp_export_visible(&p) =>
+            refuse(StatusCode::FORBIDDEN, "acting_forbidden", "Private project archive"),
         Some(p) => match crate::app::reveal_in_explorer(&p) {
             Ok(()) => Json(json!({ "ok": true })).into_response(),
             Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, "io", format!("{}: {e}", p.display())),
@@ -2492,8 +2523,11 @@ pub async fn export_reveal(State(st): State<AppState>, AxPath((pid, file)): AxPa
 }
 
 /// POST /projects/{pid}/exports/{file}/save-as — системный диалог «Сохранить как» и копия туда; отмена — `{path: null}`.
-pub async fn export_save_as(State(st): State<AppState>, AxPath((pid, file)): AxPath<(String, String)>) -> Response {
+pub async fn export_save_as(State(st): State<AppState>, AxPath((pid, file)): AxPath<(String, String)>, agent: Option<axum::Extension<crate::app::McpCall>>) -> Response {
     let Some(src) = export_path(&st, &pid, &file) else { return refuse(StatusCode::NOT_FOUND, "no_file", file) };
+    if agent.is_some() && !crate::speech::package::mcp_export_visible(&src) {
+        return refuse(StatusCode::FORBIDDEN, "acting_forbidden", "Private project archive");
+    }
     let ext = Path::new(&file).extension().and_then(|e| e.to_str()).unwrap_or("").to_string();
     let name = file.clone();
     let start_dir = src.parent().map(Path::to_path_buf);
@@ -2517,11 +2551,14 @@ pub async fn export_save_as(State(st): State<AppState>, AxPath((pid, file)): AxP
 
 /// POST /projects/{pid}/exports-to-folder {files, folder?} — копии файлов экспорта в папку (без `folder` — выбрать
 /// системным диалогом); `{folder: null}` — выбор отменён.
-pub async fn exports_to_folder(State(st): State<AppState>, AxPath(pid): AxPath<String>, Json(body): Json<Value>) -> Response {
+pub async fn exports_to_folder(State(st): State<AppState>, AxPath(pid): AxPath<String>, agent: Option<axum::Extension<crate::app::McpCall>>, Json(body): Json<Value>) -> Response {
     if !sp::is_pid(&pid) {
         return refuse(StatusCode::BAD_REQUEST, "bad_request", pid);
     }
     let files: Vec<String> = body.get("files").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+    if agent.is_some() && files.iter().any(|f| !safe_file(f) || !crate::speech::package::mcp_export_visible(&st.workspace.join(&pid).join("exports").join(f))) {
+        return refuse(StatusCode::FORBIDDEN, "acting_forbidden", "Private project archive");
+    }
     let folder = match body.get("folder").and_then(Value::as_str) {
         Some(f) => Some(std::path::PathBuf::from(f)),
         None => tokio::task::spawn_blocking(|| rfd::FileDialog::new().set_title(t!("export-pick-folder")).pick_folder()).await.ok().flatten(),

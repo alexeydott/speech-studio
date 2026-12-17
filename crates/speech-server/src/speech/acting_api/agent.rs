@@ -1,0 +1,699 @@
+//! Scoped, non-executing proposals from MCP to a human editor.
+use super::*;
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
+
+const LIMIT: usize = 256;
+const ACTIVE: usize = 24;
+const TTL: Duration = Duration::from_secs(600);
+const TOMBSTONE: Duration = Duration::from_secs(3600);
+type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum Mode {
+    Style,
+    Role,
+    Scenes,
+    Cue,
+    Line,
+    LinePrivate,
+    Batch,
+    Blind,
+    PairedStyle,
+    RestoredHistory,
+    Evidence,
+}
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Target {
+    mode: Mode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    chapter: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    take: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    selected_ids: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    profile: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Apply {
+    pid: String,
+    expected_revision: u64,
+    request_id: String,
+    target: Target,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StatusRequest {
+    pid: String,
+    proposal_id: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Preview {
+    pid: String,
+    expected_revision: u64,
+    target: Target,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Capabilities {
+    pid: String,
+    expected_revision: u64,
+    bid: Option<String>,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    AwaitingUser,
+    Opened,
+    Declined,
+    Cancelled,
+    Expired,
+    Stale,
+    Closed,
+}
+impl Phase {
+    fn label(self) -> &'static str {
+        match self {
+            Self::AwaitingUser => "awaiting_user",
+            Self::Opened => "opened",
+            Self::Declined => "declined",
+            Self::Cancelled => "cancelled",
+            Self::Expired => "expired",
+            Self::Stale => "stale",
+            Self::Closed => "editor_closed",
+        }
+    }
+}
+struct Entry {
+    project: String,
+    revision: u64,
+    request: Uuid,
+    id: Uuid,
+    target: Target,
+    at: Instant,
+    phase: Phase,
+    editor: Option<(Uuid, Arc<AtomicBool>)>,
+}
+#[derive(Clone, Default)]
+pub(crate) struct Proposals(Arc<Mutex<HashMap<Uuid, Entry>>>);
+impl Entry {
+    fn refresh(&mut self, rev: Option<u64>) {
+        if self.phase != Phase::AwaitingUser {
+            return;
+        }
+        if self.at.elapsed() >= TTL {
+            self.phase = Phase::Expired;
+        } else if rev.is_some_and(|rev| rev != self.revision) {
+            self.phase = Phase::Stale;
+        } else if self
+            .editor
+            .as_ref()
+            .is_some_and(|(_, x)| x.load(Ordering::Acquire))
+        {
+            self.phase = Phase::Closed;
+        }
+        if self.phase != Phase::AwaitingUser {
+            self.editor = None;
+        }
+    }
+    fn status(&self) -> Value {
+        json!({"proposal_id":self.id.to_string(),"status":self.phase.label(),"revision":self.revision})
+    }
+    fn view(&self) -> Value {
+        let mut view = json!(self.target);
+        view["proposal_id"] = json!(self.id.to_string());
+        view
+    }
+}
+fn id(v: &str) -> Result<Uuid> {
+    Uuid::parse_str(v)
+        .ok()
+        .filter(|u| u.get_version_num() == 4)
+        .ok_or(Error::Invalid)
+}
+fn name(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 96
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+fn get(st: &AppState, pid: &str) -> Result<(project::SpeechProject, u64)> {
+    if !project::is_pid(pid) {
+        return Err(Error::Invalid);
+    }
+    storage::load_with_revision(&st.workspace, pid).map_err(|_| Error::Missing)
+}
+fn revision(st: &AppState, pid: &str, expected: u64) -> Result<project::SpeechProject> {
+    let (p, rev) = get(st, pid)?;
+    if rev != expected {
+        return Err(Error::Conflict);
+    }
+    Ok(p)
+}
+fn unavailable(reason: &str) -> Error {
+    Error::Sample(reason.into())
+}
+fn validate(p: &project::SpeechProject, t: &Target, line: bool) -> Result<Value> {
+    use Mode::*;
+    let block = matches!(
+        t.mode,
+        Style | Role | Cue | Line | LinePrivate | Blind | PairedStyle | RestoredHistory | Evidence
+    );
+    let chapter = matches!(t.mode, Scenes | Cue | Batch);
+    let take = matches!(t.mode, Blind | RestoredHistory | Evidence);
+    let profile = matches!(t.mode, Line | LinePrivate);
+    if block != t.bid.is_some()
+        || chapter != t.chapter.is_some()
+        || take != t.take.is_some()
+        || profile != t.profile.is_some()
+        || (t.mode == Batch) != t.selected_ids.is_some()
+        || t.bid.iter().chain(&t.chapter).any(|s| !name(s))
+        || t.take == Some(0)
+    {
+        return Err(Error::Invalid);
+    }
+    if profile && (!line || !matches!(t.profile.as_deref(), Some("ru@1" | "zh@1"))) {
+        return Err(if line { Error::Invalid } else { Error::Missing });
+    }
+    let chapter = t
+        .chapter
+        .as_ref()
+        .map(|id| {
+            p.chapters
+                .iter()
+                .find(|ch| &ch.id == id)
+                .ok_or(Error::Missing)
+        })
+        .transpose()?;
+    let b = t
+        .bid
+        .as_ref()
+        .map(|id| {
+            p.blocks()
+                .find(|b| &b.id == id && !b.hidden)
+                .ok_or(Error::Missing)
+        })
+        .transpose()?;
+    if let (Some(ch), Some(b)) = (chapter, b) {
+        if !ch.blocks.iter().any(|x| x.id == b.id) {
+            return Err(Error::Missing);
+        }
+    }
+    if let Some(ids) = &t.selected_ids {
+        let ch = chapter.ok_or(Error::Invalid)?;
+        let mut unique = std::collections::HashSet::new();
+        if ids.is_empty() || ids.len() > 32 || ids.iter().any(|x| !name(x) || !unique.insert(x)) {
+            return Err(Error::Invalid);
+        }
+        if ids
+            .iter()
+            .any(|id| !ch.blocks.iter().any(|b| &b.id == id && !b.hidden))
+        {
+            return Err(Error::Missing);
+        }
+    }
+    if let Some(b) = b {
+        if crate::engines::is_cloud(p.engine_of(b))
+            && !matches!(t.mode, Role | Cue | Blind | Evidence)
+        {
+            return Err(unavailable("unsupported_mode"));
+        }
+        if let Some(n) = t.take {
+            let candidate = b.takes.iter().find(|x| x.n == n).ok_or(Error::Missing)?;
+            if b.approved_take.or(b.active).is_none_or(|prior| prior == n)
+                || !crate::speech::acting::managed(p, &b.id, candidate)
+                || !super::super::director_review::performance_qc(candidate)
+            {
+                return Err(unavailable("comparison_unavailable"));
+            }
+        }
+        if t.mode == Line {
+            let perf = p
+                .performance
+                .as_ref()
+                .ok_or_else(|| unavailable("line_retention_required"))?;
+            let binding = perf
+                .bindings
+                .iter()
+                .flatten()
+                .find(|x| x.block_id == b.id)
+                .ok_or_else(|| unavailable("line_retention_required"))?;
+            let r = binding
+                .sample
+                .as_ref()
+                .ok_or_else(|| unavailable("line_retention_required"))?;
+            if r.purpose != Purpose::Line
+                || !perf.samples.iter().flatten().any(|s| {
+                    s.id == r.id
+                        && s.purpose == Purpose::Line
+                        && s.consent
+                        && s.storage == Storage::Project
+                        && s.availability == Availability::Available
+                })
+            {
+                return Err(unavailable("line_retention_required"));
+            }
+            if binding.language_plan.as_ref().is_none_or(|lang| {
+                t.profile.as_deref()
+                    != Some(format!("{}@{}", lang.profile.id, lang.profile.version).as_str())
+            }) {
+                return Err(unavailable("missing_profile"));
+            }
+        }
+    }
+    let protected = b
+        .is_some_and(|b| b.review == "approved" || b.approved_take.is_some() || b.pinned.is_some());
+    Ok(
+        json!({"eligible":true,"protected":protected,"execution":"user_editor","writes_project":false}),
+    )
+}
+fn proposal_update(pid: &str) {
+    crate::app::events::publish(json!({"changed":"performance_requests","pid":pid}));
+}
+
+pub(crate) fn run(st: &AppState, op: &str, args: Value) -> std::result::Result<Value, String> {
+    if !available() {
+        return Err("acting_missing".into());
+    }
+    run_enabled(st, op, args, line::enabled()).map_err(|e| match e {
+        Error::Conflict => "acting_conflict".into(),
+        Error::Busy => "acting_busy".into(),
+        Error::Invalid => "acting_invalid".into(),
+        Error::Missing => "acting_missing".into(),
+        Error::Forbidden => "acting_forbidden".into(),
+        Error::Sample(code) => code,
+        Error::Unavailable(code) => code.into(),
+    })
+}
+fn run_enabled(st: &AppState, op: &str, args: Value, line_flag: bool) -> Result<Value> {
+    let decode = |_| Error::Invalid;
+    let map = &st.performance_requests.0;
+    match op {
+        "caps" => {
+            let a: Capabilities = serde_json::from_value(args).map_err(decode)?;
+            let p = revision(st, &a.pid, a.expected_revision)?;
+            let mut modes = vec![
+                Mode::Style,
+                Mode::Role,
+                Mode::Scenes,
+                Mode::Cue,
+                Mode::Batch,
+                Mode::Blind,
+                Mode::PairedStyle,
+                Mode::RestoredHistory,
+                Mode::Evidence,
+            ];
+            if line_flag {
+                modes.extend([Mode::Line, Mode::LinePrivate]);
+            }
+            let block = a
+                .bid
+                .as_ref()
+                .map(|id| {
+                    p.blocks()
+                        .find(|b| &b.id == id && !b.hidden)
+                        .ok_or(Error::Missing)
+                })
+                .transpose()?;
+            Ok(
+                json!({"revision":a.expected_revision,"modes":modes,"block_exists":block.map(|_|true),
+                 "voice_conversion":"unavailable","source_assets":"not_shared","execution":"user_editor"}),
+            )
+        }
+        "preview" => {
+            let a: Preview = serde_json::from_value(args).map_err(decode)?;
+            let p = revision(st, &a.pid, a.expected_revision)?;
+            let mut out = validate(&p, &a.target, line_flag)?;
+            if a.target.mode == Mode::Batch {
+                // Use the actual chapter planner with no audition authority or
+                // candidate checksum assertion. "Ready" is intentionally not
+                // available until a person reviews generated goals in GUI.
+                let view = crate::speech::chapter_batch::review(
+                    &st.workspace,
+                    &a.pid,
+                    a.target.chapter.as_deref().ok_or(Error::Invalid)?,
+                    a.expected_revision,
+                    a.target.selected_ids.as_deref().ok_or(Error::Invalid)?,
+                    None,
+                    &Default::default(),
+                    |_| None,
+                )
+                .map_err(|_| unavailable("chapter_review_required"))?;
+                out["rows"] = json!(view.rows);
+            }
+            if a.target.mode == Mode::Scenes {
+                let chapter = a.target.chapter.as_deref().ok_or(Error::Invalid)?;
+                let scenes = p
+                    .performance
+                    .iter()
+                    .flat_map(|x| x.scenes.iter().flatten())
+                    .filter(|s| s.chapter == chapter)
+                    .cloned()
+                    .collect::<Vec<_>>();
+                let (rev, view) = crate::speech::scene_persistence::preview(
+                    &st.workspace,
+                    &a.pid,
+                    chapter,
+                    &scenes,
+                )
+                .map_err(|_| unavailable("chapter_review_required"))?;
+                if rev != a.expected_revision {
+                    return Err(Error::Conflict);
+                }
+                // Raw scene rows include context/intent; emit only the count.
+                out["scene_rows"] = json!(json!(view)["rows"].as_array().map_or(0, Vec::len));
+            }
+            Ok(out)
+        }
+        "submit" => {
+            let a: Apply = serde_json::from_value(args).map_err(decode)?;
+            let request = id(&a.request_id)?;
+            let (p, rev) = get(st, &a.pid)?;
+            let mut all = map.lock().map_err(|_| Error::Busy)?;
+            all.retain(|_, x| x.at.elapsed() < TOMBSTONE);
+            for x in all.values_mut() {
+                x.refresh((a.pid == x.project).then_some(rev));
+            }
+            if let Some(x) = all
+                .values()
+                .find(|x| x.project == a.pid && x.request == request)
+            {
+                return if x.revision == a.expected_revision && x.target == a.target {
+                    Ok(x.status())
+                } else {
+                    Err(Error::Conflict)
+                };
+            }
+            if rev != a.expected_revision {
+                return Err(Error::Conflict);
+            }
+            validate(&p, &a.target, line_flag)?;
+            if all.len() >= LIMIT
+                || all
+                    .values()
+                    .filter(|x| x.phase == Phase::AwaitingUser)
+                    .count()
+                    >= ACTIVE
+            {
+                return Err(Error::Busy);
+            }
+            let x = Entry {
+                project: a.pid.clone(),
+                revision: rev,
+                request,
+                id: Uuid::new_v4(),
+                target: a.target,
+                at: Instant::now(),
+                phase: Phase::AwaitingUser,
+                editor: None,
+            };
+            let out = x.status();
+            all.insert(x.id, x);
+            drop(all);
+            proposal_update(&a.pid);
+            Ok(out)
+        }
+        "status" | "cancel" => {
+            let a: StatusRequest = serde_json::from_value(args).map_err(decode)?;
+            let rev = get(st, &a.pid)?.1;
+            let mut all = map.lock().map_err(|_| Error::Busy)?;
+            let x = all
+                .get_mut(&id(&a.proposal_id)?)
+                .filter(|x| x.project == a.pid)
+                .ok_or(Error::Missing)?;
+            x.refresh(Some(rev));
+            if op == "cancel" && x.phase == Phase::AwaitingUser {
+                x.phase = Phase::Cancelled;
+                x.editor = None;
+            }
+            Ok(x.status())
+        }
+        _ => Err(Error::Missing),
+    }
+}
+pub(super) fn person(st: &AppState, e: &Editor, s: &Scope, op: &str, v: &Value) -> Result<Value> {
+    let p = revision(st, &s.pid, s.expected_revision)?;
+    e.check()?;
+    let mut all = st.performance_requests.0.lock().map_err(|_| Error::Busy)?;
+    all.retain(|_, x| x.at.elapsed() < TOMBSTONE);
+    if op == "agent/list" {
+        let mut rows = Vec::new();
+        for x in all.values_mut().filter(|x| x.project == s.pid) {
+            x.refresh(Some(s.expected_revision));
+            if x.phase != Phase::AwaitingUser
+                || x.editor.as_ref().is_some_and(|(k, _)| *k != e.scope_key)
+                || validate(&p, &x.target, e.line_enabled).is_err()
+            {
+                continue;
+            }
+            x.editor = Some((e.scope_key, e.closed.clone()));
+            rows.push(x.view());
+        }
+        rows.sort_by(|a, b| a["proposal_id"].as_str().cmp(&b["proposal_id"].as_str()));
+        return Ok(json!({"requests":rows}));
+    }
+    let choice = field(v, "decision")?;
+    let x = all
+        .get_mut(&id(field(v, "proposal_id")?)?)
+        .filter(|x| x.project == s.pid)
+        .ok_or(Error::Missing)?;
+    x.refresh(Some(s.expected_revision));
+    if x.phase != Phase::AwaitingUser || x.editor.as_ref().is_none_or(|(k, _)| *k != e.scope_key) {
+        return Err(Error::Conflict);
+    }
+    let result = match choice {
+        "open" => {
+            validate(&p, &x.target, e.line_enabled)?;
+            x.phase = Phase::Opened;
+            x.view()
+        }
+        "decline" => {
+            x.phase = Phase::Declined;
+            Value::Null
+        }
+        _ => return Err(Error::Invalid),
+    };
+    x.editor = None;
+    Ok(json!({"status":x.phase.label(),"request":result}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[tokio::test]
+    async fn proposal_lifecycle_is_scoped_to_revision_editor_and_unguessable_receipt() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = AppState::new(dir.path());
+        let p = project::from_text("Synthetic", "Private test text.", "A");
+        let pid = Uuid::new_v4().simple().to_string();
+        storage::save(&st.workspace, &pid, &p).unwrap();
+        let rev = get(&st, &pid).unwrap().1;
+        let bid = &p.chapters[0].blocks[0].id;
+        let mut args = json!({"pid":pid,"expected_revision":rev,"request_id":Uuid::new_v4().to_string(),"target":{"mode":"style","bid":bid}});
+        let out = run_enabled(&st, "submit", args.clone(), false).unwrap();
+        assert_eq!(out["status"], "awaiting_user");
+        assert_eq!(
+            out,
+            run_enabled(&st, "submit", args.clone(), false).unwrap()
+        );
+        args["target"]["mode"] = json!("role");
+        assert!(matches!(
+            run_enabled(&st, "submit", args.clone(), false),
+            Err(Error::Conflict)
+        ));
+        let a = Editor::new(Capture::new(), false);
+        let b = Editor::new(Capture::new(), false);
+        let scope = Scope {
+            pid: pid.clone(),
+            expected_revision: rev,
+            owner: a.nonce,
+        };
+        let agent = |op: &str| {
+            run_enabled(
+                &st,
+                op,
+                json!({"pid":pid,"proposal_id":out["proposal_id"]}),
+                false,
+            )
+        };
+        let picked = person(&st, &a, &scope, "agent/list", &json!({})).unwrap();
+        assert_eq!(picked["requests"][0]["bid"], *bid);
+        assert!(!picked.to_string().contains("Private test text"));
+        assert_eq!(
+            person(&st, &b, &scope, "agent/list", &json!({})).unwrap()["requests"],
+            json!([])
+        );
+        let reply = json!({"proposal_id":out["proposal_id"],"decision":"open"});
+        assert!(person(&st, &b, &scope, "agent/respond", &reply).is_err());
+        assert_eq!(
+            person(&st, &a, &scope, "agent/respond", &reply).unwrap()["status"],
+            "opened"
+        );
+        assert_eq!(agent("cancel").unwrap()["status"], "opened");
+        assert!(person(&st, &a, &scope, "agent/respond", &reply).is_err());
+        assert!(st.jobs.list(None).await.is_empty());
+        assert_eq!(get(&st, &pid).unwrap().1, rev);
+        args["request_id"] = json!(Uuid::new_v4().to_string());
+        let next = run_enabled(&st, "submit", args.clone(), false).unwrap();
+        let mut newer = p;
+        newer.name = "Edited".into();
+        storage::save(&st.workspace, &pid, &newer).unwrap();
+        assert_eq!(
+            run_enabled(
+                &st,
+                "status",
+                json!({"pid":pid,"proposal_id":next["proposal_id"]}),
+                false
+            )
+            .unwrap()["status"],
+            "stale"
+        );
+        assert!(person(&st, &a, &scope, "agent/list", &json!({})).is_err());
+    }
+
+    #[tokio::test]
+    async fn real_router_routes_handoff_but_denies_agent_header_and_foreign_owner() {
+        use axum::{
+            body::{to_bytes, Body},
+            http::Request,
+        };
+        use tower::ServiceExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let st = AppState::new(tmp.path());
+        let p = project::from_text("Book", "Synthetic.", "A");
+        let bid = &p.chapters[0].blocks[0].id;
+        let pid = Uuid::new_v4().simple().to_string();
+        storage::save(&st.workspace, &pid, &p).unwrap();
+        let rev = get(&st, &pid).unwrap().1;
+        let incoming = run_enabled(
+            &st,
+            "submit",
+            json!({"pid":pid,"expected_revision":rev,
+            "request_id":Uuid::new_v4().to_string(),"target":{"mode":"style","bid":bid}}),
+            false,
+        )
+        .unwrap();
+        let app = configured(false).with_state(st.clone());
+        let window = Uuid::new_v4().to_string();
+        let editor = Uuid::new_v4().to_string();
+        let req = |method: &str, tail: &str| {
+            Request::builder()
+                .method(method)
+                .uri(format!("/projects/{pid}/performance{tail}"))
+                .header("host", "localhost:8797")
+                .header("origin", "http://localhost:8797")
+                .header("x-speech-window", &window)
+                .header("x-acting-editor", &editor)
+                .header("content-type", "application/json")
+        };
+        let response = app
+            .clone()
+            .oneshot(req("GET", "").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let v: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap();
+        let nonce = v["nonce"].as_str().unwrap();
+        let base = json!({"expected_revision":rev,"request_id":Uuid::new_v4().to_string()});
+        let post = |tail: &str| req("POST", tail).header("x-acting-nonce", nonce);
+        let r = app
+            .clone()
+            .oneshot(
+                post("/agent/list")
+                    .header("x-speech-agent", "1")
+                    .body(Body::from(base.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::FORBIDDEN);
+        let r = app
+            .clone()
+            .oneshot(
+                post("/agent/list")
+                    .body(Body::from(base.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::OK);
+        let v: Value =
+            serde_json::from_slice(&to_bytes(r.into_body(), 65536).await.unwrap()).unwrap();
+        assert_eq!(v["requests"][0]["proposal_id"], incoming["proposal_id"]);
+        let mut body = base;
+        body["decision"] = json!("decline");
+        body["proposal_id"] = incoming["proposal_id"].clone();
+        let r = app
+            .clone()
+            .oneshot(
+                post("/agent/respond")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::OK);
+        let r = app
+            .oneshot(
+                post("/agent/respond")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::OK); // identical idempotent reply, never another decision
+        assert_eq!(
+            run_enabled(
+                &st,
+                "status",
+                json!({"pid":pid,"proposal_id":incoming["proposal_id"]}),
+                false
+            )
+            .unwrap()["status"],
+            "declined"
+        );
+        assert!(st.jobs.list(None).await.is_empty());
+        assert_eq!(get(&st, &pid).unwrap().1, rev);
+    }
+
+    #[test]
+    fn selectors_never_admit_private_data_or_mint_acting_authority() {
+        for extra in [
+            "wav",
+            "transcript",
+            "consent",
+            "confirmed",
+            "nonce",
+            "job_id",
+        ] {
+            let mut body = json!({"mode":"line_private","bid":"target","profile":"ru@1"});
+            body[extra] = json!(true);
+            assert!(serde_json::from_value::<Target>(body).is_err(), "{extra}");
+        }
+        let mut p = project::from_text("Book", "Synthetic.", "A");
+        let b = p.chapters[0].blocks[0].id.clone();
+        let target =
+            |mode| serde_json::from_value(json!({"mode":mode,"bid":b,"profile":"ru@1"})).unwrap();
+        assert!(
+            matches!(validate(&p,&target("line"),true),Err(Error::Sample(code)) if code=="line_retention_required")
+        );
+        assert!(matches!(
+            validate(&p, &target("line_private"), false),
+            Err(Error::Missing)
+        ));
+        p.settings.engine = "openrouter".into();
+        assert!(
+            matches!(validate(&p,&target("line_private"),true),Err(Error::Sample(code)) if code=="unsupported_mode")
+        );
+    }
+}

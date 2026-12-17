@@ -23,7 +23,10 @@ pub(super) struct Reply {
 /// Builds the route's request and calls it inside the process. A page instead of an answer means the route is not
 /// there.
 pub(super) async fn respond(call: Call) -> Result<Response, String> {
-    let api = studio_api()?;
+    dispatch_to(studio_api()?,call).await
+}
+
+pub(super) async fn dispatch_to(api: Router,call: Call)->Result<Response,String>{
     let asked = format!("{} {}", call.method, call.path);
     let mut builder = Request::builder()
         .method(call.method)
@@ -36,7 +39,7 @@ pub(super) async fn respond(call: Call) -> Result<Response, String> {
             builder = builder.header(header::AUTHORIZATION, format!("Bearer {token}"));
         }
     }
-    let request = match call.payload {
+    let mut request = match call.payload {
         Payload::None | Payload::Stream { body: None, .. } => builder.body(Body::empty()),
         Payload::Window { command, .. } => return Err(format!("{command} is a command of the studio's window, not a route")),
         Payload::Json(body) | Payload::Stream { body: Some(body), .. } => builder.header(header::CONTENT_TYPE, "application/json").body(Body::from(body.to_string())),
@@ -59,6 +62,7 @@ pub(super) async fn respond(call: Call) -> Result<Response, String> {
         }
     }
     .map_err(|error| error.to_string())?;
+    request.extensions_mut().insert(McpCall);
     // `Router::oneshot` answers every request: its error type is `Infallible`, so there is no failure to map.
     let response = match api.oneshot(request).await {
         Ok(response) => response,
@@ -67,7 +71,43 @@ pub(super) async fn respond(call: Call) -> Result<Response, String> {
     if mime_of(&response).starts_with("text/html") {
         return Err(format!("The studio has no route {asked}: its page answered instead."));
     }
+    // Some legacy mutations and imports return a nested whole project,
+    // not just project_get. Project every JSON reply here, before any tool
+    // journal, detailed answer, bridge summary or downstream tool sees it.
+    if mime_of(&response).starts_with("application/json") {
+        let (mut parts, body) = response.into_parts();
+        let bytes=axum::body::to_bytes(body,REPLY_LIMIT).await.map_err(|e|e.to_string())?;
+        if let Ok(mut v)=serde_json::from_slice::<Value>(&bytes) {
+            if redact_acting_projects(&mut v) {
+                parts.headers.remove(header::CONTENT_LENGTH);
+                return Ok(Response::from_parts(parts,Body::from(v.to_string())));
+            }
+        }
+        return Ok(Response::from_parts(parts,Body::from(bytes)));
+    }
     Ok(response)
+}
+
+fn redact_acting_projects(v:&mut Value)->bool {
+    match v {
+        Value::Object(o)=>{
+            let mut changed=false;
+            if o.get("kind").and_then(Value::as_str)==Some(crate::speech::KIND)
+                && o.get("chapters").is_some_and(Value::is_array) && o.contains_key("settings") {
+                for k in ["performance","reading_revisions","readingRevisions"] {
+                    changed |= o.remove(k).is_some();
+                }
+            }
+            for x in o.values_mut(){changed |= redact_acting_projects(x);}
+            changed
+        }
+        Value::Array(xs)=>{
+            let mut changed=false;
+            for x in xs{changed |= redact_acting_projects(x);}
+            changed
+        }
+        _=>false
+    }
 }
 
 pub(super) fn mime_of(response: &Response) -> String {
