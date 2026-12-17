@@ -1,5 +1,26 @@
 [
   {
+    "id": "speech-studio-0-6-1-preview-9",
+    "date": "2026-12-17",
+    "release": "https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.9",
+    "title": {
+      "en": "Speech Studio 0.6.1-preview.9",
+      "ru": "Speech Studio 0.6.1-preview.9",
+      "es": "Speech Studio 0.6.1-preview.9",
+      "fr": "Speech Studio 0.6.1-preview.9",
+      "pt": "Speech Studio 0.6.1-preview.9",
+      "zh": "Speech Studio 0.6.1-preview.9"
+    },
+    "body": {
+      "en": "The optional acting tools add delivery and pause comparisons. The hard-phrase test adds Russian and Mandarin practice, and the quality report can show saved recognition differences. Stress, tones, accent and delivery still need listening; nothing is approved automatically.",
+      "ru": "В экспериментальном актёрском режиме можно сравнивать подачу и паузы. Тест трудных фраз дополнен упражнениями на русском и путунхуа, а отчёт может показать сохранённые расхождения распознавания. Ударения, тоны, акцент и подачу проверяйте на слух. Дубли не утверждаются автоматически.",
+      "es": "Las herramientas de interpretación opcionales permiten comparar la interpretación y las pausas. La prueba de frases difíciles añade ejercicios en ruso y mandarín, y el informe puede mostrar las diferencias guardadas por el reconocimiento. Comprueba el acento, la acentuación, los tonos y la interpretación escuchando. Las tomas no se aprueban automáticamente.",
+      "fr": "Les outils de jeu vocal facultatifs permettent de comparer le jeu et les pauses. Le test de phrases difficiles ajoute des exercices en russe et en mandarin, et le rapport peut afficher les écarts de reconnaissance enregistrés. L’accentuation, les tons, l’accent et le jeu restent à vérifier à l’écoute. Aucune prise n’est approuvée automatiquement.",
+      "pt": "As ferramentas opcionais permitem comparar a interpretação e as pausas. O teste de frases difíceis inclui exercícios em russo e mandarim, e o relatório pode mostrar diferenças guardadas pelo reconhecimento. A acentuação, os tons, o sotaque e a interpretação continuam a exigir escuta. Nenhuma tomada é aprovada automaticamente.",
+      "zh": "可选的表演工具支持比较表达方式和停顿。难句测试新增俄语和普通话练习，质检报告可显示已保存的识别差异。重音、声调、口音和表达方式仍需试听判断，录音不会自动获批。"
+    }
+  },
+  {
     "id": "speech-studio-0-6-1-preview-8",
     "date": "2026-12-17",
     "release": "https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.8",

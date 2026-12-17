@@ -8,7 +8,7 @@
 
 [![License](https://img.shields.io/github/license/timoncool/speech-studio?style=flat-square)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/timoncool/speech-studio?style=flat-square)](https://github.com/timoncool/speech-studio/stargazers)
-[![Выпуск для Windows](https://img.shields.io/github/v/release/alexeydott/speech-studio?include_prereleases&label=Windows%20fork&style=flat-square)](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.8)
+[![Выпуск для Windows](https://img.shields.io/github/v/release/alexeydott/speech-studio?include_prereleases&label=Windows%20fork&style=flat-square)](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.9)
 [![Upstream release](https://img.shields.io/github/v/release/timoncool/speech-studio?include_prereleases&label=upstream%20release&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Upstream downloads](https://img.shields.io/github/downloads/timoncool/speech-studio/total?label=upstream%20downloads&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Last commit](https://img.shields.io/github/last-commit/alexeydott/speech-studio?style=flat-square)](https://github.com/alexeydott/speech-studio/commits)
@@ -222,13 +222,15 @@ Live — голосовой разговор с ИИ-агентом: что вы
 ## Быстрый старт
 
 <!-- fork-release:start -->
-**Предварительный выпуск форка для Windows: [v0.6.1-preview.8](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.8).** Актёрский редактор доступен как экспериментальный режим, который включается отдельно. Единый EXE для Windows содержит интерфейс и DLL среды выполнения; модели и движки скачиваются по мере необходимости.
+**Предварительный выпуск форка для Windows: [v0.6.1-preview.9](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.9).** Актёрский редактор доступен как экспериментальный режим, который включается отдельно. Единый EXE для Windows содержит интерфейс и DLL среды выполнения; модели и движки скачиваются по мере необходимости.
+
+Актёрский режим по-прежнему включается отдельно. Сравнение записанной подачи и пауз помогает прослушивать варианты, но не преобразует голос. В тесте трудных фраз появились упражнения на русском и путунхуа. Кнопка **Сверить распознанный текст** в отчёте показывает сохранённые различия, не проверяя и не утверждая дубль заново.
 
 1. Запустите автономный `speech-studio.exe` в доступной для записи папке с установленным Microsoft Edge WebView2 Runtime или воспользуйтесь установщиком NSIS. Если выбрали портативный ZIP, распакуйте его целиком.
 2. Перед обновлением сохраните резервную копию данных и закройте Speech Studio. Установите новую версию в ту же папку, чтобы сохранить существующие данные. При первом запуске выберите, какие модели и движки скачать.
 3. Вставьте текст и нажмите **Создать** или откройте **Listening** и перетащите запись.
 
-[Выпуск для Windows](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.8) · [Канал обновлений Windows](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [Сборка из исходников](desktop/src-tauri/STAGING.md)
+[Выпуск для Windows](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.9) · [Канал обновлений Windows](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [Сборка из исходников](desktop/src-tauri/STAGING.md)
 <!-- fork-release:end -->
 
 ## Экспериментальные инструменты актёрской подачи

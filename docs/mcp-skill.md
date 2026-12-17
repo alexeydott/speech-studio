@@ -228,7 +228,7 @@ check. Do not call an undocumented route, reuse a comparison token as editor
 authority, or infer readiness from an `opened` proposal. The agent does not
 receive the prosody observations or the optional temporary audio copy. Preparing
 or playing that copy is a person-only action, not an MCP tool or audio resource.
-See the [six-language review guide](acting-prosody.md).
+See the [six-language review guide](acting-prosody.md). In the Windows preview, the quality report's **Compare recognized text** is a local view of differences already saved by recognition. It does not authorize a fresh check or adoption, or establish stress, tones, accent or delivery.
 
 When the operator wants to compare two recordings of the same words to capture
 pace and pauses, open the delivery tools with a `style` or `line_private`

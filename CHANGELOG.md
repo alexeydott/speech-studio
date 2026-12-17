@@ -6,10 +6,21 @@ release notes on GitHub are taken from the release's section.
 
 ## Unreleased
 
+## 0.6.1-preview.9 — 2026-12-17
+
 ### Added
 
 - **Hard-phrase engine test** keeps its default Russian list and now offers a short listening check for pauses and sentence stress, plus Russian and Mandarin delivery practice. It explains how to choose a compatible recognizer for Mandarin without switching settings automatically, and separates the word check from audio warnings and manual approvals. Pronunciation, pauses and delivery still need listening.
 - **Compare recognized text** in the quality report shows saved substitutions even in current takes that passed the ordinary word check. It is an optional listening aid and does not run new checks or change a take's result.
+
+- **Experimental acting tools** remain off by default. Enable the mode under **Settings → Language & sounds** and restart. Compare measured delivery with a neutral reading or review pauses and emphasis on a checked Russian or Mandarin line. These are opt-in listening tools, not voice conversion; saving a style, trying a line, or preferring a preview never approves a take.
+- **Director listening aids** show measured pause and intonation observations after a comparison is revealed. A supported quiet gap can be heard in temporary original and shortened previews of the same saved recording; they never overwrite the take.
+- **Voice reference recognition** offers a compatible installed recognizer with an explicit choice or Auto. It shows the recognizer actually used and does not download a model or silently fall back.
+
+### Fixed
+
+- **Long projects** keep text reordering focused on nearby rows. A stale drop target cancels the move without saving it.
+- **Saved recognition differences** stay unavailable during an unresolved project refresh or reconnection, including when reading the project fails. Reopening the project can restore the comparison.
 
 ## 0.6.1-preview.8 — 2026-12-17
 
