@@ -148,11 +148,25 @@ fn source(st: &AppState, s: &Scope, bid: &str, profile: &str) -> Result<Source, 
 
 #[derive(Default)]
 pub(super) struct Workspace {
+    analysis: std::sync::Weak<()>,
     assets: std::collections::HashMap<String, String>,
     pub(super) target: Option<(u64, String, TextRevision)>,
     pub(super) draft: Option<(String, String)>,
     review: Option<Review>,
     pub(super) pending: Option<String>,
+}
+
+// Held by the blocking preflight and then the queued closure. A cancelled
+// request or a dropped queued job releases the permit without another callback.
+impl Workspace {
+    fn admit(&mut self) -> Result<Arc<()>, Error> {
+        if self.analysis.upgrade().is_some() {
+            return Err(Error::Busy);
+        }
+        let permit = Arc::new(());
+        self.analysis = Arc::downgrade(&permit);
+        Ok(permit)
+    }
 }
 
 pub(super) fn reading(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<Value, Error> {
@@ -315,16 +329,21 @@ fn audio(
                 && d.target.as_deref() == Some(bid)
         })
         .ok_or(Error::Conflict)?;
-    let wav = match d.sample.storage {
-        Storage::Project => d.wav.clone(),
+    // Capture confirmation takes the capture lock before the draft lock.
+    // Release the draft before looking up session audio in that same capture.
+    let sample = d.sample.clone();
+    let project = (sample.storage == Storage::Project).then(|| d.wav.clone());
+    drop(draft);
+    let wav = match sample.storage {
+        Storage::Project => project.ok_or(Error::Conflict)?,
         Storage::Session => e
             .capture
-            .listen(s, d.sample.asset_id.as_deref().ok_or(Error::Conflict)?)
+            .listen(s, sample.asset_id.as_deref().ok_or(Error::Conflict)?)
             .map_err(sample)?,
         Storage::Parameters => return Err(Error::Invalid),
     };
-    storage::check_wav(&d.sample, &wav).map_err(|_| Error::Conflict)?;
-    Ok((d.sample.clone(), wav))
+    storage::check_wav(&sample, &wav).map_err(|_| Error::Conflict)?;
+    Ok((sample, wav))
 }
 
 pub(super) async fn analyze(
@@ -340,9 +359,11 @@ pub(super) async fn analyze(
     let check_st = st.clone();
     let check_s = s.clone();
     let check_e = e.clone();
-    let (src, sample, pcm, code, token) = blocking(move || {
+    let (src, sample, code, token, permit) = blocking(move || {
+        check_e.check()?;
+        let permit = check_e.line.lock().map_err(|_| Error::Busy)?.admit()?;
         let src = source(&check_st, &check_s, &bid, &profile)?;
-        let (sample, wav) = audio(&check_st, &check_e, &check_s, &bid, &id, retained)?;
+        let (sample, _) = audio(&check_st, &check_e, &check_s, &bid, &id, retained)?;
         if sample.reading.as_ref() != Some(&src.seed.reading.selected) || !sample.consent {
             return Err(Error::Conflict);
         }
@@ -358,8 +379,6 @@ pub(super) async fn analyze(
         }
         let paths = api::paths(&check_st);
         render::check_recognizer(&paths.repo_root, &paths.models_root, &code)?;
-        let a = &sample.audio;
-        let pcm = clip(&wav, a, a.from, a.to)?;
         let token = sid();
         let _guard = check_e.live()?;
         let mut state = check_e.line.lock().map_err(|_| Error::Busy)?;
@@ -373,12 +392,13 @@ pub(super) async fn analyze(
         }
         state.review = None;
         state.pending = Some(token.clone());
-        Ok((src, sample, pcm, code, token))
+        Ok((src, sample, code, token, permit))
     })
     .await?;
     let meta = jobs::JobMeta::new(jobs::JobKind::Analyze, Some(&s.pid));
     let state = st.clone();
     let run: jobs::JobFn = Box::new(move |_| {
+        let _permit = permit;
         let active = || {
             jobs::check_cancelled()?;
             e.check().map_err(|_| "acting_conflict")?;
@@ -389,6 +409,18 @@ pub(super) async fn analyze(
         };
         active()?;
         current(&state, &s).map_err(|_| "acting_conflict")?;
+        // No PCM or path in queued state. Re-read under current authority at
+        // execution, even when the file changed without a revision update.
+        let pcm = {
+            let (checked, wav) = audio(&state, &e, &s, &src.block, &sample.id, retained)
+                .map_err(|_| "acting_conflict")?;
+            if checked != sample {
+                return Err("acting_conflict".into());
+            }
+            let a = &sample.audio;
+            clip(&wav, a, a.from, a.to).map_err(|_| "acting_conflict")?
+        };
+        active()?;
         let dir = tempfile::tempdir().map_err(|_| "acting_store_failed")?;
         let path = dir.path().join("cut.wav");
         std::fs::write(&path, pcm).map_err(|_| "acting_store_failed")?;
@@ -789,6 +821,19 @@ mod tests {
     const FIRST: &str = "\u{41c}\u{430}\u{43c}\u{430}";
     const SECOND: &str = "\u{43c}\u{44b}\u{43b}\u{430}";
     const THIRD: &str = "\u{440}\u{430}\u{43c}\u{443}";
+
+    #[test]
+    fn one_queued_analysis_per_editor_released_even_before_start() {
+        let mut w = Workspace::default();
+        let permit = w.admit().unwrap();
+        let job: jobs::JobFn = Box::new(move |_| {
+            drop(permit);
+            Ok(json!({}))
+        });
+        assert!(matches!(w.admit(), Err(Error::Busy)));
+        drop(job);
+        assert!(w.admit().is_ok());
+    }
 
     // Real capture, projection, comparison, witness and persistence; only ASR
     // timings are synthetic. This is not a model-quality or listening test.
