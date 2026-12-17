@@ -743,6 +743,7 @@ fn preview_impl(
     let mut inherited = o.binding.clone();
     if reference_review.is_some() {
         inherited.reference_mode = Some(mode);
+        inherited.language_plan = Some(lang.clone());
     }
     inherited.style_rev = context.state.style.clone();
     if context.state.transition.is_some() && o.binding.style_rev.is_none() {
