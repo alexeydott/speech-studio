@@ -771,6 +771,31 @@ not implied; these trials do not enable automatic adoption.
    accepted_losses, variant:line and budget:1. The same K7 comparison and separate /accept rules
    apply. Missing models, unsupported profiles or ambiguous anchors cannot trigger another route.
 
+### Measuring delivery and suggesting pauses (local editor only)
+
+When /line/reading returns `styleMeasureEnabled:true`, the operator can review
+two distinct Session recordings of the same selected words, spoken by the same
+person: a neutral reading and the preferred delivery. POST /line/style-measure
+with `block`, `review`, `language:true`, `pronunciation:true`,
+`same_speaker:true`, and `role:"neutral"` for the first review. It responds with
+`status:"neutral_ready"`. Make and verify the second recording under the same editor
+scope and project revision before using `role:"demonstrated"`. The reply
+`{status:"measured",style,analysis}` is a draft for explicit preview and apply.
+It represents relative pace and pause classes, not recorded audio, absolute
+timestamps or the actor's pitch. It does not replace the assigned voice or approve a take.
+
+POST /line/rhythm-proposals with `block` and `style_rev` to request pause suggestions
+for a target line in the current editor. The server uses verified timing of a current
+neutral target take when available and returns either `{status:"ready",suggestions}`
+or `{status:"unavailable",suggestions:[],reason}`. A suggestion never modifies
+audio or project state. Preview the changes separately; the editor can add selected
+suggestions to the draft before any explicit apply. Do not reuse suggestions from
+another project revision, style choice, or target block.
+
+These are editor routes. Agents can propose opening an editor but cannot use it as
+a route to private recordings, substitute human attestations or apply/generate on a
+person's behalf. The agent does not receive the underlying recordings or timing data.
+
 ### Private session line audition (when advertised)
 
 GET P advertises `linePrivateAuditionEnabled:true` only for an implementation with

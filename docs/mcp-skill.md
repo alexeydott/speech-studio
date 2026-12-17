@@ -196,7 +196,7 @@ settings edits, audio, paths, consent or approval flags:
 
 | Mode | Required fields inside `target` besides `mode` |
 |---|---|
-| `style`, `role`, `paired_style` | `bid` |
+| `style`, `role`, `paired_style`, `reading` | `bid` |
 | `scenes` | `chapter` |
 | `cue` | `chapter`, `bid` in that chapter |
 | `line`, `line_private` | `bid`, explicit `profile:"ru@1"` or `"zh@1"` |
@@ -209,6 +209,15 @@ only if `line_private` was advertised. The person reviews the negation in the
 editor. Use `line` instead only for an already consented **Project**-retained
 eligible recording with the requested profile. Do not substitute private mode
 to salvage a retained-source approval or offer either as a voice conversion.
+
+When the operator wants to compare two recordings of the same words to capture
+pace and pauses, open the delivery tools with a `style` or `line_private`
+proposal only if the needed mode is advertised. The person records, listens to,
+and confirms both readings in the editor. A measured style and any suggested
+pauses are drafts, not edits or accepted takes. Do not equate `paired_style`
+with measuring recordings: it selects the paired style comparison workflow.
+There is no MCP call to collect recordings, calculate these measurements,
+confirm pronunciation, or choose a take for the person.
 
 On `acting_conflict`, reread the project and discuss changes before proposing
 again. `acting_missing` means the feature or target is unavailable in that
