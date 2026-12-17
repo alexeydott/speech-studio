@@ -12,6 +12,9 @@ pub(super) async fn run(op: &str, args: Value) -> Result<Value, String> {
         .await
         .map_err(|_| "acting_unavailable".to_owned())?
 }
+fn object(properties: Value, required: &[&str]) -> Value {
+    json!({"type":"object","properties":properties,"required":required,"additionalProperties":false})
+}
 fn target() -> Value {
     object(
         json!({
