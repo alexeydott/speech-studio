@@ -911,6 +911,11 @@ fn compare_project(
     Ok(response)
 }
 
+#[cfg(test)]
+pub(super) fn compare_neighbors_fixture(p:&SpeechPaths,pid:&str,bid:&str,n:u32)->Result<Value,String>{
+    compare_project(p,pid,bid,Compare{candidate_take:n,mode:ComparisonMode::Neighbors,baseline_chapter:None},false)
+}
+
 pub(super) fn performance_qc(t: &Take) -> bool {
     t.source == "acting_candidate" && !t.fit_over && t.cut.is_none() && t.flawed.is_empty()
         && t.qc.as_ref().is_some_and(|q| q.ok() && (t.alignment.is_none() || q.text_checked))

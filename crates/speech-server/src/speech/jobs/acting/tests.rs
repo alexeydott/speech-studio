@@ -1,5 +1,6 @@
 use super::*;
 use std::fs;
+pub(in crate::speech) mod target_quiet;
 
 struct Setup {
     _dir: tempfile::TempDir,

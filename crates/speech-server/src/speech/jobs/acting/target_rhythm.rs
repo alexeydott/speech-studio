@@ -103,8 +103,15 @@ pub(in crate::speech) fn pure_gap(
     let audible = |word: &[f32]| word.chunks_exact(slice).filter(|s| {
         s.iter().map(|&f| f64::from(f).powi(2)).sum::<f64>()/slice as f64>0.005f64.powi(2)
     }).take(2).count()>=2;
-    if !audible(samples.get(at(a)..gap.start)?)
-        || !audible(samples.get(gap.end..at(z))?)
+    let left=samples.get(at(a)..gap.start)?;
+    let right=samples.get(gap.end..at(z))?;
+    // A recognizer can absorb half a second of quiet into the preceding word
+    // and label only its final 200 ms a gap. Do not extend that partial interval.
+    // Require speech near *both* native edges as well as in each whole word.
+    let edge=slice*6;
+    if !audible(left) || !audible(right)
+        || !audible(&left[left.len().saturating_sub(edge)..])
+        || !audible(&right[..right.len().min(edge)])
         || !samples
             .get(gap.clone())?
             .iter()
@@ -420,6 +427,9 @@ mod tests {
         assert!(!check(&[("Мы",0.,0.1),("ждём",0.11,0.3),(",",0.31,0.41),("потом",0.55,0.7),("уйдём",0.71,0.9)]));
         let mut signal=dry(); signal[..SR as usize/4].fill(0.);signal[SR as usize/10]=0.3;
         assert!(pure_gap(&signal,SR,[[0.05,0.25],[0.4,0.75]]).is_none());
+        let mut swallowed=vec![0.12;SR as usize];
+        swallowed[SR as usize/5..SR as usize*4/5].fill(0.);
+        assert!(pure_gap(&swallowed,SR,[[0.02,0.60],[0.8,0.98]]).is_none());
     }
     #[test]
     fn target_quiet_inserts_only_zeros_and_proves_the_same_two_words_on_readback() {

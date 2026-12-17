@@ -41,6 +41,28 @@ pub(super) fn native(
     tts_host::synth_once(&engine, req)
 }
 
+fn relative_engine_speed(engine:&str,actual:f64,base:f64)->f64 {
+    if engine=="supertonic" { actual/base.max(1e-6) } else { 1. }
+}
+#[cfg(test)]
+mod speed_units {
+    use super::*;
+    #[test]
+    fn target_quiet_native_speed_is_relative_to_nondefault_block_speed_even_on_slowdown() {
+        for base in [1.05,1.2] {
+            for factor in [0.8,1.,1.25] {
+                let speed=relative_engine_speed("supertonic",base*factor,base);
+                assert!((speed-factor).abs()<1.0e-12);
+                let t=Take{native_speed:speed,native_speed_relative:true,..Default::default()};
+                assert!((t.repair_pace()-factor).abs()<1.0e-12);
+            }
+        }
+        assert_eq!(relative_engine_speed("qwen3-tts",1.2,1.05),1.);
+        let legacy=Take{native_speed:0.8,..Default::default()};
+        assert_eq!(legacy.repair_pace(),1.);
+    }
+}
+
 pub(super) fn synth(
     d: &Prepared,
     project: &SpeechProject,
@@ -139,7 +161,7 @@ pub(super) fn synth(
         fit_stretch: rate * fitted.stretch,
         fit_lead: fitted.lead,
         fit_over: fitted.over,
-        native_speed: if plan.engine=="supertonic" {speed/project.params_of(b).speed.max(1e-6)} else {1.},
+        native_speed: relative_engine_speed(&plan.engine,speed,project.params_of(b).speed),
         native_speed_relative: plan.engine=="supertonic",
         flawed: s.flawed.into_iter().map(str::to_owned).collect(),
         key: format!("audition:{}", plan.id),

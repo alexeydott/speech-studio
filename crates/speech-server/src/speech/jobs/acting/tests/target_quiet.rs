@@ -1,0 +1,101 @@
+//! Uses deterministic substitute PCM and time observations, but the actual
+//! scoped proposal, planner, file publication, A/B, re-open, approval and export.
+//! This is an engineering fixture, not a listening score or author recording.
+use super::*;
+use crate::audio::qc::Check;
+
+fn times(gap_ms:u32)->Vec<(String,f64,f64)>{
+    let off=f64::from(gap_ms)/1000.;
+    [("Я",0.02,0.15),("же",0.16,0.30),("сказал",0.32,0.6),("что",0.60+off,0.77+off),("вернусь",0.79+off,1.04+off)]
+        .map(|(w,a,z)|(w.into(),a,z)).to_vec()
+}
+fn target_pcm()->Vec<f32>{
+    let mut x=wave(0.3);
+    x[(SR*6/10) as usize..(SR*15/10) as usize].fill(0.);
+    x
+}
+pub(in crate::speech) fn seed(p:&SpeechPaths,pid:&str,proj:&mut SpeechProject)->String{
+    let mut b=proj.chapters[0].blocks[0].clone();
+    let bid=sp::new_id();b.id=bid.clone();b.text=TEXT.into();b.voice=Some("F5".into());b.engine=Some("supertonic".into());
+    let dir=takes_dir(p,pid);fs::create_dir_all(&dir).unwrap();let file=dir.join("rhythm-baseline.wav");
+    crate::audio::wavio::write_mono_f32(&file,&target_pcm(),SR).unwrap();
+    let digest=source::hash(&file).unwrap();let timed=times(900);
+    let qc=Check{passed:true,text_checked:true,timing_proof:crate::audio::qc::timing_proof(&digest,"ru",&timed),timed,..Default::default()};
+    proj.chapters[0].blocks.push(b);
+    let b=proj.blocks().find(|b|b.id==bid).unwrap();
+    let key=block_key(p,proj,b).unwrap();
+    let take=Take{n:1,file:"rhythm-baseline.wav".into(),duration:2.,fit_stretch:1.,native_speed:1.,voice:"F5".into(),
+        bytes:fs::metadata(file).unwrap().len(),source:"synth".into(),text:TEXT.into(),spoken:TEXT.into(),key,qc:Some(qc),..Default::default()};
+    let b=proj.block_mut(&bid).unwrap();b.takes.push(take);b.active=Some(1);
+    bid
+}
+
+pub(in crate::speech) fn roundtrip(p:&SpeechPaths,pid:&str,bid:&str,d:&Prepared) {
+    let want=d.rhythm.as_ref().unwrap().target_ms;
+    assert!(want>1220 && want<=1500,"fixture must expose the ordinary 1200 ms export clamp: {want}");
+    assert!(d.binding.pauses.as_ref().is_none_or(|xs|xs.is_empty()));
+    let mut r=request(d);r.performance.seed=Some(d.params.seed.to_string());
+    let before=storage::load(&p.workspace,pid).unwrap();
+    let old=block(&before,bid).unwrap().takes[0].clone();
+    for (hz,where_) in [(24000,0),(48000,1)] {
+        let clipped=render::synth(d,&before,block(&before,bid).unwrap(),|req|{
+            let mut samples=target_pcm(); samples[where_]=1.;
+            Ok(tts_host::Synth{samples,sr:hz,seed:req.params.seed,temperature:req.params.temperature,
+                defects:vec![],seconds:0.01,flawed:None})
+        });
+        assert!(clipped.is_err(),"a fade or resampler must never hide source clipping");
+    }
+    let old_sha=source::hash(&takes_dir(p,pid).join(&old.file)).unwrap();
+    let synth=|req:&tts_host::Request| {
+        assert_eq!(req.text,d.text);assert_eq!(req.preset,Some("F5"));assert!(req.ref_wav.is_none());
+        Ok(tts_host::Synth{samples:target_pcm(),sr:SR as i32,seed:req.params.seed,temperature:req.params.temperature,
+            defects:vec![],seconds:0.01,flawed:None})
+    };
+    let mut n=0;
+    let made=execute(p,pid,bid,d,&r,&d.plan.losses,synth,|_,_,_,_,_|{
+        let gap=if n==0{900}else{want};n+=1;
+        Ok(Check{passed:true,text_checked:true,timed:times(gap),..Default::default()})
+    }).unwrap();
+    assert_eq!(n,2);assert_eq!(made["style_quiet_result"]["finalQuietMs"],want);
+    let (saved,rev)=storage::load_with_revision(&p.workspace,pid).unwrap();
+    let b=block(&saved,bid).unwrap();assert_eq!((b.active,b.approved_take),(Some(1),None));assert_eq!(b.takes[0],old);
+    let t=b.takes.iter().find(|t|t.n==d.number).unwrap();let sound=takes_dir(p,pid).join(&t.file);
+    let retained=source::hash(&sound).unwrap();
+    assert!(target_rhythm::verified_output(&saved,b,t,&sound,true).unwrap().is_some());
+    assert!(target_rhythm::verified_output(&saved,b,t,&sound,false).unwrap().is_none());
+    let restored=attestation::reattest(p,pid,bid,rev,&d.plan.id,d.number,std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true))).unwrap();
+    let compared=crate::speech::director_review::compare_neighbors_fixture(p,pid,bid,d.number).unwrap();
+    let mut approval=first(&restored);approval.approved_take=Some(old.n);approval.selection=Selection::Approve;
+    approval.mode=Some(crate::performance::types::ComparisonMode::Neighbors);
+    approval.fingerprint=compared["fingerprint"].as_str().map(str::to_owned);
+    approval.comparison=compared["comparison"].as_str().map(str::to_owned);
+    let check=|proj:&SpeechProject,b:&Block,t:&Take,req:&Accept|crate::speech::director_review::verify_performance_pair(p,pid,proj,b,t,req);
+    let mut denied=approval.clone();denied.confirmed=false;
+    assert!(accept(p,pid,bid,&restored,&denied,check).is_err());
+    accept(p,pid,bid,&restored,&approval,check).unwrap();
+    let reopened=storage::load(&p.workspace,pid).unwrap();let b=block(&reopened,bid).unwrap();
+    let t=b.takes.iter().find(|t|t.n==d.number).unwrap();
+    assert_eq!((b.active,b.approved_take),(Some(t.n),Some(t.n)));
+    assert_eq!(b.takes[0],old);assert_eq!(source::hash(&sound).unwrap(),retained);
+    assert_eq!(source::hash(&takes_dir(p,pid).join(&old.file)).unwrap(),old_sha);
+    assert!(crate::speech::project::acting::binding(&reopened,b).and_then(|b|b.pauses.as_deref()).unwrap_or_default().is_empty());
+    assert!(target_rhythm::verified_output(&reopened,b,t,&sound,false).unwrap().is_some());
+    let mut other=t.clone();other.n+=10;
+    assert!(target_rhythm::verified_output(&reopened,b,&other,&sound,true).unwrap().is_none());
+    let mut relabel=t.clone();relabel.source="synth".into();
+    assert!(target_rhythm::verified_output(&reopened,b,&relabel,&sound,true).unwrap().is_none());
+    // Compare the actual subtitle positions and exported PCM against the reviewed gap.
+    let dir=tempfile::tempdir().unwrap();
+    let clip=voice_clip(&reopened,b,t,&sound,&dir.path().join("chapter.wav")).unwrap();
+    assert!((clip.words[3].1-clip.words[2].2-f64::from(want)/1000.).abs()<0.001);
+    let before_audio=|word:&(String,f64,f64)| (word.2*f64::from(SR)).round() as usize;
+    let gap_start=before_audio(&clip.words[2]);
+    let gap_end=(clip.words[3].1*f64::from(SR)).round() as usize;
+    assert!(clip.samples[gap_start..gap_end].iter().all(|v|v.abs()<0.0001));
+    let opts=ExportOpts{format:"wav".into(),chapter:None,per_block:true,part_minutes:None,per_chapter:false,stems:false,allow_duration:false,allow_unvoiced:false,quality:Default::default()};
+    let files=export_clips(p,pid,&reopened,&[b],&opts,dir.path(),&|_|{}).unwrap();
+    let exported=p.workspace.join(pid).join("exports").join(files["files"][0].as_str().unwrap());
+    let (wav,rate)=crate::audio::wavio::read_mono_f32(&exported).unwrap();
+    let longest=wav.split(|v|v.abs()>0.0001).map(|x|x.len()).max().unwrap_or_default();
+    assert!(longest as f64/f64::from(rate)>=f64::from(want)/1000.-0.002);
+}
