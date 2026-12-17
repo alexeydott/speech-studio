@@ -792,8 +792,8 @@ mod tests {
 
     // Real capture, projection, comparison, witness and persistence; only ASR
     // timings are synthetic. This is not a model-quality or listening test.
-    #[test]
-    fn reviewed_line_blocks_forged_timing_then_seals_only_explicit_project_retention() {
+    #[tokio::test]
+    async fn reviewed_line_blocks_forged_timing_then_seals_only_explicit_project_retention() {
         let dir = tempfile::tempdir().unwrap();
         let st = AppState::new(dir.path());
         let editor = Editor::new(Capture::new(), true);
