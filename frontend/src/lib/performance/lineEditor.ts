@@ -44,7 +44,18 @@ export interface LineCorrection {
   timings: { id: string; from: number; to: number }[];
   anchors: AnchorEdit[];
 }
+export type PrivateLinePlan = {
+  plan: Pick<PerformancePlan,"id" | "route" | "engine" | "voiceId" | "commands" | "losses">;
+  limitations: string[];
+  listenOnly: true;
+  canAudition: true;
+};
+export interface PrivateLineAudition {
+  preview(review: string, signal: AbortSignal): Promise<PrivateLinePlan>;
+  audition(preview: PrivateLinePlan, acceptedLosses: string[], signal: AbortSignal): Promise<Blob>;
+}
 export interface LineScope {
+  privateAudition?: PrivateLineAudition;
   voiceFingerprint: string;
   reading: LineReading;
   capture: CaptureDriver;

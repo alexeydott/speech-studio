@@ -114,6 +114,15 @@
     "compare": "Revérifier l’essai enregistré et comparer avec les prises voisines",
     "hint": "Un essai enregistré exige une nouvelle comparaison. La vérification ne valide pas la prise."
   },
+  "actingPrivate": {
+    "decodeUnavailable": "Le lecteur ne peut pas décoder le son FLAC reçu.",
+    "browserLifetime": "Le lecteur efface ce son après deux minutes ou à la fermeture de la revue.",
+    "lifetime": "Écoute privée uniquement. Le son est temporaire et disparaît si l’échantillon ou la session expire, change ou se ferme.",
+    "preview": "Prévisualiser l’essai privé de la réplique",
+    "render": "Générer un essai privé",
+    "audio": "Son de l’essai privé",
+    "session": "Une prise de session peut être vérifiée et, si possible, écoutée en privé. Elle ne peut pas devenir une prise enregistrée."
+  },
   "actingScenes": {
     "suggest": "Suggérer une action de jeu",
     "noSuggestion": "Aucune suggestion étayée pour cette réplique.",

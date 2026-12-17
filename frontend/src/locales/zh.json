@@ -114,6 +114,15 @@
     "compare": "重新检查已保存的试听并与相邻段落比较",
     "hint": "已保存的试听需要重新比较。重新检查不会批准录音。"
   },
+  "actingPrivate": {
+    "decodeUnavailable": "播放器无法解码收到的 FLAC 音频。",
+    "browserLifetime": "播放器会在两分钟后或退出审阅时清除此音频。",
+    "lifetime": "仅供私下试听。音频是临时的，样本或会话过期、更改或关闭后即失效。",
+    "preview": "预览私下试听方案",
+    "render": "生成私下试听",
+    "audio": "私下试听音频",
+    "session": "可检查会话录音，并在支持时私下试听，但不能保存为正式录音。"
+  },
   "actingScenes": {
     "suggest": "建议表演动作",
     "noSuggestion": "此台词没有可用建议。",

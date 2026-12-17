@@ -114,6 +114,15 @@
     "compare": "Verificar o teste salvo e comparar com as tomadas vizinhas",
     "hint": "O teste salvo exige nova comparação. Verificá-lo não aprova a tomada."
   },
+  "actingPrivate": {
+    "decodeUnavailable": "O reprodutor não conseguiu decodificar o áudio FLAC recebido.",
+    "browserLifetime": "O reprodutor limpa este áudio após dois minutos ou ao sair da revisão.",
+    "lifetime": "Apenas escuta privada. O áudio é temporário e some quando a amostra ou sessão expira, muda ou é fechada.",
+    "preview": "Prévia do teste privado da fala",
+    "render": "Gerar teste privado",
+    "audio": "Áudio do teste privado",
+    "session": "A gravação de sessão pode ser verificada e, se houver suporte, ouvida em privado. Não pode virar uma tomada salva."
+  },
   "actingScenes": {
     "suggest": "Sugerir uma ação interpretativa",
     "noSuggestion": "Não há sugestão fundamentada para esta fala.",

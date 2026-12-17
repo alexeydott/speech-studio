@@ -114,6 +114,15 @@
     "compare": "Volver a verificar la prueba guardada y compararla con las vecinas",
     "hint": "La prueba guardada requiere una comparación nueva. Verificarla no aprueba la toma."
   },
+  "actingPrivate": {
+    "decodeUnavailable": "El reproductor no pudo decodificar el audio FLAC recibido.",
+    "browserLifetime": "El reproductor borra este audio tras dos minutos o al salir de la revisión.",
+    "lifetime": "Solo escucha privada. El audio es temporal y se pierde al cambiar, cerrar o caducar la muestra o la sesión.",
+    "preview": "Previsualizar la prueba privada",
+    "render": "Generar prueba privada",
+    "audio": "Audio de la prueba privada",
+    "session": "La grabación de sesión se puede revisar y, si es compatible, escuchar en privado. No puede guardarse como toma."
+  },
   "actingScenes": {
     "suggest": "Sugerir una acción interpretativa",
     "noSuggestion": "No hay sugerencia válida para esta réplica.",

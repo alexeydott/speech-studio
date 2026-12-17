@@ -114,6 +114,15 @@
     "compare": "Recheck saved audition and compare with neighbors",
     "hint": "A saved audition needs a new comparison. Rechecking never approves a take."
   },
+  "actingPrivate": {
+    "decodeUnavailable": "This player could not decode the supplied FLAC audio.",
+    "browserLifetime": "The player clears this audio after two minutes or when you leave this review.",
+    "lifetime": "Private listening only. Audio is temporary and is lost when the sample or editor session expires, changes or closes.",
+    "preview": "Preview private line audition",
+    "render": "Generate private audition",
+    "audio": "Private audition audio",
+    "session": "A session recording can be checked and, when supported, auditioned privately. It cannot become a saved take."
+  },
   "actingScenes": {
     "suggest": "Suggest an acting action",
     "noSuggestion": "No supported suggestion for this line.",

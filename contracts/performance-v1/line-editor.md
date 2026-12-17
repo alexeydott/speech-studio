@@ -38,3 +38,12 @@ line plus the exact TextRevision. Do not switch it to style or register a voice.
 
 Rollback is to leave SPEECH_STUDIO_ACTING_LINE unset and omit ActingScope.openLine. Existing M1 style, paired auditions and
 project formats remain unchanged. Use only synthetic test fixtures.
+
+When GET explicitly includes linePrivateAuditionEnabled:true, a consented Session
+draft may offer a separate private preview after a current line review and explicit
+language and pronunciation confirmation. This is not a take. The client uses
+/line/audition/plan, /line/audition/start (variant=line, budget=1), and
+/line/audition/listen with the opaque result ID. It never calls /candidate,
+writes a project, offers Keep, or enters K7 for this sound. Project-intent drafts
+still use retention and reopen. The FLAC player never autoplays; it discards its
+local URL after two minutes or immediately on review/edit/scope changes or close.

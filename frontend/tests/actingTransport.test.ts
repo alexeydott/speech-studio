@@ -276,3 +276,46 @@ it("leaves a reattached take listen-only if its fresh comparison has no proof", 
   expect(request).toHaveBeenCalledTimes(2);
   expect(request.mock.calls[1][0]).toMatch(/\/reattest\/compare$/);
 });
+
+it("renders only a flagged private Session audition and fetches FLAC without publishing any take", async () => {
+  const request = vi.spyOn(globalThis,"fetch")
+    .mockResolvedValueOnce(json({reading:{reading:{id:"selected",rev:1,digest:"hash"},languages:{speechLang:{effective:"ru"}}},voiceFingerprint:"voice"}))
+    .mockResolvedValueOnce(json({assetId:"raw"})).mockResolvedValueOnce(json({sample_id:"draft"}))
+    .mockResolvedValueOnce(json({plan:{id:"private",route:"tts_line",engine:"higgs",voiceId:"voice",commands:[],losses:["loss"]},limitations:[],canAudition:true,listenOnly:true}))
+    .mockResolvedValueOnce(json({job_id:"local"})).mockResolvedValueOnce(new Response("flac",{headers:{"Content-Type":"audio/flac"}}));
+  vi.mocked(followJob).mockResolvedValueOnce({audition_id:"opaque",listen_only:true});
+  const signal = new AbortController().signal, refresh = vi.fn();
+  const line = await actingTransport.bind(initial,"b",dto,[],vi.fn(),refresh,false,true,true).openLine!("ru@1",signal);
+  const trial = line.privateAudition!;
+  await expect(trial.preview("review",signal)).rejects.toThrow();
+  await line.capture.stage({purpose:"line",reading:line.reading.reading,sampleLang:"ru",consent:true,storage:"session"},{block:"b",take:1});
+  await line.capture.saveSample("raw",[0,10],true);
+  const preview = await trial.preview("review",signal);
+  await expect(trial.audition({...preview},["loss"],signal)).rejects.toThrow();
+  await expect(trial.audition(preview,[],signal)).rejects.toThrow();
+  await expect(trial.audition(preview,["loss"],signal)).resolves.toMatchObject({type:"audio/flac",size:4});
+  const calls = request.mock.calls.map(([url,init]) => [String(url).split("/performance").at(-1),JSON.parse(String(init?.body))]);
+  expect(calls.slice(3)).toEqual([
+    ["/line/audition/plan",expect.objectContaining({block:"b",review:"review",language:true,pronunciation:true})],
+    ["/line/audition/start",expect.objectContaining({block:"b",plan_id:"private",accepted_losses:["loss"],variant:"line",budget:1})],
+    ["/line/audition/listen",expect.objectContaining({block:"b",audition_id:"opaque"})],
+  ]);
+  expect(refresh).not.toHaveBeenCalled();
+  expect(line.audition).toBeUndefined();
+});
+
+it("requires a distinct capability and disallows a Project draft from using private playback", async () => {
+  const m = vi.spyOn(globalThis,"fetch");
+  const reading = {reading:{reading:{id:"selected",rev:1,digest:"hash"},languages:{speechLang:{effective:"ru"}}},voiceFingerprint:"voice"};
+  m.mockResolvedValueOnce(json(reading)).mockResolvedValueOnce(json(reading))
+    .mockResolvedValueOnce(json({assetId:"raw"})).mockResolvedValueOnce(json({sample_id:"draft"}));
+  const signal = new AbortController().signal;
+  const base = actingTransport.bind(initial,"b",dto,[],vi.fn(),vi.fn(),false,true);
+  expect((await base.openLine!("ru@1",signal)).privateAudition).toBeUndefined();
+  const flagged = actingTransport.bind(initial,"b",dto,[],vi.fn(),vi.fn(),false,true,true);
+  const line = await flagged.openLine!("ru@1",signal);
+  await line.capture.stage({purpose:"line",reading:line.reading.reading,sampleLang:"ru",consent:true,storage:"project"},{block:"b",take:1});
+  await line.capture.saveSample("raw",[0,10],true);
+  await expect(line.privateAudition!.preview("review",signal)).rejects.toThrow();
+  expect(m).toHaveBeenCalledTimes(4);
+});

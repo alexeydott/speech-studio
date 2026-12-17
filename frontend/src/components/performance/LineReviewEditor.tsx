@@ -7,6 +7,7 @@ import { canPlanLine, checkLineReview, sameRevision, verifyAudioRange,
 import { fromSelection } from "../../lib/performance/ranges";
 import { byPerson, PERSON_ONLY } from "../../lib/person";
 import { errorText } from "../../lib/voices";
+import PrivateLineAudition from "./PrivateLineAudition";
 import SampleCapture from "./SampleCapture";
 import VoiceConversionUnavailable from "./VoiceConversionUnavailable";
 import { reviewButton } from "../speech/directorReviewUi";
@@ -63,6 +64,7 @@ function LineWorkspace({ pid, block, scope, onCompare }: Props & {scope: ActingS
   const [capture, setCapture] = useState(false);
   const [ready, setReady] = useState(!!line.live?.retained);
   const [projectConsent, setProjectConsent] = useState(false);
+  const [sessionRecording, setSessionRecording] = useState(false);
   const [accepted, setAccepted] = useState(false);
   const [review, setReview] = useState<LineReview>();
   const [transcript, setTranscript] = useState("");
@@ -190,11 +192,11 @@ function LineWorkspace({ pid, block, scope, onCompare }: Props & {scope: ActingS
     <p>{t("styleEditor.languages")}: {line.reading.languages.sourceLang.effective} → {line.reading.languages.textLang.effective} → {line.reading.languages.speechLang.effective}</p>
     {line.reading.languages.segments.map(segment => <p key={segment.from}>{segment.expected}: {segment.speechLang.effective}</p>)}
     {!line.live?.retained && <button type="button" className={reviewButton} disabled={busy} onClick={() => {
-      invalidate(); setProjectConsent(false); setReady(false); setReview(undefined); setCapture(!capture);
+      invalidate(); setProjectConsent(false); setSessionRecording(false); setReady(false); setReview(undefined); setCapture(!capture);
     }}>{capture ? t("common.cancel") : t("actingCapture.line")}</button>}
     {capture && <SampleCapture driver={line.capture} scopeKey={scope.key + ":line"} personOnly={scope.personOnly} reading={line.reading.reading}
       fixedSampleLang={line.live?.sampleLang} allowProject={line.live?.canRetain}
-      take={block.active ? { block: block.id, take: block.active } : undefined} onConfirmed={storage => { setCapture(false); setReady(true); setProjectConsent(storage === "project"); }} />}
+      take={block.active ? { block: block.id, take: block.active } : undefined} onConfirmed={storage => { setCapture(false); setReady(true); setProjectConsent(storage === "project"); setSessionRecording(storage === "session"); }} />}
     {controls(<>
       {ready && !review && <button type="button" className={reviewButton} onClick={() => void run(analyze)}>{t("actingLine.align")}</button>}
       {review && <>
@@ -235,7 +237,7 @@ function LineWorkspace({ pid, block, scope, onCompare }: Props & {scope: ActingS
         {review.cer !== undefined && <p>{t("actingLine.cer", { percent: Math.round(review.cer * 100) })}</p>}
         <button type="button" className={reviewButton} disabled={!dirty || !transcript.trim()} {...trusted}
           onClick={e => { if (!scope.personOnly || byPerson(e)) void run(recheck); }}>{t(correction ? "actingLine.correctAndClear" : "actingLine.recheck")}</button>
-        {!dirty && canPlanLine(review) && (!line.live || line.live.retained || (line.retain && projectConsent)) && <>
+        {!dirty && canPlanLine(review) && (!line.live || line.live.retained || (line.retain && projectConsent) || (line.privateAudition && sessionRecording)) && <>
           <label><input type="checkbox" {...trusted} checked={language}
             onChange={e => { if (!scope.personOnly || byPerson(e)) { setLanguage(e.target.checked); setPreview(undefined); } }} /> {t("actingLine.confirmLanguages")}</label>
           <label><input type="checkbox" {...trusted} checked={pronunciation}
@@ -252,7 +254,10 @@ function LineWorkspace({ pid, block, scope, onCompare }: Props & {scope: ActingS
             if (!signal.aborted) setStyle(result.limitations);
           }); }}>{t("actingLine.separateStyle")}</button>}
         {style && <p role="status">{t("actingLine.separateStyle")} · {style.join("; ")}</p>}
-        {line.live && <p>{t(line.live.retained ? "actingLine.reopened" : projectConsent && line.retain ? "actingLine.retainHint" : "actingLine.sessionOnly")}</p>}
+        {line.live && <p>{t(line.live.retained ? "actingLine.reopened" : projectConsent && line.retain ? "actingLine.retainHint" :
+          line.privateAudition && sessionRecording ? "actingPrivate.session" : "actingLine.sessionOnly")}</p>}
+        {line.privateAudition && sessionRecording && !dirty && canPlanLine(review) && language && pronunciation &&
+          <PrivateLineAudition key={review.id} review={review.id} driver={line.privateAudition} />}
         {preview && <div className="space-y-1">
           <p>{preview.plan.engine} · {preview.plan.voiceId}</p>
           {[...preview.plan.commands,...preview.plan.losses,...preview.limitations].map((item,i) => <p key={i}>{item}</p>)}
