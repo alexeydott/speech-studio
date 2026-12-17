@@ -84,6 +84,26 @@ archive checks and cleanup.
   projection, and actual fit exactly once. A target-only change updates targetKey, not audio.
   Do not infer a measured match from factor 1. Keep original, proposed and render keys distinct.
 
+### Scene transitions (K8 / §6.4)
+
+`ScenePlan.transitions` keeps the existing string IDs. Optional `transitionDetails` adds
+execution metadata by ID; an absent or empty list leaves ID-only scenes unchanged and
+an absent field stays omitted on serialization. A detail's `blockId` anchors it to the
+chapter; the planner uses the associated role/state change for the previous and target
+states. `steps` counts that role's eligible blocks, starting at the anchor (1 = immediate).
+An optional `untilBlock` is the inclusive outer limit, otherwise the scene end; the
+planner also stops on a new change or reset. Intervening roles do not advance the
+ramp. `strength` is a unit interval independent of duration; zero is valid.
+`action` is a closed semantic enum, not quoted directions or file paths. The explicit
+value `unknown` adds no automatic action. An unrecognized future enum value is not
+silently rewritten to `unknown`. `addressee` names a declared character ID, not dialogue.
+No engine capabilities, audio links or K8 tempo/marker storage are changed.
+
+Resolve `ScenePlan::check_transitions` with a fresh block-ID-to-index lookup scoped to
+the chapter. Invalid intervals or duplicate/undeclared transition IDs return 400,
+missing block IDs 409, and an undeclared addressee 422. The planner still checks role,
+state, capabilities and overlap and K8 retains existing tempo-mark IDs.
+
 ## Proposed REST boundary, not registered
 
 P = /projects/{pid}, B = P/blocks/{bid}. Keep K7 legacy bodies when performance is absent.

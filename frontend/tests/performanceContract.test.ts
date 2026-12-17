@@ -62,3 +62,17 @@ describe('performance v1 wire contract', () => {
     expect(() => toSelection('aaa', { from: 2, to: 2, expected: '' })).toThrow('invalid_range')
   })
 })
+
+it('shares typed scene transition details while old transition IDs remain independent', () => {
+  const scene = example.scenes![0]
+  const [detail] = scene.transitionDetails!
+  expect(detail).toEqual({
+    id: 'change-1', blockId: 'b17', steps: 3, untilBlock: 'b19', action: 'hide', strength: 0.65, addressee: 'b',
+  })
+  expect(scene.transitions).toEqual([detail.id, 'old-transition'])
+  const legacy: typeof scene = { ...scene }
+  delete legacy.transitionDetails
+  expect(JSON.parse(JSON.stringify(legacy))).not.toHaveProperty('transitionDetails')
+  const explicitUnknown: typeof detail = { ...detail, action: 'unknown' }
+  expect(JSON.parse(JSON.stringify(explicitUnknown)).action).toBe('unknown')
+})

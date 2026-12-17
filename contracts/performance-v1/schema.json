@@ -113,6 +113,16 @@
         "neighbors"
       ]
     },
+    "SceneAction": {
+      "enum": [
+        "hide",
+        "persuade",
+        "interrupt",
+        "ask",
+        "exclaim",
+        "unknown"
+      ]
+    },
     "Selection": {
       "enum": [
         "listen_only",
@@ -554,6 +564,52 @@
         }
       }
     },
+    "SceneTransition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "blockId",
+        "steps",
+        "action",
+        "strength"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "blockId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "steps": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "untilBlock": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "action": {
+          "$ref": "#/$defs/SceneAction"
+        },
+        "strength": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "addressee": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        }
+      }
+    },
     "ScenePlan": {
       "type": "object",
       "additionalProperties": false,
@@ -633,6 +689,12 @@
             "type": "string",
             "minLength": 1,
             "pattern": "\\S"
+          }
+        },
+        "transitionDetails": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SceneTransition"
           }
         },
         "reset": {

@@ -14,6 +14,7 @@ export type LanguageSource = 'segment' | 'block' | 'character' | 'project' | 'au
 export type LinkMode = 'off' | 'explicit' | 'live' | 'automatic'
 export type Qc = 'pending' | 'passed' | 'failed' | 'unavailable'
 export type ComparisonMode = 'line' | 'neighbors'
+export type SceneAction = 'hide' | 'persuade' | 'interrupt' | 'ask' | 'exclaim' | 'unknown'
 export type Selection = 'listen_only' | 'use_first' | 'compare' | 'approve'
 export type Reason = 'missing_source' | 'stale_source' | 'missing_voice' | 'missing_translation' | 'missing_consent' | 'missing_text' | 'wrong_language' | 'ambiguous_language' | 'ambiguous_range' | 'missing_model' | 'missing_profile' | 'unsupported_mode' | 'incompatible_recipe' | 'changed_neighbor' | 'protected_block' | 'manual_conflict' | 'failed_qc' | 'unavailable_handler'
 
@@ -105,6 +106,16 @@ export interface StateChange {
   origin: Origin
 }
 
+export interface SceneTransition {
+  id: string
+  blockId: string
+  steps: number
+  untilBlock?: string
+  action: SceneAction
+  strength: number
+  addressee?: string
+}
+
 export interface ScenePlan {
   id: string
   chapter: string
@@ -116,6 +127,7 @@ export interface ScenePlan {
   changes: StateChange[]
   tempoMarks: string[]
   transitions: string[]
+  transitionDetails?: SceneTransition[]
   reset: boolean
   origin: Origin
 }

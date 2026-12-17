@@ -19,6 +19,7 @@ const enums = {
   LinkMode: 'off explicit live automatic',
   Qc: 'pending passed failed unavailable',
   ComparisonMode: 'line neighbors',
+  SceneAction: 'hide persuade interrupt ask exclaim unknown',
   Selection: 'listen_only use_first compare approve',
   Reason: 'missing_source stale_source missing_voice missing_translation missing_consent missing_text wrong_language ambiguous_language ambiguous_range missing_model missing_profile unsupported_mode incompatible_recipe changed_neighbor protected_block manual_conflict failed_qc unavailable_handler',
 }
@@ -34,7 +35,8 @@ const objects = {
   Transcript: 'text:string rev:positive confirmed:bool',
   PerformanceSample: 'id:string rev:positive purpose:Purpose assetId?:string audio:AudioSlice sampleLang:string segments:AudioSegment[] transcript?:Transcript quality:string[] storage:Storage consent:bool availability:Availability reading?:TextRevision',
   StateChange: 'blockId:string characterId:string moodId?:string reset:bool origin:Origin',
-  ScenePlan: 'id:string chapter:string firstBlock:string lastBlock:string participants:string[] addressees:string[] intent:string changes:StateChange[] tempoMarks:string[] transitions:string[] reset:bool origin:Origin',
+  SceneTransition: 'id:string blockId:string steps:positive untilBlock?:string action:SceneAction strength:unit addressee?:string',
+  ScenePlan: 'id:string chapter:string firstBlock:string lastBlock:string participants:string[] addressees:string[] intent:string changes:StateChange[] tempoMarks:string[] transitions:string[] transitionDetails?:SceneTransition[] reset:bool origin:Origin',
   Language: 'selected:string effective:string source:LanguageSource engineCode?:string pronunciation?:string',
   ReadingProfile: 'id:string version:string rules:string[] segmenter:string alignmentUnit:string metricUnit:string pronunciation:string[]',
   Segment: 'from:uint to:positive expected:string textLang:Language speechLang:Language profile:ReadingProfile',

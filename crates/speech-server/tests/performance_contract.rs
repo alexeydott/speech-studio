@@ -490,3 +490,74 @@ fn legacy_section_is_omitted_including_when_empty() {
     assert_eq!(to_value(&project).unwrap(), legacy);
     assert!(from_value::<Envelope>(json!({"performance":null})).is_err());
 }
+
+#[test]
+fn scene_transition_details_roundtrip_without_reinterpreting_legacy_ids() {
+    let wire: Value = from_str(EXAMPLE).unwrap();
+    let scene_wire = &wire["scenes"][0];
+    let scene: ScenePlan = from_value(scene_wire.clone()).unwrap();
+    assert_eq!(to_value(&scene).unwrap(), *scene_wire);
+    let blocks = ["b15", "b16", "b17", "b18", "b19", "b20", "b21"];
+    let index = |id: &str| blocks.iter().position(|candidate| *candidate == id);
+    assert_eq!(scene.check_transitions(index), Ok(()));
+    let mut legacy = scene_wire.clone();
+    legacy.as_object_mut().unwrap().remove("transitionDetails");
+    let old: ScenePlan = from_value(legacy.clone()).unwrap();
+    assert!(old.transition_details.is_none());
+    assert_eq!(to_value(&old).unwrap(), legacy);
+    assert_eq!(old.check_transitions(|_| None), Ok(()));
+
+    let mut unknown = scene_wire.clone();
+    unknown["transitionDetails"][0]["action"] = json!("unknown");
+    assert_eq!(
+        from_value::<ScenePlan>(unknown.clone())
+            .unwrap()
+            .transition_details
+            .unwrap()[0]
+            .action,
+        SceneAction::Unknown
+    );
+    assert_eq!(
+        to_value(from_value::<ScenePlan>(unknown.clone()).unwrap()).unwrap(),
+        unknown
+    );
+
+    for (pointer, invalid) in [
+        ("/transitionDetails", Value::Null),
+        ("/transitionDetails/0/action", json!("future_action")),
+        ("/transitionDetails/0/steps", json!(0)),
+        ("/transitionDetails/0/strength", json!(1.01)),
+        (
+            "/transitionDetails/0/blockId",
+            json!({"path":"fixture.wav"}),
+        ),
+    ] {
+        let mut invalid_wire = scene_wire.clone();
+        *invalid_wire.pointer_mut(pointer).unwrap() = invalid;
+        assert!(from_value::<ScenePlan>(invalid_wire).is_err(), "{pointer}");
+    }
+
+    for (field, invalid, status) in [
+        ("id", "no-legacy-id", Invalid),
+        ("blockId", "b15", Invalid),
+        ("untilBlock", "b16", Invalid),
+        ("untilBlock", "b21", Invalid),
+        ("untilBlock", "missing", Stale),
+        ("addressee", "unlisted", Inapplicable),
+    ] {
+        let mut invalid_wire = scene_wire.clone();
+        invalid_wire["transitionDetails"][0][field] = json!(invalid);
+        assert_eq!(
+            from_value::<ScenePlan>(invalid_wire)
+                .unwrap()
+                .check_transitions(index),
+            Err(status),
+            "{field}={invalid}"
+        );
+    }
+
+    let mut repeated = scene.clone();
+    let details = repeated.transition_details.as_mut().unwrap();
+    details.push(details[0].clone());
+    assert_eq!(repeated.check_transitions(index), Err(Invalid));
+}

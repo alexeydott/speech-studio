@@ -586,3 +586,51 @@ pub fn resolve_speech<'a>(
         .or(project)
         .unwrap_or(legacy)
 }
+
+impl ScenePlan {
+    /// Indices must be from this scene's chapter. Roles and state changes are resolved by the planner.
+    pub fn check_transitions(&self, index: impl Fn(&str) -> Option<usize>) -> Result<(), Status> {
+        let Some(details) = self
+            .transition_details
+            .as_ref()
+            .filter(|details| !details.is_empty())
+        else {
+            return Ok(());
+        };
+        let first = index(&self.first_block).ok_or(Stale)?;
+        let last = index(&self.last_block).ok_or(Stale)?;
+        if first > last {
+            return Err(Invalid);
+        }
+        let mut known = std::collections::BTreeSet::new();
+        for id in &self.transitions {
+            if id.trim().is_empty() || !known.insert(id.as_str()) {
+                return Err(Invalid);
+            }
+        }
+        for detail in details {
+            if !known.remove(detail.id.as_str())
+                || detail.steps == 0
+                || !(0.0..=1.0).contains(&detail.strength)
+            {
+                return Err(Invalid);
+            }
+            let from = index(&detail.block_id).ok_or(Stale)?;
+            let until = match &detail.until_block {
+                Some(id) => index(id).ok_or(Stale)?,
+                None => last,
+            };
+            if !(first..=last).contains(&from) || !(from..=last).contains(&until) {
+                return Err(Invalid);
+            }
+            if detail
+                .addressee
+                .as_ref()
+                .is_some_and(|id| !self.participants.contains(id) && !self.addressees.contains(id))
+            {
+                return Err(Inapplicable);
+            }
+        }
+        Ok(())
+    }
+}

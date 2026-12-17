@@ -115,6 +115,16 @@ pub enum ComparisonMode {
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum SceneAction {
+    Hide,
+    Persuade,
+    Interrupt,
+    Ask,
+    Exclaim,
+    Unknown,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Selection {
     ListenOnly,
     UseFirst,
@@ -310,6 +320,32 @@ pub struct StateChange {
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct SceneTransition {
+    #[serde(deserialize_with = "required::string")]
+    pub id: String,
+    #[serde(deserialize_with = "required::string", rename = "blockId")]
+    pub block_id: String,
+    #[serde(deserialize_with = "required::positive")]
+    pub steps: u32,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present::string",
+        rename = "untilBlock"
+    )]
+    pub until_block: Option<String>,
+    pub action: SceneAction,
+    #[serde(deserialize_with = "required::unit")]
+    pub strength: f64,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present::string"
+    )]
+    pub addressee: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ScenePlan {
     #[serde(deserialize_with = "required::string")]
     pub id: String,
@@ -330,6 +366,13 @@ pub struct ScenePlan {
     pub tempo_marks: Vec<String>,
     #[serde(deserialize_with = "required::string_list")]
     pub transitions: Vec<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present",
+        rename = "transitionDetails"
+    )]
+    pub transition_details: Option<Vec<SceneTransition>>,
     pub reset: bool,
     pub origin: Origin,
 }

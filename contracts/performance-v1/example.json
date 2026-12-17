@@ -69,6 +69,35 @@
       }
     }
   ],
+  "scenes": [
+    {
+      "id": "opening",
+      "chapter": "chapter-1",
+      "firstBlock": "b16",
+      "lastBlock": "b20",
+      "participants": ["a", "b"],
+      "addressees": ["b"],
+      "intent": "hide hurt",
+      "changes": [
+        { "blockId": "b17", "characterId": "a", "moodId": "calm", "reset": false, "origin": "user" }
+      ],
+      "tempoMarks": [],
+      "transitions": ["change-1", "old-transition"],
+      "transitionDetails": [
+        {
+          "id": "change-1",
+          "blockId": "b17",
+          "steps": 3,
+          "untilBlock": "b19",
+          "action": "hide",
+          "strength": 0.65,
+          "addressee": "b"
+        }
+      ],
+      "reset": false,
+      "origin": "user"
+    }
+  ],
   "bindings": [
     {
       "schema": 1,
