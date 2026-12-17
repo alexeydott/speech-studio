@@ -297,3 +297,87 @@ impl Comparison {
         Ok(self.times[left][1])
     }
 }
+
+use super::super::types::{Availability, PerformanceSample, Purpose};
+
+/// Produced by the server when the checked words are bound to the recording.
+/// Not a client DTO. The caller must verify the original WAV's hash before
+/// creating this value, and again when consuming the result.
+pub struct CheckedLine<'a> {
+    pub sample: &'a PerformanceSample,
+    pub reading: &'a Reading,
+    pub words: &'a [(String, f64, f64)],
+    pub cut: Option<[f64; 2]>,
+}
+
+/// Reviews of corrected text must also have reviewed word intervals.
+/// The ordinary ASR output may be used unchanged only if it still matches
+/// the confirmed transcript; a text-only correction does not fix timings.
+pub fn preflight(
+    projection: &Projection,
+    plan: &LanguagePlan,
+    reading: &Reading,
+    sample: &PerformanceSample,
+    checked: CheckedLine<'_>,
+    review: Review<'_>,
+) -> Result<Vec<f64>, Status> {
+    projection.check(plan, reading)?;
+    sample.check()?;
+    if checked.sample != sample || checked.reading != reading {
+        return Err(Stale);
+    }
+    if sample.purpose != Purpose::Line
+        || sample.availability != Availability::Available
+        || !sample.consent
+    {
+        return Err(Inapplicable);
+    }
+    if sample.reading.as_ref() != Some(&reading.selected) {
+        return Err(Stale);
+    }
+    let transcript = sample
+        .transcript
+        .as_ref()
+        .filter(|t| t.confirmed && t.rev > 0)
+        .ok_or(Inapplicable)?;
+    let rate = f64::from(sample.audio.sample_rate);
+    if rate == 0.0 {
+        return Err(Invalid);
+    }
+    let time = |frame: u32| f64::from(frame) / rate;
+    let bounds = [time(sample.audio.from), time(sample.audio.to)];
+    // None denotes the whole file, so it cannot certify a nonzero-start slice.
+    if review.current_cut.is_some_and(|cut| cut != bounds)
+        || (review.current_cut.is_none() && sample.audio.from != 0)
+    {
+        return Err(Stale);
+    }
+    let check = compare(projection, checked.words, checked.cut, review.current_cut)?;
+    if !check.exact() || transcript.text.contains(['<', '[']) {
+        return Err(Inapplicable);
+    }
+    let transcript_units = units(&transcript.text);
+    if !transcript_units
+        .iter()
+        .map(|(_, u)| u.as_str())
+        .eq(check.changes.iter().filter_map(|c| c.heard.as_deref()))
+    {
+        return Err(Inapplicable);
+    }
+    // Each lexical unit needs a confirmed audio-language span, not merely
+    // a block-level language label. Two languages in one ASR word need
+    // finer confirmed timings rather than sub-word interpolation.
+    for c in &check.changes {
+        let [from, to] = check.times[c.word.ok_or(Invalid)?];
+        let lang = &plan.speech_at(c.source.ok_or(Invalid)?[0]).effective;
+        if from < bounds[0]
+            || to > bounds[1]
+            || !sample.segments.iter().any(|s| {
+                s.confirmed && &s.sample_lang == lang && time(s.from) <= from && to <= time(s.to)
+            })
+        {
+            return Err(Inapplicable);
+        }
+    }
+    check.confirm(projection, plan, reading, review)
+}

@@ -423,3 +423,149 @@ fn confirmed_mixed_line_requires_exact_language_order_and_review() {
         Err(Invalid)
     );
 }
+
+#[test]
+fn m2_line_preflight_checks_selected_translation_live_review_and_original_slice() {
+    use super::super::types::{AudioSegment, PerformanceSample, Transcript};
+    use line::{preflight, CheckedLine, Review};
+    let s = "Он ответил：明天回来。";
+    let p = Projection::from_prepared(s, &opts("ru", &[]), s, s).unwrap();
+    let (mut plan, mut reading) = revision(&p);
+    reading.selected.rev += 1;
+    reading.original.digest = digest("他说：明天回来。");
+    reading.requires_translation = true;
+    reading.approved = true;
+    let mut zh = plan.speech_lang.clone();
+    zh.effective = "zh-Hans".into();
+    zh.selected = "zh-Hans".into();
+    let mut profile = plan.profile.clone();
+    profile.id = "zh".into();
+    plan.segments.push(super::super::types::Segment {
+        from: 11,
+        to: 15,
+        expected: "明天回来".into(),
+        speech_lang: zh.clone(),
+        text_lang: zh,
+        profile,
+    });
+    let data: Value = serde_json::from_str(include_str!(
+        "../../../../contracts/performance-v1/example.json"
+    ))
+    .unwrap();
+    let mut sample: PerformanceSample = serde_json::from_value(data["samples"][0].clone()).unwrap();
+    sample.audio.sample_rate = 1000;
+    sample.audio.from = 500;
+    sample.audio.to = 2400;
+    sample.consent = true;
+    sample.reading = Some(reading.selected.clone());
+    sample.transcript = Some(Transcript {
+        text: s.into(),
+        rev: 7,
+        confirmed: true,
+    });
+    sample.segments = vec![
+        AudioSegment {
+            from: 500,
+            to: 1300,
+            sample_lang: "ru".into(),
+            confirmed: true,
+        },
+        AudioSegment {
+            from: 1400,
+            to: 2400,
+            sample_lang: "zh-Hans".into(),
+            confirmed: true,
+        },
+    ];
+    let cut = Some([0.5, 2.4]);
+    let words = [
+        ("Он ответил".into(), 0.5, 1.2),
+        ("明天回来".into(), 1.4, 2.4),
+    ];
+    let check = |live: &PerformanceSample,
+                 observed: &PerformanceSample,
+                 checked_reading: &Reading,
+                 words: &[(String, f64, f64)],
+                 manual: Option<f64>,
+                 current_cut,
+                 pronounced| {
+        preflight(
+            &p,
+            &plan,
+            &reading,
+            live,
+            CheckedLine {
+                sample: observed,
+                reading: checked_reading,
+                words,
+                cut,
+            },
+            Review {
+                languages: &["ru", "zh-Hans"],
+                pronunciation_confirmed: pronounced,
+                anchors: &[(13, manual)],
+                current_cut,
+            },
+        )
+    };
+    assert_eq!(
+        check(&sample, &sample, &reading, &words, Some(1.95), cut, true),
+        Ok(vec![1.95])
+    );
+    assert_eq!(
+        check(&sample, &sample, &reading, &words, None, cut, true),
+        Err(Inapplicable)
+    );
+    assert_eq!(
+        check(&sample, &sample, &reading, &words, Some(1.95), None, true),
+        Err(Stale)
+    );
+    assert_eq!(
+        check(&sample, &sample, &reading, &words, Some(1.95), cut, false),
+        Err(Inapplicable)
+    );
+    assert_eq!(
+        check(&sample, &sample, &reading, &[], Some(1.95), cut, true),
+        Err(Inapplicable)
+    );
+    let mut other = reading.clone();
+    other.selected.rev += 1;
+    assert_eq!(
+        check(&sample, &sample, &other, &words, Some(1.95), cut, true),
+        Err(Stale)
+    );
+
+    for variant in 0..6 {
+        let mut changed = sample.clone();
+        match variant {
+            0 => changed.transcript.as_mut().unwrap().confirmed = false,
+            1 => changed.transcript.as_mut().unwrap().text = "Он не ответил：明天回来。".into(),
+            2 => changed.transcript = None,
+            3 => changed.segments[1].confirmed = false,
+            4 => changed.segments[1].from = 1401,
+            _ => changed.segments.clear(),
+        }
+        assert_eq!(
+            check(&changed, &sample, &reading, &words, Some(1.95), cut, true),
+            Err(Stale)
+        );
+        assert_eq!(
+            check(&changed, &changed, &reading, &words, Some(1.95), cut, true),
+            Err(Inapplicable),
+            "{variant}"
+        );
+    }
+    let unaligned = [("Он ответил 明天回来".into(), 0.5, 2.4)];
+    assert_eq!(
+        check(
+            &sample,
+            &sample,
+            &reading,
+            &unaligned,
+            Some(1.95),
+            cut,
+            true
+        ),
+        Err(Inapplicable)
+    );
+}
