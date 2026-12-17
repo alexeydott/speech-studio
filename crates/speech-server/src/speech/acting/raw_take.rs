@@ -430,7 +430,8 @@ fn flac(
     let mut snapshot = File::create_new(&input).map_err(|_| DECODE)?;
     let mut digest=expected.map(|_|sha2::Sha256::new());
     if copy_until(file, &mut snapshot, bytes + 1, cancelled,digest.as_mut())? != bytes
-        || expected.zip(digest).is_some_and(|(expected,actual)|format!("{:x}",actual.finalize())!=expected) {
+        || expected.zip(digest).is_some_and(|(expected,actual)|actual.finalize().iter()
+            .map(|b|format!("{b:02x}")).collect::<String>()!=expected) {
         return Err(FORMAT.into());
     }
     drop(snapshot);
