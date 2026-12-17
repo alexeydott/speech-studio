@@ -258,3 +258,253 @@ mod tests {
         assert_eq!(resolve(&p, &b, &binding, None).unwrap_err(), "stale_source");
     }
 }
+
+fn line_profile(id: &str) -> Option<ReadingProfile> {
+    let (id, corpus_rule, alignment_unit, metric_unit, pronunciation) = match id {
+        "ru@1" => ("ru", "ru-pilot-1", "word", "word", ["stress", "yo"]),
+        "zh@1" => (
+            "zh",
+            "zh-mandarin-pilot-1",
+            "han_scalar",
+            "normalized_scalar",
+            ["lexical_tone", "polyphone"],
+        ),
+        _ => return None,
+    };
+    Some(ReadingProfile {
+        id: id.into(),
+        version: "1".into(),
+        rules: vec![corpus_rule.into()],
+        segmenter: "line-lexical-v1".into(),
+        alignment_unit: alignment_unit.into(),
+        metric_unit: metric_unit.into(),
+        pronunciation: pronunciation.map(str::to_owned).to_vec(),
+    })
+}
+
+fn declared_line_language(id: &str, tag: &str) -> bool {
+    match id {
+        "ru" => ["ru", "ru-RU"]
+            .iter()
+            .any(|expected| tag.eq_ignore_ascii_case(expected)),
+        // The speaker selected the Mandarin profile explicitly; a script tag alone is not evidence.
+        "zh" => ["zh", "zh-Hans", "zh-Hant", "zh-CN", "zh-TW"]
+            .iter()
+            .any(|expected| tag.eq_ignore_ascii_case(expected)),
+        _ => false,
+    }
+}
+
+fn checked_line_script(id: &str, text: &str) -> bool {
+    use regex::Regex;
+    use std::sync::LazyLock;
+    static NON_HAN_LETTER: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"[\p{L}&&[^\p{Han}]]").expect("Han script guard"));
+    let visible = crate::speech::text::visible(text);
+    visible.chars().any(char::is_alphanumeric)
+        && match id {
+            "ru" => visible
+                .chars()
+                .filter(|c| c.is_alphabetic())
+                .all(|c| matches!(c, 'А'..='Я' | 'а'..='я' | 'Ё' | 'ё')),
+            "zh" => !NON_HAN_LETTER.is_match(&visible),
+            _ => false,
+        }
+}
+
+/// Bootstrap only after explicit user selection of a registered pilot profile.
+/// This neither confirms pronunciation nor admits a model to line rendering.
+pub(crate) fn resolve_line(
+    project: &SpeechProject,
+    block: &Block,
+    binding: &BlockBinding,
+    sample_lang: Option<&str>,
+    profile_id: &str,
+) -> Result<LanguagePlan, String> {
+    let profile = line_profile(profile_id).ok_or("missing_profile")?;
+    let mut plan = resolve(project, block, binding, sample_lang)?;
+    let selected = match &binding.reading {
+        Some(reading) => {
+            let original = project
+                .reading_text(&reading.original)
+                .map_err(|_| "stale_source")?;
+            let selected = project
+                .reading_text(&reading.selected)
+                .map_err(|_| "stale_source")?;
+            if original != block.text {
+                return Err("stale_source".into());
+            }
+            if reading.original != reading.selected && !reading.approved
+                || reading.requires_translation && reading.original == reading.selected
+            {
+                return Err("missing_translation".into());
+            }
+            selected
+        }
+        None => block.text.as_str(),
+    };
+    if binding.language_plan.is_some()
+        && (plan.profile.id != profile.id
+            || plan.profile.version != profile.version
+            || plan.profile.alignment_unit != profile.alignment_unit
+            || plan.profile.metric_unit != profile.metric_unit)
+    {
+        return Err("missing_profile".into());
+    }
+    if !declared_line_language(&profile.id, &plan.text_lang.effective)
+        || !declared_line_language(&profile.id, &plan.speech_lang.effective)
+        || sample_lang.is_some_and(|tag| !declared_line_language(&profile.id, tag))
+    {
+        return Err("wrong_language".into());
+    }
+    // The line renderer consumes one engine language per call. Explicit segments can
+    // refine this profile but cannot silently split a mixed-language request.
+    if plan.segments.iter().any(|seg| {
+        !declared_line_language(&profile.id, &seg.text_lang.effective)
+            || !declared_line_language(&profile.id, &seg.speech_lang.effective)
+            || seg.speech_lang.engine_code != plan.speech_lang.engine_code
+            || seg.profile.id != profile.id
+            || seg.profile.version != profile.version
+    }) {
+        return Err("wrong_language".into());
+    }
+    if !checked_line_script(&profile.id, selected) {
+        return Err("ambiguous_language".into());
+    }
+    let id = project.engine_of(block);
+    let engine = engines::get(id).ok_or("missing_model")?;
+    if engines::is_cloud(id) {
+        return Err("unsupported_mode".into());
+    }
+    let code = plan
+        .speech_lang
+        .engine_code
+        .as_deref()
+        .ok_or("ambiguous_language")?;
+    if code != profile.id || (!engine.languages.is_empty() && !engine.languages.contains(&code)) {
+        return Err("wrong_language".into());
+    }
+    if binding.language_plan.is_none() {
+        plan.profile = profile;
+    }
+    Ok(plan)
+}
+
+#[cfg(test)]
+mod line_tests {
+    use super::*;
+    use serde_json::{Value, from_value, json};
+
+    fn fixture(language: &str, text: &str) -> (SpeechProject, Block, BlockBinding) {
+        let mut project = SpeechProject::default();
+        project.settings.engine = "qwen3-tts".into();
+        project.settings.lang = language.into();
+        let block = Block {
+            id: "b1".into(),
+            speaker: "A".into(),
+            text: text.into(),
+            ..Default::default()
+        };
+        let binding = from_value(json!({"schema":1,"blockId":"b1","mode":"inherit"})).unwrap();
+        (project, block, binding)
+    }
+
+    #[test]
+    fn line_profile_matches_registry_but_never_changes_legacy_style_resolution() {
+        let registry: Value = serde_json::from_str(include_str!(
+            "../../../data/acting/speech-studio-acting-corpora.json"
+        ))
+        .unwrap();
+        for (lang, text) in [("ru", "М+ама мыла раму."), ("zh", "明天十五点见。")]
+        {
+            let (project, block, binding) = fixture(lang, text);
+            let plan =
+                resolve_line(&project, &block, &binding, None, &format!("{lang}@1")).unwrap();
+            let row = registry["corpora"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|v| v["lang"] == lang)
+                .unwrap();
+            assert_eq!(plan.profile.rules[0], row["profile"]);
+            assert_eq!(plan.profile.metric_unit, row["unit"]);
+            assert!(plan.speech_lang.pronunciation.is_none());
+            assert_eq!(plan.speech_lang.engine_code.as_deref(), Some(lang));
+            assert_eq!(plan.voice_ref_lang.unwrap().effective, "und");
+            assert_eq!(
+                resolve(&project, &block, &binding, None)
+                    .unwrap()
+                    .profile
+                    .id,
+                "legacy-reading"
+            );
+        }
+    }
+
+    #[test]
+    fn line_profile_rejects_guesses_mixed_or_other_languages_and_engines() {
+        for (lang, text, selected, expected) in [
+            ("auto", "你好", "zh@1", "ambiguous_language"),
+            ("yue", "你好", "zh@1", "wrong_language"),
+            ("ru", "Мама и 北京", "ru@1", "ambiguous_language"),
+            ("zh", "今天かな", "zh@1", "ambiguous_language"),
+            ("ru", "Привет", "zh@1", "wrong_language"),
+            ("ru", "Привет", "ru@2", "missing_profile"),
+        ] {
+            let (project, block, binding) = fixture(lang, text);
+            assert_eq!(
+                resolve_line(&project, &block, &binding, None, selected).unwrap_err(),
+                expected
+            );
+        }
+        let (mut project, block, binding) = fixture("zh", "明天见。");
+        assert_eq!(
+            resolve_line(&project, &block, &binding, Some("ru"), "zh@1").unwrap_err(),
+            "wrong_language"
+        );
+        project.settings.engine = "qwen3-tts-ru".into();
+        assert_eq!(
+            resolve_line(&project, &block, &binding, None, "zh@1").unwrap_err(),
+            "wrong_language"
+        );
+    }
+
+    #[test]
+    fn frozen_plan_and_selected_reading_are_not_replaced() {
+        let (mut project, block, mut binding) = fixture("zh", "明天见。");
+        let (other_project, other_block, other_binding) = fixture("ru", "До завтра.");
+        let mut plan =
+            resolve_line(&other_project, &other_block, &other_binding, None, "ru@1").unwrap();
+        plan.source_lang = language("zh", LanguageSource::Project);
+        binding.language_plan = Some(plan.clone());
+        project
+            .reading_revisions
+            .insert("b1@1".into(), block.text.clone());
+        project
+            .reading_revisions
+            .insert("translation@1".into(), other_block.text.clone());
+        binding.reading = Some(
+            from_value(json!({
+                "original":{"id":"b1","rev":1,"digest":digest(&block.text)},
+                "selected":{"id":"translation","rev":1,"digest":digest(&other_block.text)},
+                "approved":true,"requiresTranslation":true,"preparedDigest":digest("До з+автра.")
+            }))
+            .unwrap(),
+        );
+        assert_eq!(
+            resolve_line(&project, &block, &binding, None, "ru@1").unwrap(),
+            plan
+        );
+        assert_eq!(
+            resolve_line(&project, &block, &binding, None, "zh@1").unwrap_err(),
+            "missing_profile"
+        );
+        project
+            .reading_revisions
+            .insert("translation@1".into(), "changed".into());
+        assert_eq!(
+            resolve_line(&project, &block, &binding, None, "ru@1").unwrap_err(),
+            "stale_source"
+        );
+    }
+}
