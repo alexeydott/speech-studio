@@ -119,9 +119,10 @@ fn index_card(dir: &Path, view: &str) -> Option<Value> {
     struct Identity<'a> {
         #[serde(borrow)]
         kind: std::borrow::Cow<'a, str>,
-        #[serde(borrow)]
-        name: Option<std::borrow::Cow<'a, str>>,
-        created: Option<u64>,
+        #[serde(borrow, default)]
+        name: std::borrow::Cow<'a, str>,
+        #[serde(default)]
+        created: u64,
     }
     let file = dir.join("project.json");
     let bytes = std::fs::read(&file).ok()?;
@@ -145,11 +146,8 @@ fn index_card(dir: &Path, view: &str) -> Option<Value> {
         card.insert("mtime".into(), json!(mtime));
         return Some(summary);
     }
-    let (name, created) = if speech {
-        (header.name?, header.created?)
-    } else {
-        (header.name.unwrap_or_default(), header.created.unwrap_or_default())
-    };
+    // Older Speech projects may omit either optional-in-storage identity field.
+    let (name, created) = (header.name, header.created);
     Some(json!({
         "pid": pid, "kind": header.kind, "name": name, "created": created, "mtime": mtime,
     }))
@@ -1859,14 +1857,21 @@ mod summary_tests {
         use tower::ServiceExt;
         let root = tempfile::tempdir().unwrap();
         let state = AppState::new(root.path());
-        for (i, pid) in ["older", "newer"].iter().enumerate() {
+        for (i, pid) in ["legacy", "older", "newer"].iter().enumerate() {
             let project = sp::from_text(&format!("Book {pid}"), "One block.", "Narrator");
             crate::speech::save(&state.workspace, pid, &project).unwrap();
             let dir = state.workspace.join(pid);
+            if *pid == "legacy" {
+                let path = dir.join("project.json");
+                let mut raw: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+                raw.as_object_mut().unwrap().remove("name");
+                raw.as_object_mut().unwrap().remove("created");
+                std::fs::write(path, serde_json::to_vec(&raw).unwrap()).unwrap();
+            }
             std::fs::OpenOptions::new().write(true).open(dir.join("project.json")).unwrap()
                 .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1700000000 + i as u64))
                 .unwrap();
-            if i == 1 {
+            if *pid == "newer" {
                 std::fs::write(dir.join("dictionary.json"), b"{ corrupt").unwrap();
             }
         }
@@ -1885,9 +1890,12 @@ mod summary_tests {
         assert!(details.get("view").is_none());
         let shown = picker["projects"].as_array().unwrap();
         let full = details["projects"].as_array().unwrap();
-        assert_eq!(shown.len(), 2);
-        assert_eq!(full.len(), 2);
+        assert_eq!(shown.len(), 3);
+        assert_eq!(full.len(), 3);
         assert_eq!(shown[0]["pid"], "newer");
+        assert_eq!(shown[2]["pid"], "legacy");
+        assert_eq!(shown[2]["name"], "");
+        assert_eq!(shown[2]["created"], 0);
         for (card, detailed) in shown.iter().zip(full) {
             assert_eq!(card.as_object().unwrap().len(), 5);
             for field in ["pid", "kind", "name", "created", "mtime"] {

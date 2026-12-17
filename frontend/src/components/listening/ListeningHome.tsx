@@ -11,7 +11,7 @@ import { ENGINES } from "./engines";
 import { LANG_CHOICES } from "../speech/langs";
 import { speechApi } from "../../lib/speech";
 import { errorText } from "../../lib/voices";
-import { PROJECTS_CHANGED, useChanged } from "../../lib/mcpBridge";
+import { useRecentProjects } from "../../lib/useRecentProjects";
 import { named } from "../../lib/a11y";
 import UrlImport from "../UrlImport";
 import Hint, { Tip } from "../Hint";
@@ -48,9 +48,12 @@ function savedSource(): Source {
   }
 }
 
+const readProjects = async (signal: AbortSignal) =>
+  (await getCoded<{ projects: ListenCard[] }>("/projects?view=listening", signal)).projects.filter(p => p.kind === "listening");
+
 export default function ListeningHome({ onOpen }: { onOpen: (pid: string) => void }) {
   const { t, i18n } = useTranslation();
-  const [projects, setProjects] = useState<ListenCard[] | null>(null);
+  const { projects, loadError, load, removed: forget } = useRecentProjects(readProjects);
   const [quick, setQuick] = useState(false);
   const [find, setFind] = useState("");
   const [busy, setBusy] = useState(false);
@@ -58,7 +61,7 @@ export default function ListeningHome({ onOpen }: { onOpen: (pid: string) => voi
   const [drag, setDrag] = useState(false);
   const [removed, setRemoved] = useState<ListenCard | null>(null);
   const remove = async (card: ListenCard) => {
-    try { await speechApi.remove(card.pid); setRemoved(card); load(); } catch (e) { setError(errorText(e)); }
+    try { await speechApi.remove(card.pid); setRemoved(card); forget(card.pid); } catch (e) { setError(errorText(e)); }
   };
   const [batch, setBatch] = useState<BatchItem[] | null>(null);
   const [batchRunning, setBatchRunning] = useState(false);
@@ -74,12 +77,6 @@ export default function ListeningHome({ onOpen }: { onOpen: (pid: string) => voi
     setStart(next);
     try { localStorage.setItem(START, JSON.stringify(next)); } catch { /* the pick holds for this screen only */ }
   };
-  const load = () => {
-    getCoded<{ projects: ListenCard[] }>("/projects?view=listening").then((r) => setProjects(r.projects.filter(p => p.kind === "listening")), (e: unknown) => setError(errorText(e)));
-  };
-  useEffect(load, []);
-  useChanged(PROJECTS_CHANGED, load);
-
   const upload = async (files: File[]) => {
     if (!files.length) return;
     setBusy(true);
@@ -203,7 +200,13 @@ export default function ListeningHome({ onOpen }: { onOpen: (pid: string) => voi
             <input value={find} onChange={(e) => setFind(e.target.value)} placeholder={t("speech.findProject")} aria-label={t("speech.findProject")}
               className="w-full bg-[var(--color-surface-2)] border border-[var(--color-border)] rounded-lg px-3 py-1.5 text-[12px] focus:border-[var(--color-accent)] focus:outline-none" />
           )}
-          {projects === null ? <Loader2 size={16} className="animate-spin text-[var(--color-muted)]" /> : projects.length === 0 ? (
+          {loadError && (
+            <div className="flex items-start gap-2 text-[12px] text-[var(--color-warn)]">
+              <p role="alert" className="break-words">{loadError}</p>
+              <button type="button" className="shrink-0 underline" onClick={() => void load()}>{t("speech.retryProjects")}</button>
+            </div>
+          )}
+          {projects === null ? !loadError && <Loader2 size={16} className="animate-spin text-[var(--color-muted)]" /> : projects.length === 0 ? (
             <p className="text-[13px] text-[var(--color-muted)]">{t("listen.noProjects")}</p>
           ) : (
             <ul className="space-y-1.5">

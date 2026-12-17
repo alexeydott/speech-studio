@@ -420,7 +420,7 @@ export const sendCoded = <T>(method: "POST" | "PUT" | "DELETE", path: string, bo
   fetch(`${BASE}${path}`, body === undefined
     ? { method, ...(headers ? { headers } : {}) }
     : { method, headers: { ...JSON_HEADERS, ...headers }, body: JSON.stringify(body) }).then(coded<T>);
-export const getCoded = <T>(path: string): Promise<T> => fetch(`${BASE}${path}`).then(coded<T>);
+export const getCoded = <T>(path: string, signal?: AbortSignal): Promise<T> => (signal ? fetch(`${BASE}${path}`, { signal }) : fetch(`${BASE}${path}`)).then(coded<T>);
 /** `getCoded` for a read only looked at (see `PEEK`): it does not advance the revision the window remembers. */
 export const getCodedPeek = <T>(path: string): Promise<T> => fetch(`${BASE}${path}`, { headers: PEEK }).then(coded<T>);
 /** The revision the answer named, if it named one: read with the response before a newer one can replace the cache. */

@@ -1491,6 +1491,7 @@
     "wordNotePlaceholder": "une note pour vous",
     "wordNoteAdd": "Ajouter la note",
     "wordNoteRemove": "Retirer la note",
+    "retryProjects": "Réessayer de charger les projets",
     "findProject": "Chercher par nom",
     "markupHint": "Pauses : [pause 500ms] ou sil<[300]>. Chaque moteur a ses propres balises d'émotion et de ton : leur palette est dans les réglages du bloc.",
     "recent": "Projets récents",

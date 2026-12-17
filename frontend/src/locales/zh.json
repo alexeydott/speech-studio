@@ -1491,6 +1491,7 @@
     "wordNotePlaceholder": "给自己的备注",
     "wordNoteAdd": "添加备注",
     "wordNoteRemove": "删除备注",
+    "retryProjects": "重新加载项目",
     "findProject": "按名称查找",
     "markupHint": "停顿：[pause 500ms] 或 sil<[300]>。每个引擎都有自己的情感和语气标签，标签面板在段落设置中。",
     "recent": "最近的项目",

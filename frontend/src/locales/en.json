@@ -1491,6 +1491,7 @@
     "wordNotePlaceholder": "a note for yourself",
     "wordNoteAdd": "Add the note",
     "wordNoteRemove": "Remove the note",
+    "retryProjects": "Retry loading projects",
     "findProject": "Find by name",
     "markupHint": "Pauses: [pause 500ms] or sil<[300]>. Each engine has its own emotion and manner tags — their palette is in the block settings.",
     "recent": "Recent projects",
