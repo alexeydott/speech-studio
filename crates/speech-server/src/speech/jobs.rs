@@ -2810,9 +2810,12 @@ pub(super) fn voice_clip(project: &SpeechProject, b: &Block, take: &Take, src: &
     b.mix.apply(&mut samples, SR);
     let [from, to] = take.cut.unwrap_or([0.0, f64::INFINITY]);
     let place = |secs: f64| tidied.as_ref().map_or(secs, |t| t.at(secs));
-    let timings=target_words.as_ref().filter(|words|!words.is_empty() && b.text==take.text)
-        .or_else(||take.qc.as_ref().filter(|q|q.ok() || target_words.is_none())
-            .map(|q|&q.timed).filter(|words|!words.is_empty()));
+    // A transported take can intentionally have no portable captions. Do not
+    // resurrect rejected words from a historical QC or a different block text.
+    let timings=match &target_words{
+        Some(words)=>(b.text==take.text).then_some(words),
+        None=>take.qc.as_ref().map(|q|&q.timed),
+    };
     let words = timings.map(|times| times.iter()
         .filter(|(_, a, z)| *a >= from && *z <= to)
         .map(|(word, a, z)| (word.clone(), place(a - from), place(z - from)))

@@ -142,28 +142,40 @@ pub(in crate::speech) fn roundtrip(p:&SpeechPaths,pid:&str,bid:&str,d:&Prepared)
     eprintln!("fixture: checking portable media without local approval");
     let (name,_)=crate::speech::package::pack(p,pid,true).unwrap();
     let bytes=fs::read(p.workspace.join(pid).join("exports").join(name)).unwrap();
-    let mut zip=zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+    let zip=zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
     assert!(zip.file_names().all(|name|name.is_ok_and(|name|!name.contains(".acting-local"))));
+    drop(zip);
     // Valid member hashes and audio, invalid target caption in the manifest:
     // rejection takes place after media preparation, leaves no visible ID,
     // private directory or recording/library changes on the unpaired path.
     use std::io::{Read,Write};
-    let mut invalid=zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let variant=|invalid_captions:bool|{
+    let mut zip=zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+    let mut output=zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     for i in 0..zip.len(){let mut f=zip.by_index(i).unwrap();let path=f.name().unwrap().to_string();let mut data=Vec::new();
         f.read_to_end(&mut data).unwrap();
         if path=="voices.zip"{continue;}
         if path=="manifest.json"{
             let mut m:Value=serde_json::from_slice(&data).unwrap();
-            let rows=m["quiet_captions"].as_object_mut().unwrap();
-            rows.values_mut().next().unwrap()[0][0]=json!("unrelated");
+            if invalid_captions{m["quiet_captions"].as_object_mut().unwrap().values_mut().next().unwrap()[0][0]=json!("unrelated");}
+            else{m.as_object_mut().unwrap().remove("quiet_captions");}
             m["assets"].as_array_mut().unwrap().retain(|x|x["path"]!="voices.zip");
             m["voices"]=json!([]);data=serde_json::to_vec(&m).unwrap();
         }
-        invalid.start_file(path,zip::write::SimpleFileOptions::default()).unwrap();invalid.write_all(&data).unwrap();
+        output.start_file(path,zip::write::SimpleFileOptions::default()).unwrap();output.write_all(&data).unwrap();
     }
-    let invalid=invalid.finish().unwrap().into_inner();drop(zip);
+    output.finish().unwrap().into_inner()};
+    let invalid=variant(true);
     let list=||fs::read_dir(&p.workspace).unwrap().map(|e|e.unwrap().file_name()).collect::<std::collections::BTreeSet<_>>();
     let entries=list();assert!(crate::speech::package::unpack(p,&invalid).is_err());assert_eq!(list(),entries);
+    // A genuine old package can play the exact audio; it must not acquire
+    // subtitles from unrelated contents of a later, even nominally passing QC.
+    let (no_captions,_)=crate::speech::package::unpack(p,&variant(false)).unwrap();
+    let media_only=storage::load(&p.workspace,&no_captions).unwrap();let mb=block(&media_only,bid).unwrap();
+    let mut mt=mb.takes.iter().find(|x|x.n==selected).unwrap().clone();
+    mt.qc=Some(Check{passed:true,text_checked:true,timed:vec![("unrelated".into(),0.,0.3)],..Default::default()});
+    let plain=voice_clip(&media_only,mb,&mt,&takes_dir(p,&no_captions).join(&mt.file),&dir.path().join("old-package.wav")).unwrap();
+    assert_eq!(plain.samples,clip.samples);assert!(plain.words.is_empty());
     let (imported,_)=crate::speech::package::unpack(p,&bytes).unwrap();assert_ne!(imported,pid);
     let (copy,copy_rev)=crate::speech::load_with_revision(&p.workspace,&imported).unwrap();
     let cb=block(&copy,bid).unwrap();let ct=cb.takes.iter().find(|x|x.n==selected).unwrap();
