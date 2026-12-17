@@ -21,6 +21,7 @@ release notes on GitHub are taken from the release's section.
 
 - **Long projects** keep text reordering focused on nearby rows. A stale drop target cancels the move without saving it.
 - **Saved recognition differences** stay unavailable during an unresolved project refresh or reconnection, including when reading the project fails. Reopening the project can restore the comparison.
+- **Audition preview retries** ask for a fresh preview instead of reusing an earlier result that said the audition was ready. Saved style assignments and takes are unchanged.
 
 ## 0.6.1-preview.8 — 2026-12-17
 
