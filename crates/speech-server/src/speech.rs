@@ -98,3 +98,5 @@ pub(crate) mod stream {
 mod synthesis;
 #[path = "performance/scene_persistence.rs"]
 pub(crate) mod scene_persistence;
+#[path = "performance/scene_director.rs"]
+pub(crate) mod scene_director;

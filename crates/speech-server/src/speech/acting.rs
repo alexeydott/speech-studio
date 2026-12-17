@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 mod provenance;
 pub(crate) mod language;
 pub(crate) mod raw_take;
+pub(super) mod evidence;
 pub(crate) mod style;
 pub(super) use provenance::{guard_put, managed};
 
