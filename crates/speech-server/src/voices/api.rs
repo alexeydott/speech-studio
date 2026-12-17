@@ -594,17 +594,38 @@ async fn job_id(r: Response) -> Value {
 
 /// Архив выбранных голосов со всеми их файлами (звук, транскрипт, карточка, фото).
 pub fn export_zip(dir: &Path, names: &[String]) -> Result<Vec<u8>, String> {
+    export_zip_with_limits(dir, names, super::zip_plan::VoiceLimits::default())
+}
+
+pub(crate) fn export_zip_with_limits(
+    dir: &Path, names: &[String], limits: super::zip_plan::VoiceLimits,
+) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let mut budget = super::zip_plan::VoiceBudget::new(limits);
+    let mut remaining_entries = limits.entries;
+    let mut count_entry = || {
+        remaining_entries = remaining_entries.checked_sub(1).ok_or("voice ZIP: too many entries")?;
+        Ok::<(), String>(())
+    };
     let mut buf = std::io::Cursor::new(Vec::new());
     {
         let mut zip = zip::ZipWriter::new(&mut buf);
         let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
         for name in names {
-            let (files, transcript) = lib::export_snapshot(dir, name)?;
+            let (files, transcript) = lib::export_snapshot(dir, name, limits.metadata_member)?;
             for (ext, mut file) in files {
+                count_entry()?;
+                let size = file.metadata().map_err(|e| e.to_string())?.len();
+                budget.admit(size, &ext)?;
                 zip.start_file(format!("{name}.{ext}"), opts).map_err(|e| e.to_string())?;
-                std::io::copy(&mut file, &mut zip).map_err(|e| e.to_string())?;
+                let written = std::io::copy(&mut (&mut file).take(size), &mut zip).map_err(|e| e.to_string())?;
+                if written != size || file.read(&mut [0]).map_err(|e| e.to_string())? != 0 {
+                    return Err("voice ZIP: source file changed during export; retry".into());
+                }
             }
             if let Some(transcript) = transcript {
+                count_entry()?;
+                budget.admit(transcript.len() as u64, "txt")?;
                 zip.start_file(format!("{name}.txt"), opts).map_err(|e| e.to_string())?;
                 zip.write_all(transcript.as_bytes()).map_err(|e| e.to_string())?;
             }

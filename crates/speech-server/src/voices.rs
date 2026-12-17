@@ -10,6 +10,7 @@ mod ref_selection;
 mod reference;
 mod transfer;
 pub(crate) mod zip_plan;
+pub(crate) use api::export_zip_with_limits;
 
 pub(crate) use library::{audio_path, check_name, rename};
 pub(crate) use reference::prepare_reference;
@@ -25,8 +26,10 @@ pub(crate) use library::{
 pub(crate) use library::{write_transcript, write_words};
 
 pub(crate) mod http {
+    #[cfg(test)]
+    pub(crate) use super::api::export_zip;
     pub(crate) use super::api::{
-        clean, delete, denoise, design, design_keep, design_sample, enqueue, export, export_zip, import,
+        clean, delete, denoise, design, design_keep, design_sample, enqueue, export, import,
         import_zip_route, level, list, listing, photo, ref_apply, ref_candidates, ref_keep, ref_select, rename, restore, transfer, transfer_keep, transfer_sample, sample, set_card, set_photo, set_transcript,
         transcribe,
     };

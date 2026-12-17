@@ -20,31 +20,51 @@ fn without_words_json(leaf: &str) -> Option<&str> {
     leaf.get(split..)?.eq_ignore_ascii_case(".words.json").then(|| &leaf[..split])
 }
 
-struct VoiceBudget {
+#[derive(Clone, Copy)]
+pub(crate) struct VoiceLimits {
+    pub(crate) total: u64,
+    pub(crate) media_member: u64,
+    pub(crate) metadata_member: u64,
+    pub(crate) entries: usize,
+}
+
+impl Default for VoiceLimits {
+    fn default() -> Self {
+        Self {
+            total: 256 * 1024 * 1024,
+            media_member: 128 * 1024 * 1024,
+            metadata_member: 8 * 1024 * 1024,
+            entries: 16_000,
+        }
+    }
+}
+
+pub(super) struct VoiceBudget {
     remaining: u64,
-    media_member: u64,
-    metadata_member: u64,
+    limits: VoiceLimits,
 }
 
 impl VoiceBudget {
-    fn new() -> Self {
-        Self {
-            remaining: 256 * 1024 * 1024,
-            media_member: 128 * 1024 * 1024,
-            metadata_member: 8 * 1024 * 1024,
-        }
+    pub(super) fn new(limits: VoiceLimits) -> Self {
+        Self { remaining: limits.total, limits }
     }
 
-    fn read_member<R: Read>(&mut self, mut f: zip::read::ZipFile<'_, R>, ext: &str) -> Result<Vec<u8>, String> {
-        let size = f.size();
+    pub(super) fn admit(&mut self, size: u64, ext: &str) -> Result<(), String> {
         let max = if lib::AUDIO_EXTS.contains(&ext) || lib::PHOTO_EXTS.contains(&ext) {
-            self.media_member
+            self.limits.media_member
         } else {
-            self.metadata_member
+            self.limits.metadata_member
         };
         if size > max || size > self.remaining {
             return Err("voice ZIP: member or total payload exceeds import budget".into());
         }
+        self.remaining -= size;
+        Ok(())
+    }
+
+    fn read_member<R: Read>(&mut self, mut f: zip::read::ZipFile<'_, R>, ext: &str) -> Result<Vec<u8>, String> {
+        let size = f.size();
+        self.admit(size, ext)?;
         let mut data = Vec::new();
         data.try_reserve_exact(size as usize).map_err(|e| e.to_string())?;
         data.resize(size as usize, 0);
@@ -52,7 +72,6 @@ impl VoiceBudget {
         if f.read(&mut [0]).map_err(|e| e.to_string())? != 0 {
             return Err("voice ZIP: inconsistent entry size".into());
         }
-        self.remaining -= size;
         Ok(data)
     }
 }
@@ -64,12 +83,13 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Vec<VoiceZipGroup>, String> {
 }
 
 pub(crate) fn parse_reader<R: Read + Seek>(source: R) -> Result<Vec<VoiceZipGroup>, String> {
-    parse_with_budget(source, VoiceBudget::new())
+    parse_with_limits(source, VoiceLimits::default())
 }
 
-fn parse_with_budget<R: Read + Seek>(source: R, mut budget: VoiceBudget) -> Result<Vec<VoiceZipGroup>, String> {
+pub(super) fn parse_with_limits<R: Read + Seek>(source: R, limits: VoiceLimits) -> Result<Vec<VoiceZipGroup>, String> {
+    let mut budget = VoiceBudget::new(limits);
     let mut archive = zip::ZipArchive::new(source).map_err(|e| e.to_string())?;
-    if archive.len() > 16_000 {
+    if archive.len() > limits.entries {
         return Err("voice ZIP: too many entries".into());
     }
     // Scan names before contents: <voice>.words.json may mean timings
@@ -222,10 +242,11 @@ fn nested_voice_payload_checks_member_and_aggregate_budgets() {
     }
     let bytes = zip.finish().unwrap().into_inner();
     let run = |remaining, media_member, metadata_member| {
-        parse_with_budget(Cursor::new(&bytes), VoiceBudget {
-            remaining,
+        parse_with_limits(Cursor::new(&bytes), VoiceLimits {
+            total: remaining,
             media_member,
             metadata_member,
+            ..VoiceLimits::default()
         })
     };
     assert_eq!(run(20, 7, 6).unwrap().len(), 2);

@@ -514,8 +514,9 @@ pub(crate) fn reference_snapshot(dir: &Path, name: &str) -> Result<ReferenceSnap
 
 pub(super) type ExportSnapshot = (Vec<(String, std::fs::File)>, Option<String>);
 
-pub(super) fn export_snapshot(dir: &Path, name: &str) -> Result<ExportSnapshot, String> {
+pub(super) fn export_snapshot(dir: &Path, name: &str, transcript_limit: u64) -> Result<ExportSnapshot, String> {
     read_visible(dir, name, || {
+        use io::Read;
         raw_audio_path(dir, name).ok_or_else(|| t!("voice-missing", name = name.to_string()))?;
         let mut files = Vec::new();
         for ext in AUDIO_EXTS.iter().chain(PHOTO_EXTS.iter()).chain(["json", "words.json"].iter()).copied() {
@@ -525,7 +526,23 @@ pub(super) fn export_snapshot(dir: &Path, name: &str) -> Result<ExportSnapshot, 
                 files.push((ext.into(), handle));
             }
         }
-        Ok((files, raw_read_transcript(dir, name)))
+        let mut transcript = None;
+        for file in transcript_files(name) {
+            let Ok(handle) = std::fs::File::open(dir.join(file)) else { continue };
+            let mut data = Vec::new();
+            if handle.take(transcript_limit + 1).read_to_end(&mut data).is_err() {
+                continue;
+            }
+            if data.len() as u64 > transcript_limit {
+                return Err("voice ZIP: transcript exceeds portable archive budget".into());
+            }
+            if let Ok(text) = std::str::from_utf8(&data) {
+                let trimmed = text.trim();
+                transcript = (!trimmed.is_empty()).then(|| trimmed.to_owned());
+                break;
+            }
+        }
+        Ok((files, transcript))
     }).map_err(|e| e.to_string())?
 }
 

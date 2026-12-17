@@ -17,6 +17,74 @@ pub(super) fn paths(root: &std::path::Path) -> SpeechPaths {
     }
 }
 
+#[test]
+fn export_checks_the_same_portable_limits_before_touching_the_existing_archive() {
+    let root = tempfile::tempdir().unwrap();
+    let from = paths(root.path());
+    let pid = sp::new_id();
+    let mut project = sp::from_text("Bounded archive", "A synthetic book.", "Narrator");
+    project.settings.voice = Some("Narrator".into());
+    let block = &mut project.chapters[0].blocks[0];
+    block.active = Some(1);
+    block.takes.push(sp::Take {
+        n: 1,
+        file: "book.flac".into(),
+        ..Default::default()
+    });
+    super::super::storage::save(&from.workspace, &pid, &project).unwrap();
+    let project_dir = from.workspace.join(&pid);
+    let takes = project_dir.join("takes");
+    std::fs::create_dir_all(&takes).unwrap();
+    let book_audio = vec![1; 32 * 1024];
+    std::fs::write(takes.join("book.flac"), &book_audio).unwrap();
+    std::fs::create_dir_all(&from.voices_dir).unwrap();
+    std::fs::write(from.voices_dir.join("Narrator.wav"), b"synthetic audio").unwrap();
+    std::fs::write(from.voices_dir.join("Narrator.txt"), b"speech").unwrap();
+
+    let (filename, _) = pack(&from, &pid, true).unwrap();
+    let exports = project_dir.join("exports");
+    let dest = exports.join(filename);
+    let ordinary = std::fs::read(&dest).unwrap();
+    let index = archive_read::CheckedZip::open(Cursor::new(&ordinary)).unwrap();
+    let manifest = index.size("manifest.json").unwrap();
+    let project = index.size("project.json").unwrap();
+    let nested_zip = index.size("voices.zip").unwrap();
+    let voices = crate::voices::zip_plan::VoiceLimits {
+        total: 21, media_member: 15, metadata_member: 6, entries: 2,
+    };
+    let exact = PackageLimits { manifest, project, nested_zip, voices };
+    let run = |limits| pack_with_limits(&from, &pid, true, &[], false, None, false, limits);
+    let mut denied = Vec::new();
+    denied.push((PackageLimits { manifest: manifest - 1, ..exact }, "manifest.json"));
+    denied.push((PackageLimits { project: project - 1, ..exact }, "project.json"));
+    denied.push((PackageLimits { nested_zip: nested_zip - 1, ..exact }, "voice archive"));
+    for (counted, marker) in [
+        (crate::voices::zip_plan::VoiceLimits { total: 20, ..voices }, "budget"),
+        (crate::voices::zip_plan::VoiceLimits { media_member: 14, ..voices }, "budget"),
+        (crate::voices::zip_plan::VoiceLimits { metadata_member: 5, ..voices }, "budget"),
+        (crate::voices::zip_plan::VoiceLimits { entries: 1, ..voices }, "too many entries"),
+    ] {
+        denied.push((PackageLimits { voices: counted, ..exact }, marker));
+    }
+    for (limits, marker) in denied {
+        assert!(run(limits).unwrap_err().contains(marker));
+        assert_eq!(std::fs::read(&dest).unwrap(), ordinary);
+        assert_eq!(std::fs::read_dir(&exports).unwrap().count(), 1);
+    }
+
+    run(exact).unwrap();
+    let zipped = std::fs::read(dest).unwrap();
+    let checked = archive_read::CheckedZip::open_with_limits(Cursor::new(&zipped), exact).unwrap();
+    checked.manifest().unwrap();
+    checked.project().unwrap();
+    assert!(checked.size("audio/book.flac").unwrap() > exact.project);
+    let target_root = tempfile::tempdir().unwrap();
+    let target = paths(target_root.path());
+    let (imported, _) = unpack(&target, &zipped).unwrap();
+    assert_eq!(std::fs::read(target.workspace.join(imported).join("takes/book.flac")).unwrap(), book_audio);
+    assert_eq!(std::fs::read(target.voices_dir.join("Narrator.wav")).unwrap(), b"synthetic audio");
+}
+
 pub(super) fn legacy_package(project: &[u8], extra: &[(&str, &[u8])]) -> Vec<u8> {
     legacy_package_with_method(project, extra, zip::CompressionMethod::Deflated)
 }

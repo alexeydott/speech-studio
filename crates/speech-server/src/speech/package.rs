@@ -20,6 +20,54 @@ pub const FORMAT: &str = "speechproj";
 pub const VERSION: u32 = 1;
 const SAMPLE_BUDGET: u64 = 128 * 1024 * 1024;
 
+/// Portable metadata and bundled-reference limits. Audiobook media is not
+/// covered by these limits.
+#[derive(Clone, Copy)]
+struct PackageLimits {
+    manifest: u64,
+    project: u64,
+    nested_zip: u64,
+    voices: crate::voices::zip_plan::VoiceLimits,
+}
+
+impl Default for PackageLimits {
+    fn default() -> Self {
+        Self {
+            manifest: 16 * 1024 * 1024,
+            project: 64 * 1024 * 1024,
+            nested_zip: 512 * 1024 * 1024,
+            voices: Default::default(),
+        }
+    }
+}
+
+fn bounded_json(value: &impl Serialize, name: &str, max: u64) -> Result<Vec<u8>, String> {
+    struct Bounded {
+        bytes: Vec<u8>,
+        max: u64,
+        exceeded: bool,
+    }
+    impl Write for Bounded {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            if data.len() as u64 > self.max - self.bytes.len() as u64 {
+                self.exceeded = true;
+                return Err(std::io::Error::other("archive JSON limit exceeded"));
+            }
+            self.bytes.write(data)
+        }
+        fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+    }
+    let mut out = Bounded { bytes: Vec::new(), max, exceeded: false };
+    if let Err(e) = serde_json::to_writer_pretty(&mut out, value) {
+        return Err(if out.exceeded {
+            format!("speechproj: oversized {name}")
+        } else {
+            e.to_string()
+        });
+    }
+    Ok(out.bytes)
+}
+
 mod preparation_stage;
 mod paired_stage;
 mod paired_import;
@@ -292,6 +340,13 @@ fn pack_inner(
     p:&SpeechPaths,pid:&str,with_audio:bool,include:&[String],legacy:bool,
     expected_revision:Option<u64>,mcp:bool,
 )->Result<(String,u64),String>{
+    pack_with_limits(p,pid,with_audio,include,legacy,expected_revision,mcp,PackageLimits::default())
+}
+
+fn pack_with_limits(
+    p:&SpeechPaths,pid:&str,with_audio:bool,include:&[String],legacy:bool,
+    expected_revision:Option<u64>,mcp:bool,limits:PackageLimits,
+)->Result<(String,u64),String>{
     let (mut project, revision) = crate::speech::load_with_revision(&p.workspace, pid)?;
     if !include.is_empty() && (legacy || expected_revision != Some(revision)) {
         return Err("performance: conflict: export needs current recording consent".into());
@@ -347,7 +402,11 @@ fn pack_inner(
         files.push((archive_path, bytes));
     }
     if !voices.is_empty() {
-        files.push(("voices.zip".into(), crate::voices::http::export_zip(&p.voices_dir, &voices)?));
+        let nested = crate::voices::export_zip_with_limits(&p.voices_dir, &voices, limits.voices)?;
+        if nested.len() as u64 > limits.nested_zip {
+            return Err("speechproj: oversized voice archive".into());
+        }
+        files.push(("voices.zip".into(), nested));
     }
     let mut take_keys = BTreeMap::new();
     if with_audio {
@@ -380,7 +439,7 @@ fn pack_inner(
             }
         }
     }
-    files.push(("project.json".into(), serde_json::to_vec_pretty(&project).map_err(|e| e.to_string())?));
+    files.push(("project.json".into(), bounded_json(&project, "project.json", limits.project)?));
     let manifest = Manifest {
         format: FORMAT.into(),
         version: VERSION,
@@ -393,13 +452,14 @@ fn pack_inner(
         assets: files.iter().map(|(path, b)| Asset { path: path.clone(), size: b.len() as u64, sha256: sha(b) }).collect(),
         take_keys,
     };
+    let manifest = bounded_json(&manifest, "manifest.json", limits.manifest)?;
     let mut buf = std::io::Cursor::new(Vec::new());
     {
         let mut zip = zip::ZipWriter::new(&mut buf);
         let deflate = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
         let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
         zip.start_file("manifest.json", deflate).map_err(|e| e.to_string())?;
-        zip.write_all(&serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        zip.write_all(&manifest).map_err(|e| e.to_string())?;
         for (path, bytes) in &files {
             let opts = if path.starts_with("audio/") || path.ends_with(".zip") { stored } else { deflate };
             zip.start_file(path.as_str(), opts).map_err(|e| e.to_string())?;

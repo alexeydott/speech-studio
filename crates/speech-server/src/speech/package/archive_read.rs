@@ -5,11 +5,6 @@ use super::*;
 use std::cell::RefCell;
 use std::io::{self, Seek};
 
-const MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
-const PROJECT_BYTES: u64 = 64 * 1024 * 1024;
-// This cap concerns only the nested reference library, not book media.
-const NESTED_ZIP_BYTES: u64 = 512 * 1024 * 1024;
-
 #[derive(Clone, Copy)]
 struct Member {
     index: usize,
@@ -19,10 +14,15 @@ struct Member {
 pub(super) struct CheckedZip<R> {
     zip: RefCell<zip::ZipArchive<R>>,
     members: BTreeMap<String, Member>,
+    limits: PackageLimits,
 }
 
 impl<R: Read + Seek> CheckedZip<R> {
     pub(super) fn open(source: R) -> Result<Self, String> {
+        Self::open_with_limits(source, PackageLimits::default())
+    }
+
+    pub(super) fn open_with_limits(source: R, limits: PackageLimits) -> Result<Self, String> {
         let mut zip = zip::ZipArchive::new(source).map_err(|_| t!("speechproj-not-a-package"))?;
         let mut members = BTreeMap::new();
         let mut sample_budget = SAMPLE_BUDGET;
@@ -36,7 +36,7 @@ impl<R: Read + Seek> CheckedZip<R> {
                 return Err(t!("speechproj-bad-path", path = name));
             }
             let size = f.size();
-            if name == "voices.zip" && size > NESTED_ZIP_BYTES {
+            if name == "voices.zip" && size > limits.nested_zip {
                 return Err("speechproj: oversized voice archive".into());
             }
             if name.starts_with("performance/") {
@@ -51,6 +51,7 @@ impl<R: Read + Seek> CheckedZip<R> {
         Ok(Self {
             zip: RefCell::new(zip),
             members,
+            limits,
         })
     }
 
@@ -66,11 +67,11 @@ impl<R: Read + Seek> CheckedZip<R> {
         if self.size("manifest.json").is_none() {
             return Err(t!("speechproj-not-a-package"));
         }
-        self.json("manifest.json", MANIFEST_BYTES)
+        self.json("manifest.json", self.limits.manifest)
     }
 
     pub(super) fn project(&self) -> Result<SpeechProject, String> {
-        self.json("project.json", PROJECT_BYTES)
+        self.json("project.json", self.limits.project)
     }
 
     fn json<T: serde::de::DeserializeOwned>(&self, name: &str, max: u64) -> Result<T, String> {
