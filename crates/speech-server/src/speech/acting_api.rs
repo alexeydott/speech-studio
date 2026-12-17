@@ -364,6 +364,7 @@ fn editor_view(st: &AppState, pid: &str, e: &Editor) -> Result<Json<Value>, Erro
 
     let paths = api::paths(st);
     let source_hints = super::jobs::acting::SourceHints::new(&paths, &p);
+    let reading_availability = reading::Availability::new(&p);
     let ticket = e.ticket.lock().map_err(|_| Error::Busy)?.clone();
     for b in p.blocks() {
         if b.hidden {
@@ -376,7 +377,7 @@ fn editor_view(st: &AppState, pid: &str, e: &Editor) -> Result<Json<Value>, Erro
         if let Some(r) = binding {
             row["binding"] = json!(r)
         }
-        if reading::available(&p, b) {
+        if reading_availability.available(b, binding) {
             row["readingEnabled"] = json!(true);
         }
         if let Some(style) = role.and_then(|c| c.default_style_rev.as_ref()) {

@@ -2,6 +2,7 @@
 use super::*;
 use crate::speech::acting::language::{self, checked_line_script, declared_line_language};
 use serde::Deserialize;
+use std::collections::HashSet;
 
 const MAX_READING: usize = 32 * 1024;
 const MAX_SEGMENTS: usize = 32;
@@ -41,7 +42,7 @@ fn reason(code: &'static str) -> Error {
     Error::Sample(code.into())
 }
 
-fn anchors(p: &project::SpeechProject, b: &project::Block, binding: &BlockBinding) -> bool {
+fn anchors(b: &project::Block, binding: &BlockBinding) -> bool {
     b.match_previous
         || b.start.is_some()
         || b.end.is_some()
@@ -53,37 +54,82 @@ fn anchors(p: &project::SpeechProject, b: &project::Block, binding: &BlockBindin
             .sample
             .as_ref()
             .is_some_and(|r| r.purpose == Purpose::Line)
-        || p.performance
-            .iter()
-            .flat_map(|x| x.samples.iter().flatten())
-            .any(|sample| {
-                sample.purpose == Purpose::Line
-                    && sample.reading.as_ref().is_some_and(|rev| {
-                        rev.id == b.id
-                            || binding
-                                .reading
-                                .as_ref()
-                                .is_some_and(|r| rev == &r.original || rev == &r.selected)
-                    })
-            })
+}
+
+fn line_readings(p: &project::SpeechProject) -> impl Iterator<Item = &TextRevision> {
+    p.performance
+        .iter()
+        .flat_map(|x| x.samples.iter().flatten())
+        .filter(|s| s.purpose == Purpose::Line)
+        .filter_map(|s| s.reading.as_ref())
+}
+
+fn checked<'a>(
+    b: &project::Block,
+    binding: Option<&'a BlockBinding>,
+    retained: impl FnOnce(&BlockBinding) -> bool,
+) -> Result<&'a BlockBinding, Error> {
+    if b.hidden || b.review == "approved" || b.approved_take.is_some() || b.pinned.is_some() {
+        return Err(reason("protected_block"));
+    }
+    let binding = binding
+        .filter(|r| r.mode != Mode::Off)
+        .ok_or_else(|| reason("reading_not_managed"))?;
+    if anchors(b, binding) || retained(binding) {
+        return Err(reason("reading_has_anchors"));
+    }
+    Ok(binding)
 }
 
 fn eligible<'a>(
     p: &'a project::SpeechProject,
     b: &project::Block,
 ) -> Result<&'a BlockBinding, Error> {
-    if b.hidden || b.review == "approved" || b.approved_take.is_some() || b.pinned.is_some() {
-        return Err(reason("protected_block"));
-    }
-    let binding = project::acting::binding(p, b).ok_or_else(|| reason("reading_not_managed"))?;
-    if anchors(p, b, binding) {
-        return Err(reason("reading_has_anchors"));
-    }
-    Ok(binding)
+    checked(b, project::acting::binding(p, b), |binding| {
+        line_readings(p).any(|rev| {
+            rev.id == b.id
+                || binding
+                    .reading
+                    .as_ref()
+                    .is_some_and(|r| rev == &r.original || rev == &r.selected)
+        })
+    })
 }
 
-pub(super) fn available(p: &project::SpeechProject, b: &project::Block) -> bool {
-    eligible(p, b).is_ok()
+type ReadingKey<'a> = (&'a str, u32, &'a str);
+
+fn reading_key(r: &TextRevision) -> ReadingKey<'_> {
+    (&r.id, r.rev, &r.digest)
+}
+
+/// One pass over retained samples for the complete editor view; it already
+/// has a per-block binding index. Writes still verify the fresh exact scope.
+#[derive(Default)]
+pub(super) struct Availability<'a> {
+    by_id: HashSet<&'a str>,
+    by_revision: HashSet<ReadingKey<'a>>,
+}
+
+impl<'a> Availability<'a> {
+    pub(super) fn new(p: &'a project::SpeechProject) -> Self {
+        let mut out = Self::default();
+        for r in line_readings(p) {
+            out.by_id.insert(&r.id);
+            out.by_revision.insert(reading_key(r));
+        }
+        out
+    }
+
+    pub(super) fn available(&self, b: &project::Block, binding: Option<&BlockBinding>) -> bool {
+        checked(b, binding, |binding| {
+            self.by_id.contains(b.id.as_str())
+                || binding.reading.as_ref().is_some_and(|r| {
+                    self.by_revision.contains(&reading_key(&r.original))
+                        || self.by_revision.contains(&reading_key(&r.selected))
+                })
+        })
+        .is_ok()
+    }
 }
 
 fn profile_id(profile: &ReadingProfile) -> Option<String> {
@@ -506,6 +552,71 @@ mod tests {
         http::Request,
     };
     use tower::ServiceExt;
+
+    #[test]
+    fn availability_indexes_each_retained_reading_once_and_matches_the_write_gate() {
+        let mut p = project::from_text("Test", "Original.", "A");
+        let bid = p.blocks().next().unwrap().id.clone();
+        let mut data: Performance = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../contracts/performance-v1/example.json"
+        )))
+        .unwrap();
+        let mut candidate = data.bindings.as_ref().unwrap()[0].clone();
+        candidate.block_id = bid.clone();
+        candidate.focus = None;
+        candidate.pauses = None;
+        candidate.intent = None;
+        candidate.sample = None;
+        let sample = data.samples.as_ref().unwrap()[0].clone();
+        let mut reading = data.plans.as_ref().unwrap()[0].snapshot.reading.clone();
+        data.samples = Some(
+            (0..256)
+                .map(|i| {
+                    let mut s = sample.clone();
+                    s.id = format!("sample-{i}");
+                    let r = s.reading.as_mut().unwrap();
+                    r.id = if i == 255 {
+                        bid.clone()
+                    } else {
+                        format!("chapter-{i}-reading")
+                    };
+                    r.rev = 2;
+                    s
+                })
+                .collect(),
+        );
+        data.bindings = Some(vec![candidate.clone()]);
+        p.performance = Some(data);
+        {
+            let index = Availability::new(&p);
+            assert_eq!(index.by_id.len(), 256);
+            assert_eq!(index.by_revision.len(), 256);
+            let b = p.blocks().next().unwrap();
+            assert!(!index.available(b, Some(&candidate)));
+            assert!(eligible(&p, b).is_err());
+        }
+        let refs = p.performance.as_mut().unwrap().samples.as_mut().unwrap();
+        refs.pop();
+        reading.selected = refs[0].reading.clone().unwrap();
+        candidate.reading = Some(reading.clone());
+        p.performance.as_mut().unwrap().bindings = Some(vec![candidate.clone()]);
+        {
+            let index = Availability::new(&p);
+            let b = p.blocks().next().unwrap();
+            assert!(!index.available(b, Some(&candidate)));
+            assert!(eligible(&p, b).is_err());
+        }
+        reading.selected.rev = 3; // same reading ID, but not the retained revision
+        candidate.reading = Some(reading);
+        p.performance.as_mut().unwrap().bindings = Some(vec![candidate.clone()]);
+        let index = Availability::new(&p);
+        let b = p.blocks().next().unwrap();
+        assert!(index.available(b, Some(&candidate)));
+        assert!(eligible(&p, b).is_ok());
+        candidate.mode = Mode::Off;
+        assert!(!index.available(b, Some(&candidate)));
+    }
 
     fn setup() -> (
         tempfile::TempDir,
