@@ -2073,8 +2073,8 @@ fn file_ok(path: &Path, size: u64) -> bool {
         .unwrap_or(false)
 }
 
-fn marker_ok(repo_root: &Path, m: &Marker) -> bool {
-    file_ok(&repo_root.join(m.rel), m.expect)
+fn marker_destination(repo_root: &Path, c: &Component, m: &Marker) -> PathBuf {
+    if c.delivery == Delivery::Download { destination(repo_root, m.rel) } else { repo_root.join(m.rel) }
 }
 
 /// Компоненты, чьи DLL годятся и из системного каталога: VC++ Redistributable кладёт их в System32, а
@@ -2113,17 +2113,22 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(s)
 }
 
-/// Каталог архивов на время закачки — на томе моделей: не забивает системный диск и переживает чистку %TEMP%.
-fn download_dir(repo_root: &Path) -> PathBuf {
-    repo_root.join("models").join(".download")
+fn model_file(f: &FileSpec) -> bool {
+    Path::new(f.dest_rel).starts_with("models")
+}
+
+/// Stage model archives on the relocated model volume, leaving non-model archives in legacy storage.
+fn download_dir(repo_root: &Path, f: &FileSpec) -> PathBuf {
+    let root = if model_file(f) { models_root(repo_root) } else { repo_root.join("models") };
+    root.join(".download")
 }
 
 /// Куда качается файл до проверки: прямой — рядом с финальным (публикация = rename на том же томе), архив —
 /// в каталог закачек.
 pub fn part_path(repo_root: &Path, f: &FileSpec) -> PathBuf {
     match f.extract {
-        Extract::None => with_suffix(&repo_root.join(f.dest_rel), ".part"),
-        _ => download_dir(repo_root).join(format!("{}.part", f.dest_rel.replace('/', "_"))),
+        Extract::None => with_suffix(&destination(repo_root, f.dest_rel), ".part"),
+        _ => download_dir(repo_root, f).join(format!("{}.part", f.dest_rel.replace('/', "_"))),
     }
 }
 
@@ -2165,13 +2170,13 @@ struct ArchiveRecord {
 
 #[derive(Serialize, serde::Deserialize)]
 struct RecordedFile {
-    /// Относительно repo_root, через '/'.
+    /// Logical manifest path (including "models/" for relocated assets).
     path: String,
     size: u64,
 }
 
 fn record_path(repo_root: &Path, f: &FileSpec) -> PathBuf {
-    with_suffix(&repo_root.join(f.dest_rel), ".json")
+    with_suffix(&destination(repo_root, f.dest_rel), ".json")
 }
 
 fn read_record(repo_root: &Path, f: &FileSpec) -> Option<ArchiveRecord> {
@@ -2190,15 +2195,31 @@ fn write_record(repo_root: &Path, f: &FileSpec, written: &[PathBuf]) -> Result<(
     write_record_of(repo_root, f, f.sha256, written)
 }
 
+/// A record may only name files within the archive's declared extraction directory.
+fn recorded_destination(repo_root: &Path, f: &FileSpec, x: &RecordedFile) -> Option<PathBuf> {
+    let path = Path::new(&x.path);
+    let parent = Path::new(f.dest_rel).parent()?;
+    if path == parent || !path.starts_with(parent) || !path.components().all(|c| matches!(c, std::path::Component::Normal(_))) {
+        return None;
+    }
+    Some(destination(repo_root, &x.path))
+}
+
 /// The record with the sha256 the file on disk has, which is the pinned one unless the file is another build.
 fn write_record_of(repo_root: &Path, f: &FileSpec, sha256: &str, written: &[PathBuf]) -> Result<(), DlError> {
+    let destination = destination(repo_root, f.dest_rel);
+    let dir = destination.parent().unwrap_or(repo_root);
+    let logical_dir = Path::new(f.dest_rel).parent().unwrap_or_else(|| Path::new(""));
     let files = written
         .iter()
-        .map(|p| RecordedFile {
-            path: p.strip_prefix(repo_root).unwrap_or(p).to_string_lossy().replace('\\', "/"),
-            size: file_len(p),
+        .map(|p| {
+            let suffix = p.strip_prefix(dir).map_err(|e| DlError::new("io", t!("setup-install-record", error = e.to_string())))?;
+            Ok(RecordedFile {
+                path: logical_dir.join(suffix).to_string_lossy().replace('\\', "/"),
+                size: file_len(p),
+            })
         })
-        .collect();
+        .collect::<Result<Vec<_>, DlError>>()?;
     let rec = ArchiveRecord { sha256: sha256.to_string(), url: f.url.to_string(), files,
     };
     let path = record_path(repo_root, f);
@@ -2308,7 +2329,7 @@ pub fn import_from_dir(repo_root: &Path, src_dir: &Path, only: Option<&str>, cop
         }
         let mut any = false;
         for f in c.files.iter().filter(|f| f.extract == Extract::None) {
-            let dest = repo_root.join(f.dest_rel);
+            let dest = destination(repo_root, f.dest_rel);
             if file_ok(&dest, f.size) {
                 continue;
             }
@@ -2395,26 +2416,48 @@ pub fn free_bytes(path: &Path) -> Option<u64> {
 }
 
 /// Отказ, если на томе моделей меньше места, чем нужно под докачку `need` байт.
-fn ensure_space(repo_root: &Path, need: u64) -> Result<(), DlError> {
-    let models = repo_root.join("models");
-    match free_bytes(&models) {
+fn ensure_space_at(path: &Path, need: u64) -> Result<(), DlError> {
+    match free_bytes(path) {
         Some(free) if free < need => Err(DlError::new(
             "disk_space",
-            t!("setup-disk-space", need = format!("{:.1}", need as f64 / 1e9), free = format!("{:.1}", free as f64 / 1e9), path = models.display().to_string()),
+            t!("setup-disk-space", need = format!("{:.1}", need as f64 / 1e9), free = format!("{:.1}", free as f64 / 1e9), path = path.display().to_string()),
         )),
         _ => Ok(()),
     }
 }
 
+fn ensure_download_space<'a>(repo_root: &Path, files: impl Iterator<Item = (&'a FileSpec, u64)>) -> Result<(), DlError> {
+    let default = repo_root.join("models");
+    let models = models_root(repo_root);
+    let (mut model_need, mut legacy_need) = (0u64, 0u64);
+    for (f, need) in files {
+        if model_file(f) {
+            model_need = model_need.saturating_add(need);
+        } else {
+            legacy_need = legacy_need.saturating_add(need);
+        }
+    }
+    if models == default {
+        return ensure_space_at(&models, model_need.saturating_add(legacy_need));
+    }
+    if model_need > 0 {
+        ensure_space_at(&models, model_need)?;
+    }
+    if legacy_need > 0 {
+        ensure_space_at(&default, legacy_need)?;
+    }
+    Ok(())
+}
+
 /// Проверка места под докачку выбранных компонентов до старта (без хэширования — по размерам и записям).
 pub fn check_space(repo_root: &Path, ids: &[String]) -> Result<(), DlError> {
-    let need: u64 = manifest()
+    let all = manifest();
+    let files = all
         .iter()
         .filter(|c| c.delivery == Delivery::Download && ids.iter().any(|x| x == c.id))
         .flat_map(|c| c.files.iter())
-        .map(|f| file_space_needed(repo_root, f))
-        .sum();
-    ensure_space(repo_root, need)
+        .map(|f| (f, file_space_needed(repo_root, f)));
+    ensure_download_space(repo_root, files)
 }
 
 /// Размер `sz` годится для маркера: неизвестный expect — любой, иначе в пределах ±3% от expect.
@@ -2523,19 +2566,21 @@ pub fn remove_files(repo_root: &Path, ids: &[String], after_remove: impl Fn(&str
             drop_file(&part, &mut report);
             drop_file(&done_manifest_path(&part), &mut report);
             if f.extract == Extract::None {
-                drop_file(&repo_root.join(f.dest_rel), &mut report);
+                drop_file(&destination(repo_root, f.dest_rel), &mut report);
                 drop_file(&record_path(repo_root, f), &mut report);
             } else {
                 if let Some(rec) = read_record(repo_root, f) {
                     for x in &rec.files {
-                        drop_file(&repo_root.join(&x.path), &mut report);
+                        if let Some(path) = recorded_destination(repo_root, f, x) {
+                            drop_file(&path, &mut report);
+                        }
                     }
                 }
                 drop_file(&record_path(repo_root, f), &mut report);
             }
         }
         for m in c.markers {
-            drop_file(&repo_root.join(m.rel), &mut report);
+            drop_file(&marker_destination(repo_root, c, m), &mut report);
         }
         prune_empty_dirs(repo_root, &touched);
         if report.freed_bytes > before {
@@ -2548,12 +2593,13 @@ pub fn remove_files(repo_root: &Path, ids: &[String], after_remove: impl Fn(&str
 
 /// Снять опустевшие каталоги после удаления (вверх до models/ или tools/, сами они остаются).
 fn prune_empty_dirs(repo_root: &Path, removed: &[PathBuf]) {
-    let stops = [repo_root.join("models"), repo_root.join("tools"), repo_root.to_path_buf(),
+    let models = models_root(repo_root);
+    let stops = [models.clone(), repo_root.join("models"), repo_root.join("tools"), repo_root.to_path_buf(),
     ];
     for p in removed {
         let mut dir = p.parent();
         while let Some(d) = dir {
-            if stops.iter().any(|s| s == d) || !d.starts_with(repo_root) {
+            if stops.iter().any(|s| s == d) || !(d.starts_with(repo_root) || d.starts_with(&models)) {
                 break;
             }
             if std::fs::remove_dir(d).is_err() {
@@ -3162,7 +3208,7 @@ fn verify_progress(progress: &ProgressCb, f: &FileSpec, done: u64, total: u64) {
 /// verified. The direct-file installation test is size-based, so check the pin
 /// once here; do not remove a previous revision during planning.
 fn direct_download_needed(repo_root: &Path, f: &FileSpec, cancel: &dyn Fn() -> bool, progress: &ProgressCb) -> Result<bool, DlError> {
-    let dest = repo_root.join(f.dest_rel);
+    let dest = destination(repo_root, f.dest_rel);
     if !file_ok(&dest, f.size) {
         return Ok(true);
     }
@@ -3214,7 +3260,7 @@ fn publish(repo_root: &Path, f: &FileSpec, part: &Path, cancel: &dyn Fn() -> boo
             t!("setup-hash-mismatch", file = f.dest_rel, got = hash.clone(), want = f.sha256),
         ));
     }
-    let dest = repo_root.join(f.dest_rel);
+    let dest = destination(repo_root, f.dest_rel);
     let dir = dest.parent().unwrap_or(repo_root);
     if f.extract != Extract::None {
         progress(json!({ "stage": "download", "phase": "extract", "file": f.dest_rel, "msg": t!("setup-unpacking", file = f.dest_rel) }),
@@ -3248,7 +3294,7 @@ fn publish(repo_root: &Path, f: &FileSpec, part: &Path, cancel: &dyn Fn() -> boo
         extract => extract_archive(part, f.dest_rel, extract, dir),
     };
     let written = written.map_err(|e| DlError::new("extract", e))?;
-    remove_left_behind(repo_root, before, &written);
+    remove_left_behind(repo_root, f, before, &written);
     write_record(repo_root, f, &written)?;
     discard_part(part);
     Ok(())
@@ -3257,9 +3303,9 @@ fn publish(repo_root: &Path, f: &FileSpec, part: &Path, cancel: &dyn Fn() -> boo
 /// An archive unpacked over its earlier version leaves that version's files the new one does not have (a library
 /// renamed between releases): the files the earlier install record lists and the new unpacking did not write are
 /// removed, once the new ones are in place. Only the record's own files; what lies in the folder beside them stays.
-fn remove_left_behind(repo_root: &Path, before: Option<ArchiveRecord>, written: &[PathBuf]) {
+fn remove_left_behind(repo_root: &Path, f: &FileSpec, before: Option<ArchiveRecord>, written: &[PathBuf]) {
     let Some(before) = before else { return };
-    for old in before.files.iter().map(|x| repo_root.join(&x.path)) {
+    for old in before.files.iter().filter_map(|x| recorded_destination(repo_root, f, x)) {
         if written.iter().any(|w| w == &old) {
             continue;
         }
@@ -3275,7 +3321,7 @@ fn remove_left_behind(repo_root: &Path, before: Option<ArchiveRecord>, written: 
 /// pinned one, or one of its marker files there. Such a component is an update, not a first download.
 pub fn has_earlier_version(repo_root: &Path, c: &Component) -> bool {
     c.files.iter().any(|f| f.extract != Extract::None && read_record(repo_root, f).is_some_and(|r| r.sha256 != f.sha256))
-        || c.markers.iter().any(|m| repo_root.join(m.rel).is_file())
+        || c.markers.iter().any(|m| marker_destination(repo_root, c, m).is_file())
 }
 
 /// Why this release updates the component, in the interface language: the release's own table of changes, and a plain
@@ -3325,7 +3371,7 @@ pub fn fetch_components<T>(
                 return Err(cancelled());
             }
             if f.extract == Extract::None {
-                let dest = repo_root.join(f.dest_rel);
+                let dest = destination(repo_root, f.dest_rel);
                 if !direct_download_needed(repo_root, f, cancel, progress)? {
                     continue;
                 }
@@ -3361,13 +3407,7 @@ pub fn fetch_components<T>(
         make_programs_executable(repo_root, &selected);
         return Ok(completed(&selected));
     }
-    let need: u64 = planned.iter().map(|p| pending_file_space(p.f, &p.part)).sum();
-    ensure_space(repo_root, need)?;
-    std::fs::create_dir_all(download_dir(repo_root))
-        .map_err(|e| {
-        DlError::new("io", t!("setup-create", path = download_dir(repo_root).display().to_string(), error = e.to_string()),
-        )
-    })?;
+    ensure_download_space(repo_root, planned.iter().map(|p| (p.f, pending_file_space(p.f, &p.part))))?;
 
     progress(json!({ "msg": t!("setup-downloading"), "stage": "download", "phase": "download", "downloaded": 0, "total": 0 }));
 
@@ -4007,6 +4047,140 @@ mod tests {
     }
 
     #[test]
+    fn relocated_model_install_resume_and_repair_are_scoped() {
+        // Set process-scoped env without changing the environment of parallel tests.
+        const CHILD: &str = "SPEECH_TEST_RELOCATED_MODEL_INSTALL";
+        if std::env::var_os(CHILD).is_none() {
+            let scratch = tempfile::tempdir().unwrap();
+            let root = scratch.path().join("repo");
+            let models = scratch.path().join("private-models");
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "tests::relocated_model_install_resume_and_repair_are_scoped", "--nocapture"])
+                .env(CHILD, "1")
+                .env("SPEECH_STUDIO_ROOT", &root)
+                .env("SPEECH_STUDIO_MODELS_ROOT", &models)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"));
+            return;
+        }
+
+        let root = PathBuf::from(std::env::var_os("SPEECH_STUDIO_ROOT").unwrap());
+        let models = PathBuf::from(std::env::var_os("SPEECH_STUDIO_MODELS_ROOT").unwrap());
+        let spec = FileSpec { dest_rel: "models/synthetic/model.gguf", ..direct_update_fixture() };
+        let dest = models.join("synthetic/model.gguf");
+        let wrong = root.join(spec.dest_rel);
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(wrong.parent().unwrap()).unwrap();
+        std::fs::write(&dest, b"prev").unwrap();
+        std::fs::write(&wrong, b"next").unwrap();
+        let progress = |_: Value| {};
+        let live = || false;
+        assert!(direct_download_needed(&root, &spec, &live, &progress).unwrap());
+        let part = part_path(&root, &spec);
+        assert_eq!(part, with_suffix(&dest, ".part"));
+        std::fs::write(&part, b"oops").unwrap();
+        assert_eq!(publish(&root, &spec, &part, &live, &progress, 0, spec.size).unwrap_err().code, "hash_mismatch");
+        assert_eq!(std::fs::read(&dest).unwrap(), b"prev");
+        std::fs::write(&part, b"next").unwrap();
+        std::fs::write(done_manifest_path(&part), 0u64.to_le_bytes()).unwrap();
+        assert_eq!(resumed_bytes(&part, spec.size), 4);
+        assert_eq!(pending_file_space(&spec, &part), 0);
+        std::fs::write(&wrong, b"hold").unwrap();
+        publish(&root, &spec, &part, &live, &progress, 0, spec.size).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"next");
+        assert_eq!(std::fs::read(&wrong).unwrap(), b"hold");
+        assert!(!part.exists() && !done_manifest_path(&part).exists());
+        assert!(!direct_download_needed(&root, &spec, &live, &progress).unwrap());
+        assert!(file_installed(&root, &spec));
+        let marker = Marker { rel: "models/synthetic/model.gguf", expect: 4 };
+        let row = Component {
+            id: "synthetic",
+            name: String::new(),
+            purpose: String::new(),
+            requirement: Requirement::Optional,
+            delivery: Delivery::Download,
+            files: &[],
+            markers: &[Marker { rel: "models/synthetic/model.gguf", expect: 4 }],
+            size: 0,
+            external_url: None,
+        };
+        std::fs::write(&wrong, b"wrong-size").unwrap();
+        assert_eq!(marker_destination(&root, &row, &marker), dest);
+        assert!(component_status(&root, &row).installed);
+        std::fs::write(&wrong, b"hold").unwrap();
+
+        let program = FileSpec { dest_rel: "models/synthetic/test-engine.dll", ..spec };
+        let program_part = part_path(&root, &program);
+        std::fs::write(&program_part, b"next").unwrap();
+        publish(&root, &program, &program_part, &live, &progress, 0, program.size).unwrap();
+        assert!(file_installed(&root, &program));
+        assert_eq!(record_path(&root, &program), models.join("synthetic/test-engine.dll.json"));
+        assert!(!root.join("models/synthetic/test-engine.dll.json").exists());
+
+        // A pinned tar.gz with just pkg/runtime.bin = b"lib".
+        const ARCHIVE: &[u8] = &[
+            0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x0a, 0xed, 0xcd, 0x41, 0x0a, 0xc2,
+            0x40, 0x10, 0x04, 0xc0, 0x79, 0x8a, 0x2f, 0xd0, 0x15, 0x97, 0xe4, 0x3d, 0x06, 0x44, 0x16,
+            0x35, 0x84, 0x98, 0xfc, 0xdf, 0xc1, 0x93, 0x78, 0x57, 0x10, 0xab, 0x2e, 0xdd, 0xf4, 0xa5,
+            0xa7, 0xcb, 0x79, 0x37, 0xaf, 0xe3, 0xd2, 0x6e, 0xa7, 0xed, 0xd0, 0xc6, 0xf8, 0x84, 0x92,
+            0xba, 0x5a, 0x9f, 0x99, 0xde, 0x33, 0x1d, 0x5e, 0x7a, 0xee, 0xfb, 0xd2, 0xf5, 0x35, 0x36,
+            0x25, 0xbe, 0x60, 0xbd, 0x2f, 0xc7, 0x39, 0xef, 0xe3, 0x3f, 0x5d, 0xdb, 0x10, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xfc, 0x9e, 0x07, 0x17, 0x8b, 0x2c, 0x56, 0x00,
+            0x28, 0x00, 0x00,
+        ];
+        let archive = FileSpec {
+            dest_rel: "models/synthetic/_engine.tar.gz",
+            extract: Extract::Flat,
+            size: ARCHIVE.len() as u64,
+            sha256: "1d479519950ca22a23198a57c5f83a0f855086c5a7ca99361eadd660d0563dc2",
+            ..spec
+        };
+        let part = part_path(&root, &archive);
+        assert!(part.starts_with(models.join(".download")));
+        std::fs::create_dir_all(part.parent().unwrap()).unwrap();
+        std::fs::write(&part, ARCHIVE).unwrap();
+        let old_path = models.join("synthetic/old.bin");
+        std::fs::write(&old_path, b"old").unwrap();
+        write_record_of(&root, &archive, "previous", std::slice::from_ref(&old_path)).unwrap();
+        let mut prior = read_record(&root, &archive).unwrap();
+        prior.files.push(RecordedFile { path: "models/synthetic/../../repo/models/synthetic/model.gguf".into(), size: 4 });
+        std::fs::write(record_path(&root, &archive), serde_json::to_vec(&prior).unwrap()).unwrap();
+        publish(&root, &archive, &part, &live, &progress, 0, archive.size).unwrap();
+        assert!(!old_path.exists());
+        assert_eq!(std::fs::read(&wrong).unwrap(), b"hold");
+        assert_eq!(std::fs::read(models.join("synthetic/runtime.bin")).unwrap(), b"lib");
+        assert!(archive_installed(&root, &archive));
+        assert_eq!(read_record(&root, &archive).unwrap().files[0].path, "models/synthetic/runtime.bin");
+        assert!(!with_suffix(&root.join(archive.dest_rel), ".json").exists());
+
+        let tool = FileSpec { dest_rel: "tools/synthetic/_engine.tar.gz", ..archive };
+        assert!(part_path(&root, &tool).starts_with(root.join("models/.download")));
+        assert!(record_path(&root, &tool).starts_with(root.join("tools")));
+        assert!(ensure_download_space(&root, [(&spec, u64::MAX)].into_iter()).unwrap_err().detail.contains(&models.display().to_string()));
+        assert!(ensure_download_space(&root, [(&tool, u64::MAX)].into_iter()).unwrap_err().detail.contains(&root.join("models").display().to_string()));
+
+        let all = manifest();
+        let selected = all.iter().find(|c| c.id == "langid").unwrap();
+        let selected_file = &selected.files[0];
+        let relocated = destination(&root, selected_file.dest_rel);
+        let local = root.join(selected_file.dest_rel);
+        sized(&relocated, 1);
+        sized(&local, 1);
+        std::fs::write(part_path(&root, selected_file), b"partial").unwrap();
+        assert!(has_earlier_version(&root, selected));
+        let report = remove_files(&root, &[selected.id.to_string()], |_| Vec::new()).unwrap();
+        assert!(report.errors.is_empty());
+        assert!(!relocated.exists() && !part_path(&root, selected_file).exists());
+        assert!(local.exists() && models.is_dir());
+        if let Some(bundled) = all.iter().find(|c| c.delivery == Delivery::Bundled && c.markers.iter().any(|m| m.rel.starts_with("models/"))) {
+            let marker = bundled.markers.iter().find(|m| m.rel.starts_with("models/")).unwrap();
+            assert_eq!(marker_destination(&root, bundled, marker), root.join(marker.rel));
+        }
+    }
+
+    #[test]
     fn direct_update_keeps_same_size_installed_bytes_until_verified() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -4296,11 +4470,12 @@ mod tests {
         let recorded = |name: &str| RecordedFile { path: format!("models/transcribe-engine/{name}"), size: 1 };
         let before = ArchiveRecord { sha256: "old".into(), url: String::new(), files: vec![recorded("transcribe.dll"), recorded("ggml.dll"), recorded("ggml-base.dll")] };
         let written = vec![dir.join("transcribe.dll"), dir.join("transcribe-ggml.dll")];
-        remove_left_behind(root.path(), Some(before), &written);
+        let archive = FileSpec { dest_rel: "models/transcribe-engine/_engine.zip", extract: Extract::Flat, ..direct_update_fixture() };
+        remove_left_behind(root.path(), &archive, Some(before), &written);
         let mut left: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         left.sort();
         assert_eq!(left, ["notes.txt", "transcribe-ggml.dll", "transcribe.dll"]);
-        remove_left_behind(root.path(), None, &written);
+        remove_left_behind(root.path(), &archive, None, &written);
     }
 
     /// A neighbour's file that cannot be linked (another drive) leaves the program's own file in place.
@@ -4649,7 +4824,7 @@ mod tests {
             .iter()
             .filter(|c| c.delivery == Delivery::Bundled)
             .flat_map(|c| c.markers.iter().map(move |m| (c.id, m)))
-            .filter(|(_, m)| !marker_ok(&stage, m))
+            .filter(|(_, m)| !file_ok(&stage.join(m.rel), m.expect))
             .map(|(id, m)| format!("{id}: {}", m.rel))
             .collect();
         assert!(absent.is_empty(), "нет в {}: {absent:#?}", stage.display());

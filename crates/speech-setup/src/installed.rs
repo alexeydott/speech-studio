@@ -5,7 +5,7 @@ use super::*;
 /// Archive records must name the pinned hash and contain files of the recorded sizes.
 pub(super) fn archive_installed(repo_root: &Path, f: &FileSpec) -> bool {
     read_record(repo_root, f)
-        .is_some_and(|r| r.sha256 == f.sha256 && !r.files.is_empty() && r.files.iter().all(|x| file_ok(&destination(repo_root, &x.path), x.size)))
+        .is_some_and(|r| r.sha256 == f.sha256 && !r.files.is_empty() && r.files.iter().all(|x| recorded_destination(repo_root, f, x).is_some_and(|p| file_ok(&p, x.size))))
 }
 
 /// A program in one file (engine, CLI): builds with other flags can match in size, only sha256 tells them apart.
@@ -73,7 +73,7 @@ pub(super) fn status_with_system_dir(repo_root: &Path, c: &Component, system: Op
     }
     let mut from_system = false;
     for m in c.markers {
-        if marker_ok(repo_root, m) || missing.iter().any(|x| x == m.rel) {
+        if file_ok(&marker_destination(repo_root, c, m), m.expect) || missing.iter().any(|x| x == m.rel) {
             continue;
         }
         if system.is_some_and(|dir| in_system_dir(dir, m)) {
@@ -83,7 +83,7 @@ pub(super) fn status_with_system_dir(repo_root: &Path, c: &Component, system: Op
         }
     }
     if c.delivery == Delivery::Bundled {
-        bytes_on_disk = c.markers.iter().map(|m| file_len(&destination(repo_root, m.rel))).sum();
+        bytes_on_disk = c.markers.iter().map(|m| file_len(&marker_destination(repo_root, c, m))).sum();
     }
     let (installed, detail) = match c.delivery {
         Delivery::External => {
