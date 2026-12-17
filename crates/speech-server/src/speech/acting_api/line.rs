@@ -1,0 +1,723 @@
+//! Local, editor-only line review. No raw words/audio in job events or proof supplied by clients.
+use super::*;
+use crate::performance::{
+    alignment::{line as align, Projection},
+    compile::Evidence,
+};
+use crate::speech::{
+    acting::{language, line_storage as retained},
+    jobs::acting as engine,
+};
+use serde::Deserialize;
+
+fn invalid(s: Status) -> Error {
+    match s {
+        Status::Invalid => Error::Invalid,
+        Status::Stale => Error::Conflict,
+        Status::Inapplicable => Error::Sample("ambiguous_alignment".into()),
+    }
+}
+fn sid() -> String {
+    Uuid::new_v4().simple().to_string()
+}
+
+struct Source {
+    block: String,
+    profile: String,
+    voice: String,
+    seed: retained::LineSeed,
+    projection: Projection,
+    opts: engine::Options,
+}
+
+fn source(st: &AppState, s: &Scope, bid: &str, profile: &str) -> Result<Source, Error> {
+    let p = current(st, s)?;
+    let block = p
+        .blocks()
+        .find(|b| b.id == bid && !b.hidden)
+        .ok_or(Error::Missing)?;
+    if crate::engines::is_cloud(p.engine_of(block)) || block.match_previous || p.settings.timeline {
+        return Err(Error::Sample("unsupported_mode".into()));
+    }
+    let perf = p.performance.as_ref();
+    let mut binding = perf
+        .into_iter()
+        .flat_map(|x| x.bindings.iter().flatten())
+        .find(|b| b.block_id == bid)
+        .cloned()
+        .unwrap_or_else(|| BlockBinding {
+            schema: Version,
+            block_id: bid.into(),
+            mode: Mode::Inherit,
+            style_rev: None,
+            intensity: None,
+            intent: None,
+            axes: None,
+            locks: None,
+            focus: None,
+            pauses: None,
+            sample: None,
+            language_plan: None,
+            reading: None,
+            reference_mode: None,
+        });
+    if binding.mode == Mode::Off
+        || binding
+            .sample
+            .as_ref()
+            .is_some_and(|r| r.purpose != Purpose::Line)
+    {
+        return Err(Error::Sample("manual_conflict".into()));
+    }
+    binding.language_plan =
+        Some(language::resolve_line(&p, block, &binding, None, profile).map_err(plans::failure)?);
+    // Identical reads in this revision produce the same registered reading identity.
+    if binding.reading.is_none() {
+        let hash = digest(&block.text);
+        let id = digest(&json!([s.pid, bid, hash]).to_string());
+        let text = TextRevision {
+            id: format!("reading-{}", &id[..32]),
+            rev: 1,
+            digest: hash.clone(),
+        };
+        binding.reading = Some(Reading {
+            original: text.clone(),
+            selected: text,
+            approved: true,
+            requires_translation: false,
+            prepared_digest: hash,
+        });
+    }
+    let speaker = &block.speaker;
+    let character = perf
+        .into_iter()
+        .flat_map(|x| x.characters.iter().flatten())
+        .find(|c| &c.speaker == speaker)
+        .cloned()
+        .unwrap_or_else(|| CharacterProfile {
+            id: sid(),
+            speaker: speaker.clone(),
+            traits: vec![],
+            default_style_rev: None,
+            moods: Default::default(),
+            locks: vec![],
+            speech_lang: None,
+            overrides: Default::default(),
+            calibrations: vec![],
+        });
+    let voice = digest(
+        &json!([
+            p.engine_of(block),
+            p.voice_of(block),
+            block.id,
+            s.expected_revision
+        ])
+        .to_string(),
+    );
+    let mut opts = engine::Options {
+        binding,
+        previous: None,
+        draft: Some(engine::Draft {
+            character: Some(character),
+            style: None,
+        }),
+        evidence: Evidence::Trial,
+        instruction_language_checked: false,
+        version: format!("{}:acting-line-v1", env!("CARGO_PKG_VERSION")),
+        seed: None,
+        variant: "line".into(),
+    };
+    let (reading, language_plan, projection) =
+        engine::prepare_line_reading(&api::paths(st), &s.pid, bid, s.expected_revision, &opts)
+            .map_err(plans::failure)?;
+    opts.binding.reading = Some(reading.clone());
+    let seed = retained::LineSeed {
+        reading,
+        language_plan,
+        selected_text: projection.source.clone(),
+    };
+    Ok(Source {
+        block: bid.into(),
+        profile: profile.into(),
+        voice,
+        seed,
+        projection,
+        opts,
+    })
+}
+
+#[derive(Default)]
+pub(super) struct Workspace {
+    pub(super) target: Option<(u64, String, TextRevision)>,
+    pub(super) draft: Option<(String, String)>,
+    review: Option<Review>,
+    pub(super) pending: Option<String>,
+}
+
+pub(super) fn reading(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<Value, Error> {
+    let bid = field(v, "block")?;
+    let src = source(st, s, bid, field(v, "profile")?)?;
+    let p = current(st, s)?;
+    let b = p.blocks().find(|b| b.id == bid).ok_or(Error::Conflict)?;
+    let result = json!({"reading":{"original":b.text,"selected":src.projection.source,"prepared":src.projection.pronounced,
+        "languages":src.seed.language_plan,"reading":src.seed.reading.selected},"voiceFingerprint":src.voice});
+    e.check()?;
+    e.line.lock().map_err(|_| Error::Busy)?.target =
+        Some((s.expected_revision, bid.into(), src.seed.reading.selected));
+    Ok(result)
+}
+
+fn cut(a: &AudioSlice) -> [f64; 2] {
+    let rate = f64::from(a.sample_rate);
+    [f64::from(a.from) / rate, f64::from(a.to) / rate]
+}
+fn clip(wav: &[u8], a: &AudioSlice, from: u32, to: u32) -> Result<Vec<u8>, Error> {
+    if a.from > from || from >= to || to > a.to {
+        return Err(Error::Invalid);
+    }
+    let mut reader =
+        hound::WavReader::new(std::io::Cursor::new(wav)).map_err(|_| Error::Invalid)?;
+    reader.seek(from).map_err(|_| Error::Invalid)?;
+    let len = (to - from) as usize;
+    let samples = reader
+        .samples::<i16>()
+        .take(len)
+        .map(|x| x.map(|n| f32::from(n) / 32768.))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| Error::Invalid)?;
+    if samples.len() != len {
+        return Err(Error::Conflict);
+    }
+    Ok(crate::audio::wavio::encode_wav(
+        &samples,
+        a.sample_rate as i32,
+        1,
+    ))
+}
+struct Review {
+    id: String,
+    rev: u64,
+    src: Source,
+    sample: PerformanceSample,
+    retained: bool,
+    text: String,
+    words: Vec<(String, f64, f64)>,
+    anchors: Vec<Anchor>,
+}
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Anchor {
+    kind: String,
+    selection: Focus,
+    audio_frame: u32,
+}
+
+impl Review {
+    fn check(&self, s: &Scope, v: &Value) -> Result<(), Error> {
+        if self.rev != s.expected_revision
+            || self.id != field(v, "review")?
+            || self.src.block != field(v, "block")?
+        {
+            return Err(Error::Conflict);
+        }
+        Ok(())
+    }
+    fn verified_audio(&self, st: &AppState, e: &Editor, s: &Scope) -> Result<Vec<u8>, Error> {
+        let (sample, wav) = audio(st, e, s, &self.src.block, &self.sample.id, self.retained)?;
+        if sample != self.sample {
+            return Err(Error::Conflict);
+        }
+        Ok(wav)
+    }
+    fn comparison(&self) -> Result<align::Comparison, Error> {
+        let bounds = Some(cut(&self.sample.audio));
+        align::compare(&self.src.projection, &self.words, bounds, bounds).map_err(invalid)
+    }
+    fn view(&self, s: &Scope) -> Result<Value, Error> {
+        let c = self.comparison()?;
+        let mut issues = Vec::new();
+        if c.ambiguous {
+            issues.push("ambiguousAnchor")
+        } else if !c.exact() {
+            issues.push("differentLine")
+        }
+        if self.sample.sample_lang != self.src.seed.language_plan.speech_lang.effective {
+            issues.push("wrongLanguage")
+        }
+        let mut timings = Vec::new();
+        // Expansions and Han words share endpoints. Show one reviewed interval per
+        // indivisible word group; never invent subword timing by interpolation.
+        let mut groups: Vec<([u32; 2], usize, usize, bool)> = Vec::new();
+        for change in c.changes {
+            let (Some(span), Some(index)) = (change.source, change.word) else {
+                continue;
+            };
+            let matched = change.edit == align::Edit::Match;
+            if let Some((prev, _, last, ok)) = groups.last_mut() {
+                if prev[1] > span[0] || *last == index {
+                    prev[1] = prev[1].max(span[1]);
+                    *last = index;
+                    *ok &= matched;
+                    continue;
+                }
+            }
+            groups.push((span, index, index, matched));
+        }
+        let rate = f64::from(self.sample.audio.sample_rate);
+        for ([from, to], left, right, ok) in groups {
+            let expected =
+                scalar_slice(&self.src.projection.source, [from, to]).map_err(invalid)?;
+            let a = (self.words[left].1 * rate).round() as u32;
+            let b = (self.words[right].2 * rate).round() as u32;
+            timings.push(json!({"id":format!("{left}:{right}"),"expected":{"from":from,"to":to,"expected":expected},
+                "from":a,"to":b,"required":true,"status":if ok{"matched"}else{"different"}}));
+        }
+        Ok(
+            json!({"id":self.id,"reading":self.src.seed.reading.selected,"projectId":s.pid,
+            "blockId":self.src.block,"revision":self.rev,"audio":self.sample.audio,
+            "transcript":self.text,"timings":timings,"issues":issues}),
+        )
+    }
+}
+
+// Use the asset's native bytes for all integrity checks; only a bounded working
+// copy of the requested cut goes to ASR. No user-supplied file path is opened.
+fn audio(
+    st: &AppState,
+    e: &Editor,
+    s: &Scope,
+    bid: &str,
+    id: &str,
+    retained: bool,
+) -> Result<(PerformanceSample, Vec<u8>), Error> {
+    e.check()?;
+    if retained {
+        let data = retained::load_retained(&st.workspace, &s.pid, bid, id, s.expected_revision)
+            .map_err(plans::failure)?;
+        return Ok((data.sample, data.wav));
+    }
+    let draft = e.draft.lock().map_err(|_| Error::Busy)?;
+    let d = draft
+        .as_ref()
+        .filter(|d| {
+            d.revision == s.expected_revision
+                && d.sample.id == id
+                && d.sample.purpose == Purpose::Line
+                && d.target.as_deref() == Some(bid)
+        })
+        .ok_or(Error::Conflict)?;
+    let wav = match d.sample.storage {
+        Storage::Project => d.wav.clone(),
+        Storage::Session => e
+            .capture
+            .listen(s, d.sample.asset_id.as_deref().ok_or(Error::Conflict)?)
+            .map_err(sample)?,
+        Storage::Parameters => return Err(Error::Invalid),
+    };
+    storage::check_wav(&d.sample, &wav).map_err(|_| Error::Conflict)?;
+    Ok((d.sample.clone(), wav))
+}
+
+pub(super) async fn analyze(
+    st: AppState,
+    e: Arc<Editor>,
+    s: Scope,
+    v: Value,
+    retained: bool,
+) -> Result<Value, Error> {
+    let bid = field(&v, "block")?.to_owned();
+    let id = field(&v, "sample_id")?.to_owned();
+    let profile = field(&v, "profile")?.to_owned();
+    let check_st = st.clone();
+    let check_s = s.clone();
+    let check_e = e.clone();
+    let (src, sample, pcm, code) = blocking(move || {
+        let src = source(&check_st, &check_s, &bid, &profile)?;
+        let (sample, wav) = audio(&check_st, &check_e, &check_s, &bid, &id, retained)?;
+        if sample.reading.as_ref() != Some(&src.seed.reading.selected) || !sample.consent {
+            return Err(Error::Conflict);
+        }
+        let code = src
+            .seed
+            .language_plan
+            .speech_lang
+            .engine_code
+            .clone()
+            .ok_or(Error::Invalid)?;
+        if sample.sample_lang != src.seed.language_plan.speech_lang.effective {
+            return Err(Error::Sample("wrong_language".into()));
+        }
+        let paths = api::paths(&check_st);
+        render::check_recognizer(&paths.repo_root, &paths.models_root, &code)?;
+        let a = &sample.audio;
+        let pcm = clip(&wav, a, a.from, a.to)?;
+        Ok((src, sample, pcm, code))
+    })
+    .await?;
+    let token = sid();
+    {
+        let _guard = e.live()?;
+        let mut state = e.line.lock().map_err(|_| Error::Busy)?;
+        if !retained
+            && !state
+                .draft
+                .as_ref()
+                .is_some_and(|(b, k)| *b == src.block && *k == sample.id)
+        {
+            return Err(Error::Conflict);
+        }
+        state.review = None;
+        state.pending = Some(token.clone());
+    }
+    let meta = jobs::JobMeta::new(jobs::JobKind::Analyze, Some(&s.pid));
+    let state = st.clone();
+    let run: jobs::JobFn = Box::new(move |_| {
+        let active = || {
+            jobs::check_cancelled()?;
+            e.check().map_err(|_| "acting_conflict")?;
+            if e.line.lock().map_err(|_| "acting_busy")?.pending.as_ref() != Some(&token) {
+                return Err("acting_conflict".to_owned());
+            }
+            Ok(())
+        };
+        active()?;
+        current(&state, &s).map_err(|_| "acting_conflict")?;
+        let dir = tempfile::tempdir().map_err(|_| "acting_store_failed")?;
+        let path = dir.path().join("cut.wav");
+        std::fs::write(&path, pcm).map_err(|_| "acting_store_failed")?;
+        let (text, words) =
+            engine::line_words(&api::paths(&state), &path, &code, cut(&sample.audio))
+                .map_err(render::job_error)?;
+        drop(dir);
+        active()?;
+        if text.trim().is_empty() || text.len() > 64 * 1024 || words.len() > 4096 {
+            return Err("acting_asr_failed".into());
+        }
+        let review = Review {
+            id: sid(),
+            rev: s.expected_revision,
+            src,
+            sample,
+            retained,
+            text,
+            words,
+            anchors: vec![],
+        };
+        review.comparison().map_err(|_| "ambiguous_alignment")?;
+        let _guard = e.live().map_err(|_| "acting_conflict")?;
+        current(&state, &s).map_err(|_| "acting_conflict")?;
+        review
+            .verified_audio(&state, &e, &s)
+            .map_err(|_| "acting_conflict")?;
+        active()?;
+        let mut line = e.line.lock().map_err(|_| "acting_busy")?;
+        if line.pending.as_ref() != Some(&token) {
+            return Err("acting_conflict".into());
+        }
+        let result = json!({"review":review.id});
+        line.pending = None;
+        line.review = Some(review);
+        Ok(result)
+    });
+    st.jobs
+        .enqueue(meta, run)
+        .await
+        .map(|job_id| json!({"job_id":job_id}))
+        .map_err(|_| Error::Busy)
+}
+
+pub(super) fn listen(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<Vec<u8>, Error> {
+    let _guard = e.live()?;
+    current(st, s)?;
+    let state = e.line.lock().map_err(|_| Error::Busy)?;
+    let review = state.review.as_ref().ok_or(Error::Conflict)?;
+    review.check(s, v)?;
+    let wav = review.verified_audio(st, e, s)?;
+    let frame = |k: &str| {
+        v[k].as_u64()
+            .and_then(|x| u32::try_from(x).ok())
+            .ok_or(Error::Invalid)
+    };
+    let result = clip(&wav, &review.sample.audio, frame("from")?, frame("to")?)?;
+    e.check()?;
+    Ok(result)
+}
+fn recheck(r: &mut Review, s: &Scope, v: &Value) -> Result<Value, Error> {
+    let view = r.view(s)?;
+    let required = view["timings"].as_array().ok_or(Error::Invalid)?;
+    let proposed = v["timings"].as_array().ok_or(Error::Invalid)?;
+    if v["transcript"] != r.text
+        || required.len() != proposed.len()
+        || required
+            .iter()
+            .zip(proposed)
+            .any(|(old, new)| *new != json!({"id":old["id"],"from":old["from"],"to":old["to"]}))
+    {
+        return Err(Error::Sample("transcription_requires_recheck".into()));
+    }
+    let anchors: Vec<Anchor> =
+        serde_json::from_value(v["anchors"].clone()).map_err(|_| Error::Invalid)?;
+    let mut last = None;
+    let c = r.comparison()?;
+    let a = &r.sample.audio;
+    for anchor in &anchors {
+        let f = &anchor.selection;
+        if !matches!(anchor.kind.as_str(), "pause" | "focus")
+            || anchor.audio_frame < a.from
+            || anchor.audio_frame > a.to
+        {
+            return Err(Error::Invalid);
+        }
+        f.check(&r.src.projection.source).map_err(invalid)?;
+        if anchor.kind == "pause" {
+            if last.is_some_and(|(i, t)| f.to <= i || anchor.audio_frame <= t) {
+                return Err(Error::Invalid);
+            }
+            c.boundary(
+                f.to,
+                Some(f64::from(anchor.audio_frame) / f64::from(a.sample_rate)),
+                Some(cut(a)),
+            )
+            .map_err(invalid)?;
+            last = Some((f.to, anchor.audio_frame));
+        } else {
+            r.src.projection.focus(f).map_err(invalid)?;
+            let clicked = required.iter().any(|t| {
+                t["expected"] == json!(f)
+                    && t["from"]
+                        .as_u64()
+                        .is_some_and(|x| x <= u64::from(anchor.audio_frame))
+                    && t["to"]
+                        .as_u64()
+                        .is_some_and(|x| x >= u64::from(anchor.audio_frame))
+            });
+            if !clicked {
+                return Err(Error::Sample("ambiguous_alignment".into()));
+            }
+        }
+    }
+    r.anchors = anchors;
+    r.id = sid();
+    r.view(s)
+}
+
+// Seal only the server-recognized timing snapshot. Manual anchors can constrain a
+// verified gap, not turn missing or mismatched lexical evidence into a match.
+fn prove(
+    r: &Review,
+    now: &Source,
+    p: &project::SpeechProject,
+    s: &Scope,
+    wav: &[u8],
+) -> Result<(PerformanceSample, LineReviewEvidence), Error> {
+    let seed = &r.src.seed;
+    if now.seed.reading != seed.reading
+        || now.seed.language_plan != seed.language_plan
+        || now.projection.map != r.src.projection.map
+        || now.voice != r.src.voice
+    {
+        return Err(Error::Conflict);
+    }
+    let mut confirmed = r.sample.clone();
+    let a = &confirmed.audio;
+    if !r.retained {
+        confirmed.transcript = Some(Transcript {
+            text: r.text.clone(),
+            rev: 1,
+            confirmed: true,
+        });
+        confirmed.segments = vec![AudioSegment {
+            from: a.from,
+            to: a.to,
+            sample_lang: confirmed.sample_lang.clone(),
+            confirmed: true,
+        }];
+    }
+    // Redacted imports and changed ASR readings cannot inherit an earlier review.
+    let t = confirmed
+        .transcript
+        .as_ref()
+        .filter(|t| t.confirmed && t.text == r.text)
+        .ok_or_else(|| Error::Sample("transcription_requires_recheck".into()))?;
+    let checked_context = LineReviewContext {
+        project_id: s.pid.clone(),
+        block_id: r.src.block.clone(),
+        sample_id: r.sample.id.clone(),
+        sample_rev: r.sample.rev,
+        audio: r.sample.audio.clone(),
+        transcript_rev: t.rev,
+        transcript_digest: digest(&r.text),
+        original: seed.reading.original.clone(),
+        selected: seed.reading.selected.clone(),
+        prepared_digest: seed.reading.prepared_digest.clone(),
+        language_plan_digest: line_language_plan_digest(&seed.language_plan).map_err(invalid)?,
+        language_plan_rev: r.rev,
+    };
+    let current = retained::review_context(
+        p,
+        &s.pid,
+        &r.src.block,
+        s.expected_revision,
+        &confirmed,
+        Some(&now.seed),
+    )
+    .map_err(plans::failure)?;
+    let anchors = r
+        .anchors
+        .iter()
+        .filter(|x| x.kind == "pause")
+        .map(|x| {
+            (
+                x.selection.to,
+                Some(f64::from(x.audio_frame) / f64::from(a.sample_rate)),
+            )
+        })
+        .collect::<Vec<_>>();
+    let langs = [confirmed.sample_lang.as_str()];
+    let bounds = Some(cut(a));
+    let (evidence, _) = align::witness(align::WitnessInput {
+        projection: &now.projection,
+        plan: &now.seed.language_plan,
+        reading: &now.seed.reading,
+        sample: &confirmed,
+        context: &current,
+        checked_context: &checked_context,
+        wav,
+        checked: align::CheckedLine {
+            sample: &confirmed,
+            reading: &seed.reading,
+            words: &r.words,
+            cut: bounds,
+        },
+        review: align::Review {
+            languages: &langs,
+            pronunciation_confirmed: true,
+            anchors: &anchors,
+            current_cut: bounds,
+        },
+    })
+    .map_err(|f| match f.status {
+        Status::Inapplicable => Error::Sample(
+            json!(f.outcome.status)
+                .as_str()
+                .unwrap_or("unavailable")
+                .to_owned(),
+        ),
+        other => invalid(other),
+    })?;
+    Ok((confirmed, evidence))
+}
+
+pub(super) fn dispatch(
+    st: &AppState,
+    e: &Editor,
+    s: &Scope,
+    op: &str,
+    v: &Value,
+) -> Result<Value, Error> {
+    if op == "line/reading" {
+        return reading(st, e, s, v);
+    }
+    let mut state = e.line.lock().map_err(|_| Error::Busy)?;
+    let r = state.review.as_mut().ok_or(Error::Conflict)?;
+    r.check(s, v)?;
+    let wav = r.verified_audio(st, e, s)?;
+    match op {
+        "line/result" => return r.view(s),
+        "line/recheck" => {
+            let result = recheck(r, s, v)?;
+            *e.ticket.lock().map_err(|_| Error::Busy)? = None;
+            return Ok(result);
+        }
+        "line/retain"
+            if !r.retained && r.sample.storage == Storage::Project && v["confirmed"] == true => {}
+        "line/retain" => return Err(Error::Forbidden),
+        "line/plan" if r.retained => {}
+        "line/plan" => return Err(Error::Sample("line_retention_required".into())),
+        _ => return Err(Error::Missing),
+    }
+    if v["language"] != true || v["pronunciation"] != true {
+        return Err(Error::Sample("pronunciation_required".into()));
+    }
+    let bid = &r.src.block;
+    let mut now = source(st, s, bid, &r.src.profile)?;
+    let project = current(st, s)?;
+    let (sample, evidence) = prove(r, &now, &project, s, &wav)?;
+    e.check()?;
+    if op == "line/retain" {
+        let revision = retained::persist_reviewed(
+            &st.workspace,
+            &s.pid,
+            bid,
+            s.expected_revision,
+            &sample,
+            &wav,
+            &evidence,
+            Some(&now.seed),
+        )
+        .map_err(plans::failure)?;
+        *e.draft.lock().map_err(|_| Error::Busy)? = None;
+        state.review = None;
+        state.draft = None;
+        return Ok(json!({"revision":revision}));
+    }
+    // This callback is also run under the writer. Never recurse into load_retained.
+    let author = s.pid.clone();
+    let proof = engine::LineProof {
+        evidence: Arc::new(evidence),
+        audio: Arc::new(move |paths, pid, actual| {
+            use std::io::Read;
+            let stale = || "performance: stale line source".to_owned();
+            if author != pid || *actual != sample {
+                return Err(stale());
+            }
+            let path =
+                storage::asset_path(&paths.workspace.join(pid), actual).map_err(|_| stale())?;
+            let f = std::fs::File::open(path).map_err(|_| stale())?;
+            let mut bytes = Vec::new();
+            let max = crate::performance::capture::MAX_BYTES;
+            f.take(max as u64 + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|_| stale())?;
+            if bytes.len() > max {
+                return Err(stale());
+            }
+            storage::check_wav(actual, &bytes).map_err(|_| stale())?;
+            Ok(actual.audio.clone())
+        }),
+    };
+    let focus: Vec<_> = r
+        .anchors
+        .iter()
+        .filter(|a| a.kind == "focus")
+        .map(|a| a.selection.clone())
+        .collect();
+    if !focus.is_empty() {
+        if now
+            .opts
+            .binding
+            .focus
+            .as_ref()
+            .is_some_and(|prior| prior != &focus)
+        {
+            return Err(Error::Sample("manual_conflict".into()));
+        }
+        now.opts.binding.focus = Some(focus);
+    }
+    let mut prepared = engine::preview_line(
+        &api::paths(st),
+        &s.pid,
+        bid,
+        s.expected_revision,
+        now.opts,
+        proof,
+    )
+    .map_err(plans::failure)?;
+    e.check()?;
+    prepared.lease = Some(e.closed.clone());
+    let mut safe = prepared.plan.clone();
+    safe.provenance.remove("params");
+    let result = json!({"plan":safe,"limitations":safe.losses,"canAudition":true});
+    *e.ticket.lock().map_err(|_| Error::Busy)? = Some(Arc::new(prepared));
+    Ok(result)
+}
