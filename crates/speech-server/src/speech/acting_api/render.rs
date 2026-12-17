@@ -356,6 +356,7 @@ pub(super) async fn worker(
         if !result.duration.is_finite() || result.duration <= 0.0 {
             return Err("acting_render_failed".into());
         }
+        lease.verify(&s).map_err(err)?;
         jobs::check_cancelled()?;
         if let Some(job) = jobs::current() {
             job.begin_commit()?;
