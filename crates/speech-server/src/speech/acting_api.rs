@@ -641,6 +641,7 @@ fn envelope<'a>(op: &'a str, v: &Value) -> Result<Option<&'a str>, Error> {
         "line/reading" => &["block", "profile"],
         "line/rhythm-proposals" => &["block", "style_rev"],
         "prosody/check" => &["block", "take", "comparison"],
+        "prosody/preview" => &["block", "take", "comparison", "seam_after", "preview_key"],
         "prosody/cancel" => &["target_request_id"],
         "reading/view" => &["block"],
         "reading/preview" => &["block", "text", "profile", "translation_confirmed", "annotation_only", "segments"],
@@ -819,25 +820,44 @@ async fn command(
         e.prosody.cancel(s.expected_revision,target)?;
         return Ok(Json(json!({})).into_response());
     }
-    if op == "prosody/check" {
+    if matches!(op.as_str(), "prosody/check" | "prosody/preview") {
+        use super::director_review::prosody::{self, EditorAction, Output};
         let active = e.prosody.begin(s.expected_revision,id)?;
+        let listen = op == "prosody/preview";
         let out = blocking(move || {
             e.check()?;
             let bid = field(&v, "block")?;
             let take = v["take"].as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| *n != 0).ok_or(Error::Invalid)?;
             let proof = field(&v, "comparison")?;
+            let action = if listen {
+                let after = v["seam_after"].as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| *n != 0).ok_or(Error::Invalid)?;
+                let key = field(&v, "preview_key")?;
+                if key.len() != 64 || !key.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+                    return Err(Error::Invalid);
+                }
+                EditorAction::Preview { after, key }
+            } else {
+                EditorAction::Observe
+            };
             let paths = api::paths(&st);
-            let report = super::director_review::prosody::run_checked(
-                &paths, &s.pid, bid, s.expected_revision, take, proof,
+            let report = prosody::run_editor(
+                &paths, &s.pid, bid, s.expected_revision, take, proof, e.nonce, action,
                 || active.is_cancelled() || e.check().is_err(),
-            ).map_err(|error| if error == "prosody_busy" { Error::Busy } else { Error::Conflict })?;
+            ).map_err(|error| match error.as_str() {
+                "prosody_busy" => Error::Busy,
+                prosody::PREVIEW_UNAVAILABLE => Error::Unavailable(prosody::PREVIEW_UNAVAILABLE),
+                _ => Error::Conflict,
+            })?;
             if active.is_cancelled() {
                 return Err(Error::Conflict);
             }
             e.check()?;
             Ok(report)
         }).await?;
-        return Ok(([("cache-control", "no-store")], Json(out)).into_response());
+        return Ok(match out {
+            Output::Report(out) => ([( "cache-control", "no-store")], Json(out)).into_response(),
+            Output::Wav(wav) => ([( "cache-control", "no-store"), ("content-type", "audio/wav")], wav).into_response(),
+        });
     }
     if op == "line/audition/listen" {
         let bytes = blocking(move || audition::listen(&st, &e, &s, &v)).await?;

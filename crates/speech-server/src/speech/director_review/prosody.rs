@@ -1,6 +1,9 @@
 //! A bounded, user-invoked observation of one saved take. No recognizer,
 //! models, temporary playback file, publication, or take authority.
 use super::*;
+mod preview;
+use uuid::Uuid;
+pub(in crate::speech) const PREVIEW_UNAVAILABLE: &str = preview::UNAVAILABLE;
 use crate::{
     audio::qc,
     performance::{alignment::{line::same_frozen_reading, Projection}, compound_qc, features, prosody_qc},
@@ -142,15 +145,59 @@ impl VerifiedComparison<'_> {
 /// or the global job/result list. Authorization binds a live editor and exact
 /// compared assets. Only the UI hides the checks before reveal; the server
 /// receipt is not proof of either revealing or listening.
-pub(in crate::speech) fn run_checked(
+pub(in crate::speech) enum EditorAction<'a> {
+    Observe,
+    Preview { after: u32, key: &'a str },
+}
+
+#[derive(Debug)]
+pub(in crate::speech) enum Output {
+    Report(Value),
+    Wav(Vec<u8>),
+}
+
+pub(in crate::speech) fn run_editor(
     p: &SpeechPaths,
     pid: &str,
     bid: &str,
     revision: u64,
     take: u32,
     comparison: &str,
+    owner: Uuid,
+    action: EditorAction<'_>,
+    cancelled: impl Fn() -> bool,
+) -> Result<Output, String> {
+    let access = match action {
+        EditorAction::Observe => preview::Access::Observe(owner),
+        EditorAction::Preview { after, key } if after > 0 && key.len() == 64
+            && key.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) =>
+                preview::Access::Listen { owner, after, key },
+        EditorAction::Preview { .. } => return Err(changed()),
+    };
+    run_scoped(p, pid, bid, revision, take, comparison, access, cancelled)
+}
+
+#[cfg(test)]
+fn run_checked(
+    p: &SpeechPaths, pid: &str, bid: &str, revision: u64, take: u32, comparison: &str,
     cancelled: impl Fn() -> bool,
 ) -> Result<Value, String> {
+    match run_scoped(p, pid, bid, revision, take, comparison, preview::Access::None, cancelled)? {
+        Output::Report(value) => Ok(value),
+        Output::Wav(_) => Err(changed()),
+    }
+}
+
+fn run_scoped(
+    p: &SpeechPaths,
+    pid: &str,
+    bid: &str,
+    revision: u64,
+    take: u32,
+    comparison: &str,
+    access: preview::Access<'_>,
+    cancelled: impl Fn() -> bool,
+) -> Result<Output, String> {
     use std::io::Read;
     use std::sync::Mutex;
     static BUSY: Mutex<()> = Mutex::new(());
@@ -174,7 +221,7 @@ pub(in crate::speech) fn run_checked(
         return Err(changed());
     }
     let receipt: ComparisonReceipt = serde_json::from_slice(&marker).map_err(|_| changed())?;
-    run_bound(
+    run_core(
         p,
         pid,
         bid,
@@ -187,6 +234,7 @@ pub(in crate::speech) fn run_checked(
             receipt: &receipt,
             id: comparison,
         }),
+        access,
         &cancelled,
     )
 }
@@ -294,15 +342,27 @@ fn run(p: &SpeechPaths, pid: &str, bid: &str, req: ProsodyRequest) -> Result<Val
     run_bound(p, pid, bid, req, || {}, None, &|| false)
 }
 
+#[cfg(test)]
 fn run_bound(
+    p: &SpeechPaths, pid: &str, bid: &str, req: ProsodyRequest, before_postcheck: impl FnOnce(),
+    comparison: Option<VerifiedComparison<'_>>, cancelled: &impl Fn() -> bool,
+) -> Result<Value, String> {
+    match run_core(p, pid, bid, req, before_postcheck, comparison, preview::Access::None, cancelled)? {
+        Output::Report(value) => Ok(value),
+        Output::Wav(_) => Err(changed()),
+    }
+}
+
+fn run_core(
     p: &SpeechPaths,
     pid: &str,
     bid: &str,
     req: ProsodyRequest,
     before_postcheck: impl FnOnce(),
     comparison: Option<VerifiedComparison<'_>>,
+    access: preview::Access<'_>,
     cancelled: &impl Fn() -> bool,
-) -> Result<Value, String> {
+) -> Result<Output, String> {
     let live = || {
         if cancelled() {
             Err(changed())
@@ -319,10 +379,11 @@ fn run_bound(
     }
     let snapshot =
         json!({"projectId":pid,"blockId":bid,"revision":req.expected_revision,"take":req.take});
-    let unavailable = |reason| -> Result<Value, String> {
+    let unavailable = |reason| -> Result<Output, String> {
         live()?;
         current(p, pid, req.expected_revision)?;
-        Ok(json!({"schema":1,"snapshot":snapshot,"status":"unavailable","reason":reason}))
+        if access.is_listen() { return Err(preview::UNAVAILABLE.into()); }
+        Ok(Output::Report(json!({"schema":1,"snapshot":snapshot,"status":"unavailable","reason":reason})))
     };
     let director = take.source == "director_candidate" && raw_take::plain_timing_waveform(take);
     if (!director && !raw_take::timing_candidate(take))
@@ -351,6 +412,7 @@ fn run_bound(
         rate,
         digest,
         native_channels_admissible,
+        exact_native_mono,
     }) = raw_take::decode_kept_take_with_native_evidence(p, pid, take, MAX_BYTES, &cancelled_for_analysis)
     else {
         return unavailable("freshTimingRequired");
@@ -397,7 +459,46 @@ fn run_bound(
         None
     };
     live()?;
-    let signal = if !acoustic_source {
+    let mut compound_wire = serde_json::to_value(&compound).map_err(|_| changed())?;
+    let mut preview_wav = None;
+    // Untrimmed, supported native mono only; do not change an approved or
+    // pinned reading or honor ambiguous pauses/locks as preview authority.
+    let permitted_preview = exact_native_mono
+        && block.pinned.is_none() && block.approved_take.is_none() && block.review != "approved"
+        && !project::acting::binding(&project, block).is_some_and(|b|
+            b.pauses.as_ref().is_some_and(|p| !p.is_empty()) || b.locks.as_ref().is_some_and(|l| !l.is_empty()));
+    if permitted_preview {
+        if let (Some(owner), Some(report), Some(pair)) = (access.owner(), &compound, &comparison) {
+            if matches!(pair.receipt.mode, ComparisonMode::Line) {
+                let ranges: Vec<_> = report.preview_ranges().filter_map(|(index, after, bounds)|
+                    preview::cut(&pcm, rate, bounds).map(|cut| (index, after, cut))).collect();
+                if !ranges.is_empty() {
+                    let pcm_hash = preview::pcm_hash(&pcm, &cancelled_for_analysis).ok_or_else(changed)?;
+                    let identity = serde_json::to_vec(&json!([pid,bid,req.expected_revision,req.take,pair.id,digest,rate]))
+                        .map_err(|_| changed())?;
+                    for (index, after, cut) in ranges {
+                        let key = preview::key(owner, &identity, &pcm_hash, after, &cut);
+                        match access {
+                            preview::Access::Observe(_) => {
+                                compound_wire["seams"][index]["preview"] = preview::descriptor(key, &cut, rate);
+                            }
+                            preview::Access::Listen { after: wanted, key: supplied, .. } if after == wanted => {
+                                if key != supplied { return Err(changed()); }
+                                preview_wav = Some(preview::wav(&pcm, rate, cut, &cancelled_for_analysis)
+                                    .ok_or_else(changed)?);
+                                break;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if access.is_listen() && preview_wav.is_none() {
+        return unavailable("previewUnavailable");
+    }
+    let signal = if !acoustic_source || access.is_listen() {
         None
     } else if rate == ANALYSIS_RATE {
         Some(pcm)
@@ -433,10 +534,9 @@ fn run_bound(
     if crate::app::revision(pid) != req.expected_revision {
         return Err(changed());
     }
-    Ok(
-        json!({"schema":1,"snapshot":snapshot,"status":"ready","language":lang,
-        "checkedWords":timed.len(),"compound":compound,"acoustic":acoustic}),
-    )
+    if let Some(wav) = preview_wav { return Ok(Output::Wav(wav)); }
+    Ok(Output::Report(json!({"schema":1,"snapshot":snapshot,"status":"ready","language":lang,
+        "checkedWords":timed.len(),"compound":compound_wire,"acoustic":acoustic})))
 }
 
 #[cfg(test)]

@@ -28,6 +28,17 @@ pub(crate) struct Report {
     punctuation: Vec<Punctuation>,
 }
 
+impl Report {
+    /// Only one wholly supported quiet interval per exact compound seam.
+    pub(crate) fn preview_ranges(&self) -> impl Iterator<Item = (usize, u32, [u32; 2])> + '_ {
+        self.seams.iter().enumerate().filter_map(|(index, seam)| {
+            let evidence = seam.evidence.as_ref()?;
+            if seam.status != Status::QuietBreak || !evidence.preview_eligible { return None; }
+            Some((index, seam.after, [evidence.quiet_from_ms?, evidence.quiet_to_ms?]))
+        })
+    }
+}
+
 #[derive(Serialize, PartialEq, Eq, Debug)]
 #[serde(rename_all = "camelCase")]
 enum Status {
@@ -57,6 +68,8 @@ struct Punctuation {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Evidence {
+    #[serde(skip)]
+    preview_eligible: bool,
     asr_from_ms: u32,
     asr_to_ms: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -154,12 +167,14 @@ fn measure(
     // straddle too small to meet the advisory is not a negative verdict.
     let mut longest = None::<Range<usize>>;
     let mut straddles = false;
+    let mut intersections = 0;
     for q in &quiet[quiet.partition_point(|q| q.samples.end <= gap.start)..] {
         if q.samples.start >= gap.end {
             break;
         }
         let inside = q.samples.start.max(gap.start)..q.samples.end.min(gap.end);
         straddles |= inside != q.samples;
+        if !inside.is_empty() { intersections += 1; }
         if longest
             .as_ref()
             .is_none_or(|prior| inside.len() > prior.len())
@@ -180,6 +195,7 @@ fn measure(
         return None;
     }
     Some(Evidence {
+        preview_eligible: intersections == 1 && !straddles,
         asr_from_ms: (left[1] * 1000.).round() as u32,
         asr_to_ms: (right[0] * 1000.).round() as u32,
         quiet_from_ms: quiet_ms.map(|(start, _)| start),
@@ -398,6 +414,19 @@ mod tests {
                 "asrFromMs":1050, "asrToMs":1350, "quietFromMs":1050, "quietToMs":1350
             })
         );
+    }
+
+    #[test]
+    fn preview_is_stricter_than_an_advisory_and_requires_supported_interior_quiet() {
+        let p = projection(TEXT, TEXT, TEXT);
+        let timed = words(0.85);
+        let straddles = inspect_until(&p, &timed, &signal(500..850), 16000, &|| false).unwrap();
+        assert_eq!(straddles.seams[0].status, Status::QuietBreak);
+        assert!(straddles.preview_ranges().next().is_none());
+        let interior = inspect_until(&p, &timed, &signal(520..830), 16000, &|| false).unwrap();
+        assert_eq!(interior.seams[0].status, Status::QuietBreak);
+        let (_, _, bounds) = interior.preview_ranges().next().expect("one exact supported interval");
+        assert!(bounds[0] >= 500 && bounds[1] <= 850);
     }
 
     #[test]

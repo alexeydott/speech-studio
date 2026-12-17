@@ -1751,20 +1751,25 @@ async fn prosody_guessed_ids_and_frontend_flags_cannot_unlock_a_scoped_receipt()
 
 #[tokio::test]
 async fn prosody_http_checks_revealed_take_from_real_comparison_without_publishing_a_result() {
-    routed_prosody_trajectory(false, false).await;
+    routed_prosody_trajectory(false, false, false).await;
 }
 
 #[tokio::test]
 async fn prosody_http_observes_the_exact_plain_director_candidate_before_adoption() {
-    routed_prosody_trajectory(true, false).await;
+    routed_prosody_trajectory(true, false, false).await;
 }
 
 #[tokio::test]
 async fn prosody_http_accepts_listen_only_observation_but_not_adoption() {
-    routed_prosody_trajectory(false, true).await;
+    routed_prosody_trajectory(false, true, false).await;
 }
 
-async fn routed_prosody_trajectory(director: bool, listen_only: bool) {
+#[tokio::test]
+async fn prosody_http_preview_is_read_only_native_bound_to_exact_timing_and_current_audio() {
+    routed_prosody_trajectory(true, false, true).await;
+}
+
+async fn routed_prosody_trajectory(director: bool, listen_only: bool, compound_preview: bool) {
     let temp = tempfile::tempdir().unwrap();
     let mut st = AppState::new(temp.path());
     st.workspace = temp.path().join("prosody-workspace");
@@ -1779,7 +1784,9 @@ async fn routed_prosody_trajectory(director: bool, listen_only: bool) {
     // an unadopted Director candidate whose observation producer checks exact
     // staged bytes before receiving synthetic local recognition timings.
     let pid = Uuid::new_v4().simple().to_string();
-    let (source, lang, words) = if director {
+    let (source, lang, words) = if compound_preview {
+        ("Да, в общем-то, что?", "ru", ["Да", "в", "общем"])
+    } else if director {
         ("Мама мыла раму.", "ru", ["Мама", "мыла", "раму"])
     } else {
         ("A short line.", "en", ["a", "short", "line"])
@@ -1804,19 +1811,29 @@ async fn routed_prosody_trajectory(director: bool, listen_only: bool) {
     let takes = st.workspace.join(&pid).join("takes");
     std::fs::create_dir_all(&takes).unwrap();
     let sample = |name: &str, hz: f32| {
-        let wave: Vec<_> = (0..24_000)
-            .map(|i| 0.2 * (std::f32::consts::TAU * (hz * i as f32 / 24_000.)).sin())
+        let wave: Vec<_> = (0..if compound_preview { 38400 } else { 24000 })
+            .map(|i| {
+                let ms = i / 24;
+                if compound_preview && ((520..830).contains(&ms) || (1050..1350).contains(&ms)) {
+                    0.
+                } else {
+                    0.2 * (std::f32::consts::TAU * (hz * i as f32 / 24_000.)).sin()
+                }
+            })
             .collect();
         crate::audio::wavio::write_mono_f32(&takes.join(name), &wave, 24_000).unwrap();
     };
     let names = ["one.wav", "two.wav"];
     sample(names[0], 200.);
     sample(names[1], 240.);
-    let synthetic_timing = vec![
+    let synthetic_timing = if compound_preview {
+        vec![("Да".into(),0.05,0.20),("в".into(),0.21,0.25),("общем".into(),0.25,0.50),
+             ("то".into(),0.85,1.05),("что".into(),1.35,1.50)]
+    } else { vec![
         (words[0].to_owned(), 0.05, 0.20),
         (words[1].to_owned(), 0.25, 0.45),
         (words[2].to_owned(), 0.52, 0.89),
-    ];
+    ] };
     let mut dubs = Vec::new();
     for (offset, name) in names.into_iter().enumerate() {
         let sha = crate::setup::sha256_file(&takes.join(name), &|| false)
@@ -1826,7 +1843,7 @@ async fn routed_prosody_trajectory(director: bool, listen_only: bool) {
             n: (offset + 1) as u32,
             file: name.into(),
             source: (if director && offset == 1 { "director_candidate" } else { "synth" }).into(),
-            duration: 1.,
+            duration: if compound_preview { 1.6 } else { 1. },
             bytes: std::fs::metadata(takes.join(name)).unwrap().len(),
             fit_stretch: 1.,
             native_speed: 1.,
@@ -1846,8 +1863,10 @@ async fn routed_prosody_trajectory(director: bool, listen_only: bool) {
     }
     let block = &mut project.chapters[0].blocks[0];
     block.active = Some(1);
-    block.approved_take = Some(1);
-    block.review = "approved".into();
+    if !compound_preview {
+        block.approved_take = Some(1);
+        block.review = "approved".into();
+    }
     block.takes = dubs;
     storage::save(&st.workspace, &pid, &project).unwrap();
     let snapshot = || storage::load_with_revision(&st.workspace, &pid).unwrap();
@@ -1994,7 +2013,7 @@ async fn routed_prosody_trajectory(director: bool, listen_only: bool) {
         json!({"projectId":pid,"blockId":bid,"take":selected,"revision":rev})
     );
     assert_eq!(observation["status"], "ready", "{observation}");
-    assert_eq!(observation["checkedWords"], 3);
+    assert_eq!(observation["checkedWords"], if compound_preview { 5 } else { 3 });
     assert_eq!(observation["acoustic"]["time_basis"], "kept_pcm");
     assert_eq!(observation["acoustic"]["sample_rate"], 16_000);
     assert!(!observation.to_string().contains(source));
@@ -2002,6 +2021,59 @@ async fn routed_prosody_trajectory(director: bool, listen_only: bool) {
         assert!(!observation.to_string().contains(file));
     }
     assert!(observation.get("job_id").is_none());
+
+    if compound_preview {
+        let path = format!("{lease}/prosody/preview");
+        let seam = &observation["compound"]["seams"][0];
+        assert_eq!(seam["status"], "quietBreak", "{observation}");
+        let descriptor = &seam["preview"];
+        let key = descriptor["key"].as_str().expect("exact gap offers preview");
+        assert_eq!(key.len(), 64);
+        let preview_post = || request("POST", &path).header("x-acting-nonce",nonce);
+        let preview_body = |id: Uuid, proof: &str| Body::from(json!({
+            "request_id":id.to_string(),"expected_revision":rev,"block":bid,"take":selected,
+            "comparison":comparison,"seam_after":seam["after"],"preview_key":proof
+        }).to_string());
+        call(&app, request("POST",&path), preview_body(Uuid::new_v4(),key),StatusCode::FORBIDDEN).await;
+        let wrong = "0".repeat(64);
+        call(&app, preview_post(), preview_body(Uuid::new_v4(), &wrong), StatusCode::CONFLICT).await;
+        let cancelled = Uuid::new_v4();
+        call(&app, request("POST",&cancel_path).header("x-acting-nonce",nonce),
+            Body::from(json!({"request_id":Uuid::new_v4().to_string(),"expected_revision":rev,
+                "target_request_id":cancelled.to_string()}).to_string()),StatusCode::OK).await;
+        call(&app, preview_post(), preview_body(cancelled,key), StatusCode::CONFLICT).await;
+
+        let selected_path = takes.join(names[1]);
+        let before = std::fs::read(&selected_path).unwrap();
+        let response = app.clone().oneshot(preview_post().body(preview_body(Uuid::new_v4(),key)).unwrap()).await.unwrap();
+        assert_eq!(response.status(),StatusCode::OK);
+        assert_eq!(response.headers()["cache-control"],"no-store");
+        assert_eq!(response.headers()["content-type"],"audio/wav");
+        let wav = to_bytes(response.into_body(),8*1024*1024).await.unwrap();
+        let mut preview = hound::WavReader::new(std::io::Cursor::new(wav)).unwrap();
+        let mut original = hound::WavReader::new(std::io::Cursor::new(&before)).unwrap();
+        assert_eq!(preview.spec().sample_rate, 24_000);
+        let before_pcm: Vec<f32> = match original.spec().sample_format {
+            hound::SampleFormat::Float => original.samples::<f32>().map(Result::unwrap).collect(),
+            hound::SampleFormat::Int => {
+                let scale = (1u64 << (original.spec().bits_per_sample - 1)) as f32;
+                original.samples::<i32>().map(|value| value.unwrap() as f32 / scale).collect()
+            }
+        };
+        let shortened: Vec<f32> = preview.samples::<f32>().map(Result::unwrap).collect();
+        let frame = |name: &str| (descriptor[name].as_f64().unwrap() * 24.).round() as usize;
+        let cut = frame("fromMs")..frame("toMs");
+        assert!(cut.start >= 520*24 && cut.end <= 830*24 && !cut.is_empty());
+        assert_eq!(&shortened[..cut.start],&before_pcm[..cut.start]);
+        assert_eq!(&shortened[cut.start..],&before_pcm[cut.end..]); // Includes entire comma pause.
+        assert_eq!(std::fs::read(&selected_path).unwrap(), before);
+        sample(names[1],265.);
+        assert_eq!(std::fs::metadata(&selected_path).unwrap().len(),before.len() as u64);
+        call(&app, preview_post(), preview_body(Uuid::new_v4(),key), StatusCode::CONFLICT).await;
+        std::fs::write(&selected_path, before).unwrap();
+    } else {
+        assert!(observation["compound"]["seams"].as_array().is_none_or(|s| s.iter().all(|row| row.get("preview").is_none())));
+    }
 
     let after = call(
         &app,

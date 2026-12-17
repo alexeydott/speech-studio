@@ -862,3 +862,26 @@ with the same shape and a new UUID. Its job rechecks the saved snapshot, compute
 neighbors comparison and issues restored_proof only on verified current inputs. After explicit
 listening choice, send this token alongside the exact comparison fields to /evidence and/or
 /accept. Ordinary comparison receipts, other leases and superseded comparisons do not qualify.
+
+### Private compound-gap audition
+
+For a current same-wording Director line comparison, the authenticated editor's
+read-only `POST /projects/{pid}/performance/prosody/check` can report
+`compound.seams[].preview = {key, fromMs, toMs}` for a single eligible seam.
+The millisecond coordinates are the cut endpoints in the original untrimmed
+take, not positions in a stitched A/B montage. Samples before the cut keep
+that clock in the temporary copy; later samples move earlier. The surrounding
+punctuation pause is not a seam candidate. A missing descriptor means a preview
+is unavailable, including protected, clipped, non-native-mono or ambiguous takes.
+
+The editor can explicitly request `POST /projects/{pid}/performance/prosody/preview`
+with the same live editor headers, `request_id`, `expected_revision`,
+`block`, `take` and `comparison`, plus the seam's `seam_after` and
+`preview_key`. It must not send coordinates or file references. The original
+comparison/source and exact local timing proof are rechecked against a bounded
+native decode; no recognizer, remote model, or new job is run. The service returns
+a bounded native-rate mono WAV (`audio/wav`, `Cache-Control: no-store`, maximum
+8 MiB) only to that editor. A stale scope gives a conflict; unsupported evidence
+gives an unavailable response. The existing `prosody/cancel` targets the request
+ID in the same scope. No preview is persisted or presented as a take, an
+adoption receipt, an export, or an MCP/legacy audio asset.
