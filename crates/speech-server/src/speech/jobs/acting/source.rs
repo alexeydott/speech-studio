@@ -195,8 +195,8 @@ pub(super) fn reference_evidence(
     mode: Requested,
     review: Option<&ReferenceReview>,
 ) -> Result<(Language, String), String> {
-    let v = voices::get(&p.voices_dir, voice)?;
-    let audio = library(p, voice)?;
+    let mut audio = library(p, voice)?;
+    let v = &audio.voice;
     if !matches!(v.card.consent.as_str(), "own" | "permitted" | "public")
         || review.is_some_and(|r| !r.consent)
     {
@@ -226,12 +226,17 @@ pub(super) fn reference_evidence(
     }) {
         return Err(stale());
     }
+    // Keep consent, library revision and transcript bound to the exact opened WAV.
+    // Finish the read from that handle; a reclaimed public name may now resolve elsewhere.
+    let tag = tag.to_owned();
+    let audio_digest = audio.sha256()?;
+    let v = &audio.voice;
     let proof = key(&(
         "local-reference-review-v1",
         mode,
-        hash(&audio)?,
+        audio_digest,
         &v.audio_revision,
-        tag,
+        &tag,
         &v.card.consent,
         &v.card.source,
         &v.card.source_revision,
@@ -239,8 +244,8 @@ pub(super) fn reference_evidence(
         transcript_digest,
     ))?;
     let lang = Language {
-        selected: tag.into(),
-        effective: tag.into(),
+        selected: tag.clone(),
+        effective: tag,
         source: LanguageSource::Legacy,
         engine_code: None,
         pronunciation: None,
