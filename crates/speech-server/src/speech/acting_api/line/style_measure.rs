@@ -315,14 +315,17 @@ mod tests {
                     [0, end],
                     true,
                     |sample, wav, signal| {
-                        *editor.draft.lock().unwrap() = Some(Draft {
-                            target: Some(bid.clone()),
-                            revision: rev,
-                            sample: sample.clone(),
-                            wav: wav.to_vec(),
-                            signal: Some(signal.to_vec()),
-                            style: None,
-                        });
+                        editor.replace_capture_draft(
+                            &s,
+                            Draft {
+                                target: Some(bid.clone()),
+                                revision: rev,
+                                sample: sample.clone(),
+                                wav: wav.to_vec(),
+                                signal: Some(signal.to_vec()),
+                                style: None,
+                            },
+                        )?;
                         Ok(sample.clone())
                     },
                 )

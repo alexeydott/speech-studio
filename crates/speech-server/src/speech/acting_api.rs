@@ -72,6 +72,20 @@ struct Draft {
     style: Option<StyleRevision>,
 }
 impl Editor {
+    fn replace_capture_draft(&self, scope: &Scope, draft: Draft) -> Result<(), String> {
+        let old = self.draft.lock().map_err(|_| "sample_state")?.replace(draft);
+        if let Some(old) = old.filter(|d| d.sample.storage == Storage::Session) {
+            if let Some(token) = old.sample.asset_id {
+                // The previous confirmed source is no longer reachable from
+                // this editor's draft. Release only its exact scoped lease;
+                // an already expired asset is harmless.
+                let old_scope = Scope { expected_revision: old.revision, ..scope.clone() };
+                let _ = self.capture.cancel(&old_scope, &token);
+            }
+        }
+        Ok(())
+    }
+
     fn live(&self) -> Result<std::sync::MutexGuard<'_, ()>, Error> {
         let guard = self.lifecycle.lock().map_err(|_| Error::Busy)?;
         self.check()?;
@@ -1000,14 +1014,14 @@ fn dispatch(
                     e.clear_audition();
                     line.draft = target.as_ref().map(|b| (b.clone(), sample.id.clone()));
                     line.pending = None;
-                    *e.draft.lock().map_err(|_| "sample_state")? = Some(Draft {
+                    e.replace_capture_draft(s, Draft {
                         target,
                         revision: s.expected_revision,
                         sample: sample.clone(),
                         wav: wav.to_owned(),
                         signal: Some(signal.to_owned()),
                         style: None,
-                    });
+                    })?;
                     Ok(json!({"sample_id":sample.id}))
                 },
             )
