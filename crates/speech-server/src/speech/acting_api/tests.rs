@@ -373,3 +373,94 @@ async fn offline_local_suggestion_and_unproven_comparison_cannot_modify_project(
         initial
     );
 }
+#[tokio::test]
+async fn chapter_batch_router_does_not_dispatch_mixed_missing_or_stale_selection() {
+    let tmp = tempfile::tempdir().unwrap();
+    let st = AppState::new(tmp.path());
+    let pid = Uuid::new_v4().simple().to_string();
+    let mut p = project::from_lines("Book", "First.\nSecond.", "A");
+    let cid = p.chapters[0].id.clone();
+    let a = p.chapters[0].blocks[0].id.clone();
+    let b = p.chapters[0].blocks[1].id.clone();
+    p.chapters[0].blocks[0].review = "approved".into();
+    p.performance=Some(serde_json::from_value(json!({"schema":1,"characters":[{
+        "id":"a","speaker":"A","traits":[],"moods":{},"locks":[],"overrides":{},"calibrations":[]
+    }],"scenes":[{"id":"scene","chapter":cid,"firstBlock":a,"lastBlock":b,"participants":["a"],
+        "addressees":[],"intent":"speak","changes":[],"tempoMarks":[],"transitions":[],"reset":true,"origin":"user"
+    }]})).unwrap());
+    storage::save(&st.workspace, &pid, &p).unwrap();
+    let app = enabled().with_state(st.clone());
+    let path = format!("/projects/{pid}/performance");
+    let win = Uuid::new_v4().to_string();
+    let editor = Uuid::new_v4().to_string();
+    let req = |method: &str, path: &str| {
+        Request::builder()
+            .method(method)
+            .uri(path)
+            .header("host", "localhost:8797")
+            .header("origin", "http://localhost:8797")
+            .header("x-speech-window", &win)
+            .header("x-acting-editor", &editor)
+    };
+    let init = call(&app, req("GET", &path), Body::empty(), StatusCode::OK).await;
+    let rev = init["revision"].as_u64().unwrap();
+    let nonce = init["nonce"].as_str().unwrap();
+    let post = |suffix: &str| {
+        req("POST", &format!("{path}/batch/{suffix}"))
+            .header("x-acting-nonce", nonce)
+            .header("content-type", "application/json")
+    };
+    let wants = |r| {
+        json!({"request_id":Uuid::new_v4().to_string(),"expected_revision":r,
+        "chapter":cid,"selected_ids":[a,b]})
+    };
+    if !available() {
+        let off = routes().with_state(st.clone());
+        let response = off
+            .oneshot(
+                post("preview")
+                    .body(Body::from(wants(rev).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+    call(
+        &app,
+        post("preview").header("x-speech-agent", "1"),
+        Body::from(wants(rev).to_string()),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    call(
+        &app,
+        post("preview"),
+        Body::from(wants(rev + 1).to_string()),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let good = call(
+        &app,
+        post("preview"),
+        Body::from(wants(rev).to_string()),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(good["rows"][0]["outcome"]["reason"], "protected");
+    assert_eq!(good["rows"][1]["outcome"]["reason"], "no_accepted_binding");
+    let start = json!({"request_id":Uuid::new_v4().to_string(),"expected_revision":rev,
+        "batch_plan_id":good["batch_plan_id"],"accepted":[{"block":a,"losses":[]},{"block":b,"losses":[]}]});
+    call(
+        &app,
+        post("start"),
+        Body::from(start.to_string()),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+    let (after, r) = storage::load_with_revision(&st.workspace, &pid).unwrap();
+    assert_eq!(r, rev);
+    assert!(after.blocks().all(|b| b.takes.is_empty()));
+    assert_eq!(after.chapters[0].blocks[0].review, "approved");
+    assert!(st.jobs.list(Some(&pid)).await.is_empty());
+}

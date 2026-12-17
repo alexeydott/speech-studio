@@ -76,7 +76,30 @@ queued/running child to cancel; if already committing, await its receipt and
 preserve the published listening candidate. A fresh review is required to resume.
 Never delete/approve/select retained candidates from the supervisor.
 
-The HTTP/MCP editor adapter must still pass installed-only fresh Prepared tickets
-and share the single-candidate JobFn construction before exposing a batch endpoint.
-The real-queue fake-worker test is present for the integrated gate; tests without
-the application crate provide only sequencing evidence.
+## M1 HTTP contract
+
+All commands are POST under `/projects/{pid}/performance/batch/{op}`; they
+share acting feature flag, same-origin editor, window, and nonce requirements.
+Use a UUID `request_id` and numeric `expected_revision` in every request.
+The authenticated editor GET view advertises `batchEnabled: true`; this does
+not grant agent/remote callers the editor lease.
+
+- **preview**: `chapter`, explicit unique `selected_ids` (at most 32), optional
+  visible `resume`. Returns `batch_plan_id`, `revision`, and `rows` with
+  outcomes `blocked` plus reason, `current` plus take/QC, or `ready`
+  plus `plan_id`, exact ordered `losses` and `cost: 1`.
+- **start**: `batch_plan_id` and unique nonempty `accepted` entries
+  `{block,losses}` for selected Ready rows. Returns `batch_id`; replay an
+  identical request with the same UUID to recover a lost reply. A proof is
+  consumed on admission and cannot be replayed under a different UUID.
+- **status** and **cancel**: `batch_id`, new UUID for each poll. Keep the
+  original editor nonce; polling can cross the batch's own publication
+  revisions. Returns `running`, `cancel_requested`, and `outcome`
+  (null while running). A terminal outcome carries stop reason, last confirmed
+  revision, published receipts, current skips, and optional next block. A fresh
+  selection/review is necessary to continue after cancel or stale.
+
+Missing local components, uncertain source/language or unsupported comparison
+routes leave a row blocked. Batch preview does not instantiate TTS; configurations
+that would instantiate the Russian automatic stress model just for preparation
+are not admitted to this batch path. Real speech quality remains a separate gate.

@@ -128,7 +128,7 @@ impl Cancel {
     pub(super) fn request(&self) {
         self.0.store(true, Ordering::Release)
     }
-    fn requested(&self) -> bool {
+    pub(super) fn requested(&self) -> bool {
         self.0.load(Ordering::Acquire)
     }
 }
@@ -492,10 +492,11 @@ mod tests {
 
     #[tokio::test]
     async fn real_queue_seam_never_waits_inside_its_child_and_tracks_own_revision() {
-        let queue = jobs::JobQueue::new();
+        let tmp = tempfile::tempdir().unwrap();
+        let state = crate::AppState::new(tmp.path());
         let out = tokio::time::timeout(
             Duration::from_secs(4),
-            run(&queue, proof(), Cancel::new(), |n| {
+            run(&state.jobs, proof(), Cancel::new(), |n| {
                 let rev = n.revision;
                 let mut fresh = refresh(n).unwrap();
                 let child = fresh.child.as_mut().unwrap();
