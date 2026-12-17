@@ -651,6 +651,73 @@ mod tests {
         assert!(get_character(&after, "B").unwrap().moods.is_empty());
         assert_eq!(after.performance.unwrap().scenes,before.0.performance.unwrap().scenes);
     }
+
+    #[test]
+    fn role_manner_copy_keeps_the_source_immutable_through_preview_apply_change_and_undo() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path();
+        let pid = "rolecopy";
+        let (mut p, bid, _) = setup(ws, pid);
+        let mut source_block = p.chapters[0].blocks[0].clone();
+        source_block.id = new_id();
+        source_block.speaker = "Source".into();
+        source_block.takes.clear();
+        source_block.active = None;
+        source_block.match_previous = false;
+        p.chapters[0].blocks.push(source_block);
+
+        let quiet = style();
+        let mut original = quiet.clone();
+        original.id = "original".into();
+        original.name = "Original role style".into();
+        let mut source = blank_character("Source");
+        source.default_style_rev = Some("original@1".into());
+        source.moods.insert("quiet".into(), "calm@1".into());
+        source.speech_lang = Some("en".into());
+        let mut destination = blank_character("A");
+        destination.default_style_rev = Some("original@1".into());
+        destination.moods.insert("stage".into(), "original@1".into());
+        p.cast.insert("Source".into(), "Source voice".into());
+        p.cast.insert("A".into(), "Destination voice".into());
+        perf(&mut p).characters = Some(vec![source.clone(), destination.clone()]);
+        perf(&mut p).styles = Some(vec![quiet, original]);
+        storage::save(ws, pid, &p).unwrap();
+        let (before, rev) = storage::load_with_revision(ws, pid).unwrap();
+        let copy: StyleEdit = serde_json::from_value(serde_json::json!({
+            "target": "character", "mode": "explicit", "styleRev": "calm@1",
+            "mood": "stage", "unlink": false
+        })).unwrap();
+        let plan = preview(ws, pid, &bid, rev, copy.clone(), None).unwrap();
+        assert_eq!(plan.affected, [bid.clone()]);
+        assert_eq!(storage::load_with_revision(ws, pid).unwrap(), (before.clone(), rev));
+        assert!(apply(ws, pid, rev, &plan, &[], None).is_err(), "the destination scope must be explicitly reviewed");
+        let receipt = apply(ws, pid, rev, &plan, &plan.affected, None).unwrap();
+        let (copied, revision) = storage::load_with_revision(ws, pid).unwrap();
+        assert_eq!(get_character(&copied, "A").unwrap().moods["stage"], "calm@1");
+        assert_eq!(get_character(&copied, "A").unwrap().default_style_rev, destination.default_style_rev);
+        assert_eq!(get_character(&copied, "Source"), Some(&source));
+        assert_eq!(copied.chapters, before.chapters);
+        assert_eq!(copied.cast, before.cast);
+        assert_eq!(copied.performance.as_ref().unwrap().styles, before.performance.as_ref().unwrap().styles);
+        assert!(get_binding(&copied, &bid).is_none());
+        undo(ws, pid, revision, &receipt).unwrap();
+        let (restored, revision) = storage::load_with_revision(ws, pid).unwrap();
+        assert_eq!(get_character(&restored, "Source"), Some(&source));
+        assert_eq!(get_character(&restored, "A"), Some(&destination));
+
+        let plan = preview(ws, pid, &bid, revision, copy.clone(), None).unwrap();
+        let receipt = apply(ws, pid, revision, &plan, &plan.affected, None).unwrap();
+        let (_, revision) = storage::load_with_revision(ws, pid).unwrap();
+        let mut alternate = copy;
+        alternate.style_rev = Some("original@1".into());
+        let next = preview(ws, pid, &bid, revision, alternate, None).unwrap();
+        apply(ws, pid, revision, &next, &next.affected, None).unwrap();
+        let (changed, revision) = storage::load_with_revision(ws, pid).unwrap();
+        assert_eq!(get_character(&changed, "Source"), Some(&source));
+        assert_eq!(get_character(&changed, "A"), Some(&destination));
+        assert!(undo(ws, pid, revision, &receipt).is_err(), "a later independent edit makes the old receipt stale");
+    }
+
     #[test]
     fn acting_style_checked_apply_and_undo_preserve_takes_and_legacy() {
         let tmp = tempfile::tempdir().unwrap();
