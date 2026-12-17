@@ -42,14 +42,14 @@ import ErrorNote from "../ErrorNote";
 import RecastDialog from "./RecastDialog";
 import { CLOUD_ENGINE_NAMES, askCloud, askDirector } from "../../lib/cloudConsent";
 import { JOBS_CHANGED, bridgeError, isMine, useChanged } from "../../lib/mcpBridge";
-import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors, type Announcements, type DragEndEvent, type UniqueIdentifier } from "@dnd-kit/core";
+import { closestCenter, getClientRect, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors, type Announcements, type DragEndEvent, type DragStartEvent, type UniqueIdentifier } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import BlockRow, { type BlockActions } from "./BlockRow";
 import LazyBlock from "./LazyBlock";
 
 /** Where the settings mend what keeps voicing from starting, by the studio's code for it. */
 const NOT_READY_SETTINGS: Record<string, string> = { no_key: "cloud:key", model_missing: "models", no_device: "models" };
-import { LAZY_FROM, showBlockRow } from "./blockRows";
+import { LAZY_FROM, rowId, showBlockRow } from "./blockRows";
 import { createDragNeighborhood, dragNeighborhood } from "./dragNeighborhood";
 import { applyBlockDrop, currentPointerDrop } from "./blockDrop";
 import { playableOrder, timelineOf, pauseAfter, pausePosition, seekProject } from "../../lib/transportTimeline";
@@ -1466,6 +1466,26 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     setAnchor(id);
   };
   const pointerRelease = useRef<PointerEvent | null>(null);
+  const pointerGrab = useRef<{ pointerId: number; offsetY: number } | null>(null);
+  const startDrag = ({ active, activatorEvent }: DragStartEvent) => {
+    pointerRelease.current = null;
+    pointerGrab.current = null;
+    if (blocks.length >= LAZY_FROM && activatorEvent instanceof PointerEvent) {
+      const row = document.getElementById(rowId(String(active.id)));
+      if (row) {
+        // Only measure once. dnd-kit's initial rect ref can subsequently
+        // follow a remeasurement when offscreen rows activate and reflow.
+        const rect = getClientRect(row, { ignoreTransform: true });
+        pointerGrab.current = { pointerId: activatorEvent.pointerId, offsetY: rect.top + rect.height / 2 - activatorEvent.clientY };
+      }
+    }
+    keepDragRows(active.id);
+  };
+  const clearDrag = () => {
+    pointerRelease.current = null;
+    pointerGrab.current = null;
+    releaseDragRows();
+  };
   useEffect(() => {
     const remember = (event: PointerEvent) => { pointerRelease.current = event; };
     document.addEventListener("pointerup", remember, true);
@@ -1478,9 +1498,9 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
   const cancelDrop = ({ active, over, activatorEvent }: DragEndEvent) => {
     if (!over || !shownIds.has(String(active.id)) || !shownIds.has(String(over.id))) return true;
     if (blocks.length < LAZY_FROM || !(activatorEvent instanceof PointerEvent)) return false;
-    const event = pointerRelease.current, initial = active.rect.current.initial;
-    if (!event || event.pointerId !== activatorEvent.pointerId || !initial) return true;
-    const intendedY = initial.top + initial.height / 2 + event.clientY - activatorEvent.clientY;
+    const event = pointerRelease.current, grab = pointerGrab.current;
+    if (!event || !grab || event.pointerId !== grab.pointerId) return true;
+    const intendedY = event.clientY + grab.offsetY;
     return !currentPointerDrop(document, String(active.id), String(over.id), { x: event.clientX, y: event.clientY }, intendedY);
   };
   const onDragEnd = ({ active, over }: DragEndEvent) => {
@@ -1978,10 +1998,10 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
           )}
           <datalist id="speech-speakers">{speakers.map((s) => <option key={s} value={s} />)}</datalist>
           <DndContext sensors={sensors} collisionDetection={closestCenter} cancelDrop={cancelDrop}
-            onDragStart={({ active }) => { pointerRelease.current = null; keepDragRows(active.id); }}
+            onDragStart={startDrag}
             onDragOver={({ active, over }) => keepDragRows(active.id, over?.id)}
-            onDragCancel={() => { pointerRelease.current = null; releaseDragRows(); }}
-            onDragEnd={(event) => { try { onDragEnd(event); } finally { pointerRelease.current = null; releaseDragRows(); } }}
+            onDragCancel={clearDrag}
+            onDragEnd={(event) => { try { onDragEnd(event); } finally { clearDrag(); } }}
             accessibility={{ announcements, screenReaderInstructions: { draggable: t("speech.dragInstructions") } }}>
           {project.chapters.map((c) => {
             const shown = c.blocks.filter((b) => shownIds.has(b.id));
