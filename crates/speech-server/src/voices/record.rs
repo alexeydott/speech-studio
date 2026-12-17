@@ -948,7 +948,13 @@ fn fetch_voice_locked(
         let path = dir.join(format!("{base}.{ext}"));
         if !staged.iter().any(|(_, target)| *target == path) && path.exists() { staged.push((std::path::PathBuf::new(), path)); }
     }
-    publish_voice_files(ready.path(), &staged)?;
+    if let Err(error) = publish_voice_files(ready.path(), &staged) {
+        if error.starts_with("voice_rollback_failed:") {
+            // The recovery path in the error must outlive the failed request.
+            ready.keep();
+        }
+        return Err(error);
+    }
     Ok(entry)
 }
 
@@ -1012,14 +1018,22 @@ fn publish_voice_files(stage: &std::path::Path, staged: &[(std::path::PathBuf, s
             backed_up.push((backup, target.clone()));
         }
         if source.as_os_str().is_empty() { continue; }
-        if let Err(e) = std::fs::hard_link(source, target) {
-            let cause = format!("{}: {e}", target.display());
+        let publication = (|| {
+            let stamp = super::namespace::file_stamp(source)?
+                .ok_or_else(|| format!("staged catalog file is missing: {}", source.display()))?;
+            std::fs::hard_link(source, target).map_err(|e| format!("{}: {e}", target.display()))?;
+            Ok(stamp)
+        })();
+        let stamp = match publication {
+            Ok(stamp) => stamp,
+            Err(cause) => {
             return Err(match rollback_voice_files(&backed_up, &installed) {
                 Ok(()) => { remove_empty_stage_dir(&backup_dir); cause }
                 Err(rollback) => format!("voice_rollback_failed: {cause}; {rollback}; recovery files are in {}", backup_dir.display()),
             });
-        }
-        installed.push(target.clone());
+            }
+        };
+        installed.push((target.clone(), stamp));
     }
     remove_empty_stage_dir(&backup_dir);
     remove_empty_stage_dir(stage);
@@ -1034,14 +1048,30 @@ fn remove_empty_stage_dir(path: &std::path::Path) {
     }
 }
 
-fn rollback_voice_files(backups: &[(std::path::PathBuf, std::path::PathBuf)], installed: &[std::path::PathBuf]) -> Result<(), String> {
+fn rollback_voice_files(
+    backups: &[(std::path::PathBuf, std::path::PathBuf)],
+    installed: &[(std::path::PathBuf, super::namespace::FileStamp)],
+) -> Result<(), String> {
     let mut errors = Vec::new();
-    for target in installed {
-        if let Err(e) = std::fs::remove_file(target) { errors.push(format!("remove {}: {e}", target.display())); }
+    for (target, owned) in installed {
+        let remove = (|| {
+            match super::namespace::file_stamp(target)? {
+                Some(actual) if actual == *owned => std::fs::remove_file(target).map_err(|e| e.to_string()),
+                None => Ok(()),
+                Some(_) => Err("the destination now belongs to another writer".into()),
+            }
+        })();
+        if let Err(e) = remove {
+            errors.push(format!("remove {}: {e}", target.display()));
+        }
     }
     for (backup, target) in backups.iter().rev() {
         if backup.exists() {
-            if let Err(e) = std::fs::rename(backup, target) { errors.push(format!("restore {} from {}: {e}", target.display(), backup.display())); }
+            // Restoring via rename may replace a new occupant on Unix. Keep
+            // both the foreign file and our backup if the path is not free.
+            if let Err(e) = std::fs::hard_link(backup, target).and_then(|()| std::fs::remove_file(backup)) {
+                errors.push(format!("restore {} from {}: {e}", target.display(), backup.display()));
+            }
         }
     }
     if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
@@ -1383,6 +1413,24 @@ mod tests {
         assert_eq!(std::fs::read(dir.path().join("voice.mp3")).unwrap(), b"old audio");
         assert_eq!(std::fs::read(dir.path().join("voice.txt")).unwrap(), b"old transcript");
         assert_eq!(std::fs::read(dir.path().join("voice.json")).unwrap(), b"old card");
+    }
+
+    #[test]
+    fn catalog_rollback_neither_deletes_a_changed_occupant_nor_clobbers_it_with_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let backup = dir.path().join("backup-audio");
+        let published = dir.path().join("staged-audio");
+        let target = dir.path().join("voice.mp3");
+        std::fs::write(&backup, b"previous catalog audio").unwrap();
+        std::fs::write(&published, b"new catalog audio").unwrap();
+        std::fs::hard_link(&published, &target).unwrap();
+        let tracked = super::super::namespace::file_stamp(&target).unwrap().unwrap();
+        std::fs::remove_file(&target).unwrap();
+        std::fs::write(&target, b"foreign occupant").unwrap();
+        let res = rollback_voice_files(&[(backup.clone(), target.clone())], &[(target.clone(), tracked)]);
+        assert!(res.unwrap_err().contains("another writer"));
+        assert_eq!(std::fs::read(target).unwrap(), b"foreign occupant");
+        assert_eq!(std::fs::read(backup).unwrap(), b"previous catalog audio");
     }
 
     #[test]
