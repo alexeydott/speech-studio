@@ -585,6 +585,7 @@ pub async fn put(State(st): State<AppState>, AxPath(pid): AxPath<String>, agent:
             }
             // A take whose edges moved is checked anew: its old verdict covered different audio.
             sp::reset_moved_checks(&mut project, was);
+            super::acting::reconcile_timing_proofs(was, &mut project);
             let old: HashMap<_, _> = was.blocks().map(|block| (block.id.as_str(), block)).collect();
             for b in project.chapters.iter_mut().flat_map(|chapter| &mut chapter.blocks) {
                 if b.review == "approved" && b.approved_take.is_none() {

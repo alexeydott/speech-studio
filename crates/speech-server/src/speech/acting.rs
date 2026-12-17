@@ -10,7 +10,7 @@ pub(crate) mod line_storage;
 pub(crate) mod raw_take;
 pub(super) mod evidence;
 pub(crate) mod style;
-pub(super) use provenance::{guard_put, managed};
+pub(super) use provenance::{guard_put, managed, reconcile_timing_proofs, strip_timing_proofs};
 
 fn require(ok: bool, what: &str) -> Result<(), String> {
     if ok {
