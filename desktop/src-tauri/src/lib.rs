@@ -447,7 +447,7 @@ fn prepare_windows_layout(
         standalone::check_ancestors(&local.join(layout::DATA_DIRECTORY_NAME)).map_err(|e|e.to_string())?;
     }
     let root = layout::choose_data_directory(&exe_dir, layout::is_portable(), fallback.as_deref())?;
-    let ui = standalone::prepare(&root, assets)?;
+    let ui = standalone::prepare(&root, assets).map_err(|e| e.to_string())?;
     Ok((layout::Layout {server_root: root.clone(), state_root: root, redirect_temp: true}, Some(ui)))
 }
 
@@ -461,7 +461,7 @@ fn check_standalone(assets: &dyn tauri::Assets<tauri::Wry>) -> Result<serde_json
     let exe = std::env::current_exe().map_err(|_| "executable_path_unavailable")?;
     let root = standalone::fresh_exe_root(&exe).map_err(|_| "fresh_executable_folder_required")?;
     let webview = tauri::webview_version().map_err(|_| "webview2_unavailable")?;
-    standalone::prepare(root, assets).map_err(|_| "staging_failed")?;
+    standalone::prepare(root, assets).map_err(|e| e.code())?;
     let crt_files = standalone::verify_staged_crt(root).map_err(|_| "crt_verification_failed")?;
     Ok(serde_json::json!({
         "status": "ok",

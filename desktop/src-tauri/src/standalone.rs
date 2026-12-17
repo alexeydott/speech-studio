@@ -261,33 +261,94 @@ fn ui(root: &Path, files: BTreeMap<String, Vec<u8>>) -> io::Result<PathBuf> {
     verify()
 }
 
-fn crt(root: &Path, files: &[(&str, &[u8])]) -> io::Result<()> {
-    crt_with(root, files, |from, to| fs::hard_link(from, to))
+/// Atomically publish the already flushed file, without replacing an existing
+/// destination. Windows projects can use writable volumes/sandboxes that do
+/// not support hard links, so use the native no-replace move on the same volume.
+#[cfg(windows)]
+fn publish_new(from: &Path, to: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn MoveFileW(existing: *const u16, new: *const u16) -> i32;
+    }
+
+    fn wide_path(path: &Path) -> io::Result<Vec<u16>> {
+        let folder = path.parent().ok_or_else(|| fail("missing CRT folder"))?;
+        let name = path.file_name().ok_or_else(|| fail("missing CRT name"))?;
+        Ok(fs::canonicalize(folder)?
+            .join(name)
+            .as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect())
+    }
+    let from = wide_path(from)?;
+    let to = wide_path(to)?;
+    if unsafe { MoveFileW(from.as_ptr(), to.as_ptr()) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn publish_new(from: &Path, to: &Path) -> io::Result<()> {
+    fs::hard_link(from, to)
+}
+
+#[derive(Debug)]
+pub struct StageError {
+    code: &'static str,
+    source: io::Error,
+}
+impl StageError {
+    fn new(code: &'static str, source: io::Error) -> Self {
+        Self { code, source }
+    }
+
+    pub fn code(&self) -> &'static str {
+        self.code
+    }
+}
+impl std::fmt::Display for StageError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Unable to prepare standalone Speech Studio resources ({}): {}",
+            self.code, self.source
+        )
+    }
+}
+
+fn crt(root: &Path, files: &[(&str, &[u8])]) -> Result<(), StageError> {
+    crt_with(root, files, publish_new)
 }
 
 fn crt_with(
     root: &Path,
     files: &[(&str, &[u8])],
-    mut link: impl FnMut(&Path, &Path) -> io::Result<()>,
-) -> io::Result<()> {
+    mut publish_file: impl FnMut(&Path, &Path) -> io::Result<()>,
+) -> Result<(), StageError> {
     if files.len() != CRT_NAMES.len()
         || files
             .iter()
             .zip(CRT_NAMES)
             .any(|((name, bytes), expected)| *name != expected || bytes.is_empty())
     {
-        return Err(fail(
-            "standalone Windows build has no approved VC++ runtime payload",
+        return Err(StageError::new(
+            "crt_payload_invalid",
+            fail("standalone Windows build has no approved VC++ runtime payload"),
         ));
     }
     let parent = root.join("models");
-    mkdir(&parent)?;
     let dir = parent.join("higgs-engine");
-    mkdir(&dir)?;
+    let directory_error = |e| StageError::new("crt_directory_failed", e);
+    mkdir(&parent).map_err(directory_error)?;
+    mkdir(&dir).map_err(directory_error)?;
+    let conflict = |e| StageError::new("crt_existing_conflict", e);
     let mut present = Vec::new();
     for (name, _) in files {
-        if regular(&dir.join(name))? {
-            present.push(*name)
+        if regular(&dir.join(name)).map_err(conflict)? {
+            present.push(*name);
         }
     }
     // Do not replace existing complete installations. If a partial old/manual
@@ -296,16 +357,17 @@ fn crt_with(
         return Ok(());
     }
     for &(name, bytes) in files {
-        if present.contains(&name) && !same(&dir.join(name), bytes)? {
-            return Err(fail(
+        if present.contains(&name) && !same(&dir.join(name), bytes).map_err(conflict)? {
+            return Err(conflict(fail(
                 "partial existing VC++ runtime differs; use the regular Speech Studio installer",
-            ));
+            )));
         }
     }
-    let mut stage = Stage::new(&dir)?;
+    let staged = |e| StageError::new("crt_staging_failed", e);
+    let mut stage = Stage::new(&dir).map_err(staged)?;
     for &(name, bytes) in files {
         if !present.contains(&name) {
-            stage.write(name, bytes)?
+            stage.write(name, bytes).map_err(staged)?;
         }
     }
     let mut created = Vec::new();
@@ -315,7 +377,7 @@ fn crt_with(
             if present.contains(&name) {
                 continue;
             }
-            match link(&stage.path.join(name), &path) {
+            match publish_file(&stage.path.join(name), &path) {
                 Ok(()) => created.push((path, bytes)),
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists && same(&path, bytes)? => {}
                 Err(e) => return Err(e),
@@ -330,35 +392,34 @@ fn crt_with(
             }
         }
     }
-    publish
+    publish.map_err(|e| StageError::new("crt_publish_failed", e))
 }
-pub fn prepare(root: &Path, assets: &dyn tauri::Assets<tauri::Wry>) -> Result<PathBuf, String> {
+
+pub fn prepare(root: &Path, assets: &dyn tauri::Assets<tauri::Wry>) -> Result<PathBuf, StageError> {
     use tauri::utils::assets::AssetKey;
-    let run = || -> io::Result<PathBuf> {
-        check_ancestors(root)?;
-        let mut files = BTreeMap::new();
-        let mut total = 0usize;
-        for (key, _) in assets.iter() {
-            let name =
-                relative(&key).ok_or_else(|| fail("embedded UI contains an invalid path"))?;
-            let bytes = assets
-                .get(&AssetKey::from(name))
-                .ok_or_else(|| fail("embedded UI is unreadable"))?;
-            total = total
-                .checked_add(bytes.len())
-                .ok_or_else(|| fail("embedded UI is oversized"))?;
-            if files.len() >= MAX_ASSETS
-                || total > MAX_UI_BYTES
-                || files.insert(name.to_owned(), bytes.into_owned()).is_some()
-            {
-                return Err(fail("embedded UI is oversized or ambiguous"));
-            }
+    check_ancestors(root).map_err(|e| StageError::new("root_invalid", e))?;
+    let invalid_assets = |message| StageError::new("ui_assets_invalid", fail(message));
+    let mut files = BTreeMap::new();
+    let mut total = 0usize;
+    for (key, _) in assets.iter() {
+        let name =
+            relative(&key).ok_or_else(|| invalid_assets("embedded UI contains an invalid path"))?;
+        let bytes = assets
+            .get(&AssetKey::from(name))
+            .ok_or_else(|| invalid_assets("embedded UI is unreadable"))?;
+        total = total
+            .checked_add(bytes.len())
+            .ok_or_else(|| invalid_assets("embedded UI is oversized"))?;
+        if files.len() >= MAX_ASSETS
+            || total > MAX_UI_BYTES
+            || files.insert(name.to_owned(), bytes.into_owned()).is_some()
+        {
+            return Err(invalid_assets("embedded UI is oversized or ambiguous"));
         }
-        // Publish the UI only when the CRT setup is valid as well.
-        crt(root, EMBEDDED_CRT)?;
-        ui(root, files)
-    };
-    run().map_err(|e| format!("Unable to prepare standalone Speech Studio resources: {e}"))
+    }
+    // Publish the UI only when the CRT setup is valid as well.
+    crt(root, EMBEDDED_CRT)?;
+    ui(root, files).map_err(|e| StageError::new("ui_staging_failed", e))
 }
 pub fn available() -> bool {
     !EMBEDDED_CRT.is_empty()
@@ -451,6 +512,25 @@ mod tests {
         assert!(ui(&root, assets("second")).is_err());
     }
     #[test]
+    fn publish_new_never_replaces_and_moves_complete_content() {
+        let root = scratch("no-replace");
+        let source = root.join("source");
+        let dest = root.join("dest");
+        fs::write(&source, b"new bytes").unwrap();
+        fs::write(&dest, b"foreign bytes").unwrap();
+        let collision = publish_new(&source, &dest).unwrap_err();
+        assert_eq!(collision.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&source).unwrap(), b"new bytes");
+        assert_eq!(fs::read(&dest).unwrap(), b"foreign bytes");
+        fs::remove_file(&dest).unwrap();
+        publish_new(&source, &dest).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"new bytes");
+        let _ = fs::remove_file(&source);
+        fs::remove_file(&dest).unwrap();
+        fs::remove_dir(&root).unwrap();
+    }
+
+    #[test]
     fn crt_rolls_back_a_partial_publication_and_retry_preserves_unrelated_files() {
         let root = scratch("crt");
         let dir = root.join("models/higgs-engine");
@@ -461,15 +541,16 @@ mod tests {
             .map(|n| (*n, b"fixture microsoft dll".as_slice()))
             .collect();
         let mut n = 0;
-        assert!(crt_with(&root, &files, |from, to| {
+        let failure = crt_with(&root, &files, |from, to| {
             n += 1;
             if n == 2 {
                 Err(fail("simulated sharing violation"))
             } else {
-                fs::hard_link(from, to)
+                publish_new(from, to)
             }
         })
-        .is_err());
+        .unwrap_err();
+        assert_eq!(failure.code(), "crt_publish_failed");
         assert!(files.iter().all(|(name, _)| !dir.join(name).exists()));
         assert_eq!(fs::read(dir.join("foreign.dll")).unwrap(), b"user library");
         crt(&root, &files).unwrap();
