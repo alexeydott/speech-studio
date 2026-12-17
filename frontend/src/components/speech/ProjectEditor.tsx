@@ -1475,15 +1475,18 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
-  const onDragEnd = ({ active, over, activatorEvent }: DragEndEvent) => {
+  const cancelDrop = ({ active, over, activatorEvent }: DragEndEvent) => {
+    if (!over || !shownIds.has(String(active.id)) || !shownIds.has(String(over.id))) return true;
+    if (blocks.length < LAZY_FROM || !(activatorEvent instanceof PointerEvent)) return false;
+    const event = pointerRelease.current, initial = active.rect.current.initial;
+    if (!event || event.pointerId !== activatorEvent.pointerId || !initial) return true;
+    const intendedY = initial.top + initial.height / 2 + event.clientY - activatorEvent.clientY;
+    return !currentPointerDrop(document, String(active.id), String(over.id), { x: event.clientX, y: event.clientY }, intendedY);
+  };
+  const onDragEnd = ({ active, over }: DragEndEvent) => {
     if (!over || active.id === over.id) return;
     const from = String(active.id), to = String(over.id);
     if (!shownIds.has(from) || !shownIds.has(to)) return;
-    if (blocks.length >= LAZY_FROM && activatorEvent instanceof PointerEvent) {
-      const event = pointerRelease.current;
-      if (!event || event.pointerId !== activatorEvent.pointerId
-        || !currentPointerDrop(document, from, to, { x: event.clientX, y: event.clientY })) return;
-    }
     edit((p) => applyBlockDrop(p, from, to, selected));
   };
   const blockLabel = (id: UniqueIdentifier) => {
@@ -1974,7 +1977,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
             </div>
           )}
           <datalist id="speech-speakers">{speakers.map((s) => <option key={s} value={s} />)}</datalist>
-          <DndContext sensors={sensors} collisionDetection={closestCenter}
+          <DndContext sensors={sensors} collisionDetection={closestCenter} cancelDrop={cancelDrop}
             onDragStart={({ active }) => { pointerRelease.current = null; keepDragRows(active.id); }}
             onDragOver={({ active, over }) => keepDragRows(active.id, over?.id)}
             onDragCancel={() => { pointerRelease.current = null; releaseDragRows(); }}

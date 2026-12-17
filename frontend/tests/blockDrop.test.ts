@@ -49,5 +49,14 @@ it("declines a drop into a cold or offscreen stale anchor while the viewport is 
   hits.mockReturnValue([active,blank]);
   expect(currentPointerDrop(owner,"active","live",{x:150,y:170})).toBe(false);
   expect(currentPointerDrop(owner,"active","blank",{x:150,y:170})).toBe(false);
+  const newlyVisible = row("new", rect(80,410,400,70));
+  hits.mockReturnValue([newlyVisible]);
+  expect(currentPointerDrop(owner,"active","live",{x:150,y:455},445)).toBe(false);
+  hits.mockReturnValue([]); // Gap or padding after a viewport jump.
+  expect(currentPointerDrop(owner,"active","live",{x:150,y:455},445)).toBe(false);
+  // Old hit may differ when the grab point is off center, but the true drag
+  // center is still close enough to its intended slot.
+  hits.mockReturnValue([newlyVisible]);
+  expect(currentPointerDrop(owner,"active","live",{x:150,y:455},179)).toBe(true);
   expect(stale.id).toBe("block-stale");
 });

@@ -1,3 +1,4 @@
+import { getClientRect } from "@dnd-kit/core";
 import type { SpeechProject } from "../../lib/speech";
 import { rowId, SCROLLER } from "./blockRows";
 
@@ -24,13 +25,23 @@ export function applyBlockDrop(project: SpeechProject, active: string, target: s
 /** DnD's last collision can predate a fast scroll. Do not commit into a cold
  * placeholder or an old offscreen active/over pair while new rows mount.
  */
-export function currentPointerDrop(owner: Document, active: string, over: string, point: { x: number; y: number }): boolean {
+export function currentPointerDrop(
+  owner: Document, active: string, over: string, point: { x: number; y: number }, intendedY = point.y,
+): boolean {
   const target = owner.getElementById(rowId(over));
   const list = target?.closest(`[${SCROLLER}]`);
   if (!target || !list || target.hasAttribute("data-cold-block")) return false;
-  const viewport = list.getBoundingClientRect(), r = target.getBoundingClientRect();
+  const viewport = list.getBoundingClientRect();
+  // The sorting animation translates this element. Verify its real row slot
+  // just like dnd-kit's default untransformed measurements.
+  const r = getClientRect(target, { ignoreTransform: true });
   if (point.x < viewport.left || point.x >= viewport.right || point.y < viewport.top || point.y >= viewport.bottom
     || r.bottom <= viewport.top || r.top >= viewport.bottom || r.right <= viewport.left || r.left >= viewport.right) return false;
+  // A nearby chapter heading/gap or a different pointer hit on a very tall
+  // dragged source is normal: closestCenter uses the dragged row's center,
+  // not the grab point. A far old slot is never a legitimate drop.
+  const gap = Math.min(40, Math.max(12, r.height / 3));
+  if (!Number.isFinite(intendedY) || intendedY < r.top - gap || intendedY > r.bottom + gap) return false;
   // The dragged row can visually overlap the intended destination. Ignore it,
   // then stop if the leading anchor at release is real but not yet interactive.
   for (const node of owner.elementsFromPoint(point.x, point.y)) {
