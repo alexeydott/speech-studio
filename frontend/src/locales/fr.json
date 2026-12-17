@@ -108,6 +108,10 @@
     "broken_link": "Le lien vers la prise précédente est indisponible",
     "unsupported_route": "Le mode de synthèse est indisponible"
   },
+  "actingReattest": {
+    "compare": "Revérifier l’essai enregistré et comparer avec les prises voisines",
+    "hint": "Un essai enregistré exige une nouvelle comparaison. La vérification ne valide pas la prise."
+  },
   "actingScenes": {
     "suggest": "Suggérer une action de jeu",
     "noSuggestion": "Aucune suggestion étayée pour cette réplique.",

@@ -108,6 +108,10 @@
     "broken_link": "El enlace a la toma anterior no está disponible",
     "unsupported_route": "El modo de síntesis no está disponible"
   },
+  "actingReattest": {
+    "compare": "Volver a verificar la prueba guardada y compararla con las vecinas",
+    "hint": "La prueba guardada requiere una comparación nueva. Verificarla no aprueba la toma."
+  },
   "actingScenes": {
     "suggest": "Sugerir una acción interpretativa",
     "noSuggestion": "No hay sugerencia válida para esta réplica.",

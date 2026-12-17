@@ -233,3 +233,46 @@ it("does not call batch routes for empty, duplicate or unbounded selections", as
   await expect(actions.preview("chapter",Array.from({length:33},(_,i)=>String(i)),undefined,signal)).rejects.toThrow();
   expect(request).not.toHaveBeenCalled();
 });
+
+it("restores only a server-eligible take and forwards the opaque proof only for the fresh object", async () => {
+  const historical = {mode:"neighbors",candidate_take:2,reference_take:1,approved_take:1,can_accept:true,
+    text_changed:false,comparison:"fresh",fingerprint:"finger",sides:[{take:1,reference:true},{take:2,reference:false}]} as import("../src/lib/directorReview").Comparison;
+  const request = vi.spyOn(globalThis,"fetch")
+    .mockResolvedValueOnce(json({plan_id:"p",take:2,restored:true}))
+    .mockResolvedValueOnce(json({job_id:"compare-job"}))
+    .mockResolvedValueOnce(json({evidence:{status:"unmatchedControls",sides:[],authorizesAdoption:false}}));
+  vi.mocked(followJob).mockResolvedValueOnce({...historical,restored_proof:"opaque"});
+  const ordinary = actingTransport.bind(initial,"b",{...dto,pairs:[{take:2,planId:"p",reason:"acting_conflict"}]},[],vi.fn(),vi.fn(),false).pairs!.get(2)!;
+  expect(ordinary.reattestCompare).toBeUndefined();
+  expect(ordinary.approve).toBeUndefined();
+  const pair = actingTransport.bind(initial,"b",{...dto,pairs:[{take:2,planId:"p",reason:"acting_conflict",canReattest:true}]},
+    [],vi.fn(),vi.fn(),false).pairs!.get(2)!;
+  const signal = new AbortController().signal;
+  expect(() => pair.approve!(historical,signal)).toThrow();
+  const fresh = await pair.reattestCompare!(signal);
+  expect(fresh).not.toHaveProperty("restored_proof");
+  expect(fresh.can_accept).toBe(true);
+  expect(() => pair.approve!({...fresh},signal)).toThrow();
+  await pair.evidence!(fresh,signal);
+  const routes = request.mock.calls.map(([url]) => String(url).split("/performance")[1]);
+  expect(routes).toEqual(["/reattest","/reattest/compare","/evidence"]);
+  expect(JSON.parse(String(request.mock.calls[2][1]?.body))).toMatchObject({restored_proof:"opaque",comparison:"fresh",candidate_take:2});
+  pair.clearReattestation!();
+  expect(() => pair.approve!(fresh,signal)).toThrow();
+  expect(request).toHaveBeenCalledTimes(3);
+});
+
+it("leaves a reattached take listen-only if its fresh comparison has no proof", async () => {
+  const request = vi.spyOn(globalThis,"fetch").mockResolvedValueOnce(json({plan_id:"p",take:2,restored:true}))
+    .mockResolvedValueOnce(json({job_id:"compare-job"}));
+  vi.mocked(followJob).mockResolvedValueOnce({mode:"neighbors",candidate_take:2,reference_take:1,approved_take:1,can_accept:true,
+    text_changed:false,comparison:"fresh",fingerprint:"finger",sides:[{take:1,reference:true},{take:2,reference:false}]});
+  const pair = actingTransport.bind(initial,"b",{...dto,pairs:[{take:2,planId:"p",reattested:true}]},
+    [],vi.fn(),vi.fn(),false).pairs!.get(2)!;
+  const signal = new AbortController().signal;
+  const fresh = await pair.reattestCompare!(signal);
+  expect(fresh.can_accept).toBe(false);
+  expect(() => pair.approve!(fresh,signal)).toThrow();
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(request.mock.calls[1][0]).toMatch(/\/reattest\/compare$/);
+});

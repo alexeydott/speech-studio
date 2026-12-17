@@ -53,6 +53,8 @@ function Compare({ controlPair, audition, pid, block, previous, voices, language
   const [mode, setMode] = useState<CompareMode>(audition ? "neighbors" : "line");
   const [candidate, setCandidate] = useState<number | null>(audition ?? (baselineChapter ? block.active ?? null : null));
   const [comparison, setComparison] = useState<Comparison | null>(null);
+  const [restoredComparison, setRestoredComparison] = useState<Comparison | null>(null);
+  const [restoring, setRestoring] = useState(false);
   const [sides, setSides] = useState<Side[]>([]);
   const [preferred, setPreferred] = useState<number | null>(null);
   const [revealed, setRevealed] = useState(false);
@@ -70,7 +72,8 @@ function Compare({ controlPair, audition, pid, block, previous, voices, language
   const operation = useRef(0);
 
   const acceptRequest = useRef<AbortController | null>(null);
-  useEffect(() => () => { acceptRequest.current?.abort(); operation.current++; audio.current?.pause(); }, []);
+  const clearRestoration = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => () => { acceptRequest.current?.abort(); clearRestoration.current?.(); operation.current++; audio.current?.pause(); }, []);
 
   const runJob = async <T,>(start: () => Promise<{ job_id: string }>, kind: "synth" | "analyze"): Promise<T | null> => {
     const run = ++operation.current;
@@ -94,7 +97,8 @@ function Compare({ controlPair, audition, pid, block, previous, voices, language
     audio.current?.pause();
     lastSide.current = null;
     pendingSeek.current = null;
-    setComparison(null);
+    clearRestoration.current?.(); clearRestoration.current = undefined;
+    setComparison(null); setRestoredComparison(null);
     setSides([]);
     setRevealed(false);
     setPreferred(null);
@@ -128,6 +132,27 @@ function Compare({ controlPair, audition, pid, block, previous, voices, language
     setPosition(comparisonStart(result.sides));
     setComparison(result); setSides(blindOrder(result.sides));
   };
+  async function compareRestored() {
+    if (!pair?.reattestCompare || !hasReference || baselineChapter || acceptRequest.current) return;
+    resetComparison();
+    const op = new AbortController();
+    acceptRequest.current = op;
+    clearRestoration.current = pair.clearReattestation;
+    setBusy(true); setRestoring(true); setError("");
+    try {
+      await flush();
+      if (op.signal.aborted) return;
+      const result = await pair.reattestCompare(op.signal);
+      if (op.signal.aborted) return;
+      setMode("neighbors");
+      setPosition(comparisonStart(result.sides));
+      setRestoredComparison(result); setComparison(result); setSides(blindOrder(result.sides));
+    } catch (e) {
+      if (!op.signal.aborted && !(e instanceof JobCancelledError)) setError(errorText(e));
+    } finally {
+      if (acceptRequest.current === op) { acceptRequest.current = null; setBusy(false); setRestoring(false); }
+    }
+  }
   const playSide = (side: Side, sideIndex: number) => {
     const player = audio.current;
     if (!player) return;
@@ -147,7 +172,7 @@ function Compare({ controlPair, audition, pid, block, previous, voices, language
   const needsPlan = !!pair || isNeutral || (candidate != null && candidate === audition);
   const blind = needsPlan && !!comparison && !revealed;
   const allowAccept = !isNeutral && comparison?.can_accept === true && candidate === comparison.candidate_take &&
-    (!needsPlan || (!!pair?.approve && !pair.reason && comparison.mode === mode && !comparison.text_changed && preferred === candidate));
+    (!needsPlan || (!!pair?.approve && (pair.reattestCompare ? comparison === restoredComparison : !pair.reason) && comparison.mode === mode && !comparison.text_changed && preferred === candidate));
   const accept = async () => {
     if (!comparison || !candidate || !revealed || !allowAccept || acceptRequest.current) return;
     setBusy(true); setError("");
@@ -230,17 +255,23 @@ function Compare({ controlPair, audition, pid, block, previous, voices, language
             <option value="">—</option>{savedCandidates.map((take) => <option key={take.n} value={take.n}>#{take.n} · {number(take.duration)}{t("settings.sec")}</option>)}
           </select>
         </label>}
-        {candidate != null && (hasReference || baselineChapter) && <label className="text-xs">{t("directorReview.mode")}
+        {candidate != null && (hasReference || baselineChapter) && !pair?.reattestCompare && <label className="text-xs">{t("directorReview.mode")}
           <select title={t("hint.directorCompareMode")} className={`${reviewButton} ml-1`} value={mode} onChange={(e) => { setMode(e.target.value as CompareMode); resetComparison(); }} disabled={busy}>
             <option value="line">{t("directorReview.modeLine")}</option><option value="neighbors">{t("directorReview.modeNeighbors")}</option>
           </select>
         </label>}
-        {candidate != null && (hasReference || baselineChapter) && <button title={t("hint.directorCompareTakes")} className={reviewButton} onClick={() => void compare()} disabled={busy}>{t("directorReview.compareCandidates")}</button>}
+        {candidate != null && (hasReference || baselineChapter) && (!pair?.reattestCompare || baselineChapter
+          ? <button title={t("hint.directorCompareTakes")} className={reviewButton} onClick={() => void compare()} disabled={busy}>{t("directorReview.compareCandidates")}</button>
+          : <button type="button" {...PERSON_ONLY} className={reviewButton} disabled={busy}
+            onClick={e => { if (byPerson(e)) void compareRestored(); }}>{t("actingReattest.compare")}</button>)}
+        {restoring && <button type="button" className={reviewButton} onClick={() => {
+          acceptRequest.current?.abort(); acceptRequest.current = null; resetComparison(); setBusy(false); setRestoring(false);
+        }}>{t("audioTools.cancel")}</button>}
         {job && <button title={t("hint.cancelWork")} className={reviewButton} onClick={cancel}>{t("audioTools.cancel")}</button>}
       </div>}
       {error && <p role="alert" className="text-xs text-[var(--color-warn)]">{error}</p>}
       {qcError && !blind && <p role="status" className="text-xs text-[var(--color-muted)]">{t("directorReview.qcUnavailable")} {qcError}</p>}
-      {pair && !blind && <p className="text-xs">{pair.planId} {pair.reason}</p>}
+      {pair && !blind && <p className="text-xs">{pair.planId} {pair.reattestCompare ? t("actingReattest.hint") : pair.reason}</p>}
       {alignment && !blind && <p className="text-xs">{t("directorReview.matchRate", { rate: number(alignment.rate) })}</p>}
       {comparison && <>
         {!blind && comparison.identical_audio && <p role="status" className="text-sm">{t("directorReview.identicalAudio")}</p>}
@@ -293,7 +324,7 @@ function Compare({ controlPair, audition, pid, block, previous, voices, language
           {!blind && (!revealed ? <button title={t("hint.directorReveal")} className={reviewButton} onClick={() => { setRevealed(true); audio.current?.pause(); setPlaying(null); }}>{t("directorReview.reveal")}</button> : <>
             <button title={t("hint.directorKeep")} className={reviewButton} onClick={() => { audio.current?.pause(); setPlaying(null); onClose(); }}>{t(comparison.approved_take ? "directorReview.keepApproved" : "directorReview.keepCurrent")}</button>
             <button title={t("hint.directorTie")} className={reviewButton} onClick={() => { audio.current?.pause(); setPlaying(null); onClose(); }}>{t("directorReview.equivalent")}</button>
-            <button title={t("hint.directorAcceptTake")} className={`${reviewButton} border-[var(--color-accent)]`} {...(needsPlan && acting?.personOnly ? PERSON_ONLY : {})} onClick={e => { if (!needsPlan || !acting?.personOnly || byPerson(e)) void accept(); }} disabled={busy || !allowAccept}>{t("directorReview.acceptCandidate")}</button>
+            <button title={t("hint.directorAcceptTake")} className={`${reviewButton} border-[var(--color-accent)]`} {...(needsPlan && (acting?.personOnly || pair?.reattestCompare) ? PERSON_ONLY : {})} onClick={e => { if (!needsPlan || (!pair?.reattestCompare && !acting?.personOnly) || byPerson(e)) void accept(); }} disabled={busy || !allowAccept}>{t("directorReview.acceptCandidate")}</button>
           </>)}
         </div>
       </>}

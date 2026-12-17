@@ -108,6 +108,10 @@
     "broken_link": "无法关联上一条录音",
     "unsupported_route": "此合成方式不可用"
   },
+  "actingReattest": {
+    "compare": "重新检查已保存的试听并与相邻段落比较",
+    "hint": "已保存的试听需要重新比较。重新检查不会批准录音。"
+  },
   "actingScenes": {
     "suggest": "建议表演动作",
     "noSuggestion": "此台词没有可用建议。",

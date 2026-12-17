@@ -49,7 +49,7 @@ export interface ActingScope {
   source: Source;
   previous?: { block: string; take: number };
   unavailable?: string;
-  pairs?: ReadonlyMap<number, { planId: string; reason?: string; evidence?: (comparison: Comparison, signal: AbortSignal) => Promise<TakeEvidence>; approve?: (comparison: Comparison, signal: AbortSignal) => Promise<void> }>;
+  pairs?: ReadonlyMap<number, { planId: string; reason?: string; reattestCompare?: (signal: AbortSignal) => Promise<Comparison>; clearReattestation?: () => void; evidence?: (comparison: Comparison, signal: AbortSignal) => Promise<TakeEvidence>; approve?: (comparison: Comparison, signal: AbortSignal) => Promise<void> }>;
   first?: { take: number; reason?: string; use?: (signal: AbortSignal) => Promise<void> };
   capture?: CaptureDriver;
   line?: LineScope;

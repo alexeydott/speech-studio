@@ -108,6 +108,10 @@
     "broken_link": "A ligação à tomada anterior está indisponível",
     "unsupported_route": "O modo de síntese está indisponível"
   },
+  "actingReattest": {
+    "compare": "Verificar o teste salvo e comparar com as tomadas vizinhas",
+    "hint": "O teste salvo exige nova comparação. Verificá-lo não aprova a tomada."
+  },
   "actingScenes": {
     "suggest": "Sugerir uma ação interpretativa",
     "noSuggestion": "Não há sugestão fundamentada para esta fala.",

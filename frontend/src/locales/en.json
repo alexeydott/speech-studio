@@ -108,6 +108,10 @@
     "broken_link": "Previous-take link is unavailable",
     "unsupported_route": "The synthesis route is unavailable"
   },
+  "actingReattest": {
+    "compare": "Recheck saved audition and compare with neighbors",
+    "hint": "A saved audition needs a new comparison. Rechecking never approves a take."
+  },
   "actingScenes": {
     "suggest": "Suggest an acting action",
     "noSuggestion": "No supported suggestion for this line.",

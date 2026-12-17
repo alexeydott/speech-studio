@@ -95,3 +95,11 @@ A completed grant is not carried into a fresh batch. The next block is a startin
 point, not authorization: explicit selection, read-only preview and fresh grant
 are all required again. Published results can be heard without changing active
 audio, pinning, approval or project text.
+
+For a previously saved style audition, never derive adoption authority from the
+history entry or a stored comparison. Only candidates that the live editor
+explicitly advertises as eligible can be rechecked. The trusted UI action first
+reattests the exact take, then runs a fresh neighbors comparison in the same
+lease. Only that comparison's opaque proof may accompany a separate approval or
+post-choice evidence request. Closing or changing the comparison discards the
+local proof. Imported, neutral, and unpaired first-use history are not eligible.

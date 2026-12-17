@@ -1,3 +1,4 @@
+import type { Comparison } from "../directorReview";
 import { api, apiFetch, BASE } from "../api";
 import { followJob } from "../followJob";
 import i18n from "../i18n";
@@ -9,7 +10,7 @@ import { exactBatchSelection, MAX_BATCH_BLOCKS, type BatchActions, type BatchPre
 import type { StyleRevision } from "./types";
 
 export type Session = { pid: string; editor: string; nonce: string; revision: number };
-type Candidate = { take: number; planId: string; reason?: string };
+type Candidate = { take: number; planId: string; reason?: string; canReattest?: true; reattested?: true };
 export type ScopeRead = Pick<ActingScope, "key" | "binding" | "effectiveStyle" | "characterStyle" | "source" | "previous" | "unavailable"> & {
   pairs?: Candidate[];
   first?: Candidate;
@@ -195,23 +196,52 @@ export const actingTransport: ActingTransport = {
         saveSample: async (asset, trim, consent) => onSaved((await send<{sample_id: string}>("/samples", { asset, trim, consent, ...target })).sample_id),
       };
     }
-    const pairs = new Map(dto.pairs?.map(p => [p.take, { planId: p.planId, reason: p.reason,
-      evidence: async (c: import("../directorReview").Comparison, signal: AbortSignal) => {
+    const pairs: NonNullable<ActingScope["pairs"]> = new Map(dto.pairs?.map(p => {
+      const scoped = p.canReattest === true || p.reattested === true;
+      let proof: { comparison: Comparison; token: string } | undefined;
+      const fields = {block,plan_id:p.planId,candidate_take:p.take};
+      const permit = (c: Comparison) => {
+        if (!scoped) return {};
+        if (proof?.comparison !== c || !c.can_accept) throw fail();
+        return {restored_proof:proof.token};
+      };
+      return [p.take,{
+      planId: p.planId, reason: p.reason,
+      clearReattestation: scoped ? () => { proof = undefined; } : undefined,
+      reattestCompare: scoped ? async (signal: AbortSignal) => {
+        proof = undefined;
+        guard(); signal.throwIfAborted();
+        const ack = await send<{plan_id: string; take: number; restored: boolean}>("/reattest",fields,signal);
+        if (ack.restored !== true || ack.take !== p.take || ack.plan_id !== p.planId) throw fail();
+        guard(); signal.throwIfAborted();
+        const result = await job<Comparison & {restored_proof?: string}>(post(s,"/reattest/compare",fields),signal,"analyze");
+        guard(); signal.throwIfAborted();
+        const { restored_proof, ...comparison } = result;
+        if (comparison.mode !== "neighbors" || comparison.candidate_take !== p.take || comparison.baseline_chapter != null ||
+          !Array.isArray(comparison.sides) || !comparison.sides.some(side => side.reference) ||
+          !comparison.sides.some(side => !side.reference && side.take === p.take)) throw fail();
+        if (comparison.can_accept === true && restored_proof && comparison.fingerprint && comparison.comparison && !comparison.text_changed) {
+          proof = {comparison,token:restored_proof};
+        } else comparison.can_accept = false;
+        return comparison;
+      } : undefined,
+      evidence: async (c: Comparison, signal: AbortSignal) => {
         if (c.mode !== "neighbors" || c.candidate_take !== p.take || !c.fingerprint || !c.comparison || c.text_changed || !c.sides.some(s => s.reference)) throw fail();
         const result = await send<{ evidence: TakeEvidence }>("/evidence", {
           block, plan_id: p.planId, candidate_take: p.take, approved_take: c.approved_take ?? c.reference_take,
-          comparison: c.comparison, fingerprint: c.fingerprint, mode: c.mode, selection: "approve", confirmed: true,
+          comparison: c.comparison, fingerprint: c.fingerprint, mode: c.mode, selection: "approve", confirmed: true, ...permit(c),
         }, signal);
         signal.throwIfAborted();
         guard();
         if (result.evidence?.authorizesAdoption !== false || !Array.isArray(result.evidence.sides)) throw fail();
         return result.evidence;
       },
-      approve: p.reason ? undefined : (c: import("../directorReview").Comparison, signal: AbortSignal) => mutation("/accept", {
+      approve: p.reason && !scoped ? undefined : (c: Comparison, signal: AbortSignal) => mutation("/accept", {
         block, plan_id: p.planId, candidate_take: p.take, approved_take: c.approved_take ?? c.reference_take,
-        comparison: c.comparison, fingerprint: c.fingerprint, mode: c.mode, selection: "approve", confirmed: true,
+        comparison: c.comparison, fingerprint: c.fingerprint, mode: c.mode, selection: "approve", confirmed: true, ...permit(c),
       }, signal),
-    }]));
+      }];
+    }));
     return {
       ...dto, pairs, styles, revision: s.revision, protectedBlock, personOnly: true,
       first: dto.first && !protectedBlock ? {
