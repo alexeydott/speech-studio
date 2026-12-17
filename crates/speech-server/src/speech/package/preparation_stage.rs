@@ -122,6 +122,7 @@ pub(super) fn stage_workspace(
     })
 }
 
+#[cfg(test)]
 #[test]
 fn package_project_stage_does_not_change_live_revision_dictionary_or_files() {
     use super::boundary_tests::{legacy_package, paths};

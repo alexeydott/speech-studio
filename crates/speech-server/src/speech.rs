@@ -18,6 +18,9 @@ mod jobs;
 mod live;
 mod metrics;
 mod package;
+pub(crate) use package::recover_archive_imports;
+#[cfg(test)]
+pub(crate) use package::import_archive_fixture_with_hook;
 mod preparation;
 mod acting;
 pub(crate) mod acting_api;

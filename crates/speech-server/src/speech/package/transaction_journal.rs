@@ -46,6 +46,7 @@ pub(crate) struct ArtifactReceipt {
 pub(crate) struct Manifest {
     pub(crate) schema: u32,
     pub(crate) tx: Id,
+    pub(crate) placement_sha: [u8; 32],
     // These are store-relative object IDs; no journal input composes file paths
     // other than the validated transaction ID in the journal's own directory.
     pub(crate) workspace_project: ArtifactReceipt,
@@ -306,6 +307,7 @@ mod tests {
         Manifest {
             schema: SCHEMA,
             tx: Id::new(),
+            placement_sha: [0; 32],
             workspace_project: receipt(),
             library_voices: vec![receipt()],
         }

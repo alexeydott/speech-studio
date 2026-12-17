@@ -6,7 +6,7 @@ use std::path::Path;
 use super::library as lib;
 
 pub(crate) struct VoiceZipGroup {
-    pub(super) name: String,
+    pub(crate) name: String,
     pub(super) files: Vec<(String, Vec<u8>)>,
     pub(super) cards: BTreeMap<usize, lib::VoiceCard>,
 }
@@ -78,7 +78,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Vec<VoiceZipGroup>, String> {
         .collect()
 }
 impl VoiceZipGroup {
-    pub(super) fn same_as(&self, dir: &Path) -> bool {
+    pub(crate) fn same_as(&self, dir: &Path) -> bool {
         let Some(existing) = lib::audio_path(dir, &self.name) else {
             return false;
         };
@@ -107,7 +107,6 @@ impl VoiceZipGroup {
 // This private preparation wave deliberately does not publish to any voice
 // directory yet. The future caller must obtain cross-process name reservations
 // before sealing and revalidate all reused voices under the namespace lease.
-#[cfg(test)]
 pub(crate) mod staging {
     use super::*;
     use serde::Serialize;
@@ -249,6 +248,7 @@ pub(crate) mod staging {
         })
     }
 
+    #[cfg(test)]
     #[test]
     fn package_voice_plan_keeps_private_stage_and_existing_voice_separate() {
         let vault = tempfile::tempdir().unwrap();

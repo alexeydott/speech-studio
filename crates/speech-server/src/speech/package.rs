@@ -18,11 +18,9 @@ pub const FORMAT: &str = "speechproj";
 pub const VERSION: u32 = 1;
 const SAMPLE_BUDGET: u64 = 128 * 1024 * 1024;
 
-#[cfg(test)]
 mod preparation_stage;
-#[cfg(test)]
 mod paired_stage;
-#[cfg(test)]
+mod paired_import;
 use super::archive_import::journal as transaction_journal;
 #[cfg(test)]
 mod boundary_tests;
@@ -553,19 +551,11 @@ fn prepare_archive(bytes: &[u8], include: &[String], reviewed_sha256: Option<&st
 pub fn unpack_reviewed(
     p: &SpeechPaths, bytes: &[u8], include: &[String], reviewed_sha256: Option<&str>,
 ) -> Result<(String, Vec<String>), String> {
-    let PreparedArchive { manifest, mut project, entries, assets, recordings } =
-        prepare_archive(bytes, include, reviewed_sha256)?;
-    let mut added = Vec::new();
-    if let Some(zip) = entries.get("voices.zip") {
-        preflight_import_workspace(&p.workspace)?;
-        let (mapped, _same) = crate::voices::http::import_zip_mapped(&p.voices_dir, zip)?;
-        let rename: BTreeMap<_, _> = mapped.into_iter().filter(|(from, to)| from != to).collect();
-        added = rename.values().cloned().collect();
-        // Collision suffixes extend the original name. Rename longer names first so they cannot be swapped twice.
-        for (from, to) in rename.iter().rev() {
-            project.rename_voice(from, to);
-        }
+    let prepared = prepare_archive(bytes, include, reviewed_sha256)?;
+    if prepared.entries.contains_key("voices.zip") {
+        return paired_import::run(p, prepared, || Ok(()));
     }
+    let PreparedArchive { manifest, mut project, entries, assets, recordings } = prepared;
     if !manifest.take_keys.is_empty() {
         restore_take_keys(p, &mut project, &manifest.take_keys);
     }
@@ -575,8 +565,19 @@ pub fn unpack_reviewed(
     let files: Vec<_> = project.performance.iter().flat_map(|p| p.samples.iter().flatten())
         .filter(|s| s.asset_id.is_some()).map(|s| (s, entries[&recordings[&s.id]].as_slice())).collect();
     super::storage::save_samples(&p.workspace,&pid,&project,&files)?;
-    Ok((pid, added))
+    Ok((pid, Vec::new()))
 }
+
+#[cfg(test)]
+pub(crate) fn import_archive_fixture_with_hook(
+    p: &SpeechPaths,
+    bytes: &[u8],
+    fault: impl Fn() -> std::io::Result<()>,
+) -> Result<(String, Vec<String>), String> {
+    paired_import::run(p, prepare_archive(bytes, &[], None)?, fault)
+}
+
+pub(crate) fn recover_archive_imports(p: &SpeechPaths) -> std::io::Result<()> { paired_import::recover(p) }
 
 fn materialize_assets(
     project_dir: &Path, assets: &BTreeMap<String, String>, entries: &BTreeMap<String, Vec<u8>>,

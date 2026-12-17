@@ -9,15 +9,15 @@ const TABLE_NAME: &str = ".stage-manifest.json";
 const MAX_TABLE: u64 = 4 * 1024 * 1024;
 const MAX_FILES: usize = 16000;
 
-struct PairRoots {
-    journal: PathBuf,
-    workspace_private: PathBuf,
-    library_private: PathBuf,
+pub(super) struct PairRoots {
+    pub(super) journal: PathBuf,
+    pub(super) workspace_private: PathBuf,
+    pub(super) library_private: PathBuf,
 }
 
-struct PairView {
-    workspace: PathBuf,
-    library: PathBuf,
+pub(super) struct PairView {
+    pub(super) workspace: PathBuf,
+    pub(super) library: PathBuf,
 }
 
 fn io_invalid(message: &'static str) -> io::Error {
@@ -246,13 +246,14 @@ fn prepared_receipt(path: &Path, digest: [u8; 32]) -> io::Result<ArtifactReceipt
 }
 
 impl PairRoots {
-    fn prepare(
+    pub(super) fn prepare(
         &self,
         workspace: tempfile::TempDir,
         workspace_sha: [u8; 32],
         library: tempfile::TempDir,
         library_sha: [u8; 32],
         tx: &Id,
+        placement_sha: [u8; 32],
         between_stores: impl FnOnce() -> io::Result<()>,
     ) -> io::Result<Manifest> {
         let workspace_project = prepared_receipt(workspace.path(), workspace_sha)?;
@@ -260,6 +261,7 @@ impl PairRoots {
         let manifest = Manifest {
             schema: SCHEMA,
             tx: tx.clone(),
+            placement_sha,
             workspace_project,
             library_voices: vec![library_bundle],
         };
@@ -304,7 +306,7 @@ impl PairRoots {
         Ok(PairView { workspace, library })
     }
 
-    fn commit(&self, tx: &Id) -> io::Result<()> {
+    pub(super) fn commit(&self, tx: &Id) -> io::Result<()> {
         let journal = Journal::open(&self.journal)?;
         let manifest = match journal.decision(tx)? {
             Decision::Prepared(manifest) | Decision::Committed(manifest) => manifest,
@@ -324,7 +326,7 @@ impl PairRoots {
         Ok(())
     }
 
-    fn open_committed(&self, tx: &Id) -> io::Result<Option<PairView>> {
+    pub(super) fn open_committed(&self, tx: &Id) -> io::Result<Option<PairView>> {
         match Journal::open(&self.journal)?.decision(tx)? {
             Decision::Absent | Decision::Prepared(_) => Ok(None),
             Decision::Committed(manifest) => self.checked_owned_pair(&manifest, true).map(Some),
@@ -332,6 +334,7 @@ impl PairRoots {
     }
 }
 
+#[cfg(test)]
 #[test]
 fn paired_stage_authorizes_neither_store_until_commit_and_recovers_both() {
     let root = tempfile::tempdir().unwrap();
@@ -388,7 +391,7 @@ fn paired_stage_authorizes_neither_store_until_commit_and_recovers_both() {
     let failed_tx = Id::new();
     let (_, ws, ws_sha, voice, voice_sha) = fixture();
     assert!(roots
-        .prepare(ws, ws_sha, voice, voice_sha, &failed_tx, || Err(
+        .prepare(ws, ws_sha, voice, voice_sha, &failed_tx, [0; 32], || Err(
             io_invalid("injected inter-store failure")
         ))
         .is_err());
@@ -399,7 +402,7 @@ fn paired_stage_authorizes_neither_store_until_commit_and_recovers_both() {
     let tx = Id::new();
     let (pid, ws, ws_sha, voice, voice_sha) = fixture();
     let receipt = roots
-        .prepare(ws, ws_sha, voice, voice_sha, &tx, || Ok(()))
+        .prepare(ws, ws_sha, voice, voice_sha, &tx, [0; 32], || Ok(()))
         .unwrap();
     assert!(roots.open_committed(&tx).unwrap().is_none());
     let candidate = object_path(&roots.library_private, &tx, &receipt.library_voices[0])
@@ -430,4 +433,232 @@ fn paired_stage_authorizes_neither_store_until_commit_and_recovers_both() {
     assert!(!live.workspace.exists() && !live.voices_dir.exists());
     std::fs::write(&candidate, b"opaque test voice").unwrap();
     assert!(reopened.open_committed(&tx).is_err());
+}
+pub(super) fn file_id(path: &Path) -> io::Result<(u64, u64)> {
+    if !root_metadata(path)?.is_file() {
+        return Err(io_invalid("archive artifact is not a regular file"));
+    }
+    let file = std::fs::File::open(path)?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+        };
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok((
+            u64::from(info.dwVolumeSerialNumber),
+            (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
+        ))
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let meta = file.metadata()?;
+        Ok((meta.dev(), meta.ino()))
+    }
+}
+
+fn install_link(source: &Path, target: &Path) -> io::Result<()> {
+    let source_id = file_id(source)?;
+    match std::fs::hard_link(source, target) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            if file_id(target)? == source_id {
+                Ok(()) // Idempotent only for this operation's identical filesystem object.
+            } else {
+                Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "archive materialization found an unrelated file",
+                ))
+            }
+        }
+        Err(e) => Err(e),
+    }
+}
+
+fn rename_owned_directory(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_WRITE_THROUGH};
+        let utf16 = |path: &Path| {
+            path.as_os_str()
+                .encode_wide()
+                .chain(Some(0))
+                .collect::<Vec<_>>()
+        };
+        let source = utf16(from);
+        let target = utf16(to);
+        if unsafe { MoveFileExW(source.as_ptr(), target.as_ptr(), MOVEFILE_WRITE_THROUGH) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let from = std::ffi::CString::new(from.as_os_str().as_bytes())
+            .map_err(|_| io_invalid("invalid staged path"))?;
+        let to = std::ffi::CString::new(to.as_os_str().as_bytes())
+            .map_err(|_| io_invalid("invalid final path"))?;
+        #[cfg(target_os = "linux")]
+        let result = unsafe {
+            libc::renameat2(
+                libc::AT_FDCWD,
+                from.as_ptr(),
+                libc::AT_FDCWD,
+                to.as_ptr(),
+                libc::RENAME_NOREPLACE,
+            )
+        };
+        #[cfg(target_os = "macos")]
+        let result = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        let result = -1;
+        if result != 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn probe_publication(private: &Path, probe_directory_move: bool) -> io::Result<()> {
+    let probe = tempfile::tempdir_in(private)?;
+    let source = probe.path().join("source");
+    let dest = probe.path().join("target");
+    std::fs::write(&source, b"archive publication capability")?;
+    install_link(&source, &dest)?;
+    if probe_directory_move {
+        std::fs::create_dir(probe.path().join("first"))?;
+        rename_owned_directory(&probe.path().join("first"), &probe.path().join("second"))?;
+    }
+    Ok(())
+}
+
+fn ensure_owned_directory(path: &Path) -> io::Result<()> {
+    match std::fs::create_dir(path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(e),
+    }
+    if !root_metadata(path)?.is_dir() {
+        return Err(io_invalid("archive output directory was replaced"));
+    }
+    Ok(())
+}
+
+impl PairView {
+    // All operations are no-clobber. Keep the sealed private links until after
+    // the derived complete receipt so a resumed process can prove object
+    // identity without inferring ownership from an identical file checksum.
+    pub(super) fn materialize(
+        &self,
+        workspace: &Path,
+        library: &Path,
+        placement: &super::super::archive_import::Placement,
+        fault: impl Fn() -> io::Result<()>,
+    ) -> io::Result<()> {
+        let table: Vec<StageFile> = serde_json::from_slice(&table_bytes(&self.library)?)
+            .map_err(|_| io_invalid("invalid committed voice table"))?;
+        for entry in table {
+            let suffix = [
+                "words.json",
+                "wav",
+                "mp3",
+                "flac",
+                "m4a",
+                "ogg",
+                "jpg",
+                "png",
+                "webp",
+                "json",
+                "txt",
+            ]
+            .iter()
+            .find_map(|ext| entry.relative_path.strip_suffix(&format!(".{ext}")))
+            .ok_or_else(|| io_invalid("invalid committed voice file"))?;
+            if !placement.voices.iter().any(|name| name == suffix) {
+                return Err(io_invalid("unbound committed voice file"));
+            }
+            install_link(
+                &self.library.join(&entry.relative_path),
+                &library.join(&entry.relative_path),
+            )?;
+            fault()?;
+        }
+
+        let pid = &placement.pid;
+        let operation = self
+            .workspace
+            .parent()
+            .ok_or_else(|| io_invalid("missing transaction stage"))?;
+        let source = operation.join("project-owner-token");
+        match std::fs::File::create_new(&source) {
+            Ok(mut token) => {
+                token.write_all(placement.tx.as_str().as_bytes())?;
+                token.sync_all()?;
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                if !root_metadata(&source)?.is_file()
+                    || std::fs::read(&source)? != placement.tx.as_str().as_bytes()
+                {
+                    return Err(io_invalid("invalid private project owner token"));
+                }
+            }
+            Err(e) => return Err(e),
+        }
+        let project_folder = workspace.join(pid);
+        let anchor = format!(".archive-owner-{}", placement.tx.as_str());
+        let box_dir = self
+            .workspace
+            .parent()
+            .ok_or_else(|| io_invalid("missing transaction stage"))?
+            .join("projection-shell");
+        if !project_folder.try_exists()? {
+            ensure_owned_directory(&box_dir)?;
+            install_link(&source, &box_dir.join(&anchor))?;
+            rename_owned_directory(&box_dir, &project_folder)?;
+        }
+        if !root_metadata(&project_folder)?.is_dir()
+            || file_id(&project_folder.join(&anchor))? != file_id(&source)?
+        {
+            return Err(io_invalid(
+                "unrelated directory at archive project destination",
+            ));
+        }
+
+        let table: Vec<StageFile> = serde_json::from_slice(&table_bytes(&self.workspace)?)
+            .map_err(|_| io_invalid("invalid committed workspace table"))?;
+        let mut project_json = None;
+        for entry in table {
+            if entry.relative_path == format!("{pid}/project.json") {
+                project_json = Some(entry.relative_path);
+                continue;
+            }
+            let target = workspace.join(&entry.relative_path);
+            let mut parent = workspace.to_path_buf();
+            for component in entry
+                .relative_path
+                .split('/')
+                .take(entry.relative_path.split('/').count() - 1)
+            {
+                parent.push(component);
+                ensure_owned_directory(&parent)?;
+            }
+            install_link(&self.workspace.join(&entry.relative_path), &target)?;
+            fault()?;
+        }
+        // Keep project.json last even for legacy/external readers that don't
+        // honor our ready gate. Cooperating readers still see Pending.
+        let project_json =
+            project_json.ok_or_else(|| io_invalid("missing committed project metadata"))?;
+        install_link(
+            &self.workspace.join(&project_json),
+            &workspace.join(project_json),
+        )?;
+        fault()
+    }
 }

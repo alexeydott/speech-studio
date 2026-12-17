@@ -290,7 +290,6 @@ pub fn attach_dictionary(workspace: &Path, pid: &str, project: &mut SpeechProjec
 
 /// Записать проект через ревизии (кто сохранил — окно, агент, задача — узнают все окна).
 
-#[cfg(test)]
 pub(super) fn write_private_import(
     workspace: &Path,
     pid: &str,

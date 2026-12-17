@@ -140,7 +140,7 @@ fn record_sha<T: Serialize>(value: &T) -> io::Result<[u8; 32]> {
     Ok(Sha256::digest(serialize(value)?).into())
 }
 
-fn voice_slot(name: &str) -> String {
+pub(crate) fn voice_slot(name: &str) -> String {
     name.trim().trim_end_matches(['.', ' ']).to_uppercase()
 }
 
@@ -252,6 +252,7 @@ fn complete(root: &Path, p: &Placement) -> io::Result<bool> {
     };
     if receipt.tx != p.tx
         || receipt.placement_sha != record_sha(p)?
+        || manifest.placement_sha != receipt.placement_sha
         || receipt.commit_sha != record_sha(&manifest)?
     {
         return Err(invalid(
@@ -597,4 +598,159 @@ pub(crate) fn reserve_fixture_pending(
         Vec::new(),
     )?;
     Ok(())
+}
+impl ArchiveStores {
+    pub(super) fn authority(&self) -> PathBuf {
+        self.library.join(PRIVATE)
+    }
+
+    pub(super) fn pending(&self) -> io::Result<Vec<Placement>> {
+        with_voice_read_scope(&self.library, |scope| {
+            let key = workspace_key(&self.workspace)?;
+            Ok(scope
+                .index
+                .pending
+                .iter()
+                .filter(|p| p.workspace_key == key)
+                .cloned()
+                .collect())
+        })
+    }
+
+    pub(super) fn staging_roots(&self) -> io::Result<(PathBuf, PathBuf, PathBuf)> {
+        let workspace_control = ensure_private(&self.workspace, PRIVATE)?;
+        let library_control = self.authority();
+        Ok((
+            ensure_private(&library_control, "decisions")?,
+            ensure_private(&workspace_control, "stages")?,
+            ensure_private(&library_control, "stages")?,
+        ))
+    }
+
+    /// One process owns the long-running stage/finalize work for this ID. An
+    /// OS-released lock allows recovery after process death. It is not the
+    /// shared namespace lock, so unrelated uploads/readers aren't blocked.
+    pub(super) fn operation_lock(&self, tx: &journal::Id) -> io::Result<File> {
+        tx.validate()?;
+        let ops = ensure_private(&self.authority(), "operations")?;
+        let path = ops.join(format!("{}.lock", tx.as_str()));
+        if safe_metadata(&path)?.is_some_and(|meta| !meta.is_file()) {
+            return Err(invalid("invalid archive operation lock"));
+        }
+        let guard = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)?;
+        guard.lock()?;
+        Ok(guard)
+    }
+}
+
+impl NamespaceGuard {
+    pub(super) fn finish(
+        &self,
+        workspace: &Path,
+        placement: &Placement,
+        committed: &journal::Manifest,
+    ) -> io::Result<()> {
+        if committed.tx != placement.tx || committed.placement_sha != record_sha(placement)? {
+            return Err(invalid("paired commit placement mismatch"));
+        }
+        let index = read_index(&self.root)?;
+        if !index.pending.contains(placement) {
+            return Err(invalid("paired commit has no active reservation"));
+        }
+        let journal::Decision::Committed(on_disk) = self.journal()?.decision(&placement.tx)? else {
+            return Err(invalid("paired import is not committed"));
+        };
+        if on_disk != *committed {
+            return Err(invalid("paired import decision mismatch"));
+        }
+        let dir = ensure_private(&self.root, "complete")?;
+        let target = dir.join(format!("{}.json", placement.tx.as_str()));
+        let body = Completion {
+            tx: placement.tx.clone(),
+            placement_sha: committed.placement_sha,
+            commit_sha: record_sha(committed)?,
+        };
+        match document::<Completion>(&target, MAX_RECORD)? {
+            Some(existing) if existing != body => {
+                return Err(invalid("incorrect paired completion receipt"))
+            }
+            Some(_) => {}
+            None => persist_document(&target, &body, false, MAX_RECORD)?,
+        }
+        self.retire(workspace, placement)
+    }
+
+    pub(super) fn abort_before_commit(
+        &self,
+        workspace: &Path,
+        placement: &Placement,
+    ) -> io::Result<()> {
+        if matches!(
+            self.journal()?.decision(&placement.tx)?,
+            journal::Decision::Committed(_)
+        ) {
+            return Err(invalid("committed import cannot abort"));
+        }
+        self.retire(workspace, placement)
+    }
+
+    fn retire(&self, workspace: &Path, placement: &Placement) -> io::Result<()> {
+        if workspace_key(workspace)? != placement.workspace_key {
+            return Err(invalid("project claim belongs to a different workspace"));
+        }
+        // Only our private namespace claim is removed, never a project/voice
+        // or a public file. A interrupted retire is safely retried under lock.
+        if let Some(claim) = read_project_claim(workspace, &placement.pid)? {
+            if claim.tx != placement.tx || claim.pid != placement.pid {
+                return Err(invalid("project claim changed"));
+            }
+            fs::remove_file(project_claim_path(workspace, &placement.pid)?)?;
+        }
+        let mut index = read_index(&self.root)?;
+        index.pending.retain(|entry| entry != placement);
+        persist_document(&self.root.join(INDEX), &index, true, MAX_INDEX)
+    }
+}
+
+pub(super) fn placement_sha(placement: &Placement) -> io::Result<[u8; 32]> {
+    record_sha(placement)
+}
+impl ArchiveStores {
+    pub(super) fn try_operation_lock(&self, tx: &journal::Id) -> io::Result<Option<File>> {
+        tx.validate()?;
+        let ops = ensure_private(&self.authority(), "operations")?;
+        let path = ops.join(format!("{}.lock", tx.as_str()));
+        if safe_metadata(&path)?.is_some_and(|meta| !meta.is_file()) {
+            return Err(invalid("invalid archive operation lock"));
+        }
+        let guard = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)?;
+        match guard.try_lock() {
+            Ok(()) => Ok(Some(guard)),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+            Err(std::fs::TryLockError::Error(e)) => Err(e),
+        }
+    }
+}
+
+impl NamespaceGuard {
+    pub(crate) fn any_voice_claimed(&self, names: &[&str]) -> io::Result<bool> {
+        let slots: std::collections::BTreeSet<_> =
+            names.iter().map(|name| voice_slot(name)).collect();
+        Ok(read_index(&self.root)?.pending.iter().any(|p| {
+            p.voices
+                .iter()
+                .chain(&p.reused)
+                .any(|name| slots.contains(&voice_slot(name)))
+        }))
+    }
 }

@@ -85,6 +85,12 @@ impl AppState {
         let voices_dir = std::env::var("SPEECH_STUDIO_VOICES")
             .map(PathBuf::from)
             .unwrap_or_else(|_| repo_root.join("voices"));
+        let import_paths = crate::speech::SpeechPaths {
+            repo_root: repo_root.clone(), workspace: workspace.clone(), voices_dir: voices_dir.clone(), models_root: mroot.clone(),
+        };
+        if let Err(error) = crate::speech::recover_archive_imports(&import_paths) {
+            tracing::warn!(%error, "unfinished package import requires recovery");
+        }
         let downloads = Downloads::open(&repo_root);
         let fetches = Fetches::open(&repo_root, &workspace);
         AppState {

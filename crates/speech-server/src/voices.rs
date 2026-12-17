@@ -22,7 +22,7 @@ pub(crate) use library::{
 
 pub(crate) mod http {
     pub(crate) use super::api::{
-        clean, delete, denoise, design, design_keep, design_sample, enqueue, export, export_zip, import, import_zip_mapped,
+        clean, delete, denoise, design, design_keep, design_sample, enqueue, export, export_zip, import,
         import_zip_route, level, list, listing, photo, ref_apply, ref_candidates, ref_keep, ref_select, rename, restore, transfer, transfer_keep, transfer_sample, sample, set_card, set_photo, set_transcript,
         transcribe,
     };
