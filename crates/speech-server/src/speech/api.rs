@@ -3246,6 +3246,33 @@ mod route_tests {
     }
 
     #[tokio::test]
+    async fn corpus_creation_does_not_choose_a_library_voice_for_optional_sets() {
+        let root = tempfile::tempdir().unwrap();
+        let st = crate::AppState::new(root.path());
+        std::fs::create_dir_all(&st.voices_dir).unwrap();
+        // This check only lists the fixture; no decoder, synthesis, model or ASR is involved.
+        std::fs::write(st.voices_dir.join("Fixture.wav"), b"RIFF").unwrap();
+        crate::voices::write_card(&st.voices_dir, "Fixture", &crate::voices::VoiceCard {
+            lang: "ru".into(), ..Default::default()
+        }).unwrap();
+        crate::voices::write_transcript(&st.voices_dir, "Fixture", "Фраза.").unwrap();
+        let app = crate::build_router(st);
+        for (id, voice, expected) in [
+            ("ru_hard", Value::Null, json!("Fixture")),
+            ("ru_acting", Value::Null, Value::Null),
+            ("zh_acting", Value::Null, Value::Null),
+            ("ru_prosody", Value::Null, Value::Null),
+            ("ru_prosody", json!("Fixture"), json!("Fixture")),
+        ] {
+            let (status, response) = send(&app, request("POST", "/projects",
+                json!({"corpus": id, "engine": "drama3", "voice": voice})
+            )).await;
+            assert_eq!(status, StatusCode::OK, "{id}: {response}");
+            assert_eq!(response["project"]["settings"]["voice"], expected, "{id}");
+        }
+    }
+
+    #[tokio::test]
     async fn archive_pending_project_and_voice_are_hidden_from_existing_readers() {
         use crate::speech::archive_import::{reserve_fixture_pending, ArchiveStores};
         let root = tempfile::tempdir().unwrap();

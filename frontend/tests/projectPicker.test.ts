@@ -127,6 +127,7 @@ it.each(["ru_acting", "zh_acting", "ru_prosody"] as const)("opens %s after a suc
     });
     const hint = document.getElementById(set.getAttribute("aria-describedby")!)?.textContent;
     expect(hint?.includes("speech.corpusProsodyHint")).toBe(corpus === "ru_prosody");
+    expect(hint?.includes("speech.corpusMandarinHint")).toBe(corpus === "zh_acting");
     const action = m.card("speech.corpus")!;
     await act_(() => action.click());
     expect(m.box.querySelector('[role="alert"]')?.textContent).toBe("request failed");

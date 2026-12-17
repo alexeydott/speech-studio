@@ -41,6 +41,9 @@ Compare «Это я оставила письмо, а не ты» with «Я ос
 does the emphasis move from the speaker to what was left? These are listening
 prompts, not automatic scores or instructions to insert pauses.
 
+In the Mandarin set listen for 行 as *háng* in 银行 and *xíng* in 行走. A matching
+transcription can still hide a wrong tone or unnatural phrasing.
+
 ## Custom Higgs voice from a LoRA
 
 In **Settings → Models → Voice · TTS → Merge a Higgs voice LoRA**, choose an adapter file or folder and an installed Higgs Audio v3 base (Q8_0, Q6_K or Q4_K_M). Enter a new name and choose **Start merge**. Allow 6 GB of free disk space. You can cancel before the new folder is published. See [supported adapters and modes](CUSTOM-VOICE-LORA.md) for details.

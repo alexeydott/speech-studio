@@ -2112,6 +2112,7 @@
     "corpusCheckHint": "Genera el audio del proyecto y abre el informe de calidad. El reconocimiento comprueba las palabras, no los tonos, el acento ni la interpretación.",
     "ways": "Cómo empezar",
     "corpusProsodyHint": "Escucha si las palabras con guion se leen sin cortes, si las pausas entre grupos de palabras son naturales y qué palabra se destaca en cada contraste.",
+    "corpusMandarinHint": "Compara cómo suena 行 en 银行 (háng) y en 行走 (xíng). Que coincida la transcripción no garantiza que los tonos y el fraseo suenen bien.",
     "way_text": "Texto",
     "way_files": "Archivos",
     "way_book": "Libro",

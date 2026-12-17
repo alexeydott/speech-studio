@@ -2112,6 +2112,7 @@
     "corpusCheckHint": "Gere o áudio do projeto e abra o relatório de qualidade. O reconhecimento verifica as palavras, não os tons, o sotaque ou a interpretação.",
     "ways": "Como começar",
     "corpusProsodyHint": "Escute se as palavras com hífen são lidas sem cortes, se as pausas entre grupos de palavras soam naturais e qual palavra ganha destaque em cada contraste.",
+    "corpusMandarinHint": "Compare o som de 行 em 银行 (háng) e em 行走 (xíng). Uma transcrição que coincide com o texto não garante tons corretos nem um fraseado natural.",
     "way_text": "Texto",
     "way_files": "Arquivos",
     "way_book": "Livro",

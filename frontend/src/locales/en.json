@@ -2112,6 +2112,7 @@
     "corpusCheckHint": "Voice the project and open the quality report. Speech recognition checks the words, not tones, accent, or acting.",
     "ways": "How to start",
     "corpusProsodyHint": "Listen for an unbroken reading of hyphenated words, natural pauses between groups of words, and which word is emphasized in each contrast.",
+    "corpusMandarinHint": "Compare 行 in 银行 (háng) and 行走 (xíng). A matching transcript does not tell you whether the tones and phrasing sound right.",
     "way_text": "Text",
     "way_files": "Files",
     "way_book": "Book",

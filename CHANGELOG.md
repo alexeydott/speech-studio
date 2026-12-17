@@ -6,6 +6,10 @@ release notes on GitHub are taken from the release's section.
 
 ## Unreleased
 
+### Added
+
+- **Hard-phrase engine test** keeps its default Russian list and now offers a short check for pauses and sentence stress, plus Russian and Mandarin delivery practice. The quality report checks recognized words; pronunciation, pauses and acting still need listening.
+
 ## 0.6.1-preview.8 — 2026-12-17
 
 ### Added
