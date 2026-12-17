@@ -3183,7 +3183,12 @@ mod route_tests {
             ("zh_acting", "zh", 18, "我明天回来。"),
             ("ru_prosody", "ru", 5, "Да какая разница, в общем-то, что я надену?"),
         ] {
-            let body = json!({"name": "Catalog test", "corpus": id, "text": "never read this", "key": id});
+            let mut body = json!({"name": "Catalog test", "corpus": id, "text": "never read this", "key": id});
+            if id == "ru_prosody" {
+                let sentinel = root.path().join("not-a-corpus-file.txt");
+                assert!(!sentinel.exists());
+                body["files"] = json!([{"name": sentinel.to_str().unwrap(), "text": "never import this file body"}]);
+            }
             let (status, response) = send(&app, request("POST", "/projects", body.clone())).await;
             assert_eq!(status, StatusCode::OK, "{response}");
             let pid = response["project_id"].as_str().unwrap();
@@ -3203,6 +3208,9 @@ mod route_tests {
                 if id == "ru_prosody" {
                     assert_eq!(texts.iter().map(|r| r.1.as_str()).collect::<Vec<_>>(),
                         crate::speech::corpus::RU_PROSODY.map(|(_, text)| text));
+                    assert!(!raw.contains("never import this file body"));
+                    assert!(!raw.contains("not-a-corpus-file.txt"));
+                    assert!(!root.path().join("not-a-corpus-file.txt").exists());
                     for (case_id, _) in crate::speech::corpus::RU_PROSODY {
                         assert!(!raw.contains(case_id));
                     }
@@ -3222,6 +3230,13 @@ mod route_tests {
             assert_eq!(cached["project_id"], pid);
             assert_eq!(cached["existing"], true);
         }
+        let (status, overridden) = send(&app, request("POST", "/projects",
+            json!({"corpus": "ru_prosody", "lang": "en"}))).await;
+        assert_eq!(status, StatusCode::OK, "{overridden}");
+        let p = &overridden["project"];
+        assert_eq!(p["settings"]["lang"], "en");
+        assert_eq!(blocks(p).iter().map(|r| r.1.as_str()).collect::<Vec<_>>(),
+            crate::speech::corpus::RU_PROSODY.map(|(_, text)| text));
         for id in ["unknown_acting", "RU_ACTING", " ru_acting", "../ru_acting", "speech-studio-ru-acting.json", "RU_PROSODY", "../ru_prosody"] {
             // Even an existing key cannot bypass the corpus gate.
             let (status, body) = send(&app, request("POST", "/projects", json!({"corpus": id, "key": "ru_hard"}))).await;

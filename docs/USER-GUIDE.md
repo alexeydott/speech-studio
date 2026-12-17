@@ -25,8 +25,9 @@ lines. Choose an engine and voice that support the set’s language in **Text**
 first. The test keeps your selections. If you leave the voice unset, the
 default hard-phrases test may choose a compatible library voice for an engine
 that needs one and has no presets. The optional sets do not auto-select a
-library voice. The phrase set, not the ordinary
-project-language setting, determines the language of the test text.
+library voice. The phrase set supplies the test text and its language in
+the app; changing the ordinary project-language setting in **Text** does
+not change what this test creates.
 
 Generate audio in the test project and open its quality report. Speech recognition
 checks which words were spoken; it does not judge tones, accent, or acting.
