@@ -38,7 +38,9 @@ export interface StylePreview {
 
 export interface TakeEvidence {
   status: "unmatchedControls" | "manualReview";
-  sides: { take: number; contrastDb: number | null; spanSt: number | null; audioStatus: "measured" | "unavailable" | "overBudget" }[];
+  sides: { take: number; contrastDb: number | null; spanSt: number | null; audioStatus: "measured" | "unavailable" | "overBudget";
+    measuredQuiet?: { format:"target-quiet-v1"; status:"applied"; baselineQuietMs:number; requestedQuietMs:number; dryQuietMs:number; finalQuietMs:number; insertedFrames:number; sampleRate:number };
+  }[];
   authorizesAdoption: false;
 }
 
@@ -68,7 +70,7 @@ export interface ActingScope {
   openLine?(profile: LineProfile, signal: AbortSignal): Promise<LineScope>;
   proposeRhythmPauses?(styleRev: string, signal: AbortSignal): Promise<RhythmPauseResult>;
   analyze(signal: AbortSignal): Promise<StyleRevision>;
-  preview(edit: StyleEdit, signal: AbortSignal, pair?: true, instructionLanguage?: "ru", reference?: ReferenceReview): Promise<StylePreview>;
+  preview(edit: StyleEdit, signal: AbortSignal, pair?: true, instructionLanguage?: "ru", reference?: ReferenceReview, rhythmTrial?: RhythmPauseSuggestion): Promise<StylePreview>;
   apply(planId: string, acceptedLosses: string[], signal: AbortSignal): Promise<void>;
   audition(planId: string, acceptedLosses: string[], signal: AbortSignal): Promise<number | AuditionPair>;
 }
@@ -78,8 +80,9 @@ export interface RhythmPauseSuggestion {
   ms: number;
   kind: "clause" | "sentence";
   baselineMs: number;
+  trial?: string;
 }
-export type RhythmPauseResult = {status:"ready";suggestions:RhythmPauseSuggestion[]} |
+export type RhythmPauseResult = {status:"ready";suggestions:RhythmPauseSuggestion[];trialReason?:"acting_similarity_reference_required"} |
   {status:"unavailable";suggestions:[];reason:"style_required"|"baseline_required"|"wrong_language"|"no_verified_boundary"|"timing_unverified"|"author_constraint"};
 
 export interface ScenePreview {

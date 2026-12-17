@@ -807,6 +807,37 @@ audio or project state. Preview the changes separately; the editor can add selec
 suggestions to the draft before any explicit apply. Do not reuse suggestions from
 another project revision, style choice, or target block.
 
+For Russian Supertonic presets only, a row can also carry an opaque editor-local
+`trial` token. A person may select **one** such row to audition a longer pause.
+Only a profile measured in this local editor on different words can authorize
+the trial. Reopening or importing a profile alone does not restore that authority.
+Keep the ordinary block edit free of pause markers and pass the one-use
+`rhythm_trial: {format: "target-quiet-v1", token: "<row token>"}` on `/plan`.
+This authorizes trying a new take, not changing the current take or saving
+the edit with `/apply`. Neither a duration supplied by a caller nor an ordinary
+pause marker is evidence. Pair auditions, translations, Mandarin, cloned
+voices and shortening are not supported by this control.
+
+With voice-similarity QC enabled the preset has no suitable reference: eligible
+suggestions remain readable but have no token, and the response reports
+`trialReason: "acting_similarity_reference_required"`. No settings are changed.
+A long quiet can trigger ordinary pause QC and may require two distinct installed
+recognizers to confirm the same text; a stubbed-PCM fixture is not a live proof
+of that condition. No acoustic or recognition threshold is relaxed.
+
+The baseline is the target character’s current neutral take at that word
+boundary, not a timestamp, pitch or voice from the demonstration. A successful
+candidate returns `style_quiet_result` with neutral target, requested, new dry
+and final measured durations plus the number of inserted samples. The
+post-choice evidence for this exact locally witnessed take includes
+`measuredQuiet`; neither choosing the take nor reopening it writes an ordinary
+block pause. Chapter audio, subtitle placement and per-clip exports keep that
+verified quiet instead of shortening it with the default cleanup. Only
+the checked new take records `status: "applied"`. Ambiguous timing, breath,
+an unverified word, a failed ordinary quality check or a changed baseline
+stops the audition without publishing it. Compare and choose the take manually.
+No microphone, audition or acceptance authority is granted to MCP.
+
 These are editor routes. Agents can propose opening an editor but cannot use it as
 a route to private recordings, substitute human attestations or apply/generate on a
 person's behalf. The agent does not receive the underlying recordings or timing data.

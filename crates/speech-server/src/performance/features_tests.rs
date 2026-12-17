@@ -1,4 +1,31 @@
 use super::*;
+
+#[test]
+fn target_quiet_and_native_tempo_remain_independent_on_two_readings() {
+    let reading=|active:f64, quiet:f64, class:PauseClass| ReviewedRhythm{
+        rates:[4./(active+quiet),4./active],
+        pause_classes:[(class,PauseDistribution{observed_boundaries:1,
+            with_acoustic_quiet:usize::from(quiet>0.),median_quiet_fraction:quiet/active})].into_iter().collect(),
+    };
+    let c=PauseClass::Clause;
+    let base=reading(2.,0.2,c);
+    for (active,quiet,pace,pause) in [(1.6,0.2,1.25,1.),(2.,0.32,1.,1.6),(1.6,0.32,1.25,1.6)] {
+        let x=reading(active,quiet,c).relative_to(&base).unwrap();
+        assert!((x.active_pace_ratio-pace).abs()<1e-8);
+        assert!((x.pause_ratios[&c]-pause).abs()<1e-8);
+        assert!((x.pause_classes[&c].median_quiet_fraction-quiet/active).abs()<1e-8);
+    }
+    assert!(reading(2.,0.,c).relative_to(&base).unwrap().pause_ratios.is_empty());
+    assert!(reading(2.,0.2,PauseClass::Sentence).relative_to(&base).unwrap().pause_ratios.is_empty());
+    let mut mixed=reading(2.,0.3,c);
+    mixed.pause_classes.get_mut(&c).unwrap().observed_boundaries=2;
+    let x=mixed.relative_to(&base).unwrap();
+    assert_eq!(x.pause_classes[&c].observed_boundaries,2);
+    assert!(x.pause_ratios.is_empty());
+    let mut absent=reading(2.,0.2,c);
+    absent.pause_classes.get_mut(&c).unwrap().with_acoustic_quiet=0;
+    assert!(reading(2.,0.3,c).relative_to(&absent).unwrap().pause_ratios.is_empty());
+}
 use std::f64::consts::TAU;
 
 fn tone(sr: usize, hz: f64, n: usize) -> Vec<f32> {

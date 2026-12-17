@@ -45,6 +45,7 @@
     "undone": "Previous reading restored."
   },
   "actingEvidence": {
+    "measuredPause": "Pause in this line: original {{base}} ms; requested {{target}} ms; new reading before adjustment {{dry}} ms; measured in the saved take {{final}} ms.",
     "inspect": "Show post-choice evidence",
     "unmatchedControls": "Controls do not match. Measurements are descriptive only.",
     "manualReview": "Measurements available for listening review.",
@@ -78,6 +79,9 @@
     "saveFailed": "Could not save the acting-mode setting."
   },
   "actingRhythmProposal": {
+    "tryAgain": "This trial needs a fresh suggestion. Choose “Suggest relative pauses” again.",
+    "trial": "Try a longer pause in a new take",
+    "trialHint": "Supertonic will try extending only verified silence between these words, in the character’s voice. Preview the plan, then generate and listen. If the words or silence cannot be verified, no take is saved. The current take stays selected.",
     "controlHint": "Suggestions use the full measured profile. Set intensity to 100% and keep its rhythm controls enabled. Nothing changes until you add a suggestion to the draft and apply it.",
     "timing_unverified": "Word timings could not be verified against this audio. Run the local text check again on the neutral take.",
     "author_constraint": "Existing direction or pause constraints prevent rhythm suggestions.",

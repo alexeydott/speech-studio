@@ -24,6 +24,18 @@ pub(super) struct Neutral {
     rhythm: ReviewedRhythm,
 }
 
+/// Only this editor can attest where a profile came from. Identical-looking
+/// fields in an imported project do not attest the capture or its consent.
+pub(super) fn fingerprint(style: &StyleRevision) -> Result<blake3::Hash, Error> {
+    serde_json::to_vec(style).map(|v| blake3::hash(&v)).map_err(|_| unavailable())
+}
+
+pub(super) fn wording(prepared: &str) -> blake3::Hash {
+    let lexical: String = prepared.chars().filter(|c|c.is_alphanumeric()).flat_map(char::to_lowercase)
+        .map(|c|if c=='ё' {'е'} else {c}).collect();
+    blake3::hash(lexical.as_bytes())
+}
+
 fn unavailable() -> Error {
     Error::Sample("style_rhythm_unverified".into())
 }
@@ -253,8 +265,12 @@ pub(super) fn dispatch(
         sample_lang: key.lang,
         purpose: Purpose::Style,
         features: axes,
-        analyzer_version: "acting-relative-rhythm-v1".into(),
+        analyzer_version: features::RELATIVE_RHYTHM_V2.into(),
     };
+    let origin = (fingerprint(&style)?, wording(&r.src.projection.pronounced));
+    if state.measured_styles.len()>=8 { state.measured_styles.pop_front(); }
+    state.measured_styles.push_back(origin);
+    state.rhythm_trials.clear();
     d.style = Some(style.clone());
     state.neutral_rhythm = None;
     Ok(json!({"status":"measured","style":style,"analysis":analysis}))
@@ -295,6 +311,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut st = AppState::new(dir.path());
         st.models_root = dir.path().join("no-models");
+        // This regression exercises sound-only recheck; never request the
+        // desktop's default CUDA stack or a speech model from the network.
+        std::fs::create_dir_all(&st.models_root).unwrap();
+        std::fs::write(st.models_root.join("active.json"),br#"{"local_backend":"cpu","asr_backend":"cpu","sep_backend":"cpu","diar_backend":"cpu"}"#).unwrap();
         st.voices_dir = dir.path().join("fixture-voices");
         std::fs::create_dir_all(&st.voices_dir).unwrap();
         let voice: Vec<_> = (0..48000).map(|i| (i as f32 * 0.03).sin() * 0.2).collect();
@@ -324,6 +344,8 @@ mod tests {
         other_block.text = "Горят новые огни.".into();
         let other = other_block.id.clone();
         p.chapters[0].blocks.push(other_block);
+        p.settings.tidy_pauses=true;
+        let rhythm_target=engine::tests::target_quiet::seed(&api::paths(&st),&pid,&mut p);
         storage::save(&st.workspace, &pid, &p).unwrap();
         let base = format!("/projects/{pid}/performance");
         let window = Uuid::new_v4().to_string();
@@ -365,7 +387,9 @@ mod tests {
                 .reading
                 .selected;
             let end = if long { 24000 } else { 16000 };
-            let second = if long { 11840 } else { 8000 };
+            // Measured lexical quiet changes from 200 ms to 330 ms; speaking
+            // time also changes, but does not enter the pause-duration ratio.
+            let second = if long { 10080 } else { 8000 };
             let mono: Vec<_> = (0..end + pad)
                 .map(|i| {
                     if (4800..second).contains(&i) || i >= end {
@@ -463,6 +487,11 @@ mod tests {
         }
         let bad = capture(&s, true, true, 0, false);
         assert!(call(req(&bad, "demonstrated", true)).is_err());
+        // The waveform has the same quiet even when the recognizer omits the
+        // preceding word. That real acoustic observation is not lexical proof.
+        let missing = capture(&s,true,false,0,false);
+        editor.line.lock().unwrap().review.as_mut().unwrap().words.remove(0);
+        assert!(call(req(&missing,"demonstrated",true)).is_err());
         let good = capture(&s, true, false, 0, false);
         let result = call(req(&good, "demonstrated", true)).unwrap();
         assert_eq!(result["status"], "measured");
@@ -487,6 +516,17 @@ mod tests {
         );
         assert!(result["analysis"]["pauseRatios"]["sentence"].is_null());
         assert_eq!(result["style"]["purpose"], "style");
+        {
+            let saved:StyleRevision=serde_json::from_value(result["style"].clone()).unwrap();
+            let proof=fingerprint(&saved).unwrap();
+            let state=editor.line.lock().unwrap();
+            let donor=wording(&state.review.as_ref().unwrap().src.projection.pronounced);
+            assert!(state.measured_styles.contains(&(proof,donor)));
+            assert_ne!(donor,wording("Сегодня, потом."));
+            assert_eq!(wording("За мной!"),wording("ЗА  МНОЙ."));
+            let mut altered=saved; altered.features.get_mut("pace_ratio").unwrap().high+=0.01;
+            assert_ne!(fingerprint(&altered).unwrap(),proof);
+        }
         assert!(!result.to_string().contains("Привет"));
         assert!(!result.to_string().contains("Character voice"));
         assert!(!result.to_string().contains("pitch"));
@@ -630,5 +670,28 @@ mod tests {
                 assert_eq!(restored["revision"], rev);
             }
         }
+        // Fresh, scoped calibration; the new audition uses a different text
+        // and the target preset. No author reference goes into synthesis.
+        let scope=Scope{expected_revision:rev,..s.clone()};
+        let calibrate=|v| super::super::dispatch(&st,&editor,&scope,"line/style-measure",&v);
+        let n=capture(&scope,false,false,0,false);
+        calibrate(req(&n,"neutral",true)).unwrap();
+        let d=capture(&scope,true,false,0,false);
+        let measured=calibrate(req(&d,"demonstrated",true)).unwrap();
+        let style=format!("{}@1",measured["style"]["id"].as_str().unwrap());
+        let meta=|| json!({"block":rhythm_target,"expected_revision":rev,"request_id":Uuid::new_v4().to_string()});
+        let mut ask=meta();ask["style_rev"]=json!(style);
+        let suggested=success(post("line/rhythm-proposals",ask).await.unwrap()).await;
+        assert_eq!(suggested["status"],"ready","{suggested}");
+        let row=suggested["suggestions"].as_array().unwrap().iter().find(|x|x["trial"].is_string()).unwrap();
+        let mut input=meta();
+        input["edit"]=json!({"target":"block","mode":"explicit","styleRev":style,"intensity":1.0,"unlink":false});
+        input["rhythm_trial"]=json!({"format":"target-quiet-v1","token":row["trial"]});
+        let planned=success(post("plan",input.clone()).await.unwrap()).await;
+        assert_eq!(planned["canApply"],false);assert_eq!(planned["canAudition"],true);
+        let prepared=editor.ticket.lock().unwrap().as_ref().unwrap().clone();
+        input["request_id"]=json!(Uuid::new_v4().to_string());
+        assert!(!post("plan",input).await.unwrap().status().is_success(),"trial tokens are one-use");
+        engine::tests::target_quiet::roundtrip(&api::paths(&st),&pid,&rhythm_target,&prepared);
     }
 }

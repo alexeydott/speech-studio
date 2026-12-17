@@ -1236,6 +1236,7 @@ fn keep_recording(p: &SpeechPaths, pid: &str, bid: &str, file: &str, text: &str,
         take.fit_over = fit_over;
         // the recording sounds at the normal tempo: a fragment put into this take must not be slowed by another one
         take.native_speed = 1.0;
+        take.native_speed_relative = false;
         let block = project.block_mut(bid).ok_or_else(|| t!("speech-no-block", id = bid.to_string()))?;
         block.text = text.to_string();
         block.own_ref = Some(reference);

@@ -4,6 +4,14 @@
 
 ## English
 
+When a project is saved with audio, the recorded pause and available captions stay with the take. Import checks the file hash and audio header; playback decodes the whole recording. The private guide and local approval are not transferred.
+
+A preset has no recorded voice sample for a voice-similarity check. If that check is on, the app offers suggestions only; it does not switch the check off. A long pause may require matching text from two different installed recognizers. If the normal checks cannot confirm it, no new take is published.
+
+After you choose between takes, **Show post-choice evidence** lists the original pause, the requested duration, and what was measured before and after the adjustment. This changes that take only, not the block's pause settings. Export keeps the verified pause in the chosen take.
+
+**Try a different pause with the same character.** In builds that offer this experiment, open the block’s delivery settings, choose the measured delivery profile and ask for relative pause suggestions. For a Russian Supertonic preset, a clean pause between two words can also offer **Try a longer pause in a new take**. This uses that character’s recording of the target sentence, not the speaker or timestamps of the example. Preview the plan and generate the new take, then compare it before choosing. Breaths and shorter pauses stay suggestions. There is no equivalent control for Mandarin or cloned voices on this route.
+
 With experimental Acting enabled, open a current A/B comparison of two saved takes
 for the same wording and block. Listen before revealing the sides. After reveal,
 choose **Check prosody** beside the take. This version can use verified word
@@ -44,6 +52,14 @@ polling the proposal.
 
 ## Русский
 
+Если сохранить проект со звуком, записанная пауза и доступные субтитры остаются в дубле. При импорте проверяются хэш и заголовок файла, при прослушивании декодируется вся запись. Образец подачи и право подтвердить исполнение не переносятся.
+
+У предустановленного голоса нет записи для проверки сходства тембра. Если эта проверка включена, приложение покажет только подсказки и не отключит проверку. Для длинной паузы может понадобиться подтверждение текста двумя разными установленными распознавателями. Если обычные проверки не прошли, новый дубль не появится.
+
+После выбора между дублями нажмите **Показать измерения после выбора**. Вы увидите, какой была пауза, что запросили и что получилось до и после правки. Меняется только этот дубль, не настройки пауз блока. При экспорте проверенная пауза выбранного дубля сохраняется.
+
+**Попробовать другую паузу, сохранив голос персонажа.** В сборках с этой функцией откройте подачу блока, выберите манеру, измеренную по записи, и нажмите «Предложить паузы». Для русского текста и встроенного голоса Supertonic у чистой паузы между словами может появиться кнопка «Попробовать более длинную паузу в новом дубле». За основу берётся сама реплика персонажа, а не голос или таймкоды из примера. Посмотрите план, создайте новый дубль и сравните его перед выбором. Паузы с дыханием и сокращения остаются подсказками. Для китайского текста и клонированных голосов такой пробы здесь нет.
+
 Включите экспериментальный актёрский режим. Откройте актуальное сравнение двух
 сохранённых дублей одного блока с одинаковым текстом. Сначала прослушайте стороны,
 затем раскройте их и нажмите **Проверить паузы и интонацию** у нужного дубля. Эта версия
@@ -83,6 +99,14 @@ polling the proposal.
 Статус запроса не передаёт наблюдения, аудио или право утверждать дубль.
 
 ## Español
+
+Al guardar el proyecto con audio se conservan la pausa grabada y los subtítulos disponibles. Al importar se comprueban el hash y la cabecera; al reproducir se decodifica toda la toma. No se transfieren la grabación guía ni la autorización local.
+
+Una voz predefinida no tiene audio de referencia para comprobar su parecido. Si esa comprobación está activada, solo verás sugerencias; la aplicación no la desactiva. Para una pausa larga puede ser necesario que dos reconocedores distintos ya instalados confirmen el texto. Si la comprobación habitual no pasa, no se guarda una toma nueva.
+
+Después de elegir entre las tomas, abre las mediciones para ver la pausa original, la duración solicitada y la pausa real antes y después del ajuste. Solo cambia esa toma, no los ajustes de pausas del bloque. La exportación conserva la pausa comprobada de la toma elegida.
+
+**Probar otra pausa sin cambiar la voz del personaje.** En las versiones que ofrecen esta prueba, abre los ajustes de interpretación del bloque, elige el perfil medido y solicita sugerencias de pausas. Con texto ruso y una voz predefinida de Supertonic, un silencio limpio entre palabras puede ofrecer **Probar una pausa más larga en una toma nueva**. Se usa la frase del personaje, no la voz ni los tiempos del ejemplo. Revisa el plan, genera la toma y compárala antes de elegir. Las respiraciones y las pausas más cortas siguen siendo sugerencias. Esta prueba no se ofrece para mandarín ni para voces clonadas.
 
 Con la interpretación experimental activada, compara dos tomas guardadas del
 mismo bloque con el mismo texto. Escucha antes de revelar los lados. Luego,
@@ -128,6 +152,14 @@ permisos de aprobación.
 
 ## Français
 
+Si le projet est enregistré avec l’audio, la pause enregistrée et les sous-titres disponibles sont conservés. À l’importation, l’empreinte et l’en-tête sont vérifiés ; la lecture décode la prise entière. L’enregistrement guide et l’autorisation locale ne sont pas transférés.
+
+Une voix prédéfinie ne fournit pas d’enregistrement pour vérifier la ressemblance. Si cette vérification est activée, seules des suggestions sont proposées, sans la désactiver. Une longue pause peut nécessiter que deux reconnaisseurs différents déjà installés confirment le texte. Si les vérifications habituelles échouent, aucune nouvelle prise n’est enregistrée.
+
+Après avoir choisi entre les prises, affichez les mesures pour voir la pause initiale, la durée demandée et les durées réellement mesurées avant et après ajustement. Seule cette prise change, pas les réglages de pauses du bloc. L’export conserve la pause vérifiée dans la prise choisie.
+
+**Essayer une autre pause avec la même voix.** Si cette option est disponible, ouvrez les réglages d’interprétation du bloc, sélectionnez le profil mesuré et demandez des suggestions de pauses. Pour un texte russe et une voix prédéfinie de Supertonic, un silence net entre deux mots peut proposer **Essayer une pause plus longue dans une nouvelle prise**. Le point de départ est la phrase du personnage, ni la voix ni les repères temporels de l’exemple. Vérifiez le plan, générez la prise puis comparez-la avant de choisir. Les respirations et les pauses plus courtes restent des suggestions. Cet essai n’est pas proposé pour le mandarin ni pour les voix clonées.
+
 Après avoir activé le jeu d’acteur expérimental, ouvrez la comparaison de deux
 prises enregistrées du même bloc et du même texte. Écoutez avant de révéler les
 côtés. Ensuite, choisissez **Vérifier la prosodie** près de la prise voulue. La
@@ -171,6 +203,14 @@ aucune autorisation d’approbation.
 
 ## Português
 
+Ao salvar o projeto com áudio, a pausa gravada e as legendas disponíveis ficam na tomada. A importação verifica o hash e o cabeçalho; a reprodução decodifica toda a gravação. A gravação de referência e a autorização local não são transferidas.
+
+Uma voz predefinida não tem uma gravação de referência para verificar a semelhança vocal. Com essa verificação ativada, o aplicativo oferece apenas sugestões, sem desativá-la. Uma pausa longa pode precisar da confirmação do texto por dois reconhecedores diferentes já instalados. Se as verificações normais falharem, nenhuma nova tomada será salva.
+
+Depois de escolher entre as tomadas, abra as medições para ver a pausa original, a duração solicitada e as durações medidas antes e depois do ajuste. Só essa tomada muda, não os ajustes de pausas do bloco. A exportação preserva a pausa verificada na tomada escolhida.
+
+**Experimentar outra pausa com a mesma voz.** Nas versões que oferecem esse teste, abra os ajustes de interpretação do bloco, escolha o perfil medido e peça sugestões de pausas. Para texto em russo com uma voz predefinida do Supertonic, um silêncio limpo entre duas palavras pode oferecer **Experimentar uma pausa maior em uma nova tomada**. A referência é a frase do próprio personagem, não a voz nem os tempos da gravação de exemplo. Confira o plano, gere a tomada e compare antes de escolher. Respirações e pausas mais curtas continuam apenas como sugestões. Este teste não está disponível para mandarim nem para vozes clonadas.
+
 Com a interpretação experimental ativada, abra uma comparação de duas tomadas
 salvas do mesmo bloco e texto. Escute antes de revelar os lados. Depois, escolha
 **Verificar a prosódia** junto à tomada desejada. A verificação usa tempos de
@@ -213,6 +253,14 @@ lados. O estado da proposta não devolve observações, áudio nem autorização
 aprovação.
 
 ## 简体中文
+
+保存包含音频的项目时，录制的停顿和可用字幕会保留在片段中。导入时检查文件哈希值与音频头，播放时解码完整录音。示范录音与原设备上的确认权限不会转移。
+
+预置声音没有可用于音色相似度检查的参考录音。启用这项检查时，应用只提供建议，不会将其关闭。较长的停顿可能需要两个不同的已安装识别器确认文本。常规检查未通过时，不会保存新的试录。
+
+选好试录后，查看选择后的测量结果，可以看到原有停顿、所需时长，以及调整前后的实测停顿。修改只影响这一条试录，不会更改文本块的停顿设置。导出时会保留所选试录中已经核实的停顿。
+
+**用同一角色的声音尝试不同的停顿。** 在提供此试用功能的版本中，打开文本块的演绎设置，选择从录音测得的演绎配置，再请求停顿建议。使用 Supertonic 预置声音朗读俄语时，如果两个词之间有干净的静音，界面可能会显示“在新试录中试用更长的停顿”。它以角色朗读目标句子的录音为依据，不会沿用示例说话人的音色或时间点。先预览方案、生成试录并对比试听，再决定是否选用。含有呼吸声的片段和缩短停顿仍仅供参考。此试用方式不支持普通话或克隆声音。
 
 启用实验性表演模式后，打开同一文本块、相同读法的两个已保存版本的对比。
 先盲听再揭示两侧，然后在要检查的版本旁选择 **检查韵律**。此版本只使用未经修改或
@@ -289,6 +337,14 @@ comparação, sem ser salva nem exportada.
 副本，不保存为新录音，也不导出。
 
 ## Authorization boundary
+
+A project package that includes audio also keeps the recorded target pause and
+its target-only captions, so the take can still be heard, compared and exported
+after import. Import checks the exact audio bytes and their format and duration.
+It does not import the private guide, the original machine's verification, or
+permission to approve, re-create, or change the performance. A changed file is
+reported rather than silently shortened. Older packages without these captions
+can still play the complete verified archive member.
 
 The comparison window hides side identities and quality summaries until the
 person chooses to reveal the sides, then offers a separate check. You can

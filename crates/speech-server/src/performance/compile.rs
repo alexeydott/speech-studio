@@ -420,7 +420,7 @@ fn resolve<'a>(req: &Input<'a>, plan: &mut PerformancePlan) -> Result<Resolved<'
             state.revision = Some(id);
             for (axis, f) in &rev.features {
                 let relative = axis == "pace_ratio"
-                    && rev.analyzer_version == "acting-relative-rhythm-v1";
+                    && crate::performance::features::relative_rhythm_version(&rev.analyzer_version);
                 if relative && rev.sample_lang != req.snapshot.language_plan.speech_lang.effective
                 {
                     loss(plan, axis, "manual", "pace_requires_language_calibration");

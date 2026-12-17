@@ -40,6 +40,8 @@ struct Side {
     audio_status: AudioStatus,
     contrast_db: Option<f64>,
     span_st: Option<f64>,
+    #[serde(skip_serializing_if="Option::is_none")]
+    measured_quiet:Option<crate::speech::jobs::acting::target_rhythm::MeasuredQuiet>,
 }
 
 #[derive(Debug, Serialize)]
@@ -75,6 +77,7 @@ fn observe(
             audio_status: AudioStatus::Unavailable,
             contrast_db: None,
             span_st: None,
+            measured_quiet: None,
         },
         source: String::new(),
         retained: String::new(),
@@ -264,8 +267,14 @@ pub(in crate::speech) fn after_choice(
     let _guard = IN_FLIGHT.try_lock().map_err(|_| DISPLAY)?;
     let pa = plan(project, block, reference);
     let pb = plan(project, block, candidate);
-    let a = observe(p, pid, reference, pa)?;
-    let b = observe(p, pid, candidate, pb)?;
+    let mut a = observe(p, pid, reference, pa)?;
+    let mut b = observe(p, pid, candidate, pb)?;
+    for (side,take,plan) in [(&mut a.side,reference,pa),(&mut b.side,candidate,pb)] {
+        if !plan.is_some_and(|p|p.provenance.contains_key("style_quiet_result")) {continue;}
+        let src=crate::speech::review_montage::take_path(p,pid,take)?;
+        side.measured_quiet=crate::speech::jobs::acting::target_rhythm::verified_output(project,block,take,&src,true)?
+            .map(|verified|verified.result);
+    }
     let mut status = Status::UnmatchedControls;
     let mut comparison = None;
     if let Some((pa, pb)) = pa

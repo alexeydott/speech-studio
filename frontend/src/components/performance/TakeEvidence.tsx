@@ -46,6 +46,10 @@ export default function TakeEvidence({ comparison, inspect }: {
       <ul>{value.sides.map(s => <li key={s.take}>#{s.take}: {t(`actingEvidence.${s.audioStatus}`)}
         {s.contrastDb != null && ` · ${t("actingEvidence.dynamic", { value: fmt.format(s.contrastDb) })}`}
         {s.spanSt != null && ` · ${t("actingEvidence.pitch", { value: fmt.format(s.spanSt) })}`}
+        {s.measuredQuiet && <p>{t("actingEvidence.measuredPause", {
+          base:fmt.format(s.measuredQuiet.baselineQuietMs), target:fmt.format(s.measuredQuiet.requestedQuietMs),
+          dry:fmt.format(s.measuredQuiet.dryQuietMs), final:fmt.format(s.measuredQuiet.finalQuietMs),
+        })}</p>}
       </li>)}</ul>
       <p>{t("actingEvidence.noApproval")}</p>
     </div>}

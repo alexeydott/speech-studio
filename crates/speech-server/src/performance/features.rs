@@ -477,6 +477,12 @@ pub struct CrossTextRhythm {
     pub pause_ratios: BTreeMap<PauseClass, f64>,
 }
 
+pub const RELATIVE_RHYTHM_V1: &str = "acting-relative-rhythm-v1";
+pub const RELATIVE_RHYTHM_V2: &str = "acting-relative-rhythm-v2";
+pub fn relative_rhythm_version(version: &str) -> bool {
+    matches!(version, RELATIVE_RHYTHM_V1 | RELATIVE_RHYTHM_V2)
+}
+
 /// A single reviewed rhythm observation. No audio, F0, timing coordinates or text.
 pub struct ReviewedRhythm {
     rates: [f64; 2],
@@ -519,12 +525,20 @@ impl ReviewedRhythm {
         }
         let pause_ratios = self.pause_classes.iter().filter_map(|(class, demo)| {
             let base = neutral.pause_classes.get(class)?;
-            if demo.with_acoustic_quiet == 0 || base.with_acoustic_quiet == 0
+            // A class with missing or mixed observations is still useful to a
+            // listener; its median is not a supported control for another text.
+            if demo.observed_boundaries == 0 || demo.observed_boundaries!=base.observed_boundaries
+                || demo.with_acoustic_quiet!=demo.observed_boundaries
+                || base.with_acoustic_quiet!=base.observed_boundaries
                 || demo.median_quiet_fraction <= 0. || base.median_quiet_fraction <= 0.
             {
                 return None;
             }
-            let factor = demo.median_quiet_fraction / base.median_quiet_fraction;
+            // A quiet fraction is per active speaking second. The two reviewed
+            // readings have the same units, so demo/base active pace is the
+            // inverse ratio of their active times. Cancel it before scaling the
+            // target's own quiet in milliseconds; tempo is handled separately.
+            let factor = demo.median_quiet_fraction / base.median_quiet_fraction / active;
             (0.5..=2.).contains(&factor).then_some((*class, factor))
         }).collect();
         Ok(CrossTextRhythm {

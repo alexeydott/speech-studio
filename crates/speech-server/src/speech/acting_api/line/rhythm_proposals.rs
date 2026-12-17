@@ -48,17 +48,30 @@ fn class(chars: &[char]) -> Option<Class> {
 
 fn ratio(style: &StyleRevision, class: Class) -> Option<f64> {
     let f = style.features.get(class.axis())?;
-    (f.origin == Origin::Measured
+    if !(f.origin == Origin::Measured
         && f.confidence.is_finite()
         && f.confidence > 0.
         && f.low == f.high
         && (0.5..=2.).contains(&f.low)
         && f.observations.len() == 2
         && f.observations[0] != f.observations[1])
-        .then_some(f.low)
+    {return None;}
+    let factor=match style.analyzer_version.as_str() {
+        crate::performance::features::RELATIVE_RHYTHM_V2 => f.low,
+        crate::performance::features::RELATIVE_RHYTHM_V1 => {
+            // Old profiles stored a relative *share*. Convert only when the
+            // exact same recording pair supplied a valid measured active pace.
+            let p=style.features.get("pace_ratio")?;
+            if p.origin!=Origin::Measured || p.observations!=f.observations || p.low!=p.high
+                || !p.low.is_finite() || p.low<=0. || !p.confidence.is_finite() || p.confidence<=0. {return None;}
+            f.low/p.low
+        }
+        _=>return None,
+    };
+    (0.5..=2.).contains(&factor).then_some(factor)
 }
 
-fn quiet_ms(gap: [f64; 2], pcm: &[f32], rate: u32) -> Option<u32> {
+fn quiet_frames(gap: [f64; 2], pcm: &[f32], rate: u32) -> Option<usize> {
     if !(8000..=96000).contains(&rate) {
         return None;
     }
@@ -74,7 +87,7 @@ fn quiet_ms(gap: [f64; 2], pcm: &[f32], rate: u32) -> Option<u32> {
     if runs.next().is_some() {
         return None;
     }
-    Some((length as f64 * 1000. / f64::from(rate)).round() as u32)
+    Some(length)
 }
 
 #[derive(serde::Serialize)]
@@ -84,6 +97,10 @@ struct Proposal {
     ms: u32,
     kind: &'static str,
     baseline_ms: u32,
+    #[serde(skip)]
+    pure: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    trial: Option<String>,
 }
 
 fn propose(
@@ -117,8 +134,14 @@ fn propose(
             }
             let kind = class(chars.get(after as usize..right as usize)?)?;
             let factor = ratio(style, kind)?;
-            let baseline_ms = quiet_ms(alignment.gap(after).ok()?, pcm, rate)?;
-            let ms = (f64::from(baseline_ms) * factor).round() as u32;
+            // A punctuation/noise token can sit between two matching lexical
+            // words. Its own timed audio does not belong to a verified pause.
+            let neighbors @ [left, right] = alignment.observe_punctuation_words(after)?;
+            let baseline_frames = quiet_frames([left[1], right[0]], pcm, rate)?;
+            let exact_ms=baseline_frames as f64*1000./f64::from(rate);
+            let baseline_ms = exact_ms.round() as u32;
+            let projected_ms=exact_ms*factor;
+            let ms = projected_ms.round() as u32;
             // Do not clip an extreme style into a different requested rhythm.
             if !(100..=2000).contains(&ms)
                 || !(100..=2000).contains(&baseline_ms)
@@ -132,6 +155,11 @@ fn propose(
                 ms,
                 kind: kind.name(),
                 baseline_ms,
+                pure: engine::target_rhythm::isolated_words(&alignment,after).is_some()
+                    && (30.0..=600.).contains(&(projected_ms-exact_ms))
+                    && engine::target_rhythm::pure_gap(pcm,rate,neighbors).is_some_and(|gap|
+                        gap.len()==baseline_frames && engine::target_rhythm::eligible_frames(gap.len(),rate,ms)),
+                trial: None,
             })
         })
         .take(MAX_SUGGESTIONS)
@@ -140,6 +168,10 @@ fn propose(
 
 fn unavailable(reason: &'static str) -> Value {
     json!({"status":"unavailable","suggestions":[],"reason":reason})
+}
+
+fn preset_trial_blocker(settings:&project::QcSettings)->Option<&'static str>{
+    settings.similarity.then_some("acting_similarity_reference_required")
 }
 
 fn usable_take(take: &Take, text: &str, spoken: &str, voice: &str) -> bool {
@@ -182,7 +214,7 @@ pub(super) fn dispatch(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Resul
                 .cloned()
         });
     let Some(style) = style.filter(|s| {
-        s.purpose == Purpose::Style && s.analyzer_version == "acting-relative-rhythm-v1"
+        s.purpose == Purpose::Style && crate::performance::features::relative_rhythm_version(&s.analyzer_version)
     }) else {
         return Ok(unavailable("style_required"));
     };
@@ -252,10 +284,12 @@ pub(super) fn dispatch(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Resul
     {
         return Ok(unavailable("baseline_required"));
     }
-    let Ok((pcm, rate, audio_hash)) = raw_take::decode_kept_take_hashed(&paths, &s.pid, take, 8 * 1024 * 1024) else {
+    let Ok(source) = raw_take::decode_kept_take_with_native_evidence(&paths, &s.pid, take, 8 * 1024 * 1024, &|| e.check().is_err()) else {
         return Ok(unavailable("timing_unverified"));
     };
-    if crate::audio::qc::timing_proof(&audio_hash, &style.sample_lang, &qc.timed).as_ref() != Some(proof) {
+    if source.native_channels != 1 || !source.native_channels_admissible
+        || crate::audio::qc::timing_proof(&source.digest, &style.sample_lang, &qc.timed).as_ref() != Some(proof)
+    {
         return Ok(unavailable("timing_unverified"));
     }
     let locked: Vec<_> = src
@@ -266,11 +300,11 @@ pub(super) fn dispatch(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Resul
         .flatten()
         .map(|p| p.after)
         .collect();
-    let suggestions = propose(
+    let mut suggestions = propose(
         &src.projection,
         &qc.timed,
-        &pcm,
-        rate,
+        &source.pcm,
+        source.rate,
         &style,
         &locked,
     );
@@ -279,7 +313,56 @@ pub(super) fn dispatch(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Resul
     if suggestions.is_empty() {
         return Ok(unavailable("no_verified_boundary"));
     }
-    Ok(json!({"status":"ready","suggestions":suggestions}))
+    let mut trials = Vec::new();
+    let mut trial_reason=None;
+    let profile_digest=style_measure::fingerprint(&style)?;
+    let target_words=style_measure::wording(&src.projection.pronounced);
+    let fresh_profile=e.line.lock().map_err(|_|Error::Busy)?.measured_styles.iter()
+        .any(|(measured,source_words)| *measured==profile_digest && *source_words!=target_words);
+    if fresh_profile && style.analyzer_version==crate::performance::features::RELATIVE_RHYTHM_V2
+        && project.engine_of(block)=="supertonic" && style.sample_lang.split('-').next()==Some("ru")
+        && src.seed.language_plan.speech_lang.engine_code.as_deref()==Some("ru")
+    {
+        let projection = Arc::new(src.projection);
+        for p in &mut suggestions {
+            if p.pure && engine::target_rhythm::eligible_extension(p.baseline_ms,p.ms) {
+                if let Some(reason)=preset_trial_blocker(&project.settings.qc) {
+                    trial_reason=Some(reason);
+                    continue;
+                }
+                let token = Uuid::new_v4().simple().to_string();
+                trials.push((token.clone(),engine::target_rhythm::Goal {
+                    project:s.pid.clone(), block:bid.into(), revision:s.expected_revision,
+                    style:style_rev.into(), voice:voice.clone(), lang:style.sample_lang.clone(),
+                    take:take.n, audio:source.digest.clone(), timing_proof:proof.clone(), projection:projection.clone(),
+                    after:p.after, base_ms:p.baseline_ms, target_ms:p.ms,
+                }));
+                p.trial=Some(token);
+            }
+        }
+    }
+    e.line.lock().map_err(|_| Error::Busy)?.rhythm_trials=trials;
+    let mut result=json!({"status":"ready","suggestions":suggestions});
+    if let Some(reason)=trial_reason {result["trialReason"]=json!(reason);}
+    Ok(result)
+}
+
+pub(in crate::speech::acting_api) fn prepare_trial(st:&AppState,e:&Editor,s:&Scope,v:&Value, ticket:&mut render::Ticket) -> Result<(),Error> {
+    let req = v.get("rhythm_trial").ok_or(Error::Invalid)?;
+    let token = req.get("token").and_then(Value::as_str).ok_or(Error::Invalid)?;
+    if req.as_object().map(|x|x.len())!=Some(2) || req["format"]!=engine::target_rhythm::FORMAT
+        || v.get("variant").is_some() || v.get("reference_mode").is_some() || v.get("instruction_language").is_some()
+        || v["edit"]["target"]!="block" || v["edit"]["axesOff"].as_array().is_some_and(|a|!a.is_empty()) {
+        return Err(Error::Invalid);
+    }
+    let goal={
+        let mut state=e.line.lock().map_err(|_|Error::Busy)?;
+        let i=state.rhythm_trials.iter().position(|(key,g)| key==token && g.project==s.pid && g.revision==s.expected_revision
+            && v["block"]==g.block && v["edit"]["styleRev"]==g.style).ok_or(Error::Conflict)?;
+        state.rhythm_trials.swap_remove(i).1
+    };
+    current(st,s)?; e.check()?;
+    engine::target_rhythm::attach(Arc::get_mut(ticket).ok_or(Error::Busy)?,goal).map_err(plans::failure)
 }
 
 #[cfg(test)]
@@ -331,7 +414,7 @@ mod tests {
             name: "style".into(),
             sample_lang: "ru".into(),
             purpose: Purpose::Style,
-            analyzer_version: "acting-relative-rhythm-v1".into(),
+            analyzer_version: crate::performance::features::RELATIVE_RHYTHM_V2.into(),
             features: [(
                 Class::Clause.axis().into(),
                 Feature {
@@ -345,6 +428,26 @@ mod tests {
             .into_iter()
             .collect(),
         }
+    }
+
+    #[test]
+    fn target_quiet_legacy_share_requires_the_same_measured_pace_pair() {
+        let mut legacy=style(1.25);
+        legacy.analyzer_version=crate::performance::features::RELATIVE_RHYTHM_V1.into();
+        assert!(ratio(&legacy,Class::Clause).is_none());
+        let pace=legacy.features[Class::Clause.axis()].clone();
+        legacy.features.insert("pace_ratio".into(),pace);
+        assert_eq!(ratio(&legacy,Class::Clause),Some(1.));
+        legacy.features.get_mut("pace_ratio").unwrap().observations[1]="third".into();
+        assert!(ratio(&legacy,Class::Clause).is_none());
+    }
+
+    #[test]
+    fn target_quiet_presets_never_offer_a_trial_when_similarity_needs_a_recording() {
+        let mut q=project::QcSettings::default();q.similarity=true;
+        assert_eq!(preset_trial_blocker(&q),Some("acting_similarity_reference_required"));
+        assert!(q.similarity);
+        q.similarity=false;assert_eq!(preset_trial_blocker(&q),None);
     }
 
     fn ru_timed() -> Vec<(String, f64, f64)> {

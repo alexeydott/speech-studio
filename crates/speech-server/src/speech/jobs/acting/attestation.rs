@@ -22,6 +22,26 @@ struct Arm {
     take: u32,
     plan_id: String,
     receipt: String,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    output: Option<QuietOutput>,
+}
+
+pub(super) type Words=Vec<(String,f64,f64)>;
+/// These are the *generated target's* verified timings, never the author's
+/// audio, clock or wording. An ordinary sound-only QC can clear the live copy.
+#[derive(Clone,serde::Serialize,serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct QuietOutput { key:String, words:Words }
+
+fn output_key(plan:&PerformancePlan,meta:&TakePerformance,t:&Take,words:&Words)->Result<String,String>{
+    key(&("local-measured-target-output-v2",plan,(&meta.plan_id,&meta.recipe_hash,&meta.render_key,&meta.target_key),
+        (t.n,&t.file,&t.voice,&t.engine,&t.text,&t.spoken,t.inserted_silence_inner),words))
+}
+pub(super) fn measured_output(plan:&PerformancePlan,meta:&TakePerformance,t:&Take)->Result<Option<QuietOutput>,String>{
+    if !plan.provenance.contains_key("style_quiet_result") {return Ok(None);}
+    let q=t.qc.as_ref().filter(|q|q.ok()&&q.text_checked&&!q.timed.is_empty()).ok_or_else(stale)?;
+    if q.timed.len()>512 || q.timed.iter().map(|w|w.0.len()).sum::<usize>()>16*1024 {return Err(unsupported());}
+    Ok(Some(QuietOutput{key:output_key(plan,meta,t,&q.timed)?,words:q.timed.clone()}))
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -59,7 +79,11 @@ fn deny_link(path: &Path) -> Result<(), String> {
 }
 
 fn path(p: &SpeechPaths, pid: &str, plan: &str) -> Result<PathBuf, String> {
+    witness_path(&p.workspace.join(pid),pid,plan)
+}
+fn witness_path(dir:&Path,pid:&str,plan:&str)->Result<PathBuf,String> {
     if !crate::platform::workspace::is_pid(pid)
+        || dir.file_name().and_then(|x|x.to_str())!=Some(pid)
         || plan.len() != 10
         || !plan
             .bytes()
@@ -67,16 +91,55 @@ fn path(p: &SpeechPaths, pid: &str, plan: &str) -> Result<PathBuf, String> {
     {
         return Err(stale());
     }
-    let dir = p.workspace.join(pid);
-    deny_link(&dir)?;
+    deny_link(dir)?;
     let local = dir.join(".acting-local");
     deny_link(&local)?;
     Ok(local.join(format!("witness-{plan}.json")))
 }
 
+fn read_witness(file:&Path)->Result<Witness,String>{
+    deny_link(file)?;
+    let mut bytes=Vec::new();
+    fs::File::open(file).map_err(|_|stale())?.take(MAX_BYTES as u64+1)
+        .read_to_end(&mut bytes).map_err(|_|stale())?;
+    if bytes.len()>MAX_BYTES {return Err(stale());}
+    serde_json::from_slice(&bytes).map_err(|_|stale())
+}
+
+/// Only actual, locally generated output qualifies. An archive has no witness;
+/// a metadata-shaped plan or a different take cannot change export policy.
+pub(super) fn output_witness(src:&Path,plan:&PerformancePlan,meta:&TakePerformance,take:&Take)->Result<Words,String>{
+    let dir=src.parent().and_then(Path::parent).ok_or_else(stale)?;
+    let pid=&plan.snapshot.project_id;
+    if src.file_name().and_then(|x|x.to_str())!=Some(take.file.as_str())
+        || src.parent().and_then(Path::file_name).and_then(|x|x.to_str())!=Some("takes")
+        || dir.file_name().and_then(|x|x.to_str())!=Some(pid.as_str()) {return Err(stale());}
+    deny_link(src)?; deny_link(src.parent().ok_or_else(stale)?)?;
+    let file=witness_path(dir,pid,&plan.id)?;
+    if !file.try_exists().map_err(|_|stale())? {return Err(fail(Status::Inapplicable,Reason::MissingSource));}
+    let w=read_witness(&file)?;
+    if w.format!=1 || w.project_id!=*pid || w.block_id!=plan.snapshot.block_id
+        || plan.snapshot.revision.checked_add(1)!=Some(w.revision) || w.arms.len()!=1
+        || w.arms[0].take!=take.n || w.arms[0].plan_id!=plan.id {return Err(stale());}
+    if let Some(output)=&w.arms[0].output {
+        if output.key!=output_key(plan,meta,take,&output.words)? {return Err(stale());}
+        return Ok(output.words.clone());
+    }
+    // Older local test witnesses can be read if the original full receipt is
+    // still intact. Never silently substitute the ordinary destructive cleanup.
+    let mut generated=take.clone();
+    if generated.source=="acting" {
+        // Acceptance changes just these two fields of the generated take.
+        generated.source="acting_candidate".into(); generated.key=format!("audition:{}",plan.id);
+    }
+    if w.arms[0].receipt!=key(&(plan,meta,&generated))? {return Err(stale());}
+    generated.qc.map(|q|q.timed).ok_or_else(stale)
+}
+
 /// Called inside the project writer. A half-published witness cannot match
 /// both the durable project revision and all candidate receipts.
-pub(super) fn store(p: &SpeechPaths, d: &Prepared, receipts: &[String]) -> Result<PathBuf, String> {
+pub(super) fn store(p: &SpeechPaths, d: &Prepared, receipts: &[String],outputs:&[Option<QuietOutput>]) -> Result<PathBuf, String> {
+    if receipts.len()!=outputs.len(){return Err(stale());}
     let snap = &d.plan.snapshot;
     let source = d.clip.as_ref().map(|c| SourceProof {
         source: c.source,
@@ -96,10 +159,12 @@ pub(super) fn store(p: &SpeechPaths, d: &Prepared, receipts: &[String]) -> Resul
         arms: std::iter::once(d)
             .chain(d.neutral.as_deref())
             .zip(receipts)
-            .map(|(arm, hash)| Arm {
+            .zip(outputs)
+            .map(|((arm, hash),output)| Arm {
                 take: arm.number,
                 plan_id: arm.plan.id.clone(),
                 receipt: hash.clone(),
+                output:output.clone(),
             })
             .collect(),
     };
@@ -187,17 +252,7 @@ pub(super) fn reopen(
     }
     storage::with_writer(&p.workspace, pid, || {
         let file = path(p, pid, plan_id)?;
-        deny_link(&file)?;
-        let mut bytes = Vec::new();
-        fs::File::open(&file)
-            .map_err(|_| stale())?
-            .take(MAX_BYTES as u64 + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| stale())?;
-        if bytes.len() > MAX_BYTES {
-            return Err(stale());
-        }
-        let w: Witness = serde_json::from_slice(&bytes).map_err(|_| stale())?;
+        let w=read_witness(&file)?;
         if w.format != 1
             || w.project_id != pid
             || w.block_id != bid
@@ -234,6 +289,7 @@ pub(super) fn reopen(
             Ok(Prepared {
                 neutral: None,
                 line: None,
+                rhythm: None,
                 consumed: Arc::new(AtomicBool::new(true)),
                 receipts: Default::default(),
                 lease: Some(lease.clone()),
