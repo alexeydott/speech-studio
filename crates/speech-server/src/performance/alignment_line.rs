@@ -491,9 +491,14 @@ impl Comparison {
                         .collect(),
                 )
             };
-            if observed(&p.source, [after, right[0]])? != marks
-                || observed(&p.pronounced, [pronounced(left)?[1], pronounced(right)?[0]])? != marks
-            {
+            let saved = observed(&p.source, [after, right[0]])?;
+            let spoken = observed(&p.pronounced, [pronounced(left)?[1], pronounced(right)?[0]])?;
+            // A Mandarin recognizer may return one ASCII comma for one full-width
+            // comma (or vice versa). Never normalize text, another mark, a compound,
+            // repeated punctuation, or a difference between saved and spoken text.
+            let same_comma = p.zh_clause_comma
+                && matches!((saved.as_str(), marks.as_str()), ("，", ",") | (",", "，"));
+            if saved != spoken || (saved != marks && !same_comma) {
                 return None;
             }
         }

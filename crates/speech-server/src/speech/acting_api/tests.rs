@@ -1522,13 +1522,18 @@ async fn applied_inherit_retains_checked_original_for_batch_preview_but_not_afte
 async fn inherited_apply_opens_private_and_retained_line_in_both_pilot_languages() {
     // All operations use the real router and storage. Only the recognizer
     // output is supplied synthetically; no binary marker is ever loaded.
-    for (lang, text, units, authored) in [
-        ("ru", "Мама мыла раму.", ["Мама", "мыла", "раму"], None),
-        ("ru", "Мама, мыла раму.", ["Мама", "мыла", "раму"], None),
-        ("zh", "把信，放在桌上。", ["把信", "放在", "桌上"], None),
-        ("zh", "把信放在桌上。", ["把信", "放在", "桌上"], None),
-        ("ru", "Мама мыла раму.", ["Мама", "мыла", "раму"], Some(false)),
-        ("zh", "把信放在桌上。", ["把信", "放在", "桌上"], Some(true)),
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Mark { AsWritten, AsciiComma, AsciiCommaGradual }
+    use Mark::*;
+    'cases: for (lang, text, units, authored, mark) in [
+        ("ru", "Мама мыла раму.", ["Мама", "мыла", "раму"], None, AsWritten),
+        ("ru", "Мама, мыла раму.", ["Мама", "мыла", "раму"], None, AsWritten),
+        ("zh", "把信，放在桌上。", ["把信", "放在", "桌上"], None, AsWritten),
+        ("zh", "把信，放在桌上。", ["把信", "放在", "桌上"], None, AsciiComma),
+        ("zh", "把信，放在桌上。", ["把信", "放在", "桌上"], None, AsciiCommaGradual),
+        ("zh", "把信放在桌上。", ["把信", "放在", "桌上"], None, AsWritten),
+        ("ru", "Мама мыла раму.", ["Мама", "мыла", "раму"], Some(false), AsWritten),
+        ("zh", "把信放在桌上。", ["把信", "放在", "桌上"], Some(true), AsWritten),
     ] {
         let temp = tempfile::tempdir().unwrap();
         let mut st = AppState::new(temp.path());
@@ -1624,7 +1629,11 @@ async fn inherited_apply_opens_private_and_retained_line_in_both_pilot_languages
         let reading = view["reading"]["reading"].clone();
         assert_eq!(reading, json!(old_reading.selected));
         let mut words = vec![(units[0].into(),0.05,0.2),(units[1].into(),0.4,0.55),(units[2].into(),0.63,0.9)];
-        let clause=if text.contains(','){Some(",")}else if text.contains('，'){Some("，")}else{None};
+        let recognized = match mark {
+            AsWritten => text.to_owned(),
+            AsciiComma | AsciiCommaGradual => text.replace('，', ","),
+        };
+        let clause = if recognized.contains(',') { Some(",") } else if recognized.contains('，') { Some("，") } else { None };
         if let Some(mark)=clause { words.insert(1,(mark.into(),0.22,0.28)); }
         // A pause may contain a verified standalone comma; a marked phrase never crosses it.
         let (phrase, focus_frame) = if clause.is_some() {(units[0],3000)}
@@ -1635,6 +1644,13 @@ async fn inherited_apply_opens_private_and_retained_line_in_both_pilot_languages
         // fixture above is not used as the source recording.
         let mut recorded = pcm.clone();
         recorded[5280..9120].fill(0.); // 220..380 ms, original frames
+        if mark == AsciiCommaGradual {
+            // Same words, click, rights, duration and flanks as AsciiComma. The start
+            // ramps through the three masks for 50 ms, as in the real declined clip.
+            for (i, sample) in recorded[5280..6480].iter_mut().enumerate() {
+                *sample = pcm[5280+i] * if i < 480 { 0.0224 } else { 0.015 };
+            }
+        }
         let wav = crate::audio::wavio::encode_wav(&recorded,24000,1);
         let scope = Scope {pid:pid.clone(),owner:editor.nonce,expected_revision:rev};
         let check = |view: &Value, re: u64| {
@@ -1661,9 +1677,16 @@ async fn inherited_apply_opens_private_and_retained_line_in_both_pilot_languages
                 "target_block":bid,"asset":staged["assetId"],"trim":[0,24000],"consent":true});
             let sample = call(&app,post("samples"),Body::from(sample.to_string()),StatusCode::OK).await;
             let sid = sample["sample_id"].as_str().unwrap();
-            let raw = line::fixture_review(&st,&editor,&scope,&bid,&profile,sid,false,text,words.clone()).unwrap();
+            let raw = line::fixture_review(&st,&editor,&scope,&bid,&profile,sid,false,&recognized,words.clone()).unwrap();
             assert_eq!(raw["issues"],json!([]),"{lang}: {raw}");
             let selected = check(&raw,rev);
+            if mark == AsciiCommaGradual {
+                let denied = call(&app,post("line/recheck"),Body::from(selected.to_string()),StatusCode::UNPROCESSABLE_ENTITY).await;
+                assert_eq!(denied["error"],"source_pause_unverified");
+                assert!(editor.ticket.lock().unwrap().is_none());
+                assert_eq!(std::fs::read(&project_file).unwrap(),before);
+                continue 'cases;
+            }
             // Neither the right edge of the first word nor a frame in the
             // intervening silence cites audible evidence for this phrase.
             for rejected in [4800,7000,13200] {
@@ -1751,7 +1774,7 @@ async fn inherited_apply_opens_private_and_retained_line_in_both_pilot_languages
         // or rewrite the already verified retained plan.
         let prior = std::fs::read(&project_file).unwrap();
         let scope=Scope{expected_revision:latest.1,..scope};
-        let fresh=line::fixture_review(&st,&editor,&scope,&bid,&profile,&retained_id,true,text,words).unwrap();
+        let fresh=line::fixture_review(&st,&editor,&scope,&bid,&profile,&retained_id,true,&recognized,words).unwrap();
         let rechecked=call(&app,post("line/recheck"),Body::from(check(&fresh,scope.expected_revision).to_string()),StatusCode::OK).await;
         let mut req=meta(scope.expected_revision);
         req["review"]=rechecked["id"].clone();

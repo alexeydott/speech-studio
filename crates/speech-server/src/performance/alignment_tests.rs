@@ -8,10 +8,11 @@ fn recorded_pause_matches_standalone_clause_mark_in_both_readings_only() {
     for (lang, text, words, mark) in [
         ("ru", "Слушай, Андрей.", ["Слушай", "Андрей"], ","),
         ("zh", "一样，如果。", ["一样", "如果"], "，"),
+        ("zh", "一样,如果。", ["一样", "如果"], ","),
     ] {
         let p = Projection::from_prepared(text, &opts(lang, &[]), text, text).unwrap();
         let after = words[0].chars().count() as u32;
-        for probe in [mark, if lang == "ru" { ";" } else { "、" }, "!", "…", "-"] {
+        for probe in [",", "，", ";", "；", "、", "!", "…", "-", "，，"] {
             let asr = vec![
                 (words[0].into(), 0.03, 0.2),
                 (probe.into(), 0.22, 0.28),
@@ -20,13 +21,32 @@ fn recorded_pause_matches_standalone_clause_mark_in_both_readings_only() {
             let c = line::compare(&p, &asr, Some([0., 0.7]), Some([0., 0.7])).unwrap();
             assert_eq!(
                 c.pause_word_frames(&p, &asr, after, 16000).is_some(),
-                probe == mark
+                probe == mark || (lang == "zh" && matches!(probe, "," | "，")),
+                "{lang} expected {mark:?}; recognized {probe:?}"
             );
             assert!(
                 c.observe_punctuation_words(after).is_none(),
                 "compound observations stay strict"
             );
         }
+    }
+}
+
+#[test]
+fn chinese_recognizer_comma_width_does_not_override_a_different_prepared_surface() {
+    let text = "一样，如果。";
+    let entries = [entry("，", ",")];
+    let p = prepare(text, &opts("zh", &entries), PLAIN, |s| Ok(s.into())).unwrap();
+    assert_eq!(p.pronounced, "一样,如果。");
+    for mark in [",", "，"] {
+        let rows = [
+            ("一样".into(), 0.03, 0.2),
+            (mark.into(), 0.22, 0.28),
+            ("如果".into(), 0.4, 0.6),
+        ];
+        let c = line::compare(&p, &rows, Some([0., 0.7]), Some([0., 0.7])).unwrap();
+        assert!(c.exact());
+        assert!(c.pause_word_frames(&p, &rows, 2, 16000).is_none());
     }
 }
 

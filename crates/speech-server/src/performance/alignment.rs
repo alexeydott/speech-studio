@@ -29,6 +29,8 @@ pub struct Projection {
     pub engine: String,
     pub map: RangeMap,
     boundaries: Vec<bool>,
+    // Only a confirmed Chinese reading permits the recognizer's comma-width variant.
+    zh_clause_comma: bool,
     protected_pause_seams: Vec<u32>,
     prepared_pause_seams: [Vec<u32>; 3],
     pub(crate) protected_compounds: Vec<ProtectedCompound>,
@@ -425,8 +427,8 @@ pub fn prepare(
 ) -> Result<Projection, String> {
     let (mut d, sn) = draft(source, opts);
     let normalized = d.prepared.text.clone();
-    let ru = language(opts) == "ru";
-    if ru {
+    let lang = language(opts);
+    if lang == "ru" {
         d.prepared.text = annotate(&normalized)?;
     }
 
@@ -437,7 +439,7 @@ pub fn prepare(
         &p.text,
         &p.engine_text,
         sn.map_err(|e| format!("normalization: {e:?}"))?,
-        ru,
+        lang,
     )
     .map_err(|e| format!("reading projection: {e:?}"))
 }
@@ -456,7 +458,7 @@ impl Projection {
             pronounced,
             engine,
             sn?,
-            language(opts) == "ru",
+            language(opts),
         )
     }
 
@@ -466,8 +468,9 @@ impl Projection {
         u: &str,
         e: &str,
         sn: TextMap,
-        ru: bool,
+        lang: &str,
     ) -> Result<Self, Status> {
+        let ru = lang == "ru";
         sn.check(source, n)?;
         let nu = pronunciation(n, u, ru)?;
         let ue = adaptation(u, e, ru)?;
@@ -497,6 +500,7 @@ impl Projection {
                 ue,
             },
             boundaries,
+            zh_clause_comma: lang == "zh",
             protected_pause_seams,
             prepared_pause_seams,
             protected_compounds,
