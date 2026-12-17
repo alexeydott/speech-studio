@@ -300,6 +300,7 @@ impl ArchiveStores {
         self.with_read_scope(|scope| scope.project(pid))
     }
 
+    #[cfg(test)]
     pub(crate) fn voice_visibility(&self, name: &str) -> io::Result<ImportVisibility> {
         self.with_read_scope(|scope| scope.voice(name))
     }

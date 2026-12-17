@@ -322,6 +322,7 @@ pub(super) fn edit_transcript(dir: &Path, name: &str, text: &str) -> Result<Voic
 
 /// Транскрипт рефа: пустой текст убирает файл (движок клонирует без текста рефа) вместе с `.lab` войспака, который
 /// иначе вернул бы старый текст.
+#[cfg(test)]
 pub fn write_transcript(dir: &Path, name: &str, text: &str) -> Result<(), String> {
     let writer = Writer::lock(dir)?;
     writer.require(name)?;
@@ -946,6 +947,7 @@ pub(super) fn read_original_words(dir: &Path, name: &str) -> Option<Vec<crate::v
     read_visible(dir, name, || raw_read_words(&dir.join(ORIGINALS), name)).ok().flatten()
 }
 
+#[cfg(test)]
 pub fn write_words(dir: &Path, name: &str, words: &[crate::voices::ref_pick::Word]) -> Result<(), String> {
     let writer = Writer::lock(dir)?;
     writer.require(name)?;

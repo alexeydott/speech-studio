@@ -242,6 +242,7 @@ impl Journal {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn recover(
         &self,
         tx: &Id,
