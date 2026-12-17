@@ -63,7 +63,18 @@
     "unavailable": "无法读取演绎模式设置。",
     "saveFailed": "无法保存演绎模式设置。"
   },
+  "actingRhythmProposal": {
+    "suggest": "建议相对停顿",
+    "hint": "根据此台词已核对的中性音轨提出建议，不会更改音频。",
+    "row": "在“{{text}}”处：{{ms}} 毫秒（基准 {{base}} 毫秒）",
+    "add": "加入草稿",
+    "style_required": "请选择测量得到的演绎风格。",
+    "baseline_required": "此台词需要具有已核对词时间戳的当前中性音轨。",
+    "wrong_language": "该风格与此台词的口语语言不同。",
+    "no_verified_boundary": "未找到可靠的目标停顿边界。"
+  },
   "actingStyleMeasure": {
+    "reuse": "在项目发生更改前，可在同一项目的其他台词中选择此草稿。",
     "rhythmUnverified": "已核对的录音不足以建立可比较的演绎风格。",
     "fullPace": "含停顿的语速",
     "noVerifiedControl": "当前引擎没有经过验证的此项节奏控制。",

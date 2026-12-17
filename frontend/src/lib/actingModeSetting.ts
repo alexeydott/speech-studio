@@ -1,4 +1,4 @@
-import { getCoded, sendCoded } from "./api";
+import { apiFetch, getCoded } from "./api";
 
 export interface ActingModeStatus {
   enabled: boolean;
@@ -9,6 +9,7 @@ export interface ActingModeStatus {
 }
 
 function appToken() {
+  if (!/^http:\/\/127\.0\.0\.1:\d+$/u.test(window.location.origin)) return undefined;
   const token = (window as Window & { __SPEECH_ACTING_SETTINGS_TOKEN__?: unknown }).__SPEECH_ACTING_SETTINGS_TOKEN__;
   return typeof token === "string" && /^[0-9a-f]{64}$/u.test(token) ? token : undefined;
 }
@@ -30,6 +31,13 @@ export const actingModeSetting = {
   async set(enabled: boolean) {
     const token = appToken();
     if (!token) throw new Error("acting mode requires the desktop");
-    return readStatus(await sendCoded<unknown>("PUT","/settings/acting",{enabled},{"X-Speech-Settings-Token":token}));
+    // This desktop credential must never follow a config override or redirect.
+    const response = await apiFetch("/settings/acting", {
+      method:"PUT", redirect:"error", credentials:"same-origin",
+      headers:{"content-type":"application/json","X-Speech-Settings-Token":token},
+      body:JSON.stringify({enabled}),
+    });
+    if (!response.ok) throw new Error("acting mode save");
+    return readStatus(await response.json());
   },
 };

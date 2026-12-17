@@ -3,7 +3,7 @@ import { ActingHelpNotes } from "./ActingHelp";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { Block } from "../../lib/speech";
-import type { ActingScope } from "../../lib/performance/editor";
+import { useMeasuredActingStyle, type ActingScope } from "../../lib/performance/editor";
 import type { StyleRevision } from "../../lib/performance/types";
 import { canPlanLine, checkLineReview, sameRevision, stylePauseClasses, verifyAudioRange,
   type AnchorEdit, type LineIssue, type LineProfile, type LineReview, type LineScope, type StyleMeasureRole, type StyleTimingAnalysis } from "../../lib/performance/lineEditor";
@@ -67,6 +67,7 @@ function LineSetup({ pid, block, scope, onCompare, onMeasuredStyle, initialProfi
 
 function LineWorkspace({ pid, block, scope, onCompare, onMeasuredStyle }: Props & {scope: ActingScope & {line: LineScope}}) {
   const line = scope.line;
+  const measuredProject = useMeasuredActingStyle(pid);
   const help = useActingHelp("line", "anchors", "retain", "losses");
   const { t } = useTranslation();
   const [capture, setCapture] = useState(false);
@@ -176,6 +177,7 @@ function LineWorkspace({ pid, block, scope, onCompare, onMeasuredStyle }: Props 
       setTimingStyle(undefined);
     } else {
       setTimingStyle({analysis: result.analysis,style: result.style});
+      measuredProject?.set?.(result.style);
       setNeutralReview(undefined);
     }
     setSameSpeaker(false);
@@ -224,7 +226,7 @@ function LineWorkspace({ pid, block, scope, onCompare, onMeasuredStyle }: Props 
     }}>{capture ? t("common.cancel") : t("actingCapture.line")}</button>}
     {capture && <SampleCapture driver={line.capture} scopeKey={scope.key + ":line"} personOnly={scope.personOnly} reading={line.reading.reading}
       fixedSampleLang={line.live?.sampleLang} allowProject={line.live?.canRetain}
-      take={block.active ? { block: block.id, take: block.active } : undefined} onConfirmed={storage => { setCapture(false); setReady(true); setProjectConsent(storage === "project"); setSessionRecording(storage === "session"); }} />}
+      take={block.active ? { block: block.id, take: block.active } : undefined} onConfirmed={storage => { measuredProject?.set?.(); setCapture(false); setReady(true); setProjectConsent(storage === "project"); setSessionRecording(storage === "session"); }} />}
     {controls(<>
       {ready && !review && <button {...help.control("line")} type="button" className={reviewButton} onClick={() => void run(analyze)}>{t("actingLine.align")}</button>}
       {review && <>
@@ -287,6 +289,7 @@ function LineWorkspace({ pid, block, scope, onCompare, onMeasuredStyle }: Props 
             disabled={!neutralReview || neutralReview === review.id || !sameSpeaker || !language || !pronunciation}
             onClick={e => { if (byPerson(e)) void run(signal => measureStyle("demonstrated",signal)); }}>{t("actingStyleMeasure.measure")}</button>
           {timingStyle && <div role="status">
+            <p>{t("actingStyleMeasure.reuse")}</p>
             <p>{t("actingStyleMeasure.ready",{ active: Math.round(timingStyle.analysis.activePaceRatio * 100), full: Math.round(timingStyle.analysis.fullPaceRatio * 100) })}</p>
             {stylePauseClasses.map(kind => { const value = timingStyle.analysis.pauseClasses[kind]; return value && <p key={kind}>
               {t("actingStyleMeasure.pauseClass",{ kind: t(`actingStyleMeasure.${kind}`), quiet: value.withAcousticQuiet, total: value.observedBoundaries })}

@@ -7,7 +7,7 @@ import { named } from "../../lib/a11y";
 import { useEscapeLayer } from "../../lib/escape";
 import { useEngines } from "../../lib/engines";
 import type { Block } from "../../lib/speech";
-import { useActing, type AuditionPair } from "../../lib/performance/editor";
+import { useActing, useMeasuredActingStyle, type AuditionPair } from "../../lib/performance/editor";
 import type { ProposalDestination } from "../../lib/performance/proposals";
 import ReadingEditor from "../performance/ReadingEditor";
 import LineReviewEditor from "../performance/LineReviewEditor";
@@ -37,7 +37,9 @@ export default function DeliveryDialog({ initialActingPane, actingLeaseNotice, p
   const [direction, setDirection] = useState(start.block?.direction ?? "");
   const [fx, setFx] = useState(start.block?.fx ?? "");
   const [measuredDraft, setMeasuredDraft] = useState<{ scope: string; style: StyleRevision }>();
-  const timingStyle = scope && measuredDraft?.scope === scope.key ? measuredDraft.style : undefined;
+  const activeDraft = useMeasuredActingStyle(pid)?.style;
+  const timingStyle = scope && measuredDraft?.scope === scope.key && activeDraft &&
+    activeDraft.id === measuredDraft.style.id && activeDraft.rev === measuredDraft.style.rev ? measuredDraft.style : undefined;
   const input = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => { input.current?.setSelectionRange(0, 0); }, []);
   const caps = useEngines()?.find((e) => e.id === start.engine);

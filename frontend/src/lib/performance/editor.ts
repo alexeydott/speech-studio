@@ -64,11 +64,21 @@ export interface ActingScope {
   capture?: CaptureDriver;
   line?: LineScope;
   openLine?(profile: LineProfile, signal: AbortSignal): Promise<LineScope>;
+  proposeRhythmPauses?(styleRev: string, signal: AbortSignal): Promise<RhythmPauseResult>;
   analyze(signal: AbortSignal): Promise<StyleRevision>;
   preview(edit: StyleEdit, signal: AbortSignal, pair?: true, instructionLanguage?: "ru", reference?: ReferenceReview): Promise<StylePreview>;
   apply(planId: string, acceptedLosses: string[], signal: AbortSignal): Promise<void>;
   audition(planId: string, acceptedLosses: string[], signal: AbortSignal): Promise<number | AuditionPair>;
 }
+
+export interface RhythmPauseSuggestion {
+  after: number;
+  ms: number;
+  kind: "clause" | "sentence";
+  baselineMs: number;
+}
+export type RhythmPauseResult = {status:"ready";suggestions:RhythmPauseSuggestion[]} |
+  {status:"unavailable";suggestions:[];reason:"style_required"|"baseline_required"|"wrong_language"|"no_verified_boundary"};
 
 export interface ScenePreview {
   plan_id: string;
@@ -99,7 +109,15 @@ export interface SceneActions {
   undo(receipt: string): Promise<void>;
 }
 
-export const ActingContext = createContext<{ pid: string; blocks: ReadonlyMap<string, ActingScope>; scenes?: SceneActions; batch?: BatchActions; proposals?: ProposalActions } | null>(null);
+export const ActingContext = createContext<{
+  pid: string; blocks: ReadonlyMap<string, ActingScope>; scenes?: SceneActions; batch?: BatchActions; proposals?: ProposalActions;
+  measuredStyle?: StyleRevision; setMeasuredStyle?: (style?: StyleRevision) => void;
+} | null>(null);
+
+export function useMeasuredActingStyle(pid: string) {
+  const editor = useContext(ActingContext);
+  return editor?.pid === pid ? { style: editor.measuredStyle, set: editor.setMeasuredStyle } : undefined;
+}
 
 export function useActing(pid: string, blockId: string) {
   const editor = useContext(ActingContext);

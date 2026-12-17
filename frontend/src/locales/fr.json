@@ -63,7 +63,18 @@
     "unavailable": "Impossible de lire le réglage du mode de jeu.",
     "saveFailed": "Impossible d’enregistrer le réglage du mode de jeu."
   },
+  "actingRhythmProposal": {
+    "suggest": "Suggérer des pauses relatives",
+    "hint": "Suggestions basées sur une prise neutre vérifiée de cette réplique. Elles ne modifient pas l’audio.",
+    "row": "À « {{text}} » : {{ms}} ms (base {{base}} ms)",
+    "add": "Ajouter au brouillon",
+    "style_required": "Sélectionnez un profil de jeu mesuré.",
+    "baseline_required": "Cette réplique nécessite une prise neutre actuelle avec des temps de mots vérifiés.",
+    "wrong_language": "Le profil et cette réplique utilisent des langues parlées différentes.",
+    "no_verified_boundary": "Aucune limite fiable pour une pause n’a été trouvée."
+  },
   "actingStyleMeasure": {
+    "reuse": "Vous pouvez choisir ce brouillon sur une autre réplique du même projet tant que celui-ci n’a pas changé.",
     "rhythmUnverified": "Les enregistrements vérifiés ne permettent pas d’établir un profil comparable.",
     "fullPace": "Débit avec pauses",
     "noVerifiedControl": "Le moteur n’a pas de commande vérifiée pour ce paramètre rythmique.",

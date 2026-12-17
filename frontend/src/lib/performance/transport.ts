@@ -6,7 +6,7 @@ import { followJob } from "../followJob";
 import i18n from "../i18n";
 import { proposalFrom, type ProposalActions } from "./proposals";
 import { actingError } from "./errors";
-import type { ActingScope, AuditionPair, SceneActions, SceneCue, ScenePreview, StyleEdit, StylePreview, TakeEvidence, StyleUndoReceipt } from "./editor";
+import type { ActingScope, AuditionPair, RhythmPauseResult, SceneActions, SceneCue, ScenePreview, StyleEdit, StylePreview, TakeEvidence, StyleUndoReceipt } from "./editor";
 import type { CaptureDriver } from "../../components/performance/SampleCapture";
 import { checkLineStyleMeasurement, sameRevision, type LineReading, type LineReview, type LineScope, type LineStyleMeasurement, type PrivateLinePlan } from "./lineEditor";
 import { exactBatchSelection, MAX_BATCH_BLOCKS, type BatchActions, type BatchPreview, type BatchStatus } from "./batch";
@@ -345,6 +345,19 @@ export const actingTransport: ActingTransport = {
         signal.throwIfAborted();
         if (!audio.size || audio.size > MAX_REFERENCE_BYTES) throw fail();
         return {...witness,audio};
+      } : undefined,
+      proposeRhythmPauses: lineEnabled ? async (style_rev,signal) => {
+        guard(); signal.throwIfAborted();
+        const result = await send<RhythmPauseResult>("/line/rhythm-proposals",{block,style_rev},signal);
+        if (!result || !Array.isArray(result.suggestions) || result.suggestions.length > 64) throw fail();
+        if (result.status === "unavailable") {
+          if (result.suggestions.length || !["style_required","baseline_required","wrong_language","no_verified_boundary"].includes(result.reason)) throw fail();
+        } else if (result.status !== "ready" || !result.suggestions.length || result.suggestions.some((p,i,list) =>
+          !p || !Number.isSafeInteger(p.after) || p.after < 1 || (i > 0 && list[i - 1].after >= p.after) ||
+          !Number.isSafeInteger(p.ms) || p.ms < 1 || p.ms > 2000 || !Number.isFinite(p.baselineMs) ||
+          p.baselineMs <= 0 || (p.kind !== "clause" && p.kind !== "sentence"))) throw fail();
+        guard(); signal.throwIfAborted();
+        return result;
       } : undefined,
       capture: driver(id => { sample = id; }),
       openLine: lineEnabled ? async (profile, signal): Promise<LineScope> => {

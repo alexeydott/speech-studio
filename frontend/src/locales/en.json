@@ -63,7 +63,18 @@
     "unavailable": "Could not read the acting-mode setting.",
     "saveFailed": "Could not save the acting-mode setting."
   },
+  "actingRhythmProposal": {
+    "suggest": "Suggest relative pauses",
+    "hint": "Approximate suggestions from the checked neutral take of this line. They do not change the audio.",
+    "row": "At “{{text}}”: {{ms}} ms (baseline {{base}} ms)",
+    "add": "Add to the draft",
+    "style_required": "Select a measured delivery profile.",
+    "baseline_required": "This line needs a current neutral take with checked word timings.",
+    "wrong_language": "The profile and this line use different spoken languages.",
+    "no_verified_boundary": "No reliable target pause boundary was found."
+  },
   "actingStyleMeasure": {
+    "reuse": "You can now choose this draft on another line in the same project before the project changes.",
     "rhythmUnverified": "The reviewed recordings do not establish a comparable delivery profile.",
     "fullPace": "Pace with pauses",
     "noVerifiedControl": "The engine has no verified control for this rhythm measure.",

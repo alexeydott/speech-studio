@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ContextType } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ContextType } from "react";
 import { errorText } from "../voices";
 import i18n from "../i18n";
 import type { SpeechProject } from "../speech";
 import type { ActingContext, StyleUndoReceipt } from "./editor";
+import type { StyleRevision } from "./types";
 import { ActingLeaseExpired, actingTransport, type ActingTransport, type Session } from "./transport";
 
 type Inputs = {
@@ -18,6 +19,7 @@ export function useActingSession({ pid, project, revision, disabled, isPending, 
   const [editor, setEditor] = useState(() => crypto.randomUUID());
   const [read, setRead] = useState<{ project: SpeechProject; session: Session; value: EditorContext }>();
   const [notice, setNotice] = useState<StyleNotice>();
+  const [measured,setMeasured] = useState<{session: Session; style: StyleRevision}>();
   const [undoError, setUndoError] = useState<{pid: string; message: string}>();
   const pendingReceipt = useRef<StyleNotice | undefined>(undefined);
   const [error, setError] = useState("");
@@ -141,5 +143,18 @@ export function useActingSession({ pid, project, revision, disabled, isPending, 
     setExpired(undefined);
     setEditor(crypto.randomUUID());
   };
-  return { value, error, styleUndo, expired, canReset: !!expired && !disabled, reset };
+  const ownScope = read?.session;
+  const matchingDraft = measured && ownScope && measured.session.pid === ownScope.pid &&
+    measured.session.nonce === ownScope.nonce && measured.session.editor === ownScope.editor &&
+    measured.session.revision === ownScope.revision ? measured.style : undefined;
+  const context = useMemo(() => value && ownScope ? {
+    ...value, measuredStyle: matchingDraft,
+    setMeasuredStyle: (style?: StyleRevision) => {
+      const live = lease.current;
+      if (callbacks.current.isPending() || live?.pid !== ownScope.pid || live?.nonce !== ownScope.nonce ||
+          live?.editor !== ownScope.editor || live?.revision !== ownScope.revision) return;
+      setMeasured(style ? {session: ownScope,style} : undefined);
+    },
+  } : null, [value,ownScope,matchingDraft]);
+  return { value: context, error, styleUndo, expired, canReset: !!expired && !disabled, reset };
 }

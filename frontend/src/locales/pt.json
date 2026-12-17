@@ -63,7 +63,18 @@
     "unavailable": "Não foi possível ler a configuração do modo de interpretação.",
     "saveFailed": "Não foi possível guardar a configuração do modo de interpretação."
   },
+  "actingRhythmProposal": {
+    "suggest": "Sugerir pausas relativas",
+    "hint": "Sugestões a partir de uma gravação neutra verificada desta fala. Elas não alteram o áudio.",
+    "row": "Em «{{text}}»: {{ms}} ms (base {{base}} ms)",
+    "add": "Adicionar ao rascunho",
+    "style_required": "Selecione um perfil de interpretação medido.",
+    "baseline_required": "Esta fala precisa de uma gravação neutra atual com os tempos de palavras verificados.",
+    "wrong_language": "O perfil e a fala utilizam línguas diferentes.",
+    "no_verified_boundary": "Não foi encontrado um limite de pausa fiável."
+  },
   "actingStyleMeasure": {
+    "reuse": "Pode selecionar este rascunho noutra fala do mesmo projeto enquanto este não for alterado.",
     "rhythmUnverified": "As gravações verificadas não estabelecem um perfil comparável.",
     "fullPace": "Ritmo com pausas",
     "noVerifiedControl": "O motor não tem um controlo verificado para este parâmetro rítmico.",

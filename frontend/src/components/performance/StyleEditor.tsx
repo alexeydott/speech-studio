@@ -6,7 +6,7 @@ import { styleAxis, styleDetail, styleError } from "../../lib/performance/styleL
 import { ActingHelpNotes } from "./ActingHelp";
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
-import type { ActingScope, AuditionPair, StyleEdit, StylePreview } from "../../lib/performance/editor";
+import { useMeasuredActingStyle, type ActingScope, type AuditionPair, type RhythmPauseResult, type StyleEdit, type StylePreview } from "../../lib/performance/editor";
 import type { Source, StyleRevision } from "../../lib/performance/types";
 import { fromSelection } from "../../lib/performance/ranges";
 import { errorText } from "../../lib/voices";
@@ -55,6 +55,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
   const help = useActingHelp("style", "source", "losses");
   const { t } = useTranslation();
   const b = scope.binding;
+  const measuredProject = useMeasuredActingStyle(pid);
   // Delivery selects from the original. Even matching words/offsets cannot prove
   // a focus or pause was selected in the edition the server actually validates.
   const reading = b?.reading;
@@ -77,6 +78,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
   const [proofAudio, setProofAudio] = useState<{key:string;mode:ReferenceMode;voice:ReferenceWitness;url:string}>();
   const proofURL = useRef<string | undefined>(undefined);
   const [preview, setPreview] = useState<StylePreview>();
+  const [rhythm, setRhythm] = useState<{ styleRev: string; result: RhythmPauseResult }>();
   const [accepted, setAccepted] = useState(false);
   const [confirmedRussianIntent, confirmRussianIntent] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -89,8 +91,9 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
     if (proofURL.current) URL.revokeObjectURL(proofURL.current);
     proofURL.current = undefined;
   }, []);
-  const styles = scope.styles.filter(s => s.purpose === "style" && (!measured || revision(s) !== revision(measured)));
-  if (measured) styles.push(measured);
+  const drafts = [measured,measuredProject?.style].filter((s): s is StyleRevision => !!s);
+  const styles = Array.from(new Map([...scope.styles, ...drafts]
+    .filter(s => s.purpose === "style").map(s => [revision(s),s])).values());
   const selected = styles.find(s => revision(s) === edit.styleRev);
   const character = edit.target === "character";
   const resettingRole = character && edit.mode === "inherit";
@@ -132,6 +135,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
   const canProceed = (!plan?.losses.length || accepted) && !rendered?.snapshot.transition.unavailable;
   const change = (patch: Partial<StyleEdit>) => {
     setPreview(undefined);
+    if (Object.hasOwn(patch,"styleRev") || Object.hasOwn(patch,"mode") || Object.hasOwn(patch,"target")) setRhythm(undefined);
     setAccepted(false);
     setError("");
     confirmRussianIntent(false);
@@ -148,6 +152,22 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
       else change({ focus: [...edit.focus ?? [], f] });
     } catch { setError(t("styleEditor.selection")); }
   };
+  async function loadRhythm() {
+    if (!scope.proposeRhythmPauses || !edit.styleRev || active.current || alternateReading || character || edit.mode === "off") return;
+    const styleRev = edit.styleRev;
+    const op = new AbortController();
+    active.current = op;
+    setBusy(true); setError(""); setRhythm(undefined);
+    try {
+      const result = await scope.proposeRhythmPauses(styleRev,op.signal);
+      if (!op.signal.aborted) setRhythm({styleRev,result});
+    } catch (e) {
+      if (!op.signal.aborted) setError(errorText(e));
+    } finally {
+      if (active.current === op) { active.current = null; if (!op.signal.aborted) setBusy(false); }
+    }
+  }
+
   async function loadReference() {
     if (!scope.reviewReference || !eligibleReference || !referenceKey || referenceMode === "auto" || active.current) return;
     const op = new AbortController();
@@ -182,6 +202,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
     setError("");
     try {
       if (action === "analyze") {
+        measuredProject?.set?.();
         const s = await scope.analyze(op.signal);
         if (op.signal.aborted) return;
         if (s.purpose !== "style" || !Object.values(s.features).some(f => f.origin === "measured")) {
@@ -247,7 +268,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
     }}>{capture ? t("common.cancel") : t("actingCapture.style")}</button>}
     {capture && scope.capture && <SampleCapture personOnly={scope.personOnly} driver={scope.capture} scopeKey={scope.key}
       take={block.active ? { block: block.id, take: block.active } : undefined}
-      onConfirmed={() => { setSample(true); setCapture(false); }} />}
+      onConfirmed={() => { measuredProject?.set?.(); setSample(true); setCapture(false); }} />}
     <fieldset disabled={busy || capture} className="grid gap-2">
       {sample && <button {...help.control("style")} type="button" className={control} onClick={() => void run("analyze")}>{t("styleEditor.analyze")}</button>}
       <label><input {...help.control("style")} type="checkbox" checked={character} onChange={e => {
@@ -307,6 +328,25 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
             disabled={alternateReading} onChange={e => setMs(Number(e.target.value))} /></label>
           <button {...help.control("style")} type="button" className={control} disabled={alternateReading || !Number.isInteger(ms) || ms < 1 || ms > 10000} onClick={() => mark(true)}>{t("styleEditor.after")}</button>
         </div>
+        {!alternateReading && scope.proposeRhythmPauses && selected?.analyzerVersion === "acting-relative-rhythm-v1" && <section className="space-y-1 rounded border p-2">
+          <p>{t("actingRhythmProposal.hint")}</p>
+          <button {...help.control("style")} {...PERSON_ONLY} type="button" className={control} onClick={e => { if (byPerson(e)) void loadRhythm(); }}>
+            {t("actingRhythmProposal.suggest")}
+          </button>
+          {rhythm && rhythm.styleRev === edit.styleRev && rhythm.result.status === "unavailable" && <p role="status">{t(`actingRhythmProposal.${rhythm.result.reason}`)}</p>}
+          {rhythm && rhythm.styleRev === edit.styleRev && rhythm.result.status === "ready" && rhythm.result.suggestions.map(p => {
+            const text = Array.from(block.text);
+            if (p.after >= text.length) return null;
+            const detail = t("actingRhythmProposal.row",{text: text.slice(Math.max(0,p.after - 18),p.after).join(""),ms:p.ms,base:Math.round(p.baselineMs)});
+            return <div key={p.after} className="flex flex-wrap items-center gap-2">
+              <span>{detail}</span>
+              <button {...help.control("style")} {...PERSON_ONLY} type="button" className={control} disabled={edit.pauses?.some(x => x.after === p.after)}
+                onClick={e => { if (byPerson(e) && !edit.pauses?.some(x => x.after === p.after)) {
+                  change({ pauses:[...edit.pauses ?? [],{after:p.after,ms:p.ms}].sort((a,b) => a.after - b.after) });
+                } }}>{t("actingRhythmProposal.add")}</button>
+            </div>;
+          })}
+        </section>}
         {edit.focus?.map((f,i) => alternateReading
           ? <span key={i}>{f.expected} [{f.from}, {f.to})</span>
           : <button {...help.control("style")} type="button" key={i} className={control} onClick={() => change({ focus: edit.focus?.filter((_,j) => i !== j) })}>{f.expected} [{f.from}, {f.to}) ×</button>)}
