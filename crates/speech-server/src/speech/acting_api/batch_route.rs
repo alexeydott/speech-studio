@@ -396,17 +396,22 @@ mod tests {
         ] {
             let (_dir, st, pid, prepared, _) = engine::tests::similarity_fixture(preset, false, true);
             let mut p = storage::load(&st.workspace, &pid).unwrap();
-            p.performance.as_mut().unwrap().bindings = Some(vec![prepared.binding().clone()]);
-            storage::save(&st.workspace, &pid, &p).unwrap();
-            let chapter = &p.chapters[0].id;
+            let chapter = p.chapters[0].id.clone();
             let bid = prepared.plan.snapshot.block_id.clone();
+            p.performance.as_mut().unwrap().bindings = Some(vec![prepared.binding().clone()]);
+            p.performance.as_mut().unwrap().scenes = Some(vec![serde_json::from_value(json!({
+                "id":"scene","chapter":chapter,"firstBlock":bid,"lastBlock":bid,
+                "participants":["a"],"addressees":[],
+                "intent":"speak","changes":[],"tempoMarks":[],"transitions":[],"reset":true,"origin":"user"
+            })).unwrap()]);
+            storage::save(&st.workspace, &pid, &p).unwrap();
             let e = Arc::new(Editor::new(Capture::new(), true));
             let s = Scope {
                 pid: pid.clone(),
                 owner: e.nonce,
                 expected_revision: storage::load_with_revision(&st.workspace, &pid).unwrap().1,
             };
-            let (view, tickets) = inspect(&st, &e, &s, chapter, &[bid.clone()], None).unwrap();
+            let (view, tickets) = inspect(&st, &e, &s, &chapter, &[bid.clone()], None).unwrap();
             assert!(tickets.is_empty());
             assert_eq!(json!(view.rows[0].outcome), json!({"status":"blocked","reason":expected}));
             if !preset {
