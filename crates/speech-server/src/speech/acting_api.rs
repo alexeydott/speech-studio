@@ -620,6 +620,14 @@ async fn command(
     rt.sessions.claim(&s.pid, &op, id, &e)?;
     let digest = blake3::hash(&serde_json::to_vec(&v).map_err(|_| Error::Invalid)?);
     if let Some(r) = e.replay.begin(&op, id, digest)? {
+        if op == "line/recheck" {
+            // Reconstruct only the still-current checked view; replay is not
+            // authority to hear a superseded recording or retrieve its words.
+            let request = json!({"block":v["block"],"review":r["review"]});
+            let view =
+                blocking(move || dispatch(&st, &rt, &e, &s, "line/result", &request, &h)).await?;
+            return Ok(Json(view).into_response());
+        }
         return Ok(Json(r).into_response());
     }
     let editor = e.clone();

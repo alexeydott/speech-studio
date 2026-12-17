@@ -1016,10 +1016,33 @@ mod tests {
         let checked = dispatch(&st, &editor, &s, "line/recheck", &correction).unwrap();
         assert_eq!(checked["transcript"], edited);
         assert_eq!(checked["timings"], view["timings"]);
+        let op = "line/recheck";
+        let request_id = Uuid::new_v4();
+        let hash = blake3::hash(&serde_json::to_vec(&correction).unwrap());
+        assert!(editor.replay.begin(op, request_id, hash).unwrap().is_none());
+        editor
+            .replay
+            .finish(op.into(), request_id, Ok(checked.clone()))
+            .unwrap();
+        let receipt = editor.replay.begin(op, request_id, hash).unwrap().unwrap();
+        assert_eq!(receipt, json!({"review":checked["id"]}));
+        let replay = json!({"block":bid,"review":receipt["review"]});
+        assert_eq!(
+            dispatch(&st, &editor, &s, "line/result", &replay).unwrap(),
+            checked
+        );
+        assert!(editor
+            .replay
+            .begin(op, request_id, blake3::hash(b"forged"))
+            .is_err());
         assert!(!authority.load(Ordering::Acquire));
         correction["anchors"] = anchors;
         correction["review"] = checked["id"].clone();
         let next = dispatch(&st, &editor, &s, "line/recheck", &correction).unwrap();
+        assert!(matches!(
+            dispatch(&st, &editor, &s, "line/result", &replay),
+            Err(Error::Conflict)
+        ));
         assert!(!authority.load(Ordering::Acquire));
         assert!(dispatch(&st, &editor, &s, "line/retain", &body).is_err());
         body["review"] = next["id"].clone();

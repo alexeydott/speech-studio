@@ -186,8 +186,12 @@ impl Replay {
     }
     pub fn finish(&self, op: String, id: Uuid, v: Result<Value, Error>) -> Result<Value, Error> {
         let mut all = self.0.lock().map_err(|_| Error::Busy)?;
+        let recheck = op == "line/recheck";
         let (_, r) = all.get_mut(&(op, id)).ok_or(Error::Conflict)?;
-        *r = Some(v.clone());
+        *r = Some(match &v {
+            Ok(view) if recheck => Ok(json!({"review":view["id"]})),
+            _ => v.clone(),
+        });
         v
     }
 }
@@ -255,6 +259,22 @@ mod tests {
         assert!(s.claim("project", "candidate", id, &b).is_err());
         assert!(s.claim("project", "apply", id, &b).is_ok());
     }
+    #[test]
+    fn line_recheck_replays_only_an_opaque_current_view_key() {
+        let r = Replay::default();
+        let id = Uuid::new_v4();
+        let digest = blake3::hash(b"private");
+        let op = "line/recheck";
+        assert!(r.begin(op, id, digest).unwrap().is_none());
+        let view = json!({"id":"receipt","transcript":"private","timings":[{"id":"private"}]});
+        assert_eq!(r.finish(op.into(), id, Ok(view.clone())).unwrap(), view);
+        assert_eq!(
+            r.begin(op, id, digest).unwrap(),
+            Some(json!({"review":"receipt"}))
+        );
+        assert!(r.begin(op, id, blake3::hash(b"changed")).is_err());
+    }
+
     #[test]
     fn replay_does_not_execute_twice_or_let_other_payloads_claim_the_result() {
         let r = Replay::default();

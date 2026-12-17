@@ -686,6 +686,8 @@ not implied; these trials do not enable automatic adoption.
    Clear previous confirmations and review the replacement ID. Other edits require a new
    recording or independent realignment (transcription_requires_recheck), not a checkbox.
    Reopening never changes the stored transcript and always checks fresh ASR evidence.
+   Recheck retries hold only an opaque receipt, not transcript or timing payloads. The
+   same request returns the current checked view, or 409 once the review is superseded.
 5. /line/retain takes block, review, language:true, pronunciation:true and confirmed:true.
    This is a separate project edit, only for a project-consented source. The returned revision
    invalidates the old review. Reopen the retained source and check it again before preview.
