@@ -1,6 +1,5 @@
-import { memo, useEffect, useState, type ReactNode } from "react";
-import { useSortable } from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
+import { memo, useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import type { DragNeighborhood } from "./dragNeighborhood";
 import { guessRow, learnRow, rowId, SCROLLER } from "./blockRows";
 
 /** How far past the screen's edge a row is still drawn, so scrolling meets rows already there. */
@@ -31,10 +30,15 @@ function watch(element: Element, seen: Seen): () => void {
 
 /** A block's place in a long project: the row itself while it is near the screen or in use (`keep`), an empty row of
  * the same height and id otherwise, so a book of thousands of blocks draws and redraws only what is seen. */
-export default function LazyBlock({ id, chars, keep, label, children }: { id: string; chars: number; keep: boolean; label: string; children: () => ReactNode }) {
+export default function LazyBlock({ id, chars, keep, label, children, drag }: {
+  id: string; chars: number; keep: boolean; label: string; children: () => ReactNode; drag: DragNeighborhood;
+}) {
   const [near, setNear] = useState(false);
   const [height, setHeight] = useState(0);
-  const shown = near || keep;
+  const subscribe = useCallback((changed: () => void) => drag.subscribe(id, changed), [drag, id]);
+  const snapshot = useCallback(() => drag.has(id), [drag, id]);
+  const dragKept = useSyncExternalStore(subscribe, snapshot);
+  const shown = near || keep || dragKept;
   useEffect(() => {
     const el = document.getElementById(rowId(id));
     if (!el) return;
@@ -54,8 +58,9 @@ export default function LazyBlock({ id, chars, keep, label, children }: { id: st
   return <Place id={id} label={label} height={height || guessRow(chars)} />;
 }
 
-/** The empty row: it still takes part in reordering, so a block dragged past it knows where it is. */
+/** Stable geometry/anchor, not a drop target while outside the rendered area.
+ * A real row registers with dnd-kit when near or pinned by the active drag.
+ */
 const Place = memo(function Place({ id, label, height }: { id: string; label: string; height: number }) {
-  const { setNodeRef, transform, transition } = useSortable({ id });
-  return <li id={rowId(id)} ref={setNodeRef} aria-label={label} style={{ height, transform: CSS.Transform.toString(transform), transition }} />;
+  return <li id={rowId(id)} aria-label={label} style={{ height }} />;
 });

@@ -50,6 +50,7 @@ import LazyBlock from "./LazyBlock";
 /** Where the settings mend what keeps voicing from starting, by the studio's code for it. */
 const NOT_READY_SETTINGS: Record<string, string> = { no_key: "cloud:key", model_missing: "models", no_device: "models" };
 import { LAZY_FROM, showBlockRow } from "./blockRows";
+import { createDragNeighborhood, dragNeighborhood } from "./dragNeighborhood";
 import { playableOrder, timelineOf, pauseAfter, pausePosition, seekProject } from "../../lib/transportTimeline";
 import { runCovers } from "../../lib/synthRun";
 import { playbackModel, stepTarget } from "../../lib/playbackSession";
@@ -657,7 +658,16 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     () => visibleBlocks(blocks, (b) => project?.status?.[b.id]?.state ?? "pending", shownState, shownReview, filterQuery, keptIds),
     [blocks, project, shownState, shownReview, filterQuery, keptIds],
   );
-  const shownIds = useMemo(() => new Set(shownBlocks.map((b) => b.id)), [shownBlocks]);
+  const shownOrder = useMemo(() => shownBlocks.map((b) => b.id), [shownBlocks]);
+  const shownIndex = useMemo(() => new Map(shownOrder.map((id, at) => [id, at])), [shownOrder]);
+  const shownIds = useMemo(() => new Set(shownOrder), [shownOrder]);
+  const [dragRows] = useState(createDragNeighborhood);
+  const keepDragRows = (active: UniqueIdentifier, over?: UniqueIdentifier) => {
+    if (blocks.length >= LAZY_FROM) {
+      dragRows.set(dragNeighborhood(shownOrder, String(active), over === undefined ? null : String(over), shownIndex));
+    }
+  };
+  const releaseDragRows = () => dragRows.set(new Set());
   // A jump asked for from outside the list — the search bar, the quality report, the timeline, another window — must
   // reach a block the filter hides: the filters that hide it are cleared, and the row is shown once the list has it.
   const [revealNonce, setRevealNonce] = useState(0);
@@ -1969,7 +1979,11 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
             </div>
           )}
           <datalist id="speech-speakers">{speakers.map((s) => <option key={s} value={s} />)}</datalist>
-          <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}
+          <DndContext sensors={sensors} collisionDetection={closestCenter}
+            onDragStart={({ active }) => keepDragRows(active.id)}
+            onDragOver={({ active, over }) => keepDragRows(active.id, over?.id)}
+            onDragCancel={releaseDragRows}
+            onDragEnd={(event) => { try { onDragEnd(event); } finally { releaseDragRows(); } }}
             accessibility={{ announcements, screenReaderInstructions: { draggable: t("speech.dragInstructions") } }}>
           {project.chapters.map((c) => {
             const shown = c.blocks.filter((b) => shownIds.has(b.id));
@@ -2003,7 +2017,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
                     selected={selected.includes(b.id)} selecting={selected.length > 0} open={panel === b.id} side={wide ? side : null} a={actions(b)}
                     found={found.re} foundHere={found.current === b.id} />;
                   if (blocks.length < LAZY_FROM) return row();
-                  return <LazyBlock key={b.id} id={b.id} chars={b.text.length} keep={panel === b.id || playing === b.id || found.current === b.id || keptIds.has(b.id)} label={t("speech.blockN", { n: index + 1 })}>{row}</LazyBlock>;
+                  return <LazyBlock key={b.id} id={b.id} drag={dragRows} chars={b.text.length} keep={panel === b.id || playing === b.id || found.current === b.id || keptIds.has(b.id)} label={t("speech.blockN", { n: index + 1 })}>{row}</LazyBlock>;
                 })}
               </ol>
             </section>
