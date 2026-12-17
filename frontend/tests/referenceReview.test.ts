@@ -1,6 +1,7 @@
 import { createElement as h } from "react";
 import { createRoot } from "react-dom/client";
 import { createHash } from "node:crypto";
+import i18n from "../src/lib/i18n";
 import { afterEach, expect, it, vi } from "vitest";
 import DeliveryDialog from "../src/components/speech/DeliveryDialog";
 import { ActingContext, type ActingScope } from "../src/lib/performance/editor";
@@ -121,4 +122,12 @@ it("sends a vector review without transcript or language, and prevents saving an
   expect(result.canApply).toBe(false);
   await expect(enabled.apply("p1",[],signal)).rejects.toThrow();
   expect(send).toHaveBeenCalledOnce();
+});
+
+it("fails closed with the localized reference-text error when an in-context transcript is missing", async () => {
+  const card = reviewedReferenceCard({...voice,transcript:null},engine)!;
+  await expect(makeReferenceReview("in_context",card)).rejects.toThrow(i18n.t("voices.transcriptNone"));
+  await expect(makeReferenceReview("x_vector_only",card)).resolves.toEqual({
+    reference_mode:"x_vector_only",reference_review:{audioRevision:"a1",consent:true},
+  });
 });

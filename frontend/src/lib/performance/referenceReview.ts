@@ -1,5 +1,6 @@
 import type { VoiceEntry } from "../api";
 import type { EngineCaps } from "../speech";
+import i18n from "../i18n";
 
 export type ReferenceMode = "auto" | "in_context" | "x_vector_only";
 export type ReferenceReview =
@@ -25,7 +26,7 @@ export function reviewedReferenceCard(voice: VoiceEntry | undefined, caps: Engin
 export async function makeReferenceReview(mode: Exclude<ReferenceMode,"auto">, card: ReferenceCard): Promise<ReferenceReview> {
   const audioRevision = card.revision;
   if (mode === "x_vector_only") return {reference_mode:mode,reference_review:{audioRevision,consent:true}};
-  if (!card.transcript) throw new Error("Missing reviewed reference transcript");
+  if (!card.transcript) throw new Error(i18n.t("voices.transcriptNone"));
   const bytes = await crypto.subtle.digest("SHA-256",new TextEncoder().encode(card.transcript));
   const transcriptDigest = [...new Uint8Array(bytes)].map(b => b.toString(16).padStart(2,"0")).join("");
   return {reference_mode:mode,reference_review:{audioRevision,transcriptDigest,consent:true}};
