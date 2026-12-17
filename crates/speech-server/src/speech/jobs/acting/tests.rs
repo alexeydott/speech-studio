@@ -1040,35 +1040,49 @@ fn line_fixture_with_similarity(
 
 #[test]
 fn reviewed_line_uses_character_voice_and_publishes_measured_timing() {
-    reviewed_line_timing(1. / 3., 0.5, true, false, true);
+    reviewed_line_timing(1. / 3., 0.5, 0., true, false, true);
 }
 
 #[test]
 fn reviewed_line_rejects_already_oversized_pause_without_publishing() {
     // Character synthesis already left a 500 ms gap at a 300 ms target.
     // Generic word and acoustic QC can pass, but don't claim timing matched.
-    reviewed_line_timing(0.7, 0.7, true, false, false);
+    reviewed_line_timing(0.7, 0.7, 0., true, false, false);
 }
 
 #[test]
 fn reviewed_line_keeps_a_natural_pause_within_timing_tolerance() {
     // An acceptable natural pause should not be shortened or re-rendered.
-    reviewed_line_timing(0.575, 0.575, true, false, true);
+    reviewed_line_timing(0.575, 0.575, 0., true, false, true);
 }
 
 #[test]
 fn reviewed_line_keeps_an_already_acceptable_shorter_pause_without_splicing() {
     // Natural measured gap 225 ms, target 300 ms. Do not demand a
     // splice window for a waveform that needs no corrective edit.
-    reviewed_line_timing(0.425, 0.425, false, false, true);
+    reviewed_line_timing(0.425, 0.425, 0., false, false, true);
 }
 
 #[test]
 fn reviewed_line_preserves_one_gap_and_certifies_the_other_insertion() {
-    reviewed_line_timing(0.425, 0.425, false, true, true);
+    reviewed_line_timing(0.425, 0.425, 0., false, true, true);
 }
 
-fn reviewed_line_timing(dry_start: f64, final_start: f64, quiet: bool, mixed: bool, expect_pass: bool) {
+#[test]
+fn reviewed_line_rejects_correct_duration_when_the_gap_moves_off_inserted_pcm() {
+    // Report a 300 ms gap and passing ordinary QC, but displace both
+    // recognized neighbors far enough that the inserted PCM is outside it.
+    reviewed_line_timing(1. / 3., 0.5, 0.16, true, false, false);
+}
+
+fn reviewed_line_timing(
+    dry_start: f64,
+    final_start: f64,
+    shift_final_by: f64,
+    quiet: bool,
+    mixed: bool,
+    expect_pass: bool,
+) {
     use std::sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
@@ -1145,6 +1159,7 @@ fn reviewed_line_timing(dry_start: f64, final_start: f64, quiet: bool, mixed: bo
                             (i as f64 - 1.) * 0.35 + if shift { final_start } else { dry_start }
                                 + if mixed && shift && i >= 2 { 0.15 } else { 0. }
                         };
+                        let start = start + if shift { shift_final_by } else { 0. };
                         (w.clone(), start, start + 0.2)
                     })
                     .collect(),

@@ -30,6 +30,12 @@ fn gap_matches_target(actual_ms: f64, target_ms: u32) -> bool {
     (actual_ms - f64::from(target_ms)).abs() <= ASR_TOLERANCE_MS + 1e-9
 }
 
+fn gap_contains_insertion([a, b]: [f64; 2], [start, end]: [usize; 2]) -> bool {
+    let tolerance_s = ASR_TOLERANCE_MS / 1000.;
+    let sr = f64::from(SR);
+    a <= start as f64 / sr + tolerance_s && b >= end as f64 / sr - tolerance_s
+}
+
 fn pause_frames_for_edit(dry_frames: usize, target_ms: u32) -> usize {
     // A measured natural gap that already satisfies final QC does not
     // need a splice point, and is still checked after any other edits.
@@ -153,16 +159,13 @@ impl<'a> CheckedPause<'a> {
             let actual_ms = (b - a) * 1000.;
             // Allow only the residual actually inserted in this one gap. A long
             // silence somewhere else (or even an overshoot here) is still a defect.
-            let tolerance_s = ASR_TOLERANCE_MS / 1000.;
-            let sr = f64::from(SR);
             if gap_matches_target(actual_ms, m.target_ms)
-                && a <= start as f64 / sr + tolerance_s
-                && b >= end as f64 / sr - tolerance_s
+                && gap_contains_insertion([a, b], [start, end])
             {
                 if allowed[i] != 0.0 {
                     return Ok(Vec::new());
                 }
-                allowed[i] = (end - start) as f64 / sr;
+                allowed[i] = (end - start) as f64 / f64::from(SR);
                 unmatched -= 1;
             }
         }
@@ -547,7 +550,13 @@ impl Line {
         let cut = Some([0., duration]);
         let result = line::compare(&self.projection, &check.timed, cut, cut)
             .map_err(|s| fail(s, Reason::AmbiguousRange))?;
+        if self.goals.len() != measured.len() {
+            return Err(stale());
+        }
         for (g, m) in self.goals.iter().zip(measured) {
+            if g.after != m.after || g.ms != m.target_ms {
+                return Err(stale());
+            }
             let [a, b] = result
                 .gap(g.after)
                 .map_err(|s| fail(s, Reason::AmbiguousRange))?;
@@ -555,7 +564,11 @@ impl Line {
             m.final_ms = Some(actual_ms.round() as u32);
             // Never shorten the character's output. If its natural pause is
             // too long, stop rather than certify a cadence we didn't match.
-            if !gap_matches_target(actual_ms, g.ms) {
+            // A correctly sized gap somewhere else is not the authored edit.
+            // Enforce containment even if ordinary QC needed no allowance.
+            if !gap_matches_target(actual_ms, g.ms)
+                || m.inserted_frames.is_some_and(|span| !gap_contains_insertion([a, b], span))
+            {
                 return Err(fail(Status::Inapplicable, Reason::FailedQc));
             }
         }
