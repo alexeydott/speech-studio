@@ -560,6 +560,112 @@ mod tests {
         assert!(person(&st, &a, &scope, "agent/list", &json!({})).is_err());
     }
 
+    #[tokio::test]
+    async fn real_router_routes_handoff_but_denies_agent_header_and_foreign_owner() {
+        use axum::{
+            body::{to_bytes, Body},
+            http::Request,
+        };
+        use tower::ServiceExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let st = AppState::new(tmp.path());
+        let p = project::from_text("Book", "Synthetic.", "A");
+        let bid = &p.chapters[0].blocks[0].id;
+        let pid = Uuid::new_v4().simple().to_string();
+        storage::save(&st.workspace, &pid, &p).unwrap();
+        let rev = get(&st, &pid).unwrap().1;
+        let incoming = run_enabled(
+            &st,
+            "submit",
+            json!({"pid":pid,"expected_revision":rev,
+            "request_id":Uuid::new_v4().to_string(),"target":{"mode":"style","bid":bid}}),
+            false,
+        )
+        .unwrap();
+        let app = configured(false).with_state(st.clone());
+        let window = Uuid::new_v4().to_string();
+        let editor = Uuid::new_v4().to_string();
+        let req = |method: &str, tail: &str| {
+            Request::builder()
+                .method(method)
+                .uri(format!("/projects/{pid}/performance{tail}"))
+                .header("host", "localhost:8797")
+                .header("origin", "http://localhost:8797")
+                .header("x-speech-window", &window)
+                .header("x-acting-editor", &editor)
+                .header("content-type", "application/json")
+        };
+        let response = app
+            .clone()
+            .oneshot(req("GET", "").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let v: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap();
+        let nonce = v["nonce"].as_str().unwrap();
+        let base = json!({"expected_revision":rev,"request_id":Uuid::new_v4().to_string()});
+        let post = |tail: &str| req("POST", tail).header("x-acting-nonce", nonce);
+        let r = app
+            .clone()
+            .oneshot(
+                post("/agent/list")
+                    .header("x-speech-agent", "1")
+                    .body(Body::from(base.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::FORBIDDEN);
+        let r = app
+            .clone()
+            .oneshot(
+                post("/agent/list")
+                    .body(Body::from(base.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::OK);
+        let v: Value =
+            serde_json::from_slice(&to_bytes(r.into_body(), 65536).await.unwrap()).unwrap();
+        assert_eq!(v["requests"][0]["proposal_id"], incoming["proposal_id"]);
+        let mut body = base;
+        body["decision"] = json!("decline");
+        body["proposal_id"] = incoming["proposal_id"].clone();
+        let r = app
+            .clone()
+            .oneshot(
+                post("/agent/respond")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::OK);
+        let r = app
+            .oneshot(
+                post("/agent/respond")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::OK); // identical idempotent reply, never another decision
+        assert_eq!(
+            run_enabled(
+                &st,
+                "status",
+                json!({"pid":pid,"proposal_id":incoming["proposal_id"]}),
+                false
+            )
+            .unwrap()["status"],
+            "declined"
+        );
+        assert!(st.jobs.list(None).await.is_empty());
+        assert_eq!(get(&st, &pid).unwrap().1, rev);
+    }
+
     #[test]
     fn selectors_never_admit_private_data_or_mint_acting_authority() {
         for extra in [
