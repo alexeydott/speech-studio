@@ -142,6 +142,8 @@ it("caps rows, examples and text while showing old checks without invented words
     expect(shown[1].textContent).toContain("例1 → 词<svg>");
     expect(shown[1].textContent).not.toContain("\u202E");
     expect(shown[1].querySelector("svg")).toBeNull();
+    const pair = [...shown[1].querySelectorAll("span")].find((s) => s.textContent?.includes("例0 →"));
+    expect(pair?.classList.contains("[overflow-wrap:anywhere]")).toBe(true);
     expect(shown[1].textContent).toContain("quality.recognitionAdvisoryPartial");
     expect(m.area().textContent).toContain("quality.recognitionAdvisoryLimit");
   } finally { await m.unmount(); }
@@ -251,5 +253,36 @@ it("stops showing a saved difference during an external change and never shows i
     expect(m.host.textContent).toContain("甲 → 乙");
     expect(m.host.textContent).not.toContain("信 → 心");
     expect(get.mock.calls).toEqual([["test"], ["test"], ["different"]]);
+  } finally { await m.unmount(); }
+});
+
+it("withholds evidence after a known connection gap, even if a read started before the gap answers later", async () => {
+  const earlier = deferred<ReturnType<typeof projectSnapshot>>();
+  const fresh = deferred<ReturnType<typeof projectSnapshot>>();
+  const get = vi.mocked(speechApi.getWithRev).mockResolvedValueOnce(projectSnapshot())
+    .mockReturnValueOnce(earlier.promise).mockReturnValueOnce(fresh.promise);
+  vi.mocked(speechApi.putWithRev).mockResolvedValue(projectSnapshot());
+  vi.spyOn(speechApi, "quality").mockResolvedValue(GREEN);
+  const m = await mountedWithEditor();
+  const reconnect = () => act_(() => window.dispatchEvent(new CustomEvent(PROJECT_CHANGED, { detail: { changed: "everything" } })));
+  const changed = () => act_(() => window.dispatchEvent(new CustomEvent(PROJECT_CHANGED, { detail: { changed: "project", pid: "test", by: "agent" } })));
+  try {
+    await m.toggle();
+    expect(m.host.textContent).toContain("卖 → 买");
+    await reconnect();
+    expect(m.host.textContent).toContain("quality.recognitionAdvisoryUnavailable");
+    expect(m.host.textContent).not.toContain("卖 → 买");
+    expect(get).toHaveBeenCalledTimes(1); // The diagnostic does not fetch on reconnect.
+    await changed();
+    expect(get).toHaveBeenCalledTimes(2);
+    await reconnect();
+    await act_(() => earlier.resolve(projectSnapshot("信", "心", 2)));
+    expect(m.host.textContent).toContain("quality.recognitionAdvisoryUnavailable");
+    expect(m.host.textContent).not.toContain("信 → 心");
+    expect(get).toHaveBeenCalledTimes(2);
+    await changed();
+    await act_(() => fresh.resolve(projectSnapshot("甲", "乙", 3)));
+    expect(m.host.textContent).toContain("甲 → 乙");
+    expect(get).toHaveBeenCalledTimes(3);
   } finally { await m.unmount(); }
 });

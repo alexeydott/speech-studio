@@ -10,7 +10,8 @@ const OP_SCAN_LIMIT = 64;
 const TOKEN_LIMIT = 48;
 const HIDDEN_CHARACTER = /[\p{Cc}\p{Cf}]/u;
 const subscribeNone = () => () => {};
-const neverBusy = () => false;
+const idleActivity = { busy: false };
+const noActivity = () => idleActivity;
 
 type Row = { block: string; number: number; take: number; examples: WordOp[]; partial: boolean };
 
@@ -65,7 +66,7 @@ export default function RecognitionAdvisory({ blocks, status, activity, isCurren
   const id = useId();
   const [open, setOpen] = useState(false);
   const tracker = open ? activity : undefined;
-  const busy = useSyncExternalStore(tracker?.subscribe ?? subscribeNone, tracker?.isBusy ?? neverBusy, neverBusy);
+  const { busy } = useSyncExternalStore(tracker?.subscribe ?? subscribeNone, tracker?.read ?? noActivity, noActivity);
   const usable = open && !busy && (isCurrent?.() ?? true) ? status : undefined;
   const found = useMemo(() => usable ? savedSubstitutions(blocks, usable) : null, [blocks, usable]);
   return (
@@ -86,7 +87,7 @@ export default function RecognitionAdvisory({ blocks, status, activity, isCurren
                       className="rounded text-[var(--color-accent)] underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
                       {t("quality.recognitionAdvisoryJump", { block: row.number, take: row.take })}
                     </button>
-                    <HeardDiff off={row.examples} className="mt-1" />
+                    <HeardDiff off={row.examples} className="mt-1" wrap />
                     {row.partial && <p className="text-[11px] text-[var(--color-muted)]">{t(row.examples.length ?
                       "quality.recognitionAdvisoryPartial" : "quality.recognitionAdvisoryNoExamples")}</p>}
                   </li>

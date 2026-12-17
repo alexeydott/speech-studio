@@ -15,21 +15,32 @@ const HISTORY = 100;
 type Snapshot<T> = { project: T; rev?: number };
 
 /** A read-only notification for a view that needs the acknowledged snapshot, not the editor's optimistic one. */
-export type ProjectSnapshotActivity = { subscribe: (listener: () => void) => () => void; isBusy: () => boolean };
+export type ProjectSnapshotActivity = {
+  subscribe: (listener: () => void) => () => void;
+  read: () => { busy: boolean };
+  isBusy: () => boolean;
+};
 
 function snapshotTracker(projectId: string) {
   const listeners = new Set<() => void>();
   let reading: symbol | null = null;
   let replacements = 0;
   const isBusy = () => reading !== null || replacements > 0;
-  const notify = (wasBusy: boolean) => { if (wasBusy !== isBusy()) listeners.forEach((listener) => listener()); };
+  let state = { busy: false };
+  const publish = () => {
+    state = { busy: isBusy() };
+    listeners.forEach((listener) => listener());
+  };
+  const notify = (wasBusy: boolean) => { if (wasBusy !== isBusy()) publish(); };
   return {
     projectId,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
+    read: () => state,
     isBusy,
+    publish,
     async track<Result>(kind: "read" | "replace", operation: () => Promise<Result>): Promise<Result> {
       const token = Symbol();
       const wasBusy = isBusy();
@@ -125,12 +136,14 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
   const lastSavedPid = useRef<string | null>(null);
   /** A failed refresh must withhold saved evidence before the editor has rendered its error state. */
   const snapshotUnverified = useRef(false);
+  /** A reconnect can invalidate an answer that was already in flight when the old stream disconnected. */
+  const snapshotReadGeneration = useRef(0);
   // The quality diagnostics subscribe on demand. Starting a background read does not rerender the editor itself.
   const snapshotActivity = useMemo(() => snapshotTracker(pid), [pid]);
-  const rememberSaved = useCallback((snapshot: T) => {
+  const rememberSaved = useCallback((snapshot: T, observedRead?: number) => {
     lastSaved.current = snapshot;
     lastSavedPid.current = pid;
-    snapshotUnverified.current = false;
+    if (observedRead === snapshotReadGeneration.current) snapshotUnverified.current = false;
   }, [pid]);
   /** A job of this window saved while saves were queued: the queued snapshots are older than the job and must not be
    * written over it; the answer is merged into the edited state and saved instead. */
@@ -187,6 +200,7 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
     // an edit waits in a merged rebase: a plain read would install the disk state and drop it
     if (rebase.current || rebaseWanted.current) { missed.current = true; return; }
     const at = epoch.current;
+    const observedRead = snapshotReadGeneration.current;
     const seen = latest.current;
     const started = ++read.current;
     return snapshotActivity.track("read", () => doc.get(pid).then(
@@ -231,7 +245,7 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
             // the older undo/redo snapshots do not contain the server's part and would bring the old document back
             baseRev.current = rev;
             // the acknowledged base is what the server answered; the merged local part is not saved yet
-            rememberSaved(p);
+            rememberSaved(p, observedRead);
             past.current = [];
             future.current = [];
             counted();
@@ -249,7 +263,7 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
         externalMissed.current = false;
         forgetConflict();
         baseRev.current = rev;
-        rememberSaved(p);
+        rememberSaved(p, observedRead);
         return p;
       },
       (e: unknown) => {
@@ -281,6 +295,7 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
     rebase.current = true;
     rebaseReading.current = true;
     const at = epoch.current;
+    const observedRead = snapshotReadGeneration.current;
     const before = lastSaved.current;
     const started = ++read.current;
     const reading = snapshotActivity.track("read", () => doc.get(pid).then(
@@ -321,7 +336,7 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
         setError(null);
         baseRev.current = rev;
         // the acknowledged base is what the server answered; the merged local part is not saved yet
-        rememberSaved(p);
+        rememberSaved(p, observedRead);
         // the server's part is in the merged state; the local edits may not be on the server yet
         if (current && (!disposed.current || finalFlush.current)) persist.current();
         past.current = [];
@@ -675,11 +690,13 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
       epoch.current += 1;
       unknown.current = true;
       const at = epoch.current;
+      const observedRead = snapshotReadGeneration.current;
       const started = ++read.current;
       try {
         const { project: fresh, rev } = await doc.get(pid);
         if (at === epoch.current && started === read.current) {
           install(fresh, rev);
+          if (observedRead === snapshotReadGeneration.current) snapshotUnverified.current = false;
           applyDeferred(made);
           unknown.current = false;
           setError(cause);
@@ -699,6 +716,13 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
   }), [settle, install, applyDeferred, doc, pid, load, snapshotActivity]);
 
   useChanged(PROJECT_CHANGED, (n) => {
+    if (n.changed === "everything") {
+      // Keep the editor's existing reconnect behavior: invalidate advisory evidence without fetching anything here.
+      snapshotReadGeneration.current += 1;
+      snapshotUnverified.current = true;
+      snapshotActivity.publish();
+      return;
+    }
     if (n.pid !== pid) return;
     if (n.deleted) {
       if (timer.current) { window.clearTimeout(timer.current); timer.current = null; }

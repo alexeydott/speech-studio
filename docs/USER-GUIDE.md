@@ -40,8 +40,9 @@ substitutions in current takes that passed the ordinary word check. For example,
 the recognizer might return 买 where the line says 卖 even though the take passes.
 Select the block and listen: the recognizer may be wrong. The view shows only
 a limited number of examples from the last saved result loaded in the editor.
-It waits for any project refresh to finish. It does not recheck the audio file,
-run recognition again, change the quality result, or edit or approve audio.
+It waits for a fresh project view after a refresh or a lost connection. If the
+comparison stays unavailable, reopen the project. It does not recheck the audio
+file, run recognition again, change the quality result, or edit or approve audio.
 
 Choose **Pauses and sentence stress (Russian)** (**Паузы и фразовые ударения**)
 for a short listening check. In «Да какая разница, в общем-то, что я надену?»,
