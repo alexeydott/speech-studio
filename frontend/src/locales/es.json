@@ -172,6 +172,7 @@
     "session": "La grabación de sesión se puede revisar y, si es compatible, escuchar en privado. No puede guardarse como toma."
   },
   "actingProposal": {
+    "reading": "Abrir Lectura e idioma",
     "declineHint": "Rechaza la propuesta sin modificar el proyecto ni iniciar una tarea.",
     "title": "Propuestas del asistente",
     "safe": "Abrir solo muestra el panel solicitado. No graba, genera, consulta Jev, guarda, aprueba ni exporta.",

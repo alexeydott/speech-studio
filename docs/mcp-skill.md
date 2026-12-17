@@ -229,6 +229,7 @@ agent cannot submit that confirmation or the cue on the person's behalf.
 | Task | What the agent can propose when advertised | What remains in the editor |
 |---|---|---|
 | Role and style | Open a relevant role or style workflow; identify a block using stable IDs. | Pick a voice independently, choose or revise style, confirm its losses, and explicitly apply if desired. |
+| Reading and language | Check capabilities for the exact saved block and propose only `{"mode":"reading","bid":"b17"}` if advertised. | Opening the proposal only focuses **Open reading settings**. The person separately opens the private reading, confirms alternate text, previews, saves or undoes. No manuscript, profile, confirmation or reading plan is sent through this hand-off. |
 | Scene and cue | Target a chapter or block for review. | Review scene bounds, affected roles, transitions and cue; do not silently accept a suggestion. |
 | Recording and storage | Explain the options and open an appropriate review, not a recording. | Start the mic, import or select a take, declare consent and choose **Session**, **Project** or **Parameters only** as supported. |
 | Private same-line audition | Prepare an editor hand-off if the private line mode is advertised. | Capture and confirm the exact line, language, pronunciation and timing, then explicitly audition. Nothing becomes a take. The agent does not get the temporary FLAC, transcript, anchors or result handle. |

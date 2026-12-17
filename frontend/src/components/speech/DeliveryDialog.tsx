@@ -94,7 +94,7 @@ export default function DeliveryDialog({ initialActingPane, actingLeaseNotice, p
           </fieldset>
           {scope && block && !changed && !Object.keys(patch).length &&
             <StyleEditor startOpen={(proposal?.section ?? initialActingPane) === "style"} initialGoal={proposal?.section === "style" ? proposal.goal : undefined} referenceCard={referenceCard} roleManners={roleManners} key={scope.key} pid={pid} scope={scope} block={block} input={input} onSaved={onClose} onCompare={onCompare} />}
-          {block && <ReadingEditor action={!changed && !Object.keys(patch).length && block.review !== "approved" && !scope?.protectedBlock ? scope?.reading : undefined} />}
+          {block && <ReadingEditor focusOpen={proposal?.section === "reading"} action={!changed && !Object.keys(patch).length && block.review !== "approved" && !scope?.protectedBlock ? scope?.reading : undefined} />}
           {(scope?.line || scope?.openLine) && block && !changed && !Object.keys(patch).length &&
             <LineReviewEditor startOpen={(proposal?.section ?? initialActingPane) === "line"} initialProfile={proposal?.section === "line" ? proposal.profile : undefined} key={scope.key + ":line-review"} pid={pid} block={block} scope={scope} onCompare={onCompare} />}
         </div>

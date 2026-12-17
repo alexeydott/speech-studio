@@ -132,6 +132,12 @@ impl<'a> Availability<'a> {
     }
 }
 
+/// A single MCP target uses the same eligibility check as the private routes.
+/// Return no reading, revision, or manuscript data to the proposal code.
+pub(super) fn available_for_handoff(p: &project::SpeechProject, b: &project::Block) -> bool {
+    eligible(p, b).is_ok()
+}
+
 fn profile_id(profile: &ReadingProfile) -> Option<String> {
     let id = format!("{}@{}", profile.id, profile.version);
     language::line_profile(&id)

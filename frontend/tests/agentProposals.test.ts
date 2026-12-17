@@ -52,6 +52,26 @@ it("lists a proposal privately and navigates only after a deliberate choice, nev
   expect(m.open.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(actions.acknowledgeOpen).mock.invocationCallOrder[0]);
   expect(m.el.textContent).toContain("actingProposal.opened");
 });
+it("opens only the exact Reading navigation target and keeps reading details out of the proposal", async () => {
+  const reading = {...row,mode:"reading" as const};
+  const actions: ProposalActions = {list:vi.fn(async () => [reading]), respond:vi.fn(async () => reading),
+    acknowledgeOpen:vi.fn(async () => {})};
+  const m = await mount(actions);
+  expect(m.el.textContent).toContain("actingProposal.reading");
+  expect(m.el.textContent).not.toContain("private manuscript");
+  await m.click("actingProposal.open",false);
+  expect(m.open).not.toHaveBeenCalled();
+  await m.click("actingProposal.open",true);
+  expect(m.open).toHaveBeenCalledExactlyOnceWith({pane:"delivery",bid:"b",section:"reading"});
+  expect(actions.acknowledgeOpen).toHaveBeenCalledExactlyOnceWith(reading,expect.any(AbortSignal));
+  expect(proposalFrom({...reading,bid:undefined})).toBeUndefined();
+  expect(proposalFrom({...reading,profile:"ru@1"})).toBeUndefined();
+  expect(proposalFrom({...reading,text:"private"})).toBeUndefined();
+  expect(proposalDestination(project,{...reading,bid:"missing"})).toBeUndefined();
+  const locked = speechProject({chapters:[chapter("c",[block("b","protected",{review:"approved"})])]});
+  expect(proposalDestination(locked,reading)).toBeUndefined();
+});
+
 it("leaves a prepared proposal pending when local navigation fails", async () => {
   const actions: ProposalActions = { list:vi.fn(async () => [row]), respond:vi.fn(async () => row), acknowledgeOpen:vi.fn(async () => {}) };
   const m = await mount(actions);

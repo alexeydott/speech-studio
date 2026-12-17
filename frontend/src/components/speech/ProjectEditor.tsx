@@ -1706,7 +1706,9 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     if (!acting.value || delivery || directorCompare) return false;
     if (destination.pane === "delivery") {
       const scope = acting.value.blocks.get(destination.bid);
-      return !!scope && (destination.section === "style" || !!scope.openLine);
+      if (!scope) return false;
+      if (destination.section === "reading") return !scope.protectedBlock && !!scope.reading;
+      return destination.section === "style" || !!scope.openLine;
     }
     if (destination.pane === "compare") return !!acting.value.blocks.get(destination.bid)?.pairs?.has(destination.take);
     return destination.batch ? !!acting.value.batch : !!acting.value.scenes;

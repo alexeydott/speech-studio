@@ -26,7 +26,7 @@ const selected = "Он ответил：明天回来。";
 const token = "0123456789abcdef0123456789abcdef";
 const undoToken = "1123456789abcdef0123456789abcdef";
 
-async function mounted({enabled = true, protectedBlock = false} = {}) {
+async function mounted({enabled = true, protectedBlock = false, proposal = false} = {}) {
   let nonce = "owned";
   let expectedRevision = 4;
   let corruptedPreview = false;
@@ -69,6 +69,7 @@ async function mounted({enabled = true, protectedBlock = false} = {}) {
   function Pane({revision}:{revision:number}) {
     const acting = useActingSession({pid:"book",project,revision,disabled:false,isPending:() => pending,refresh},transport);
     return h(ActingContext.Provider,{value:acting.value}, h(DeliveryDialog,{
+      proposal:proposal ? {pane:"delivery",section:"reading",bid:"b"} : undefined,
       pid:"book",block:line,voice:null,number:1,engine:"higgs",onClose:vi.fn(),onCompare:vi.fn(),onApply:onLegacyApply,
     }));
   }
@@ -115,6 +116,21 @@ it("does not probe legacy, protected or unattended Delivery panels", async () =>
       expect(page.calls).toEqual([]);
     } finally {trusted=true; await page.close();}
   }
+});
+
+it("focuses the Reading entry after an editor handoff without reading or writing anything until the human clicks", async () => {
+  const page = await mounted({proposal:true});
+  try {
+    expect(document.activeElement).toBe(page.button("open"));
+    expect(page.calls).toEqual([]);
+    expect(page.panel()?.querySelector("textarea")).toBeNull();
+    trusted = false;
+    await page.click("open");
+    expect(page.calls).toEqual([]);
+    trusted = true;
+    await page.click("open");
+    expect(page.calls.map(c=>c.path)).toEqual(["/projects/book/performance/reading/view"]);
+  } finally {trusted=true; await page.close();}
 });
 
 it("keeps the original unchanged, explicitly confirms alternate text, annotates unsupported ranges and undoes at the exact revision", async () => {

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { byPerson, PERSON_ONLY } from "../../lib/person";
 import { readingErrorKey, readingProfiles, isReadingProfile, MAX_READING_SEGMENTS, MAX_READING_TEXT_BYTES, type ReadingActions, type ReadingPreview,
@@ -13,12 +13,21 @@ const noticeKind = {undone:"undone",stale:"stale",unconfirmed:"unconfirmed"} as 
 const provenanceKeys = {explicit:"readingEditor.origin.explicit",inherited:"readingEditor.origin.inherited",unresolved:"readingEditor.origin.unresolved"} as const;
 const profileKey = (profile: ReadingProfileId) => profile === "ru@1" ? "readingEditor.russian" : "readingEditor.chinese";
 
-export default function ReadingEditor({action}: {action?: ReadingActions}) {
+export default function ReadingEditor({action, focusOpen}: {action?: ReadingActions; focusOpen?: boolean}) {
   const {t} = useTranslation();
   const [receipt, setReceipt] = useState<ReadingReceipt>();
   const [undoing, setUndoing] = useState(false);
   const [notice, setNotice] = useState<"undone" | "stale" | "unconfirmed">();
   const undoActive = useRef(false);
+  const openButton = useRef<HTMLButtonElement>(null);
+  const didFocus = useRef(false);
+  const viewKey = action?.viewKey;
+  useEffect(() => {
+    if (focusOpen && !didFocus.current && openButton.current) {
+      didFocus.current = true;
+      openButton.current.focus();
+    }
+  }, [focusOpen, viewKey]);
   async function undo() {
     if (!receipt || !action?.canUndo(receipt) || undoActive.current) return;
     undoActive.current = true;
@@ -40,13 +49,13 @@ export default function ReadingEditor({action}: {action?: ReadingActions}) {
     </div>}
     {notice && <p role={notice === "unconfirmed" ? "alert" : "status"}>{t(notice === "undone"
       ? "readingEditor.undone" : notice === "stale" ? "readingEditor.undoStale" : "readingEditor.unconfirmed")}</p>}
-    {action && <ReadingForm key={action.viewKey} action={action} onSaved={next => {setNotice(undefined);setReceipt(next);}}
+    {action && <ReadingForm key={action.viewKey} action={action} openButton={openButton} onSaved={next => {setNotice(undefined);setReceipt(next);}}
       onUnconfirmed={() => setNotice(noticeKind.unconfirmed)} />}
   </section>;
 }
 
-function ReadingForm({action, onSaved, onUnconfirmed}: {
-  action: ReadingActions; onSaved: (receipt: ReadingReceipt) => void; onUnconfirmed: () => void;
+function ReadingForm({action, openButton, onSaved, onUnconfirmed}: {
+  action: ReadingActions; openButton: RefObject<HTMLButtonElement | null>; onSaved: (receipt: ReadingReceipt) => void; onUnconfirmed: () => void;
 }) {
   const {t} = useTranslation();
   const id = useId();
@@ -140,7 +149,7 @@ function ReadingForm({action, onSaved, onUnconfirmed}: {
 
   if (!view) return <>
     <p className={muted}>{t("readingEditor.hint")}</p>
-    <button type="button" className={reviewButton} {...PERSON_ONLY} disabled={busy}
+    <button ref={openButton} type="button" className={reviewButton} {...PERSON_ONLY} disabled={busy}
       onClick={e => {if (byPerson(e)) void load();}}>{t("readingEditor.open")}</button>
     {error && <p role="alert" className={warning}>{error}</p>}
   </>;

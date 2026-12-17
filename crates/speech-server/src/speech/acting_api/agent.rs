@@ -21,6 +21,7 @@ enum Mode {
     Cue,
     Line,
     LinePrivate,
+    Reading,
     Batch,
     Blind,
     PairedStyle,
@@ -174,7 +175,16 @@ fn validate(p: &project::SpeechProject, t: &Target, line: bool) -> Result<Value>
     use self::Mode::*;
     let block = matches!(
         t.mode,
-        Style | Role | Cue | Line | LinePrivate | Blind | PairedStyle | RestoredHistory | Evidence
+        Style
+            | Role
+            | Cue
+            | Line
+            | LinePrivate
+            | Reading
+            | Blind
+            | PairedStyle
+            | RestoredHistory
+            | Evidence
     );
     let chapter = matches!(t.mode, Scenes | Cue | Batch);
     let take = matches!(t.mode, Blind | RestoredHistory | Evidence);
@@ -231,7 +241,7 @@ fn validate(p: &project::SpeechProject, t: &Target, line: bool) -> Result<Value>
     }
     if let Some(b) = b {
         if crate::engines::is_cloud(p.engine_of(b))
-            && !matches!(t.mode, Role | Cue | Blind | Evidence)
+            && !matches!(t.mode, Role | Cue | Blind | Evidence | Reading)
         {
             return Err(unavailable("unsupported_mode"));
         }
@@ -243,6 +253,9 @@ fn validate(p: &project::SpeechProject, t: &Target, line: bool) -> Result<Value>
             {
                 return Err(unavailable("comparison_unavailable"));
             }
+        }
+        if t.mode == Reading && !reading::available_for_handoff(p, b) {
+            return Err(unavailable("reading_unavailable"));
         }
         if t.mode == Line {
             let perf = p
@@ -332,6 +345,9 @@ fn run_enabled(st: &AppState, op: &str, args: Value, line_flag: bool) -> Result<
                         .ok_or(Error::Missing)
                 })
                 .transpose()?;
+            if block.is_some_and(|b| reading::available_for_handoff(&p, b)) {
+                modes.push(Mode::Reading);
+            }
             Ok(
                 json!({"revision":a.expected_revision,"modes":modes,"block_exists":block.map(|_|true),
                  "voice_conversion":"unavailable","source_assets":"not_shared","execution":"user_editor"}),
@@ -542,6 +558,124 @@ fn person_checked(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn reading_handoff_is_eligible_for_one_block_and_never_opens_or_mutates_reading() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = AppState::new(dir.path());
+        let pid = Uuid::new_v4().simple().to_string();
+        let mut p = project::from_text("Synthetic", "Only the human should see this.", "A");
+        let bid = p.chapters[0].blocks[0].id.clone();
+        let mut legacy = p.chapters[0].blocks[0].clone();
+        legacy.id = "unmanaged".into();
+        p.chapters[0].blocks.push(legacy);
+        p.performance = Some(
+            serde_json::from_value(json!({"schema":1,"bindings":[{
+                "schema":1,"blockId":bid,"mode":"inherit"
+            }]}))
+            .unwrap(),
+        );
+        storage::save(&st.workspace, &pid, &p).unwrap();
+        let rev = get(&st, &pid).unwrap().1;
+        let has_mode = |bid: Option<&str>| {
+            let mut args = json!({"pid":pid,"expected_revision":rev});
+            if let Some(bid) = bid {
+                args["bid"] = json!(bid);
+            }
+            let caps = run_enabled(&st, "caps", args, false).unwrap();
+            assert!(!caps.to_string().contains("Only the human"));
+            caps["modes"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("reading"))
+        };
+        assert!(!has_mode(None));
+        assert!(!has_mode(Some("unmanaged")));
+        assert!(has_mode(Some(&bid)));
+
+        let target = json!({"mode":"reading","bid":bid});
+        let preview = |target: Value| {
+            run_enabled(
+                &st,
+                "preview",
+                json!({"pid":pid,"expected_revision":rev,"target":target}),
+                false,
+            )
+        };
+        assert!(matches!(
+            preview(json!({"mode":"reading"})),
+            Err(Error::Invalid)
+        ));
+        assert!(matches!(
+            preview(json!({"mode":"reading","bid":"missing"})),
+            Err(Error::Missing)
+        ));
+        assert!(
+            matches!(preview(json!({"mode":"reading","bid":"unmanaged"})),
+            Err(Error::Sample(code)) if code == "reading_unavailable")
+        );
+        for (field, value) in [
+            ("text", json!("private")),
+            ("profile", json!("ru@1")),
+            ("confirmed", json!(true)),
+            ("plan_id", json!("fake")),
+        ] {
+            let mut invalid = target.clone();
+            invalid[field] = value;
+            assert!(matches!(preview(invalid), Err(Error::Invalid)));
+        }
+        let mut protected = p.clone();
+        protected.chapters[0].blocks[0].review = "approved".into();
+        let typed: Target = serde_json::from_value(target.clone()).unwrap();
+        assert!(matches!(validate(&protected, &typed, false),
+            Err(Error::Sample(code)) if code == "reading_unavailable"));
+        assert_eq!(
+            preview(target.clone()).unwrap(),
+            json!({
+                "eligible":true,"protected":false,"execution":"user_editor","writes_project":false
+            })
+        );
+
+        let submitted = run_enabled(&st, "submit", json!({
+            "pid":pid,"expected_revision":rev,"target":target,"request_id":Uuid::new_v4().to_string()
+        }), false).unwrap();
+        let id = &submitted["proposal_id"];
+        assert_eq!(
+            submitted,
+            json!({"proposal_id":id,"status":"awaiting_user","revision":rev})
+        );
+        let editor = Editor::new(Capture::new(), false);
+        let scope = Scope {
+            pid: pid.clone(),
+            expected_revision: rev,
+            owner: editor.nonce,
+        };
+        let listed = person(&st, &editor, &scope, "agent/list", &json!({})).unwrap();
+        let private_destination = json!({"proposal_id":id,"mode":"reading","bid":bid});
+        assert_eq!(listed, json!({"requests":[private_destination]}));
+        let acknowledge = json!({"proposal_id":id,"decision":"ack_open"});
+        assert!(person(&st, &editor, &scope, "agent/respond", &acknowledge).is_err());
+        let prepared = person(
+            &st,
+            &editor,
+            &scope,
+            "agent/respond",
+            &json!({"proposal_id":id,"decision":"prepare_open"}),
+        )
+        .unwrap();
+        assert_eq!(
+            prepared,
+            json!({"status":"awaiting_user","request":private_destination})
+        );
+        let opened = person(&st, &editor, &scope, "agent/respond", &acknowledge).unwrap();
+        assert_eq!(opened, json!({"status":"opened","request":null}));
+        assert_eq!(
+            run_enabled(&st, "status", json!({"pid":pid,"proposal_id":id}), false).unwrap(),
+            json!({"proposal_id":id,"status":"opened","revision":rev})
+        );
+        assert_eq!(get(&st, &pid).unwrap().1, rev);
+        assert!(st.jobs.list(None).await.is_empty());
+    }
+
     #[tokio::test]
     async fn proposal_lifecycle_is_scoped_to_revision_editor_and_unguessable_receipt() {
         let dir = tempfile::tempdir().unwrap();

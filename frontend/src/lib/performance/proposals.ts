@@ -1,6 +1,6 @@
 import type { SpeechProject } from "../speech";
 
-export const proposalModes = ["style","role","scenes","cue","line","line_private","batch","blind","paired_style","restored_history","evidence"] as const;
+export const proposalModes = ["style","role","scenes","cue","line","line_private","reading","batch","blind","paired_style","restored_history","evidence"] as const;
 export type ProposalMode = typeof proposalModes[number];
 
 export interface ActingProposal {
@@ -50,6 +50,7 @@ export function proposalFrom(value: unknown): ActingProposal | undefined {
 export type ProposalDestination =
   | { pane:"delivery"; bid:string; section:"style"; goal?:"role" | "paired_style" }
   | { pane:"delivery"; bid:string; section:"line"; profile:"ru@1" | "zh@1" }
+  | { pane:"delivery"; bid:string; section:"reading" }
   | { pane:"director"; chapter:string; bid?:string; batch:false }
   | { pane:"director"; chapter:string; batch:true; selectedIds:string[] }
   | { pane:"compare"; bid:string; take:number };
@@ -69,6 +70,10 @@ export function proposalDestination(project: SpeechProject, row: ActingProposal)
   }
   if (chapter) return {pane:"director",chapter:chapter.id,bid:block?.id,batch:false};
   if (!block) return;
+  if (row.mode === "reading") {
+    if (block.review === "approved" || block.approved_take != null || block.pinned != null) return;
+    return {pane:"delivery",bid:block.id,section:"reading"};
+  }
   if (row.mode === "line" || row.mode === "line_private") {
     if (!row.profile) return;
     return {pane:"delivery",bid:block.id,section:"line",profile:row.profile};

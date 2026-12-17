@@ -172,6 +172,7 @@
     "session": "Une prise de session peut être vérifiée et, si possible, écoutée en privé. Elle ne peut pas devenir une prise enregistrée."
   },
   "actingProposal": {
+    "reading": "Ouvrir Lecture et langue",
     "declineHint": "Refuse la proposition sans modifier le projet ni lancer de tâche.",
     "title": "Propositions de l’assistant",
     "safe": "L’ouverture affiche seulement le panneau demandé. Elle ne lance ni enregistrement, ni génération, ni Jev, ni sauvegarde, ni validation, ni export.",
