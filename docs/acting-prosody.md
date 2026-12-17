@@ -129,8 +129,10 @@ aprovação.
 
 ## Authorization boundary
 
-The comparison window enforces blind listening and the person's deliberate
-reveal and check actions. The service independently verifies the live editor,
+The comparison window hides side identities and quality summaries until the
+person chooses to reveal the sides, then offers a separate check. You can
+listen first, but the window does not verify that you played both takes.
+The service independently verifies the live editor,
 exact project revision, comparison and unchanged saved audio, but a comparison
 receipt is not server evidence that a person listened or revealed the sides.
 There is no direct MCP equivalent of this window-only check and no acoustic

@@ -3494,7 +3494,7 @@
     "punctuation": "标点边界（与复合词分开）",
     "interval": "{{from}}–{{to}} 秒",
     "rhythm": "节奏",
-    "activeSpan": "有效语音区间：",
+    "activeSpan": "有声区间：",
     "stableQuiet": "稳定的安静区间：{{count}}",
     "thresholdSensitive": "部分安静区间随阈值而变化，无法确认。",
     "pitch": "音高",

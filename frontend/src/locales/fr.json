@@ -3494,7 +3494,7 @@
     "punctuation": "Frontières de ponctuation (distinctes des mots composés)",
     "interval": "{{from}}–{{to}} s",
     "rhythm": "Rythme",
-    "activeSpan": "Segment de parole active :",
+    "activeSpan": "Intervalle sonore :",
     "stableQuiet": "Intervalles de silence stables : {{count}}",
     "thresholdSensitive": "Certains intervalles de silence dépendent du seuil et ne peuvent pas être confirmés.",
     "pitch": "Hauteur",

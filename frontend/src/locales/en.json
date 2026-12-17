@@ -3494,7 +3494,7 @@
     "punctuation": "Punctuation boundaries (separate from compounds)",
     "interval": "{{from}}–{{to}} s",
     "rhythm": "Rhythm",
-    "activeSpan": "Active span:",
+    "activeSpan": "Audible span:",
     "stableQuiet": "Stable quiet intervals: {{count}}",
     "thresholdSensitive": "Some quiet intervals depend on the threshold and cannot be confirmed.",
     "pitch": "Pitch",

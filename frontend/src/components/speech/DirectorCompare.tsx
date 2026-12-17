@@ -223,7 +223,10 @@ function Compare({ actingLeaseNotice, controlPair, audition, pid, block, previou
   const needsPlan = candidate != null && !!managed(candidate);
   const canAssist = !!pair?.advisory && !isNeutral && !baselineChapter && (block.approved_take ?? block.active) != null;
   const assisted = assist && canAssist;
-  const blind = needsPlan && !!comparison && !revealed && !assisted;
+  const prosodyPair = !!acting?.checkProsody && comparison?.prosody_ready === true &&
+    !comparison.text_changed && !comparison.baseline_chapter;
+  const blind = (needsPlan || prosodyPair) && !!comparison && !revealed && !assisted;
+  const personOnlyReveal = canAssist || prosodyPair;
   const showIdentity = revealed || assisted;
   const allowAccept = !assisted && !isNeutral && comparison?.can_accept === true && candidate === comparison.candidate_take &&
     (!needsPlan || (!!pair?.approve && (pair.reattestCompare ? comparison === restoredComparison : !pair.reason) && comparison.mode === mode && !comparison.text_changed && preferred === candidate));
@@ -353,7 +356,7 @@ function Compare({ actingLeaseNotice, controlPair, audition, pid, block, previou
             {!blind && side.qc && <p className="text-xs text-[var(--color-muted)]">{t("directorReview.qcSummary", { wer: Math.round(side.qc.wer * 100), passed: side.qc.passed ? t("directorReview.qcPassed") : t("directorReview.qcFailed") })}</p>}
             {revealed && !assisted && !(side.reference && (comparison.baseline_chapter || comparison.text_changed)) && <>
               <DirectorPronunciation pid={pid} bid={block.id} take={side.take} flush={flush} />
-              {acting?.checkProsody && comparison.prosody_ready === true && !comparison.text_changed && !comparison.baseline_chapter &&
+              {acting?.checkProsody && prosodyPair &&
                 <DirectorProsody key={JSON.stringify([acting.key,comparison.comparison])} pid={pid} bid={block.id} take={side.take}
                   revision={acting.revision} flush={flush} inspect={signal => acting.checkProsody!(side.take,comparison,signal)} />}
             </>}
@@ -393,12 +396,12 @@ function Compare({ actingLeaseNotice, controlPair, audition, pid, block, previou
             : <p role="status">{t("actingJev.needComparison")}</p>)}
         <div className="flex flex-wrap items-center gap-2">
           {blind && <>
-            {sides.map((side,index) => <button key={index} {...help.control("pair")} className={reviewButton} {...(canAssist ? PERSON_ONLY : {})} onClick={e => {
-              if (canAssist && !byPerson(e)) return;
+            {sides.map((side,index) => <button key={index} {...help.control("pair")} className={reviewButton} {...(personOnlyReveal ? PERSON_ONLY : {})} onClick={e => {
+              if (personOnlyReveal && !byPerson(e)) return;
               setPreferred(side.take); setRevealed(true); audio.current?.pause(); setPlaying(null);
             }}>{t("styleEditor.prefer", { side: t(index === 0 ? "directorReview.sideA" : "directorReview.sideB") })}</button>)}
-            <button {...(acting ? help.control("pair") : {})} className={reviewButton} {...(canAssist ? PERSON_ONLY : {})} onClick={e => { if (canAssist && !byPerson(e)) return; setRevealed(true); audio.current?.pause(); setPlaying(null); }}>{t("directorReview.equivalent")}</button>
-            <button {...(acting ? help.control("pair") : {})} className={reviewButton} {...(canAssist ? PERSON_ONLY : {})} onClick={e => { if (canAssist && !byPerson(e)) return; setRevealed(true); audio.current?.pause(); setPlaying(null); }}>{t("styleEditor.bothBad")}</button>
+            <button {...(acting ? help.control("pair") : {})} className={reviewButton} {...(personOnlyReveal ? PERSON_ONLY : {})} onClick={e => { if (personOnlyReveal && !byPerson(e)) return; setRevealed(true); audio.current?.pause(); setPlaying(null); }}>{t("directorReview.equivalent")}</button>
+            <button {...(acting ? help.control("pair") : {})} className={reviewButton} {...(personOnlyReveal ? PERSON_ONLY : {})} onClick={e => { if (personOnlyReveal && !byPerson(e)) return; setRevealed(true); audio.current?.pause(); setPlaying(null); }}>{t("styleEditor.bothBad")}</button>
           </>}
           {!assisted && !blind && (!revealed ? <button title={t("hint.directorReveal")} className={reviewButton} onClick={() => { setRevealed(true); audio.current?.pause(); setPlaying(null); }}>{t("directorReview.reveal")}</button> : <>
             <button title={t("hint.directorKeep")} {...(acting ? help.control("pair") : {})} className={reviewButton} onClick={() => { audio.current?.pause(); setPlaying(null); onClose(); }}>{t(comparison.approved_take ? "directorReview.keepApproved" : "directorReview.keepCurrent")}</button>

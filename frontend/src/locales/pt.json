@@ -3494,7 +3494,7 @@
     "punctuation": "Limites de pontuação (separados dos compostos)",
     "interval": "{{from}}–{{to}} s",
     "rhythm": "Ritmo",
-    "activeSpan": "Trecho com fala ativa:",
+    "activeSpan": "Trecho com som:",
     "stableQuiet": "Intervalos de silêncio estáveis: {{count}}",
     "thresholdSensitive": "Alguns intervalos de silêncio dependem do limiar e não podem ser confirmados.",
     "pitch": "Altura do tom",
