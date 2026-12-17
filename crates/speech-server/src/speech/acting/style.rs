@@ -197,16 +197,17 @@ pub(crate) fn preview(
     let b = block(&project, bid)?;
     let previous_binding = get_binding(&project, bid).cloned();
     let previous_character = get_character(&project, &b.speaker).cloned();
-    let mut binding = previous_binding
-        .clone()
-        .unwrap_or_else(|| empty_binding(bid));
+    // An Off binding is preserved for undo and history, but its reading,
+    // sample and offsets must not be reused on a new active assignment.
+    let live_binding = previous_binding.as_ref().filter(|b| b.mode != Mode::Off);
+    let mut binding = live_binding.cloned().unwrap_or_else(|| empty_binding(bid));
     let mut character = previous_character
         .clone()
         .unwrap_or_else(|| blank_character(&b.speaker));
     let mut blocked: Vec<String> = Vec::new();
     let mut losses = Vec::new();
     let mut affected = vec![bid.to_string()];
-    if !controls_ok(&project, b, previous_binding.as_ref(), &edit)? {
+    if !controls_ok(&project, b, live_binding, &edit)? {
         blocked.push("invalid_style_controls".into())
     }
     if edit.addressee.is_some() {
@@ -331,8 +332,7 @@ pub(crate) fn preview(
         }
     }
     // Reuse an existing exact revision when possible, including a selected alternate reading.
-    let original = if let Some(r) = previous_binding
-        .as_ref()
+    let original = if let Some(r) = live_binding
         .and_then(|b| b.reading.as_ref())
         .filter(|r| r.original.digest == digest(&b.text))
     {

@@ -185,6 +185,12 @@ pub(super) fn validate(project: &SpeechProject) -> Result<(), String> {
                 )?;
             }
         }
+        // With no frozen reading, an Off binding's dormant offsets
+        // have no live text to validate against. Its sample/style references
+        // above still must be valid; re-enabling prepares a fresh binding.
+        if b.mode == Mode::Off && b.reading.is_none() {
+            continue;
+        }
         require(
             b.focus.iter().flatten().all(|f| f.check(text).is_ok())
                 && b.pauses
@@ -266,6 +272,12 @@ pub(super) fn check_edit(old: &SpeechProject, new: &SpeechProject) -> Result<(),
                 .flatten()
                 .find(|b| b.block_id == now.id)
             {
+                // Off is an explicit opt-out. Keep the submitted binding
+                // byte-for-byte unchanged (including dormant metadata), so an
+                // already queued ordinary editor save remains valid.
+                if binding.mode == Mode::Off && next == binding {
+                    continue;
+                }
                 require(
                     next != binding
                         && next

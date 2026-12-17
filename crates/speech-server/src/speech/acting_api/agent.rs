@@ -245,7 +245,7 @@ fn validate(p: &project::SpeechProject, t: &Target, line: bool) -> Result<Value>
                 .bindings
                 .iter()
                 .flatten()
-                .find(|x| x.block_id == b.id)
+                .find(|x| x.block_id == b.id && x.mode != crate::performance::types::Mode::Off)
                 .ok_or_else(|| unavailable("line_retention_required"))?;
             let r = binding
                 .sample

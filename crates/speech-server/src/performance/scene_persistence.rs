@@ -55,8 +55,9 @@ pub(super) fn read<T>(
     let mut lines = Vec::with_capacity(ch.blocks.len());
     for b in &ch.blocks {
         let binding = bindings.get(b.id.as_str()).copied();
-        let reading = binding.and_then(|x| x.reading.as_ref());
-        let languages = binding.and_then(|x| x.language_plan.as_ref());
+        let live = binding.filter(|x| x.mode != Mode::Off);
+        let reading = live.and_then(|x| x.reading.as_ref());
+        let languages = live.and_then(|x| x.language_plan.as_ref());
         // A frozen reading is used only after exact original bytes and approved
         // selected revision are checked by the pure planner.
         let selected = match reading {

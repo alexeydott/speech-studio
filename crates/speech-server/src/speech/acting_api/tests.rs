@@ -1000,3 +1000,173 @@ async fn editor_confirms_russian_author_intent_without_a_sample_and_rejects_stal
         .unwrap();
     assert_ne!(rejected.status(), StatusCode::OK);
 }
+
+#[tokio::test]
+async fn opting_out_restores_text_put_without_rewriting_acting_history() {
+    use crate::performance::types::Mode;
+    let (_tmp, st, pid, number, plan, rev) =
+        super::super::jobs::acting::tests::history_router_fixture();
+    let paths = api::paths(&st);
+    let app = configured(false)
+        .route("/projects/{pid}", axum::routing::put(api::put))
+        .with_state(st.clone());
+    let before = storage::load_with_revision(&st.workspace, &pid).unwrap();
+    let put =
+        || Request::put(format!("/projects/{pid}")).header("content-type", "application/json");
+    let edit = |p: &project::SpeechProject| {
+        let mut next = p.clone();
+        next.block_mut("b17").unwrap().text = "A completely different line.".into();
+        next
+    };
+    let json_body = |p: &project::SpeechProject| Body::from(serde_json::to_vec(p).unwrap());
+    call(
+        &app,
+        put(),
+        json_body(&edit(&before.0)),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert_eq!(
+        storage::load_with_revision(&st.workspace, &pid).unwrap(),
+        before
+    );
+
+    let window = Uuid::new_v4().to_string();
+    let editor = Uuid::new_v4().to_string();
+    let request = |method: &str, suffix: &str| {
+        Request::builder()
+            .method(method)
+            .uri(format!("/projects/{pid}/performance{suffix}"))
+            .header("host", "localhost:8797")
+            .header("origin", "http://localhost:8797")
+            .header("content-type", "application/json")
+            .header("x-speech-window", &window)
+            .header("x-acting-editor", &editor)
+    };
+    let open = call(&app, request("GET", ""), Body::empty(), StatusCode::OK).await;
+    let nonce = open["nonce"].as_str().unwrap();
+    let post = |path| request("POST", path).header("x-acting-nonce", nonce);
+    let preview = call(
+        &app,
+        post("/plan"),
+        Body::from(
+            json!({"request_id":Uuid::new_v4().to_string(),"expected_revision":rev,
+            "block":"b17","edit":{"target":"block","mode":"off","unlink":false}})
+            .to_string(),
+        ),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(preview["canApply"], true);
+    call(
+        &app, post("/apply"),
+        Body::from(json!({"request_id":Uuid::new_v4().to_string(),"expected_revision":rev,
+            "plan_id":preview["plan"]["id"],"selected_ids":["b17"],"accepted_losses":preview["plan"]["losses"]}).to_string()),
+        StatusCode::OK,
+    ).await;
+    let (off, off_revision) = storage::load_with_revision(&st.workspace, &pid).unwrap();
+    let binding = |p: &project::SpeechProject| {
+        p.performance
+            .as_ref()
+            .unwrap()
+            .bindings
+            .as_ref()
+            .unwrap()
+            .iter()
+            .find(|b| b.block_id == "b17")
+            .unwrap()
+            .clone()
+    };
+    let off_binding = binding(&off);
+    assert_eq!(off_binding.mode, Mode::Off);
+    assert!(
+        off_binding.reading.is_some(),
+        "fixture should carry previously live reading"
+    );
+    let off_block = off.blocks().find(|b| b.id == "b17").unwrap();
+    let old_key = super::super::jobs::keys(&paths, &off)["b17"].clone();
+    let takes = st.workspace.join(&pid).join("takes");
+    let take_hashes = |b: &project::Block| {
+        b.takes
+            .iter()
+            .map(|t| {
+                crate::setup::sha256_file(&takes.join(&t.file), &|| false)
+                    .unwrap()
+                    .unwrap()
+            })
+            .collect::<Vec<_>>()
+    };
+    let saved_audio = take_hashes(off_block);
+
+    let mut forged = edit(&off);
+    forged.block_mut("b17").unwrap().active = Some(number);
+    call(&app, put(), json_body(&forged), StatusCode::CONFLICT).await;
+    forged = edit(&off);
+    forged
+        .performance
+        .as_mut()
+        .unwrap()
+        .bindings
+        .as_mut()
+        .unwrap()[0]
+        .reading = None;
+    call(&app, put(), json_body(&forged), StatusCode::CONFLICT).await;
+    assert_eq!(
+        storage::load_with_revision(&st.workspace, &pid).unwrap(),
+        (off.clone(), off_revision)
+    );
+
+    call(&app, put(), json_body(&edit(&off)), StatusCode::OK).await;
+    let (edited, new_revision) = storage::load_with_revision(&st.workspace, &pid).unwrap();
+    assert_eq!(new_revision, off_revision + 1);
+    let new_block = edited.blocks().find(|b| b.id == "b17").unwrap();
+    assert_eq!(new_block.text, "A completely different line.");
+    assert_eq!(new_block.takes, off_block.takes);
+    assert_eq!(new_block.active, off_block.active);
+    assert_eq!(new_block.approved_take, off_block.approved_take);
+    assert_eq!(new_block.pinned, off_block.pinned);
+    assert_eq!(take_hashes(new_block), saved_audio);
+    assert_eq!(edited.reading_revisions, off.reading_revisions);
+    let (old_perf, new_perf) = (
+        off.performance.as_ref().unwrap(),
+        edited.performance.as_ref().unwrap(),
+    );
+    assert_eq!(new_perf.plans, old_perf.plans);
+    assert_eq!(new_perf.takes, old_perf.takes);
+    assert_eq!(new_perf.samples, old_perf.samples);
+    assert_eq!(binding(&edited), off_binding);
+    assert_eq!(new_perf, old_perf);
+    // A save queued before the first edit was acknowledged still carries
+    // exactly the old (dormant) performance payload.
+    let mut next = edit(&off);
+    next.block_mut("b17").unwrap().text = "Another ordinary edit.".into();
+    call(&app, put(), json_body(&next), StatusCode::OK).await;
+    let (twice, twice_revision) = storage::load_with_revision(&st.workspace, &pid).unwrap();
+    assert_eq!(twice_revision, new_revision + 1);
+    assert_eq!(binding(&twice), off_binding);
+    let resumed = super::super::acting::style::preview(
+        &st.workspace, &pid, "b17", twice_revision,
+        serde_json::from_value(json!({"target":"block","mode":"inherit","unlink":false})).unwrap(),
+        None,
+    ).unwrap();
+    assert!(resumed.can_apply);
+    assert_eq!(resumed.original.digest, digest("Another ordinary edit."));
+    assert!(resumed.binding.reading.is_none() && resumed.binding.language_plan.is_none()
+        && resumed.binding.sample.is_none() && resumed.binding.pauses.is_none()
+        && resumed.binding.focus.is_none());
+    let key = &super::super::jobs::keys(&paths, &edited)["b17"];
+    assert_ne!(key, &old_key);
+    assert_eq!(project::status(&edited, new_block, key), "stale");
+    call(
+        &app,
+        post("/reattest"),
+        Body::from(
+            json!({"request_id":Uuid::new_v4().to_string(),"expected_revision":twice_revision,
+            "block":"b17","candidate_take":number,"plan_id":plan})
+            .to_string(),
+        ),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert!(st.jobs.list(Some(&pid)).await.is_empty());
+}
