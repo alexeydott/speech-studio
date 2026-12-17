@@ -251,7 +251,6 @@ pub fn build_router(state: AppState) -> Router {
         .route("/projects/{pid}/director-review/chapters/{cid}/baseline", get(crate::speech::director_baseline::get).put(crate::speech::director_baseline::put))
         .route("/projects/{pid}/blocks/{bid}/director-review/candidate", post(crate::speech::director_review::candidate))
         .route("/projects/{pid}/blocks/{bid}/director-review/pronunciation", post(crate::speech::director_review::pronunciation))
-        .route("/projects/{pid}/blocks/{bid}/director-review/prosody", post(crate::speech::director_review::prosody))
         .route("/projects/{pid}/blocks/{bid}/director-review/compare", post(crate::speech::director_review::compare))
         .route("/projects/{pid}/blocks/{bid}/director-review/accept", post(crate::speech::director_review::accept))
         .route("/projects/{pid}/save-export", post(speech_api::save_export))

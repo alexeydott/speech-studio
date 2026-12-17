@@ -637,6 +637,7 @@ fn envelope<'a>(op: &'a str, v: &Value) -> Result<Option<&'a str>, Error> {
         "record/stop" => &["session", "target_block"],
         "line/reading" => &["block", "profile"],
         "line/rhythm-proposals" => &["block", "style_rev"],
+        "prosody/check" => &["block", "take", "comparison"],
         "reading/view" => &["block"],
         "reading/preview" => &["block", "text", "profile", "translation_confirmed", "annotation_only", "segments"],
         "reading/apply" => &["block", "plan_id", "confirmed"],
@@ -802,6 +803,21 @@ async fn command(
     let analyze = envelope(&op, &v)?;
     if matches!(op.as_str(), "reference/review" | "reference/audio") {
         return blocking(move || reference_for_editor(&st, &e, &s, &v, op == "reference/audio")).await;
+    }
+    if op == "prosody/check" {
+        let out = blocking(move || {
+            e.check()?;
+            let bid = field(&v, "block")?;
+            let take = v["take"].as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| *n != 0).ok_or(Error::Invalid)?;
+            let proof = field(&v, "comparison")?;
+            let paths = api::paths(&st);
+            let report = super::director_review::prosody::run_checked(
+                &paths, &s.pid, bid, s.expected_revision, take, proof, || e.check().is_err(),
+            ).map_err(|error| if error == "prosody_busy" { Error::Busy } else { Error::Conflict })?;
+            e.check()?;
+            Ok(report)
+        }).await?;
+        return Ok(([("cache-control", "no-store")], Json(out)).into_response());
     }
     if op == "line/audition/listen" {
         let bytes = blocking(move || audition::listen(&st, &e, &s, &v)).await?;

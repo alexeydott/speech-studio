@@ -1,6 +1,6 @@
 import { MAX_REFERENCE_BYTES, type ReferenceWitness } from "./referenceReview";
 import { jevComparison, projectJev, type JevMode } from "./jev";
-import type { Comparison } from "../directorReview";
+import type { Comparison, TakeProsody } from "../directorReview";
 import { api, apiFetch, BASE } from "../api";
 import { followJob } from "../followJob";
 import i18n from "../i18n";
@@ -316,6 +316,16 @@ export const actingTransport: ActingTransport = {
     }));
     return {
       ...dto, pairs, styles, revision: s.revision, protectedBlock, personOnly: true,
+      async checkProsody(take, comparison, signal) {
+        guard(); signal.throwIfAborted();
+        if (comparison.prosody_ready !== true || comparison.text_changed || comparison.baseline_chapter ||
+            !comparison.sides.some(side => side.take === take) || !/^[0-9a-f]{64}$/u.test(comparison.comparison)) throw fail();
+        const report = await send<TakeProsody>("/prosody/check", {block,take,comparison:comparison.comparison},signal);
+        guard(); signal.throwIfAborted();
+        if (report?.schema !== 1 || report.snapshot?.projectId !== s.pid || report.snapshot.blockId !== block ||
+            report.snapshot.take !== take || report.snapshot.revision !== s.revision) throw fail();
+        return report;
+      },
       reading: dto.readingEnabled === true && !protectedBlock
         ? bindReading(s.revision, block, JSON.stringify([s.pid, s.editor, s.nonce, block]),
           (path, body, signal) => post(s, path, body, signal), guard, refresh) : undefined,

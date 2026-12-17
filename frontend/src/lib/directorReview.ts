@@ -62,7 +62,7 @@ export type Comparison = {
   fingerprint: string; comparison: string; approved_take: number | null; candidate_take: number; reference_take: number; mode: CompareMode;
   identical_audio?: boolean; approved_inferred: boolean; duration_delta: number; text_changed: boolean;
   sides: { take: number; audio_url: string; duration: number; playback_duration: number; anchor: number; qc: QcCheck | null; reference: boolean }[];
-  can_accept: boolean; baseline_chapter: string | null;
+  can_accept: boolean; baseline_chapter: string | null; prosody_ready?: true;
 };
 export type AcceptedTake = { match_previous?: boolean; active: number; approved_take: number; review: "approved"; pinned: number | null };
 const path = (pid: string) => `/projects/${encodeURIComponent(pid)}`;
@@ -76,8 +76,6 @@ export const directorApi = {
     postCoded<{ job_id: string }>(`${block(pid, bid)}/candidate`, { check, voice, rate, match_previous }),
   pronunciation: (pid: string, bid: string, take?: number) =>
     postCoded<{ job_id: string }>(`${block(pid, bid)}/pronunciation`, { take }),
-  prosody: (pid: string, bid: string, take: number, expected_revision: number) =>
-    postCoded<{ job_id: string }>(`${block(pid, bid)}/prosody`, { take, expected_revision }),
   compare: (pid: string, bid: string, candidate_take: number, mode: CompareMode, baseline_chapter?: string) =>
     postCoded<{ job_id: string }>(`${block(pid, bid)}/compare`, { candidate_take, mode, ...(baseline_chapter ? { baseline_chapter } : {}) }),
   accept: (pid: string, bid: string, { approved_take, reference_take, candidate_take, comparison, fingerprint, mode }: Comparison) =>

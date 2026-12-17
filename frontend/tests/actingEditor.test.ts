@@ -225,6 +225,7 @@ import { followJob } from "../src/lib/followJob";
 
 it.each([false,true])("requires can_accept=%s and a revealed comparison before approval", async allowed => {
   const s = scope();
+  s.checkProsody = vi.fn();
   vi.spyOn(Math, "random").mockReturnValue(0.99);
   const approve = vi.fn(async () => undefined);
   const evidence = vi.fn(async () => ({ authorizesAdoption: false as const, status: "unmatchedControls" as const, sides: [] }));
@@ -233,7 +234,7 @@ it.each([false,true])("requires can_accept=%s and a revealed comparison before a
   const accept = vi.spyOn(directorApi, "accept");
   vi.mocked(followJob).mockResolvedValue({
     candidate_take: 2, approved_take: 1, reference_take: 1, mode: "neighbors", can_accept: allowed,
-    comparison: "server-proof", fingerprint: "pair", duration_delta: 0, text_changed: false,
+    comparison: "server-proof", fingerprint: "pair", duration_delta: 0, text_changed: false, prosody_ready: allowed ? true : undefined,
     sides: [{ take: 1, reference: true, playback_duration: 2, anchor: 0 }, { take: 2, reference: false, playback_duration: 2, anchor: 0 }],
   });
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
@@ -244,7 +245,7 @@ it.each([false,true])("requires can_accept=%s and a revealed comparison before a
   expect(m.button("directorReview.reveal")).toBeUndefined();
   expect(m.button("actingEvidence.inspect")).toBeUndefined();
   await m.click("styleEditor.prefer:directorReview.sideB");
-  expect(m.button("directorProsody.check")).toBeDefined();
+  expect(!!m.button("directorProsody.check")).toBe(allowed);
   if (allowed) {
     expect(m.button("actingEvidence.inspect").hasAttribute("data-person-only")).toBe(true);
     await m.click("actingEvidence.inspect");

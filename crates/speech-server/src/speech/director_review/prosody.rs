@@ -12,11 +12,156 @@ const MAX_TEXT_BYTES: usize = 16 * 1024;
 const MAX_WORDS: usize = 512;
 const ANALYSIS_RATE: u32 = 16_000;
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ProsodyRequest {
+struct ProsodyRequest {
     take: u32,
     expected_revision: u64,
+}
+
+/// Stored only in the existing Director comparison marker, already scoped to
+/// a successful comparable pair. Not an adoption receipt or a public artifact.
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ComparisonReceipt {
+    schema: u8,
+    pid: String,
+    block: String,
+    revision: u64,
+    mode: ComparisonMode,
+    fingerprint: String,
+    reference: u32,
+    candidate: u32,
+    reference_hash: String,
+    candidate_hash: String,
+}
+impl ComparisonReceipt {
+    pub(super) fn new(
+        pid: &str,
+        block: &str,
+        revision: u64,
+        mode: ComparisonMode,
+        fingerprint: &str,
+        reference: (u32, &str),
+        candidate: (u32, &str),
+    ) -> Self {
+        Self {
+            schema: 1,
+            pid: pid.into(),
+            block: block.into(),
+            revision,
+            mode,
+            fingerprint: fingerprint.into(),
+            reference: reference.0,
+            candidate: candidate.0,
+            reference_hash: reference.1.into(),
+            candidate_hash: candidate.1.into(),
+        }
+    }
+
+    fn verify(
+        &self,
+        p: &SpeechPaths,
+        pid: &str,
+        bid: &str,
+        revision: u64,
+        comparison: &str,
+        take: u32,
+    ) -> Result<(), String> {
+        if self.schema != 1
+            || self.pid != pid
+            || self.block != bid
+            || self.revision != revision
+            || (take != self.reference && take != self.candidate)
+            || comparison_id(
+                &self.fingerprint,
+                bid,
+                self.mode,
+                self.reference,
+                self.candidate,
+            )? != comparison
+        {
+            return Err(changed());
+        }
+        let project = current(p, pid, revision)?;
+        let (block, reference, candidate) =
+            compared(&project, bid, self.candidate).map_err(|_| changed())?;
+        if block.hidden
+            || reference.n != self.reference
+            || block.text != reference.text
+            || block.text != candidate.text
+        {
+            return Err(changed());
+        }
+        for (saved, expected) in [
+            (reference, &self.reference_hash),
+            (candidate, &self.candidate_hash),
+        ] {
+            if !raw_take::hash_kept_take_source(p, pid, saved, MAX_BYTES)
+                .is_ok_and(|actual| &actual == expected)
+            {
+                return Err(changed());
+            }
+        }
+        current(p, pid, revision)?;
+        Ok(())
+    }
+}
+
+/// Protected entry from the active Acting lease, not the legacy Director HTTP
+/// or the global job/result list. A boolean from a caller is not reveal proof.
+pub(in crate::speech) fn run_checked(
+    p: &SpeechPaths,
+    pid: &str,
+    bid: &str,
+    revision: u64,
+    take: u32,
+    comparison: &str,
+    cancelled: impl Fn() -> bool,
+) -> Result<Value, String> {
+    use std::io::Read;
+    use std::sync::Mutex;
+    static BUSY: Mutex<()> = Mutex::new(());
+    if take == 0
+        || comparison.len() != 64
+        || !comparison.bytes().all(|b| b.is_ascii_hexdigit())
+        || cancelled()
+    {
+        return Err(changed());
+    }
+    let path = cache(p, pid).join(format!("{comparison}.json"));
+    let mut marker = Vec::new();
+    fs::File::open(path)
+        .map_err(|_| changed())?
+        .take(2049)
+        .read_to_end(&mut marker)
+        .map_err(|_| changed())?;
+    if marker.len() > 2048 {
+        return Err(changed());
+    }
+    let receipt: ComparisonReceipt = serde_json::from_slice(&marker).map_err(|_| changed())?;
+    receipt.verify(p, pid, bid, revision, comparison, take)?;
+    let _cpu = BUSY.try_lock().map_err(|_| "prosody_busy".to_owned())?;
+    let hash = if take == receipt.reference {
+        &receipt.reference_hash
+    } else {
+        &receipt.candidate_hash
+    };
+    let result = run_bound(
+        p,
+        pid,
+        bid,
+        ProsodyRequest {
+            take,
+            expected_revision: revision,
+        },
+        || {},
+        Some(hash),
+        &cancelled,
+    )?;
+    if cancelled() {
+        return Err(changed());
+    }
+    receipt.verify(p, pid, bid, revision, comparison, take)?;
+    Ok(result)
 }
 
 fn source<'a>(
@@ -91,8 +236,9 @@ fn exact_reading(
     .then_some(projection)
 }
 
+#[cfg(test)]
 fn run(p: &SpeechPaths, pid: &str, bid: &str, req: ProsodyRequest) -> Result<Value, String> {
-    run_bound(p, pid, bid, req, || {})
+    run_bound(p, pid, bid, req, || {}, None, &|| false)
 }
 
 fn run_bound(
@@ -101,14 +247,23 @@ fn run_bound(
     bid: &str,
     req: ProsodyRequest,
     before_postcheck: impl FnOnce(),
+    expected_hash: Option<&str>,
+    cancelled: &impl Fn() -> bool,
 ) -> Result<Value, String> {
-    jobs::check_cancelled()?;
+    let live = || {
+        if cancelled() {
+            Err(changed())
+        } else {
+            jobs::check_cancelled()
+        }
+    };
+    live()?;
     let project = current(p, pid, req.expected_revision)?;
     let (block, take) = source(&project, bid, req.take)?;
     let snapshot =
         json!({"projectId":pid,"blockId":bid,"revision":req.expected_revision,"take":req.take});
     let unavailable = |reason| -> Result<Value, String> {
-        jobs::check_cancelled()?;
+        live()?;
         current(p, pid, req.expected_revision)?;
         Ok(json!({"schema":1,"snapshot":snapshot,"status":"unavailable","reason":reason}))
     };
@@ -134,7 +289,10 @@ fn run_bound(
     let Ok((pcm, rate, digest)) = raw_take::decode_kept_take_hashed(p, pid, take, MAX_BYTES) else {
         return unavailable("freshTimingRequired");
     };
-    jobs::check_cancelled()?;
+    live()?;
+    if expected_hash.is_some_and(|expected| expected != digest) {
+        return Err(changed());
+    }
     let duration = pcm.len() as f64 / f64::from(rate);
     if !observed_words(check, duration)
         || qc::timing_proof(&digest, &lang, &check.timed).as_ref() != check.timing_proof.as_ref()
@@ -148,16 +306,16 @@ fn run_bound(
     } else {
         audio_post::resample::mono(&pcm, rate, ANALYSIS_RATE).ok()
     };
-    let acoustic = signal
-        .as_ref()
-        .and_then(|samples| prosody_qc::inspect(samples, ANALYSIS_RATE, jobs::cancelled).ok());
+    let acoustic = signal.as_ref().and_then(|samples| {
+        prosody_qc::inspect(samples, ANALYSIS_RATE, || cancelled() || jobs::cancelled()).ok()
+    });
 
     // Reopen the current take through the bounded path after local analysis.
     // A replaced underlying file or changed project never inherits this result.
-    jobs::check_cancelled()?;
+    live()?;
     before_postcheck();
     let post_hash = raw_take::hash_kept_take_source(p, pid, take, MAX_BYTES);
-    jobs::check_cancelled()?;
+    live()?;
     if !post_hash.is_ok_and(|hash| hash == digest) {
         return Err(changed());
     }
@@ -172,40 +330,6 @@ fn run_bound(
         json!({"schema":1,"snapshot":snapshot,"status":"ready","language":lang,
         "checkedWords":check.timed.len(),"compound":compound,"acoustic":acoustic}),
     )
-}
-
-pub(crate) async fn assess(
-    State(st): State<AppState>,
-    actor: Option<axum::Extension<crate::app::McpCall>>,
-    AxPath((pid, bid)): AxPath<(String, String)>,
-    Json(request): Json<ProsodyRequest>,
-) -> Response {
-    if actor.is_some() {
-        return refuse(
-            StatusCode::FORBIDDEN,
-            "director_review",
-            t!("director-review-request"),
-        );
-    }
-    if request.take == 0 || request.expected_revision == 0 || !project::is_pid(&pid) {
-        return refuse(
-            StatusCode::BAD_REQUEST,
-            "director_review",
-            t!("director-review-request"),
-        );
-    }
-    let p = paths(&st);
-    let id = pid.clone();
-    start_job(
-        &st,
-        &pid,
-        jobs::JobKind::Analyze,
-        Box::new(move |progress| {
-            progress(json!({"stage":"director_review","msg":t!("director-review-listening")}));
-            run(&p, &id, &bid, request)
-        }),
-    )
-    .await
 }
 
 #[cfg(test)]
@@ -266,7 +390,12 @@ mod tests {
             timed: timings,
             ..Default::default()
         });
-        project.chapters[0].blocks[0].takes.push(take);
+        let mut other = take.clone();
+        other.n = 2;
+        other.file = "other.wav".into();
+        fs::copy(&file, dir.join(&other.file)).unwrap();
+        project.chapters[0].blocks[0].active = Some(1);
+        project.chapters[0].blocks[0].takes.extend([take, other]);
         storage::save(&p.workspace, pid, &project).unwrap();
         let rev = || storage::load_with_revision(&p.workspace, pid).unwrap().1;
         let request = |expected_revision| ProsodyRequest {
@@ -294,7 +423,44 @@ mod tests {
         assert!(!p.workspace.join(pid).join("director-review").exists());
         assert!(run(&p, pid, &id, request(revision + 1)).is_err());
 
-        let raced = run_bound(&p, pid, &id, request(revision), || write(230.));
+        // Shape of the only artifact the comparison writer creates. A
+        // previous accept marker or frontend claim cannot authorize a report.
+        let mode = ComparisonMode::Line;
+        let fingerprint = "synthetic-fixture";
+        let comparison = comparison_id(fingerprint, &id, mode, 1, 2).unwrap();
+        let marker = format!("{comparison}.json");
+        let check = |rev, take, key| run_checked(&p, pid, &id, rev, take, key, || false);
+        assert!(check(revision, 1, &comparison).is_err());
+        put_cache(&cache(&p, pid), &marker, b"{}").unwrap();
+        assert!(check(revision, 1, &comparison).is_err());
+        let marker_data = ComparisonReceipt::new(
+            pid,
+            &id,
+            revision,
+            mode,
+            fingerprint,
+            (1, &original),
+            (2, &original),
+        );
+        put_cache(
+            &cache(&p, pid),
+            &marker,
+            &serde_json::to_vec(&marker_data).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(check(revision, 1, &comparison).unwrap()["status"], "ready");
+        assert!(check(revision, 3, &comparison).is_err());
+        assert!(check(revision + 1, 1, &comparison).is_err());
+
+        let raced = run_bound(
+            &p,
+            pid,
+            &id,
+            request(revision),
+            || write(230.),
+            None,
+            &|| false,
+        );
         assert_eq!(raced.unwrap_err(), changed());
         let changed_audio = run(&p, pid, &id, request(revision)).unwrap();
         assert_eq!(changed_audio["reason"], "freshTimingRequired");

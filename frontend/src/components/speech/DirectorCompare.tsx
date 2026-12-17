@@ -353,7 +353,9 @@ function Compare({ actingLeaseNotice, controlPair, audition, pid, block, previou
             {!blind && side.qc && <p className="text-xs text-[var(--color-muted)]">{t("directorReview.qcSummary", { wer: Math.round(side.qc.wer * 100), passed: side.qc.passed ? t("directorReview.qcPassed") : t("directorReview.qcFailed") })}</p>}
             {revealed && !assisted && !(side.reference && (comparison.baseline_chapter || comparison.text_changed)) && <>
               <DirectorPronunciation pid={pid} bid={block.id} take={side.take} flush={flush} />
-              <DirectorProsody key={comparison.comparison} pid={pid} bid={block.id} take={side.take} flush={flush} />
+              {acting?.checkProsody && comparison.prosody_ready === true && !comparison.text_changed && !comparison.baseline_chapter &&
+                <DirectorProsody key={JSON.stringify([acting.key,comparison.comparison])} pid={pid} bid={block.id} take={side.take}
+                  revision={acting.revision} flush={flush} inspect={signal => acting.checkProsody!(side.take,comparison,signal)} />}
             </>}
           </section>)}
         </div>

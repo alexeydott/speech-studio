@@ -1,40 +1,43 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { projectRev } from "../../lib/api";
-import { directorApi, type CompoundEvidence, type ProsodySpan, type TakeProsody } from "../../lib/directorReview";
+import type { CompoundEvidence, ProsodySpan, TakeProsody } from "../../lib/directorReview";
+import { byPerson, PERSON_ONLY } from "../../lib/person";
+import { errorText } from "../../lib/voices";
 import { reviewButton } from "./directorReviewUi";
-import { useDirectorJob } from "./useDirectorJob";
 
-export default function DirectorProsody({pid,bid,take,flush}: {pid:string;bid:string;take:number;flush:()=>Promise<void>}) {
+type Props = {pid:string;bid:string;take:number;revision:number;flush:()=>Promise<void>;inspect:(signal:AbortSignal)=>Promise<TakeProsody>};
+export default function DirectorProsody({pid,bid,take,revision,flush,inspect}: Props) {
   const {t,i18n} = useTranslation();
   const [result,setResult] = useState<TakeProsody>();
-  const job = useDirectorJob();
-  const pending = useRef(false);
+  const [busy,setBusy] = useState(false);
+  const [error,setError] = useState("");
+  const operation = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => { operation.current?.abort(); }, []);
   const number = new Intl.NumberFormat(i18n.language,{maximumFractionDigits:2});
   const percent = new Intl.NumberFormat(i18n.language,{style:"percent",maximumFractionDigits:0});
-  const current = result && result.snapshot.revision === projectRev(pid) && result.snapshot.projectId === pid &&
+  const current = result && result.snapshot.revision === revision && result.snapshot.projectId === pid &&
     result.snapshot.blockId === bid && result.snapshot.take === take ? result : undefined;
 
-  async function inspect() {
-    if (pending.current) return;
-    pending.current = true;
-    setResult(undefined);
+  async function run() {
+    if (operation.current) return;
+    const active = new AbortController();
+    operation.current = active;
+    setBusy(true); setError(""); setResult(undefined);
     try {
-      let revision: number | undefined;
-      await job.run<TakeProsody>(async () => {
-        await flush();
-        revision = projectRev(pid);
-        if (revision === undefined) throw new Error(t("directorProsody.stale"));
-        return directorApi.prosody(pid,bid,take,revision);
-      }, "analyze", (value) => {
-        if (value?.schema !== 1 || value.snapshot?.projectId !== pid || value.snapshot.blockId !== bid ||
-            value.snapshot.take !== take || value.snapshot.revision !== revision || projectRev(pid) !== revision) {
-          throw new Error(t("directorProsody.stale"));
-        }
-        setResult(value);
-      });
+      await flush();
+      active.signal.throwIfAborted();
+      const value = await inspect(active.signal);
+      active.signal.throwIfAborted();
+      if (value?.schema !== 1 || value.snapshot?.projectId !== pid || value.snapshot.blockId !== bid ||
+          value.snapshot.take !== take || value.snapshot.revision !== revision) throw new Error(t("directorProsody.stale"));
+      setResult(value);
+    } catch (e) {
+      if (!active.signal.aborted) setError(errorText(e));
     } finally {
-      pending.current = false;
+      if (operation.current === active) {
+        operation.current = null;
+        if (!active.signal.aborted) setBusy(false);
+      }
     }
   }
 
@@ -59,11 +62,14 @@ export default function DirectorProsody({pid,bid,take,flush}: {pid:string;bid:st
   const movement = pitch?.local_movement;
   const coverage = acoustic?.pitch?.voiced_coverage;
   return <div className="space-y-1 text-xs">
-    <button type="button" title={t("directorProsody.hint")} className={reviewButton} onClick={() => void inspect()} disabled={job.busy}>
+    <button type="button" title={t("directorProsody.hint")} className={reviewButton} {...PERSON_ONLY}
+      onClick={e => { if (byPerson(e)) void run(); }} disabled={busy}>
       {t("directorProsody.check")}
     </button>
-    {job.job && <button type="button" className={reviewButton} title={t("hint.cancelWork")} onClick={job.cancel}>{t("audioTools.cancel")}</button>}
-    {job.error && <p role="alert">{job.error}</p>}
+    {busy && <button type="button" className={reviewButton} title={t("hint.cancelWork")} onClick={() => {
+      operation.current?.abort(); operation.current = null; setBusy(false);
+    }}>{t("audioTools.cancel")}</button>}
+    {error && <p role="alert">{error}</p>}
     {result && !current && <p role="status">{t("directorProsody.stale")}</p>}
     {current?.status === "unavailable" && <p role="status">{t(current.reason === "ineligibleTake"
       ? "directorProsody.ineligibleTake" : "directorProsody.freshTimingRequired")}</p>}

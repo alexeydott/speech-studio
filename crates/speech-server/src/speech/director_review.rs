@@ -31,8 +31,7 @@ use super::{
 };
 
 mod jev;
-mod prosody;
-pub(crate) use prosody::assess as prosody;
+pub(super) mod prosody;
 pub(super) use jev::advisory as acting_jev_advisory;
 const QUESTION_VERSION: u32 = 1;
 const SCHEMA: u32 = 1;
@@ -74,7 +73,7 @@ pub(super) fn fingerprint(
     project: &SpeechProject,
     extra: &[&Take],
 ) -> Result<String, String> {
-    sound_snapshot(p, pid, project, extra).map(|(fingerprint, _)| fingerprint)
+    sound_snapshot(p, pid, project, extra).map(|(fingerprint, _, _)| fingerprint)
 }
 
 fn sound_snapshot(
@@ -82,7 +81,7 @@ fn sound_snapshot(
     pid: &str,
     project: &SpeechProject,
     extra: &[&Take],
-) -> Result<(String, BTreeMap<String, String>), String> {
+) -> Result<(String, BTreeMap<String, String>, BTreeMap<String, Option<String>>), String> {
     let active = project
         .blocks()
         .filter(|b| !b.hidden && !project::says_nothing_in(project, b))
@@ -114,7 +113,8 @@ fn sound_snapshot(
         settings.remove("director_baselines");
         settings.remove("director_annotations");
     }
-    Ok((digest(&(SCHEMA, settings, files))?, hashes))
+    let fingerprint = digest(&(SCHEMA, settings, &files))?;
+    Ok((fingerprint, hashes, files))
 }
 
 fn put_cache(dir: &Path, name: &str, contents: &[u8]) -> Result<(), String> {
@@ -393,7 +393,7 @@ fn analysis_snapshot(
         .into_iter()
         .map(|(_, take)| take)
         .collect();
-    let (source, hashes) = sound_snapshot(p, pid, project, &extra)?;
+    let (source, hashes, _) = sound_snapshot(p, pid, project, &extra)?;
     Ok((
         analysis_key(p, &source, &project.director_annotations.marks)?,
         hashes,
@@ -733,7 +733,7 @@ fn compare_project(
     bid: &str,
     request: Compare,
 ) -> Result<Value, String> {
-    let project = storage::load(&p.workspace, pid)?;
+    let (project, revision) = storage::load_with_revision(&p.workspace, pid)?;
     let block = project.blocks().find(|b| b.id == bid).ok_or_else(changed)?;
     let candidate = block
         .takes
@@ -776,7 +776,7 @@ fn compare_project(
             && take.key == reference.key
             && take.fit_lead == reference.fit_lead
     });
-    let expected = fingerprint(p, pid, &project, &[reference, candidate])?;
+    let (expected, _, files) = sound_snapshot(p, pid, &project, &[reference, candidate])?;
     let comparison = if can_accept {
         comparison_id(&expected, bid, request.mode, reference.n, candidate.n)?
     } else {
@@ -851,7 +851,7 @@ fn compare_project(
             "playback_duration":seconds(samples.len()), "anchor":anchor, "qc":take.qc}));
     }
     jobs::check_cancelled()?;
-    let fresh = storage::load(&p.workspace, pid)?;
+    let (fresh, fresh_revision) = storage::load_with_revision(&p.workspace, pid)?;
     if fingerprint(p, pid, &fresh, &[reference, candidate])? != expected {
         return Err(changed());
     }
@@ -874,15 +874,38 @@ fn compare_project(
     if uuid::Uuid::new_v4().as_bytes()[0] & 1 != 0 {
         sides.swap(0, 1);
     }
+    let text_changed = reference.text != candidate.text || candidate.text != block.text;
+    let mut prosody_ready = false;
     if can_accept {
-        put_cache(&dir, &format!("{comparison}.json"), b"{}")?;
+        let mut marker = None;
+        if request.baseline_chapter.is_none() && !text_changed && revision == fresh_revision {
+            if let (Some(Some(reference_hash)), Some(Some(candidate_hash))) =
+                (files.get(&reference.file), files.get(&candidate.file))
+            {
+                marker = Some(prosody::ComparisonReceipt::new(
+                    pid, bid, revision, request.mode, &expected,
+                    (reference.n, reference_hash), (candidate.n, candidate_hash),
+                ));
+            }
+        }
+        if let Some(marker) = marker {
+            let encoded = serde_json::to_vec(&marker).map_err(|e| e.to_string())?;
+            put_cache(&dir, &format!("{comparison}.json"), &encoded)?;
+            prosody_ready = true;
+        } else {
+            put_cache(&dir, &format!("{comparison}.json"), b"{}")?;
+        }
     }
-    Ok(json!({
+    let mut response = json!({
         "fingerprint":expected, "comparison":comparison, "mode":request.mode,
         "approved_take":approved.map(|take| take.n), "reference_take":reference.n, "candidate_take":candidate.n,
         "approved_inferred":block.approved_take_inferred, "can_accept":can_accept, "baseline_chapter":request.baseline_chapter,
-        "identical_audio":identical, "duration_delta":delta,"text_changed":reference.text != candidate.text || candidate.text != block.text, "sides":sides,
-    }))
+        "identical_audio":identical, "duration_delta":delta, "text_changed":text_changed, "sides":sides,
+    });
+    if prosody_ready {
+        response["prosody_ready"] = json!(true);
+    }
+    Ok(response)
 }
 
 pub(super) fn performance_qc(t: &Take) -> bool {

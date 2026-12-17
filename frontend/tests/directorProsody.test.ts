@@ -2,9 +2,7 @@ import { createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import DirectorProsody from "../src/components/speech/DirectorProsody";
-import { projectRev } from "../src/lib/api";
-import { directorApi, type TakeProsody } from "../src/lib/directorReview";
-import { followJob } from "../src/lib/followJob";
+import type { TakeProsody } from "../src/lib/directorReview";
 import { act_ } from "./support/mount";
 
 vi.mock("react-i18next", async original => ({
@@ -14,11 +12,10 @@ vi.mock("react-i18next", async original => ({
     i18n:{language:"en"},
   }),
 }));
-vi.mock("../src/lib/api",async original => ({
-  ...await original<typeof import("../src/lib/api")>(),
-  projectRev:vi.fn(),
+vi.mock("../src/lib/person", async original => ({
+  ...await original<typeof import("../src/lib/person")>(),
+  byPerson: (e: {detail:number}) => e.detail === 1,
 }));
-vi.mock("../src/lib/followJob",() => ({followJob:vi.fn()}));
 
 const snapshot = {projectId:"book",blockId:"line",revision:4,take:2};
 const measured: TakeProsody = {schema:1,snapshot,status:"ready",checkedWords:5,language:"ru",compound:{
@@ -37,27 +34,27 @@ const measured: TakeProsody = {schema:1,snapshot,status:"ready",checkedWords:5,l
 const cleanups: (()=>Promise<void>)[] = [];
 afterEach(async () => {
   for (const clean of cleanups.splice(0)) await clean();
-  vi.mocked(projectRev).mockReset();
-  vi.mocked(followJob).mockReset();
   vi.restoreAllMocks();
 });
 async function mount(value:TakeProsody) {
-  vi.mocked(projectRev).mockReturnValue(4);
-  vi.mocked(followJob).mockResolvedValue(value);
-  const start = vi.spyOn(directorApi,"prosody").mockResolvedValue({job_id:"local"});
+  const start = vi.fn(async () => value);
   const flush = vi.fn(async () => {});
   const div = document.createElement("div"), root = createRoot(div);
   cleanups.push(() => act_(() => root.unmount()));
-  await act_(() => root.render(createElement(DirectorProsody,{pid:"book",bid:"line",take:2,flush})));
-  return {div,start,flush,click:()=>act_(() => div.querySelector("button")!.click())};
+  await act_(() => root.render(createElement(DirectorProsody,{pid:"book",bid:"line",take:2,revision:4,flush,inspect:start})));
+  return {div,start,flush,click:(person=true)=>act_(() => div.querySelector("button")!.dispatchEvent(
+    new MouseEvent("click",{bubbles:true,detail:person?1:0}))) };
 }
 
 it("runs only after a click and keeps compound, punctuation, rhythm and pitch observations distinct",async () => {
   const m = await mount(measured);
   expect(m.start).not.toHaveBeenCalled();
+  expect(m.div.querySelector("button")?.hasAttribute("data-person-only")).toBe(true);
+  await m.click(false);
+  expect(m.start).not.toHaveBeenCalled();
   await m.click();
   expect(m.flush).toHaveBeenCalledBefore(m.start);
-  expect(m.start).toHaveBeenCalledWith("book","line",2,4);
+  expect(m.start).toHaveBeenCalledWith(expect.any(AbortSignal));
   expect(m.div.textContent).toContain("directorProsody.words:5");
   expect(m.div.textContent).toContain("directorProsody.quietBreak directorProsody.interval:0.5,0.71");
   expect(m.div.textContent).toContain("directorProsody.unverified");

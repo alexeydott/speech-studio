@@ -1703,3 +1703,47 @@ async fn inherited_apply_opens_private_and_retained_line_in_both_pilot_languages
         assert_eq!(std::fs::read(&project_file).unwrap(),prior);
     }
 }
+
+#[tokio::test]
+async fn prosody_guessed_ids_and_frontend_flags_cannot_unlock_a_scoped_receipt() {
+    use axum::{body::{Body,to_bytes},http::Request};
+    use tower::ServiceExt;
+    let root = tempfile::tempdir().unwrap();
+    let st = AppState::new(root.path());
+    let project = project::from_text("Fixture", "Short synthetic line.", "Narrator");
+    let pid = Uuid::new_v4().simple().to_string();
+    let bid = project.chapters[0].blocks[0].id.clone();
+    storage::save(&st.workspace,&pid,&project).unwrap();
+    let app = configured(false).with_state(st.clone());
+    let window = Uuid::new_v4().to_string();
+    let editor = Uuid::new_v4().to_string();
+    let build = |method, tail: &str| Request::builder().method(method)
+        .uri(format!("/projects/{pid}/performance{tail}"))
+        .header("Host","localhost:8797").header("Origin","http://localhost:8797")
+        .header("Content-Type","application/json");
+    let opened = app.clone().oneshot(build("GET","")
+        .header("x-speech-window",&window).header("x-acting-editor",&editor)
+        .body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(opened.status(),StatusCode::OK);
+    let receipt: Value = serde_json::from_slice(&to_bytes(opened.into_body(),65536).await.unwrap()).unwrap();
+    let nonce = receipt["nonce"].as_str().unwrap();
+    let body = json!({"block":bid,"take":1,"comparison":"a".repeat(64),
+        "expected_revision":receipt["revision"],"request_id":Uuid::new_v4().to_string()});
+    let post = || build("POST","/prosody/check").header("x-speech-window",&window).header("x-acting-editor",&editor);
+    let anonymous = app.clone().oneshot(build("POST","/prosody/check").body(Body::from(body.to_string())).unwrap()).await.unwrap();
+    assert_eq!(anonymous.status(),StatusCode::FORBIDDEN);
+    let foreign = app.clone().oneshot(post().header("x-acting-nonce",nonce).header("x-speech-agent","1")
+        .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+    assert_eq!(foreign.status(),StatusCode::FORBIDDEN);
+    let missing = app.clone().oneshot(post().header("x-acting-nonce",nonce)
+        .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+    assert_eq!(missing.status(),StatusCode::CONFLICT);
+    let json:Value = serde_json::from_slice(&to_bytes(missing.into_body(),4096).await.unwrap()).unwrap();
+    assert_eq!(json,json!({"error":"acting_conflict"}));
+    let mut spoof = body;
+    spoof["revealed"] = json!(true);
+    let invalid = app.oneshot(post().header("x-acting-nonce",nonce)
+        .body(Body::from(spoof.to_string())).unwrap()).await.unwrap();
+    assert_eq!(invalid.status(),StatusCode::BAD_REQUEST);
+    assert!(!st.workspace.join(pid).join("director-review").exists());
+}
