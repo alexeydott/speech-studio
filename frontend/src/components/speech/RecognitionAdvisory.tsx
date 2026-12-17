@@ -1,6 +1,7 @@
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { activeTake, type Block, type SpeechProject, type WordOp } from "../../lib/speech";
+import type { ProjectSnapshotActivity } from "../../lib/useSpeechProject";
 import HeardDiff from "./HeardDiff";
 
 const ROW_LIMIT = 20;
@@ -8,6 +9,8 @@ const EXAMPLE_LIMIT = 3;
 const OP_SCAN_LIMIT = 64;
 const TOKEN_LIMIT = 48;
 const HIDDEN_CHARACTER = /[\p{Cc}\p{Cf}]/u;
+const subscribeNone = () => () => {};
+const neverBusy = () => false;
 
 type Row = { block: string; number: number; take: number; examples: WordOp[]; partial: boolean };
 
@@ -46,7 +49,7 @@ function savedSubstitutions(blocks: Block[], status: NonNullable<SpeechProject["
       if (op?.op !== "substituted") continue;
       const expected = fragment(op.expected);
       const heard = fragment(op.heard);
-      if (expected && heard) examples.push({ op: "substituted", expected, heard });
+      if (expected && heard && expected !== heard) examples.push({ op: "substituted", expected, heard });
     }
     rows.push({ block: block.id, number: index + 1, take: take.n, examples, partial: qc.substituted > examples.length });
   }
@@ -54,17 +57,21 @@ function savedSubstitutions(blocks: Block[], status: NonNullable<SpeechProject["
 }
 
 /** Only the person opening diagnostics sees these hints. No recognizer, project write or network request is involved. */
-export default function RecognitionAdvisory({ blocks, status, onJump }: {
-  blocks: Block[]; status: SpeechProject["status"]; onJump: (block: string) => void;
+export default function RecognitionAdvisory({ blocks, status, activity, isCurrent, onJump }: {
+  blocks: Block[]; status: SpeechProject["status"]; activity?: ProjectSnapshotActivity; isCurrent?: () => boolean;
+  onJump: (block: string) => void;
 }) {
   const { t } = useTranslation();
   const id = useId();
   const [open, setOpen] = useState(false);
-  const found = useMemo(() => open && status ? savedSubstitutions(blocks, status) : null, [open, blocks, status]);
+  const tracker = open ? activity : undefined;
+  const busy = useSyncExternalStore(tracker?.subscribe ?? subscribeNone, tracker?.isBusy ?? neverBusy, neverBusy);
+  const usable = open && !busy && (isCurrent?.() ?? true) ? status : undefined;
+  const found = useMemo(() => usable ? savedSubstitutions(blocks, usable) : null, [blocks, usable]);
   return (
     <section className="rounded-lg border border-[var(--color-border)] px-3 py-2 text-[12px]">
       <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen((current) => !current)}
-        className="font-medium rounded hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
+        title={t("quality.recognitionAdvisoryHint")} className="font-medium rounded hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
         {t("quality.recognitionAdvisory")}
       </button>
       <div id={id} hidden={!open}>
@@ -75,7 +82,7 @@ export default function RecognitionAdvisory({ blocks, status, onJump }: {
               <ul className="space-y-2">
                 {found.rows.map((row) => (
                   <li key={row.block} className="border-t border-[var(--color-border)] pt-2">
-                    <button type="button" onClick={() => onJump(row.block)}
+                    <button type="button" onClick={() => { if (!(activity?.isBusy() ?? false) && (isCurrent?.() ?? true)) onJump(row.block); }}
                       className="rounded text-[var(--color-accent)] underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
                       {t("quality.recognitionAdvisoryJump", { block: row.number, take: row.take })}
                     </button>

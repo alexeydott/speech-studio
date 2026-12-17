@@ -621,8 +621,9 @@ set `voice` explicitly when a particular voice is needed. Unknown nonempty IDs r
 
 The desktop's opt-in **Compare recognized text** section reads only saved substitution
 examples from actively selected, current takes that passed. It uses the already loaded
-project and status; no new response field, API, MCP tool, or additional recognition is
-involved. It does not modify the standard quality result or any review state.
+acknowledged project snapshot and status, hides examples during a refresh, and does not
+independently reverify the audio bytes. No new response field, API, MCP tool, or additional
+recognition is involved. It does not modify the standard quality result or any review state.
 
 Let P be `/projects/{pid}/performance`. Enabled editor responses are no-store. The existing origin guard applies.
 Only the local editor opens a lease with GET P, the window UUID header `x-speech-window` and a fresh

@@ -6,6 +6,7 @@ import { followJob } from "../../lib/followJob";
 import { errorText } from "../../lib/voices";
 import { named } from "../../lib/a11y";
 import { useEscapeLayer } from "../../lib/escape";
+import type { ProjectSnapshotActivity } from "../../lib/useSpeechProject";
 import HeardDiff from "./HeardDiff";
 import RecognitionAdvisory from "./RecognitionAdvisory";
 import { Tip } from "../Hint";
@@ -31,8 +32,9 @@ export function QualityButton({ pid, version, onOpen }: { pid: string; version: 
 
 /** How the voicing sounds by the check of its takes: the light, what is not checked yet (checked on a click), and the
  * failed takes, the worst first, with what the text says and what was heard; a click goes to the block. */
-export default function QualityReport({ pid, blocks, diagnosticStatus, onJump, onChanged, onClose }: {
+export default function QualityReport({ pid, blocks, diagnosticStatus, diagnosticActivity, isDiagnosticCurrent, onJump, onChanged, onClose }: {
   pid: string; blocks: Block[]; diagnosticStatus?: SpeechProject["status"];
+  diagnosticActivity?: ProjectSnapshotActivity; isDiagnosticCurrent?: () => boolean;
   onJump: (id: string) => void; onChanged: () => void; onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -96,7 +98,7 @@ export default function QualityReport({ pid, blocks, diagnosticStatus, onJump, o
               )}
               {r.checked > 0 && r.worst.length === 0 && <p className="flex items-center gap-2 text-[13px]"><CheckCircle2 size={15} style={{ color: "var(--color-good)" }} />{t("quality.allPassed")}</p>}
               <RecognitionAdvisory key={pid} blocks={blocks} status={checking ? undefined : diagnosticStatus}
-                onJump={(id) => { onJump(id); onClose(); }} />
+                activity={diagnosticActivity} isCurrent={isDiagnosticCurrent} onJump={(id) => { onJump(id); onClose(); }} />
               {r.worst.length > 1 && (
                 <Tip text={t("quality.fixHint")}><button onClick={() => void fix(r.worst.map((w) => w.block))} disabled={checking} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--color-border)] text-[12px] hover:border-[var(--color-accent)] disabled:opacity-40"><Wrench size={13} />{t("quality.fixAll", { n: r.worst.length })}</button></Tip>
               )}

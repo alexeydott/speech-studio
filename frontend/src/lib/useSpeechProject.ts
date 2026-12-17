@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import i18n from "./i18n";
 import { ApiError, projectRev } from "./api";
 import { speechApi, type SpeechProject } from "./speech";
@@ -13,6 +13,39 @@ const SAVE_DELAY = 500;
 const HISTORY = 100;
 
 type Snapshot<T> = { project: T; rev?: number };
+
+/** A read-only notification for a view that needs the acknowledged snapshot, not the editor's optimistic one. */
+export type ProjectSnapshotActivity = { subscribe: (listener: () => void) => () => void; isBusy: () => boolean };
+
+function snapshotTracker(projectId: string) {
+  const listeners = new Set<() => void>();
+  let reading: symbol | null = null;
+  let replacements = 0;
+  const isBusy = () => reading !== null || replacements > 0;
+  const notify = (wasBusy: boolean) => { if (wasBusy !== isBusy()) listeners.forEach((listener) => listener()); };
+  return {
+    projectId,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    isBusy,
+    async track<Result>(kind: "read" | "replace", operation: () => Promise<Result>): Promise<Result> {
+      const token = Symbol();
+      const wasBusy = isBusy();
+      if (kind === "read") reading = token;
+      else replacements += 1;
+      notify(wasBusy);
+      try { return await operation(); }
+      finally {
+        const beforeDone = isBusy();
+        if (kind === "replace") replacements -= 1;
+        else if (reading === token) reading = null;
+        notify(beforeDone);
+      }
+    },
+  };
+}
 
 type Doc<T> = {
   get: (pid: string) => Promise<Snapshot<T>>;
@@ -89,6 +122,13 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
   const saveAttempt = useRef(0);
   /** The last state the server answered with: the base a read after a job of this window is merged against. */
   const lastSaved = useRef<T | null>(null);
+  const lastSavedPid = useRef<string | null>(null);
+  // The quality diagnostics subscribe on demand. Starting a background read does not rerender the editor itself.
+  const snapshotActivity = useMemo(() => snapshotTracker(pid), [pid]);
+  const rememberSaved = useCallback((snapshot: T) => {
+    lastSaved.current = snapshot;
+    lastSavedPid.current = pid;
+  }, [pid]);
   /** A job of this window saved while saves were queued: the queued snapshots are older than the job and must not be
    * written over it; the answer is merged into the edited state and saved instead. */
   const mergeMissed = useRef(false);
@@ -146,7 +186,7 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
     const at = epoch.current;
     const seen = latest.current;
     const started = ++read.current;
-    return doc.get(pid).then(
+    return snapshotActivity.track("read", () => doc.get(pid).then(
       ({ project: p, rev }) => {
         if (disposed.current) return;
         // a replacement or a newer read has answered since this one started: its project is the one to keep
@@ -188,7 +228,7 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
             // the older undo/redo snapshots do not contain the server's part and would bring the old document back
             baseRev.current = rev;
             // the acknowledged base is what the server answered; the merged local part is not saved yet
-            lastSaved.current = p;
+            rememberSaved(p);
             past.current = [];
             future.current = [];
             counted();
@@ -206,12 +246,12 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
         externalMissed.current = false;
         forgetConflict();
         baseRev.current = rev;
-        lastSaved.current = p;
+        rememberSaved(p);
         return p;
       },
       (e: unknown) => { if (at === epoch.current && started === read.current) setError(errorText(e)); },
-    );
-  }, [pid, doc, forgetConflict]);
+    ));
+  }, [pid, doc, forgetConflict, rememberSaved, snapshotActivity]);
   useEffect(() => { past.current = []; future.current = []; load(); }, [load]);
   useEffect(() => () => {
     disposed.current = true;
@@ -235,7 +275,7 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
     const at = epoch.current;
     const before = lastSaved.current;
     const started = ++read.current;
-    const reading = doc.get(pid).then(
+    const reading = snapshotActivity.track("read", () => doc.get(pid).then(
       ({ project: p, rev }) => {
         if (disposed.current && !finalFlush.current) return;
         if (at !== epoch.current || started !== read.current) return;
@@ -273,7 +313,7 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
         setError(null);
         baseRev.current = rev;
         // the acknowledged base is what the server answered; the merged local part is not saved yet
-        lastSaved.current = p;
+        rememberSaved(p);
         // the server's part is in the merged state; the local edits may not be on the server yet
         if (current && (!disposed.current || finalFlush.current)) persist.current();
         past.current = [];
@@ -298,11 +338,11 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
         if (rebaseTimer.current) window.clearTimeout(rebaseTimer.current);
         rebaseTimer.current = window.setTimeout(() => { if (rebaseWanted.current) reloadRef.current(); }, 2000);
       },
-    );
+    ));
     rebaseRead.current = reading;
     void reading.then(() => { if (rebaseRead.current === reading) rebaseRead.current = null; });
     return reading;
-  }, [pid, doc, forgetConflict]);
+  }, [pid, doc, forgetConflict, rememberSaved, snapshotActivity]);
 
   const save = useCallback((): Promise<void> => {
     if (timer.current) { window.clearTimeout(timer.current); timer.current = null; }
@@ -355,7 +395,7 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
               setProject(next);
             }
             baseRev.current = rev;
-            lastSaved.current = saved;
+            rememberSaved(saved);
             rebase.current = false;
             rebaseWanted.current = false;
             failed.current = false;
@@ -366,7 +406,7 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
             // a job of this window saved while this save was on its way: its answer must not replace the displayed
             // project, but it is still what the server acknowledged - the base a rebase merges against; the local state
             // still needs its own merged save
-            lastSaved.current = saved;
+            rememberSaved(saved);
             rebaseWanted.current = true;
             failed.current = false;
             failure.current = null;
@@ -419,7 +459,7 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
     });
     pending.current = queued;
     return queued;
-  }, [pid, load, doc, reloadMerged, forgetConflict]);
+  }, [pid, load, doc, reloadMerged, forgetConflict, rememberSaved]);
   useEffect(() => { persist.current = () => { void save(); }; }, [save]);
   useEffect(() => { reloadRef.current = reloadMerged; }, [reloadMerged]);
 
@@ -561,8 +601,8 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
     unknown.current = false;
     externalMissed.current = false;
     baseRev.current = rev ?? projectRev(pid);
-    lastSaved.current = fresh;
-  }, [pid, clearHistory, forgetConflict]);
+    rememberSaved(fresh);
+  }, [pid, clearHistory, forgetConflict, rememberSaved]);
 
   /** The two ways out of a conflict a read could not merge: take the studio's own state (`server`), or keep the local one
    * and save it (`mine`, offered only when it is a state the studio accepts). Nothing else may install a project while the
@@ -585,10 +625,10 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
     setError(null);
     clearHistory();
     forgetConflict();
-    lastSaved.current = accepted;
+    rememberSaved(accepted);
     baseRev.current = projectRev(pid);
     if (kept) await save();
-  }, [pid, clearHistory, forgetConflict, save]);
+  }, [pid, clearHistory, forgetConflict, save, rememberSaved]);
 
   /** Applies the edits made while a whole-document request was on its way to the project that request answered with; an
    * edit of the replaced text itself finds nothing to change and keeps the answer as it is. */
@@ -606,7 +646,7 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
    * running, and the saves queued while the request is on its way wait for its answer and are dropped by the install -
    * otherwise one of them would write the replaced text back after it. The edits made meanwhile are applied to the
    * answer, which the studio made before it saw them. */
-  const replace = useCallback(async (request: () => Promise<T>): Promise<T> => {
+  const replace = useCallback((request: () => Promise<T>): Promise<T> => snapshotActivity.track("replace", async () => {
     await settle();
     let release!: () => void;
     replacing.current = new Promise<void>((resolve) => { release = resolve; });
@@ -648,7 +688,7 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
       replacing.current = null;
       release();
     }
-  }, [settle, install, applyDeferred, doc, pid, load]);
+  }), [settle, install, applyDeferred, doc, pid, load, snapshotActivity]);
 
   useChanged(PROJECT_CHANGED, (n) => {
     if (n.pid !== pid) return;
@@ -719,5 +759,10 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
     if (timer.current !== null || busy.current > 0) manualReloadMissed.current = true;
     return load();
   }, [load]);
-  return { project, revision: baseRev.current, error, saving, conflict, resolveConflict, edit, undo, redo, canUndo: history.undo > 0, canRedo: history.redo > 0, reload, refresh, pending: () => timer.current !== null || busy.current > 0, clearHistory, install, replace, flush, flushStrict };
+  const isAcknowledged = (snapshot: T) => lastSavedPid.current === snapshotActivity.projectId && lastSaved.current === snapshot && latest.current === snapshot &&
+    !snapshotActivity.isBusy() && !writeBlocked.current && !failed.current && !unknown.current && !externalMissed.current &&
+    !rebase.current && !rebaseWanted.current && !mergeMissed.current && timer.current === null && busy.current === 0;
+  return { project, revision: baseRev.current, error, saving, conflict, resolveConflict, edit, undo, redo, canUndo: history.undo > 0,
+    canRedo: history.redo > 0, reload, refresh, pending: () => timer.current !== null || busy.current > 0, clearHistory,
+    install, replace, flush, flushStrict, snapshotActivity, isAcknowledged };
 }

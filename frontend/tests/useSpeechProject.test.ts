@@ -93,6 +93,28 @@ function deferred<T>() {
 }
 
 describe("saves of the window", () => {
+  it("withholds the acknowledged snapshot during a whole-project replacement", async () => {
+    const prior = project([block("b1", "before")]);
+    const next = project([block("b2", "after")]);
+    speech.get.mockResolvedValue(prior);
+    speech.put.mockResolvedValue(next);
+    await render();
+    expect(api!.isAcknowledged(prior)).toBe(true);
+
+    let complete!: (value: SpeechProject) => void;
+    const answer = new Promise<SpeechProject>((resolve) => { complete = resolve; });
+    let replacing!: Promise<SpeechProject>;
+    await act(async () => { replacing = api!.replace(() => answer); });
+    expect(api!.snapshotActivity.isBusy()).toBe(true);
+    expect(api!.isAcknowledged(prior)).toBe(false);
+    await act(async () => { complete(next); await replacing; });
+    expect(api!.project).toBe(next);
+    expect(api!.snapshotActivity.isBusy()).toBe(false);
+    expect(api!.isAcknowledged(next)).toBe(true);
+    expect(speech.get).toHaveBeenCalledTimes(1);
+    expect(speech.put).not.toHaveBeenCalled();
+  });
+
   it("strict flush rejects a failed save so a dependent recording import can stop", async () => {
     const base = project([block("a", "one", [take(1)])]);
     speech.get.mockResolvedValue(base);

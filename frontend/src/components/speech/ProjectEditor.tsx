@@ -136,7 +136,8 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
   // job's reload never passes through the local edit path.
   const localChange = useRef<((before: SpeechProject, after: SpeechProject) => void) | null>(null);
   const onLocalChange = useCallback((before: SpeechProject, after: SpeechProject) => { localChange.current?.(before, after); }, []);
-  const { project, revision, error, saving, pending, conflict, edit, undo, redo, canUndo, canRedo, flush, flushStrict, reload, refresh, replace } = useSpeechProject(pid, onLocalChange);
+  const { project, revision, error, saving, pending, conflict, edit, undo, redo, canUndo, canRedo, flush, flushStrict, reload, refresh,
+    replace, snapshotActivity, isAcknowledged } = useSpeechProject(pid, onLocalChange);
   const acting = useActingSession({ pid, project, revision, disabled: saving || !!conflict, isPending: pending, refresh: reload });
   const [job, setJob] = useState<{ id: string; ids: string[] | null; suffix?: string[] | null; forced?: boolean } | null>(null);
   const latestProject = useRef(project);
@@ -2155,6 +2156,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
       })()}
       {quality && <QualityReport key={pid} pid={pid} blocks={blocks}
         diagnosticStatus={saving || pending() || error || conflict ? undefined : project.status}
+        diagnosticActivity={snapshotActivity} isDiagnosticCurrent={() => isAcknowledged(project)}
         onClose={() => setQuality(false)} onChanged={reload} onJump={(id) => { setSelected([id]); revealBlock(id); }} />}
       {linting && <LintDialog pid={pid} blocks={blocks} onClose={() => setLinting(false)} onJump={(id) => { setSelected([id]); revealBlock(id); }} />}
       {exporting && <ExportDialog pid={pid} project={project} onChange={edit} flush={flush} onClose={() => setExporting(false)} onVoiceMissing={(ids) => { setExporting(false); void runSynth({ ids, force: true }); }} onDone={(file) => { setExported(true); pushActivity(t("speech.exported", { file }), "done"); }} />}
