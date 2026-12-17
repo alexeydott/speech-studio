@@ -35,6 +35,7 @@ pub(super) struct ComparisonReceipt {
     revision: u64,
     mode: ComparisonMode,
     fingerprint: String,
+    listen_only: bool,
     reference: u32,
     candidate: u32,
     reference_hash: String,
@@ -47,16 +48,18 @@ impl ComparisonReceipt {
         revision: u64,
         mode: ComparisonMode,
         fingerprint: &str,
+        listen_only: bool,
         reference: (u32, &str),
         candidate: (u32, &str),
     ) -> Self {
         Self {
-            schema: 1,
+            schema: 2,
             pid: pid.into(),
             block: block.into(),
             revision,
             mode,
             fingerprint: fingerprint.into(),
+            listen_only,
             reference: reference.0,
             candidate: candidate.0,
             reference_hash: reference.1.into(),
@@ -80,12 +83,11 @@ impl VerifiedComparison<'_> {
         selected_hashed: bool,
     ) -> Result<(), String> {
         let r = self.receipt;
-        if r.schema != 1
+        if r.schema != 2
             || r.pid != pid
             || r.block != bid
             || r.revision != request.expected_revision
             || (request.take != r.reference && request.take != r.candidate)
-            || comparison_id(&r.fingerprint, bid, r.mode, r.reference, r.candidate)? != self.id
         {
             return Err(changed());
         }
@@ -96,6 +98,17 @@ impl VerifiedComparison<'_> {
             || block.text != reference.text
             || block.text != candidate.text
         {
+            return Err(changed());
+        }
+        // The comparison route writes distinct IDs for observation only and
+        // for pairs also eligible for adoption. A baseline pair cannot mint
+        // this receipt, so its chapter is always absent in either variant.
+        let id = if r.listen_only {
+            listen_only_comparison_id(&r.fingerprint, bid, r.mode, None, reference, candidate.n)?
+        } else {
+            comparison_id(&r.fingerprint, bid, r.mode, reference.n, candidate.n)?
+        };
+        if id != self.id {
             return Err(changed());
         }
         for (saved, expected) in [
@@ -530,6 +543,7 @@ mod tests {
             revision,
             mode,
             fingerprint,
+            false,
             (1, &original),
             (2, &original),
         );

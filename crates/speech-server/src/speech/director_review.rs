@@ -715,6 +715,17 @@ fn comparison_id(
     digest(&(fingerprint, bid, mode, approved, candidate))
 }
 
+fn listen_only_comparison_id(
+    fingerprint: &str,
+    bid: &str,
+    mode: ComparisonMode,
+    baseline_chapter: Option<&str>,
+    reference: &Take,
+    candidate: u32,
+) -> Result<String, String> {
+    digest(&(fingerprint, bid, mode, baseline_chapter, &reference.file, reference.cut, candidate))
+}
+
 pub(super) fn acting_neighbors(
     p: &SpeechPaths,
     pid: &str,
@@ -781,15 +792,10 @@ fn compare_project(
     let comparison = if can_accept {
         comparison_id(&expected, bid, request.mode, reference.n, candidate.n)?
     } else {
-        digest(&(
-            &expected,
-            bid,
-            request.mode,
-            &request.baseline_chapter,
-            &reference.file,
-            reference.cut,
-            candidate.n,
-        ))?
+        listen_only_comparison_id(
+            &expected, bid, request.mode, request.baseline_chapter.as_deref(),
+            reference, candidate.n,
+        )?
     };
     let dir = cache(p, pid);
     let work = tempfile::tempdir().map_err(|e| e.to_string())?;
@@ -885,7 +891,7 @@ fn compare_project(
             (files.get(&reference.file), files.get(&candidate.file))
         {
             let marker = prosody::ComparisonReceipt::new(
-                pid, bid, revision, request.mode, &expected,
+                pid, bid, revision, request.mode, &expected, !can_accept,
                 (reference.n, reference_hash), (candidate.n, candidate_hash),
             );
             let encoded = serde_json::to_vec(&marker).map_err(|e| e.to_string())?;
@@ -1476,13 +1482,18 @@ mod tests {
             mode: ComparisonMode::Line,
             baseline_chapter: None,
         }, true).unwrap();
-        assert_eq!(compare()["can_accept"], false);
+        let observed = compare();
+        assert_eq!(observed["can_accept"], false);
+        assert_eq!(observed["prosody_ready"], true);
 
         let project = storage::load(&p.workspace, PID).unwrap();
         let (_, approved, candidate) = compared(&project, "line", 2).unwrap();
         let fingerprint = fingerprint(&p, PID, &project, &[approved, candidate]).unwrap();
         let comparison = comparison_id(&fingerprint, "line", ComparisonMode::Line, 1, 2).unwrap();
-        assert!(cache(&p, PID).join(prosody::receipt_filename(&comparison)).is_file());
+        let listen_id = observed["comparison"].as_str().unwrap();
+        assert_ne!(listen_id, comparison.as_str());
+        assert!(cache(&p, PID).join(prosody::receipt_filename(listen_id)).is_file());
+        assert!(!cache(&p, PID).join(format!("{listen_id}.json")).exists());
         assert!(!cache(&p, PID).join(format!("{comparison}.json")).exists());
         put_cache(&cache(&p, PID), &format!("{comparison}.json"), b"{}").unwrap();
         let request = Accept { candidate_take: 2, approved_take: 1, fingerprint, comparison, mode: ComparisonMode::Line };

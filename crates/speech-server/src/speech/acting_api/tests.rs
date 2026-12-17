@@ -1751,15 +1751,20 @@ async fn prosody_guessed_ids_and_frontend_flags_cannot_unlock_a_scoped_receipt()
 
 #[tokio::test]
 async fn prosody_http_checks_revealed_take_from_real_comparison_without_publishing_a_result() {
-    routed_prosody_trajectory(false).await;
+    routed_prosody_trajectory(false, false).await;
 }
 
 #[tokio::test]
 async fn prosody_http_observes_the_exact_plain_director_candidate_before_adoption() {
-    routed_prosody_trajectory(true).await;
+    routed_prosody_trajectory(true, false).await;
 }
 
-async fn routed_prosody_trajectory(director: bool) {
+#[tokio::test]
+async fn prosody_http_accepts_listen_only_observation_but_not_adoption() {
+    routed_prosody_trajectory(false, true).await;
+}
+
+async fn routed_prosody_trajectory(director: bool, listen_only: bool) {
     let temp = tempfile::tempdir().unwrap();
     let mut st = AppState::new(temp.path());
     st.workspace = temp.path().join("prosody-workspace");
@@ -1786,6 +1791,7 @@ async fn routed_prosody_trajectory(director: bool) {
     }
     project.settings.auto_stress = false;
     project.settings.normalize = false;
+    project.chapters[0].blocks[0].match_previous = listen_only;
     let block = &project.chapters[0].blocks[0];
     let bid = block.id.clone();
     let p = api::paths(&st);
@@ -1904,6 +1910,20 @@ async fn routed_prosody_trajectory(director: bool) {
     )
     .await;
     let comparison = pair["comparison"].as_str().unwrap();
+    if listen_only {
+        assert_eq!(pair["can_accept"], false);
+        let accept = format!("/projects/{pid}/blocks/{bid}/director-review/accept");
+        call(
+            &app,
+            request("POST", &accept),
+            Body::from(json!({
+                "candidate_take":2, "approved_take":1, "mode":"line",
+                "fingerprint":pair["fingerprint"], "comparison":comparison,
+            }).to_string()),
+            StatusCode::BAD_REQUEST,
+        ).await;
+        assert_eq!(snapshot(), (saved.clone(), rev));
+    }
     let check_path = format!("{lease}/prosody/check");
     let post = |nonce: &str| request("POST", &check_path).header("x-acting-nonce", nonce);
     let payload = |revision: u64, comparison: &str| {
