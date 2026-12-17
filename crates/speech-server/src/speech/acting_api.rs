@@ -129,9 +129,19 @@ pub(crate) fn available() -> bool {
 }
 pub(crate) fn routes() -> Router<AppState> {
     if !available() {
-        return Router::new();
+        // The desktop SPA fallback returns index.html (200) for unknown paths.
+        // Reserve the namespace even when no editor service exists.
+        return Router::new()
+            .route("/projects/{pid}/performance", axum::routing::any(disabled))
+            .route(
+                "/projects/{pid}/performance/{*op}",
+                axum::routing::any(disabled),
+            );
     }
     enabled()
+}
+async fn disabled() -> StatusCode {
+    StatusCode::NOT_FOUND
 }
 fn enabled() -> Router<AppState> {
     let capture = Capture::new();

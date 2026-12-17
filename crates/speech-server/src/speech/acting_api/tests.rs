@@ -64,7 +64,9 @@ async fn project_capture_real_router_replay_consent_and_analysis() {
     )
     .await;
     if !available() {
-        let off = routes().with_state(st.clone());
+        let off = routes()
+            .fallback(|| async { "desktop SPA" })
+            .with_state(st.clone());
         let response = off
             .oneshot(req("GET", &base).body(Body::empty()).unwrap())
             .await
