@@ -635,3 +635,39 @@ weights/runtime. Missing components return HTTP 503 with `acting_asr_unavailable
 `acting_vad_unavailable` or `missing_model`; the editor does not run the legacy installer. The user
 must install missing components separately. A later engine, QC, alignment or storage failure is a job
 error with a stage code, never a transcript or local path. A failed audition does not authorize a take.
+
+### Experimental line review (separately opt-in)
+
+Both `SPEECH_STUDIO_ACTING=1` and `SPEECH_STUDIO_ACTING_LINE=1` must be present at server
+startup. GET P adds `lineEnabled:true` only then. Every command below uses POST relative to P,
+the existing local editor lease, UUID request ID and expected revision. A line is a demonstration
+of timing, not a new character voice or a voice conversion input. A listening-quality pass is
+not implied; these trials do not enable automatic adoption.
+
+1. /line/reading takes block and an explicitly selected profile (ru@1 or zh@1). Returns
+   {reading:{reading,original,selected,prepared,languages},voiceFingerprint}. The inner reading
+   is the selected TextRevision. Text offsets below are Unicode scalar offsets into **selected**,
+   not bytes, UTF-16 code units or indices into the normalized engine prompt.
+2. Capture exactly as above but set intent.purpose to line, intent.reading to that TextRevision,
+   intent.sampleLang to the declared speech language and storage to session or project. Include
+   target_block on /upload (meta), /stage, /record/start, /record/stop and /samples. The source
+   take in /stage is independent of the target. A confirmed draft is not a retention grant.
+3. /line/analyze takes block, profile and sample_id. For an already retained block source use
+   /line/reopen with the same fields. The analyze job returns only {review} (private review ID),
+   never the recorded words or audio. /line/result takes block and review; the response includes
+   id, reading, projectId, blockId, revision, audio, transcript, timings and issues. Word timings
+   and /line/listen {block,review,from,to} use absolute sample frames in the original recording
+   (half-open); the latter returns WAV. Never interpolate a position inside a shared word.
+4. /line/recheck takes block, review, transcript, timings [{id,from,to}] and anchors
+   [{kind,selection,audioFrame}], where kind is pause or focus and selection is a Focus.
+   A successful recheck returns an updated review with a fresh ID. Client timing rows are not
+   ASR proof. A correction that cannot be verified needs another check, never a forced match.
+5. /line/retain takes block, review, language:true, pronunciation:true and confirmed:true.
+   This is a separate project edit, only for a project-consented source. The returned revision
+   invalidates the old review. Reopen the retained source and check it again before preview.
+   Session-only material remains private and review-only. An import does not transfer approval.
+6. /line/plan takes block, review, language:true and pronunciation:true for a retained source
+   with a newly checked transcript, an unchanged reading and manually reviewed anchors.
+   Returns {plan,limitations,canAudition}. Only after review, send /candidate with block, plan_id,
+   accepted_losses, variant:line and budget:1. The same K7 comparison and separate /accept rules
+   apply. Missing models, unsupported profiles or ambiguous anchors cannot trigger another route.
