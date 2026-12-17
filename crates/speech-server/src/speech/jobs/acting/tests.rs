@@ -1279,10 +1279,19 @@ fn reviewed_line_qc_allows_only_the_fresh_inserted_boundary() {
             |req| {
                 let mut s = backend(req)?;
                 if matches!(case,"wide_envelope"|"unrelated_wide_gap") {
-                    s.samples=vec![0.2;5 * SR as usize];
+                    // Two different audible witness tones flank a physically silent core;
+                    // later inspect the exported WAV independently of ASR and of the production masks.
+                    s.samples=(0..5*SR).map(|i|{
+                        let freq=if i*100<27*SR{320.}else{710.};
+                        0.2*(std::f32::consts::TAU*freq*i as f32/SR as f32).sin()
+                    }).collect();
                     s.samples[(SR as usize*27/100)..(SR as usize*47/100)].fill(0.);
                 } else {
                     s.samples=vec![0.2;3 * SR as usize];
+                    if case=="dry_long_pause" {
+                        for (i,v) in s.samples.iter_mut().enumerate(){*v=0.2*(i as f32*0.113).sin();}
+                        s.samples[SR as usize..(SR as usize*235/100)].fill(0.);
+                    }
                     s.samples[SR as usize/5..SR as usize/3].fill(0.);
                 }
                 Ok(s)
@@ -1328,11 +1337,19 @@ fn reviewed_line_qc_allows_only_the_fresh_inserted_boundary() {
                     let a=words[2].end;
                     words.insert(3,Word{word:",".into(),start:a,end:a+0.02});
                 }
-                let features = Features {
+                let features = if case=="dry_long_pause" {
+                    let observed=tempfile::tempdir().unwrap();
+                    let wav=observed.path().join("verified-input.wav");
+                    crate::audio::media::extract_audio(path,&wav,SR,1)?;
+                    let (encoded,hz)=crate::audio::wavio::read_mono_f32(&wav)?;
+                    let got=crate::audio::flags::measure(&encoded,hz,false,false);
+                    assert!(got.max_pause_s>=1.2); // a genuinely long, independent second silence
+                    got
+                } else {Features {
                     speech_end_s: words.last().unwrap().end,
                     max_pause_s: if reviewed.is_some() {if wide{1.6}else{2.}} else {0.15},
                     ..Default::default()
-                };
+                }};
                 let mut flags = crate::audio::flags::flags(
                     &features,
                     &["long_pause".into()],
@@ -1340,7 +1357,7 @@ fn reviewed_line_qc_allows_only_the_fresh_inserted_boundary() {
                     Default::default(),
                     Default::default(),
                 );
-                assert_eq!(flags.iter().any(|s| s == "long_pause"), reviewed.is_some());
+                assert_eq!(flags.iter().any(|s| s == "long_pause"), reviewed.is_some() || case=="dry_long_pause");
                 flags.push("quiet".into());
                 let heard = || Heard {
                     text: TEXT.into(),
@@ -1407,12 +1424,9 @@ fn reviewed_line_qc_allows_only_the_fresh_inserted_boundary() {
                 q.timed=original_rows;
                 assert!(flags.iter().any(|s| s == "quiet"));
                 let suspects = qc_shared::sound_check(&mut q, &take.spoken, &features, flags);
-                qc_shared::acting_suspects(&mut q, &take.spoken, "ru", suspects, None)?;
-                if reviewed.is_none() && case == "dry_long_pause" {
-                    // Earlier dry QC had an existing suspect reviewed by two
-                    // recognizers. Do not clear it with the edit alone.
-                    q.notes.push("long_pause".into());
-                }
+                let second=(case=="dry_long_pause" && reviewed.is_none()).then_some(TEXT);
+                qc_shared::acting_suspects(&mut q,&take.spoken,"ru",suspects,second)?;
+                if second.is_some(){assert!(q.notes.iter().any(|n|n=="long_pause"));}
                 Ok(q)
             },
         );
@@ -1449,6 +1463,22 @@ fn reviewed_line_qc_allows_only_the_fresh_inserted_boundary() {
                 assert_eq!(shown[1]["word"],"же");
                 let offset=shown[0]["start"].as_f64().unwrap();
                 assert!((shown[1]["start"].as_f64().unwrap()-offset-2.).abs()<0.005);
+                // Observe exported PCM too, rather than trusting the plan, encoder or word clock.
+                let (pcm,hz)=crate::audio::wavio::read_mono_f32(&dir.join(files["file"].as_str().unwrap())).unwrap();
+                assert_eq!(hz,SR);
+                let base=(offset*f64::from(hz)).round() as usize;
+                let frame=|ms:usize|base+ms*hz as usize/1000;
+                let rms=|v:&[f32]|(v.iter().map(|&v|f64::from(v).powi(2)).sum::<f64>()/v.len() as f64).sqrt();
+                let hz_at=|a:usize,z:usize|{
+                    pcm[frame(a)..frame(z)].windows(2).filter(|w|w[0]<=0. && w[1]>0.).count() as f64 *1000./(z-a) as f64
+                };
+                let flank=rms(&pcm[frame(100)..frame(200)]).min(rms(&pcm[frame(1930)..frame(2030)]));
+                assert!(flank>1e-3);
+                assert!((hz_at(80,200)-320.).abs()<12. && (hz_at(1920,2040)-710.).abs()<12.);
+                // The exact 160 consecutive quiet 10-ms windows are bounded by
+                // the original two tones. No claim of bit-identity after export gain.
+                for ms in (270..1870).step_by(10){assert!(rms(&pcm[frame(ms)..frame(ms+10)])<flank*0.02,"{ms}");}
+                for ms in [260,1870]{assert!(rms(&pcm[frame(ms)..frame(ms+10)])>flank*0.3,"flank {ms}");}
                 let srt=fs::read_to_string(dir.join(files["subtitles"].as_str().unwrap())).unwrap();
                 assert!(srt.contains(TEXT));
                 let lrc=files["subtitle_files"].as_array().unwrap().iter().find_map(|p|p.as_str().filter(|v|v.ends_with(".lrc"))).unwrap();
