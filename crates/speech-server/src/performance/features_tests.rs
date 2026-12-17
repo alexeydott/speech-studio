@@ -221,3 +221,28 @@ fn pitch_is_relative_and_limited_to_the_target_range() {
     // Do not report an octave-down substitute when the tone lies outside the supported band.
     assert!(analyze(&tone(RATE, 750., RATE / 2), 16000).unwrap().melody.is_err());
 }
+
+#[test]
+fn same_duration_limit_as_capture_before_resampling() {
+    for rate in [8000, 16000, 44100, 96000] {
+        let x = vec![0.; 120 * rate as usize + 1];
+        assert_eq!(analyze(&x, rate).unwrap_err(), Missing::TooLong);
+        if rate == 16000 {
+            assert_eq!(analyze(&x[1..], rate).unwrap().samples, 120 * RATE);
+        }
+    }
+}
+
+#[test]
+fn partial_hop_preflight_cancel_and_high_rate_duration() {
+    for len in [1, STEP - 1, STEP] {
+        let a = analyze(&vec![0.1; len], 16000).unwrap();
+        assert_eq!(a.samples, len);
+        assert_eq!(a.frames.len(), 1);
+        assert!(a.melody.is_err());
+        assert!(a.style("short", Tone::NonTonal, true).unwrap().features.is_empty());
+    }
+    assert_eq!(analyze_until(&[0.1], 16000, || true).unwrap_err(), Missing::Cancelled);
+    let native = vec![0.; 96000 * 21]; // More samples than a 120-second 16 kHz buffer.
+    assert_eq!(analyze(&native, 96000).unwrap().samples, RATE * 21);
+}

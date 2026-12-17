@@ -160,25 +160,25 @@ pub fn analyze(pcm: &[f32], sample_rate: u32) -> Result<Analysis, Missing> {
     analyze_until(pcm, sample_rate, || false)
 }
 
-/// At most one A04 PCM16 upload at 8 kHz (32 MiB), never silently truncate.
+/// Match A04's 120 s admission at every sample rate. Never silently truncate.
 /// O(100 hops per second), <= 248 x 640 differences/hop; check cancellation between hops.
 pub fn analyze_until(pcm: &[f32], sample_rate: u32, cancelled: impl Fn() -> bool) -> Result<Analysis, Missing> {
     if cancelled() {
         return Err(Missing::Cancelled);
     }
-    if pcm.len() > 32 * 1024 * 1024 {
+    if pcm.is_empty() || !(8000..=96000).contains(&sample_rate) {
+        return Err(Missing::InvalidInput);
+    }
+    if pcm.len() > 120 * sample_rate as usize {
         return Err(Missing::TooLong);
     }
-    if pcm.is_empty() || !(8000..=96000).contains(&sample_rate) || !pcm.iter().all(|s| s.is_finite()) {
+    if !pcm.iter().all(|s| s.is_finite()) {
         return Err(Missing::InvalidInput);
     }
     let converted;
     let x = if sample_rate as usize == RATE {
         pcm
     } else {
-        if pcm.len() > 16 * 1024 * 1024 {
-            return Err(Missing::TooLong);
-        }
         converted = audio_post::resample::mono(pcm, sample_rate, RATE as u32).map_err(|_| Missing::InvalidInput)?;
         &converted
     };
