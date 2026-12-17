@@ -163,7 +163,7 @@ fn unavailable(reason: &str) -> Error {
     Error::Sample(reason.into())
 }
 fn validate(p: &project::SpeechProject, t: &Target, line: bool) -> Result<Value> {
-    use Mode::*;
+    use self::Mode::*;
     let block = matches!(
         t.mode,
         Style | Role | Cue | Line | LinePrivate | Blind | PairedStyle | RestoredHistory | Evidence

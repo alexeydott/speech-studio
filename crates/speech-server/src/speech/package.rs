@@ -209,8 +209,23 @@ pub(crate) fn mcp_export_visible(path:&Path)->bool {
     if !name.ends_with(".speechproj") && !is_zip{return true}
     if std::io::Seek::rewind(&mut file).is_err(){return false}
     let Ok(mut zip)=zip::ZipArchive::new(file) else{return false};
-    if zip.file_names().any(|n|n.starts_with("performance/")||n.starts_with(".acting-local/")){return false}
-    let Ok(member)=zip.by_name("project.json") else {return !name.ends_with(".speechproj")};
+    let mut manifest = None;
+    for entry in zip.file_names() {
+        let Ok(path) = entry else { return false };
+        let mut parts = path.split(['/', '\\']);
+        let first = parts.next().unwrap_or_default();
+        if std::iter::once(first).chain(parts.clone()).any(|part|
+            part.eq_ignore_ascii_case("performance") || part.eq_ignore_ascii_case(".acting-local")) {
+            return false;
+        }
+        if first.eq_ignore_ascii_case("project.json") && parts.next().is_none() {
+            if manifest.replace(path.into_owned()).is_some() {
+                return false;
+            }
+        }
+    }
+    let Some(manifest) = manifest else { return !name.ends_with(".speechproj") };
+    let Ok(member) = zip.by_name(&manifest) else { return false };
     // Fail closed on invalid or oversized project metadata; public GET is
     // projected separately and does not share an archive's namespace.
     let max=16*1024*1024;
