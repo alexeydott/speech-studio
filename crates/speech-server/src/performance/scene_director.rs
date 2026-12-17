@@ -320,7 +320,7 @@ mod tests {
         performance::types::{digest, ScenePlan},
         speech::project,
     };
-    fn fixture(ws: &std::path::Path) -> (String, String, u64) {
+    fn fixture(ws: &std::path::Path, pid: &str) -> (String, String, u64) {
         let mut p = project::from_text("Book", "Где?", "A");
         let ch = p.chapters[0].id.clone();
         let b = p.chapters[0].blocks[0].id.clone();
@@ -340,8 +340,8 @@ mod tests {
             "languagePlan":{"sourceLang":language,"textLang":language,"speechLang":language,"segments":[],
                 "profile":{"id":"ru","version":"1","rules":[],"segmenter":"rus","alignmentUnit":"word","metricUnit":"word","pronunciation":[]}}
         }]})).unwrap());
-        storage::save(ws, "localcue", &p).unwrap();
-        let (_, rev) = storage::load_with_revision(ws, "localcue").unwrap();
+        storage::save(ws, pid, &p).unwrap();
+        let (_, rev) = storage::load_with_revision(ws, pid).unwrap();
         (ch, b, rev)
     }
 
@@ -349,8 +349,8 @@ mod tests {
     fn one_cue_is_grounded_and_read_only() {
         let tmp = tempfile::tempdir().unwrap();
         let ws = tmp.path();
-        let (ch, b, rev) = fixture(ws);
-        let actual=transact(ws,"localcue",&ch,rev,&b,|request|{
+        let (ch, b, rev) = fixture(ws, "localcuegood");
+        let actual=transact(ws,"localcuegood",&ch,rev,&b,|request|{
             let p:Value=serde_json::from_str(&request.prompt).unwrap();
             assert_eq!(p["owner"],b);
             assert_eq!(p["window"].as_array().unwrap().len(),1);
@@ -361,8 +361,11 @@ mod tests {
         assert_eq!(actual.block_id, b);
         assert_eq!(actual.revision, rev);
         assert_eq!(actual.language, "ru");
-        assert_eq!(storage::load_with_revision(ws, "localcue").unwrap().1, rev);
-        assert!(transact(ws, "localcue", &ch, rev, &b, |_| Ok(
+        assert_eq!(
+            storage::load_with_revision(ws, "localcuegood").unwrap().1,
+            rev
+        );
+        assert!(transact(ws, "localcuegood", &ch, rev, &b, |_| Ok(
             r#"{"cue":null}"#.into()
         ))
         .unwrap()
@@ -373,7 +376,7 @@ mod tests {
     fn rejects_injection_wrong_quote_foreign_id_and_stale_result() {
         let tmp = tempfile::tempdir().unwrap();
         let ws = tmp.path();
-        let (ch, b, rev) = fixture(ws);
+        let (ch, b, rev) = fixture(ws, "localcueinvalid");
         for invalid in [
             r#"{}"#,
             r#"{"cue":{"action":"ask","evidence":{"from":3,"to":4,"expected":"?"},"addressee":null,"strength":0.5,"blockId":"foreign"}}"#,
@@ -381,19 +384,19 @@ mod tests {
             r#"{"cue":{"action":"ask","evidence":{"from":3,"to":4,"expected":"?"},"addressee":"missing","strength":0.5}}"#,
         ] {
             assert_eq!(
-                transact(ws, "localcue", &ch, rev, &b, |_| Ok(invalid.into())),
+                transact(ws, "localcueinvalid", &ch, rev, &b, |_| Ok(invalid.into())),
                 Err(CueError::Invalid)
             );
         }
         assert_eq!(
-            transact(ws, "localcue", &ch, rev, "wrong", |_| panic!(
+            transact(ws, "localcueinvalid", &ch, rev, "wrong", |_| panic!(
                 "wrong target sent"
             )),
             Err(CueError::Stale)
         );
         assert_eq!(
-            transact(ws, "localcue", &ch, rev, &b, |_| {
-                storage::edit(ws, "localcue", |p| {
+            transact(ws, "localcueinvalid", &ch, rev, &b, |_| {
+                storage::edit(ws, "localcueinvalid", |p| {
                     p.name = "Edited while awaiting result".into()
                 })
                 .unwrap();
