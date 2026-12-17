@@ -117,19 +117,43 @@ pub(super) fn regular_file(path: &Path) -> Result<bool, String> {
 /// The caller must hold this library's NamespaceGuard while consulting raw occupancy
 /// for allocation. We count sidecars, links and directories, not only readable audio.
 pub(crate) fn raw_occupied_slots(dir: &Path) -> Result<HashSet<String>, String> {
-    let mut slots = HashSet::new();
+    Ok(raw_entries(dir)?
+        .into_iter()
+        .flat_map(|entry| entry.slots)
+        .collect())
+}
+
+pub(super) struct RawEntry {
+    pub(super) path: PathBuf,
+    pub(super) slots: HashSet<String>,
+}
+
+pub(super) fn raw_entries(dir: &Path) -> Result<Vec<RawEntry>, String> {
+    let mut entries = Vec::new();
     for folder in [dir.to_path_buf(), dir.join(".originals")] {
         if !check_directory(&folder)? {
             continue;
         }
-        for path in fs::read_dir(&folder).map_err(|e| e.to_string())? {
-            let leaf = path.map_err(|e| e.to_string())?.file_name();
+        for item in fs::read_dir(&folder).map_err(|e| e.to_string())? {
+            let item = item.map_err(|e| e.to_string())?;
+            let leaf = item.file_name();
             if let Some(leaf) = leaf.to_str() {
-                slots.extend(file_slots(leaf));
+                let slots: HashSet<_> = file_slots(leaf).collect();
+                if !slots.is_empty() {
+                    entries.push(RawEntry {
+                        path: item.path(),
+                        slots,
+                    });
+                }
             }
         }
     }
-    Ok(slots)
+    entries.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+    Ok(entries)
+}
+
+pub(super) fn leaf_slots(leaf: &str) -> HashSet<String> {
+    file_slots(leaf).collect()
 }
 
 pub(crate) fn slots_overlap(occupied: &HashSet<String>, name: &str) -> bool {

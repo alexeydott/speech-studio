@@ -874,11 +874,15 @@ fn fetch_voice_locked(
     }
     let leaves = crate::voices::library::AUDIO_EXTS.into_iter().chain(["txt", "words.json", "json"])
         .map(|suffix| format!("{base}.{suffix}")).collect::<Vec<_>>();
+    let slots = super::namespace::voice_alias_slots(base);
     let observed = {
         let scope = super::namespace::Writer::lock(dir)?;
         scope.require(base)?;
-        catalog_revisions(&scope, &leaves)?
+        namespace_snapshot(dir, &slots)?
     };
+    if !catalog_slot_is_owned(dir, &observed, &installed_audio, sha256)? {
+        return Err(format!("catalog voice {base} conflicts with an existing library voice or sidecar; rename the existing voice and retry"));
+    }
     let stage = dir.join(format!(".{base}.cloud-stage"));
     super::namespace::check_directory(&stage)?;
     std::fs::create_dir_all(&stage).map_err(|e| format!("{}: {e}", stage.display()))?;
@@ -930,8 +934,11 @@ fn fetch_voice_locked(
     staged.push((card_path, dir.join(format!("{base}.json"))));
     let scope = super::namespace::Writer::lock(dir)?;
     scope.require(base)?;
-    if catalog_revisions(&scope, &leaves)? != observed {
+    if namespace_snapshot(dir, &slots)? != observed {
         return Err("the existing voice changed during the catalog download; retry".into());
+    }
+    for leaf in &leaves {
+        scope.require_file(leaf)?;
     }
     for ext in crate::voices::library::AUDIO_EXTS {
         let path = dir.join(format!("{base}.{ext}"));
@@ -945,10 +952,46 @@ fn fetch_voice_locked(
     Ok(entry)
 }
 
-fn catalog_revisions(
-    writer: &super::namespace::Writer<'_>, leaves: &[String],
-) -> Result<Vec<Option<super::namespace::FileStamp>>, String> {
-    leaves.iter().map(|leaf| super::namespace::file_stamp(&writer.require_file(leaf)?)).collect()
+type NamespaceSnapshot = Vec<(std::path::PathBuf, super::namespace::FileStamp)>;
+
+fn namespace_snapshot(
+    dir: &std::path::Path, slots: &std::collections::HashSet<String>,
+) -> Result<NamespaceSnapshot, String> {
+    super::namespace::raw_entries(dir)?.into_iter().filter(|entry| !entry.slots.is_disjoint(slots)).map(|entry| {
+        let stamp = super::namespace::file_stamp(&entry.path)?
+            .ok_or("voice namespace entry changed while it was inspected; retry")?;
+        Ok((entry.path, stamp))
+    }).collect()
+}
+
+fn file_is_audio(path: &std::path::Path) -> bool {
+    path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| {
+        super::library::AUDIO_EXTS.iter().any(|known| ext.eq_ignore_ascii_case(known))
+    })
+}
+
+fn same_leaf(a: &std::path::Path, b: &std::path::Path) -> bool {
+    a.file_name().and_then(|n| n.to_str()).zip(b.file_name().and_then(|n| n.to_str()))
+        .is_some_and(|(a, b)| super::namespace::leaf_slots(a) == super::namespace::leaf_slots(b)
+            && a.to_uppercase() == b.to_uppercase())
+}
+
+fn catalog_slot_is_owned(
+    dir: &std::path::Path, observed: &NamespaceSnapshot, expected_audio: &std::path::Path,
+    sha256: Option<&str>,
+) -> Result<bool, String> {
+    if observed.is_empty() {
+        return Ok(true);
+    }
+    let Some(expected) = sha256 else { return Ok(false) };
+    let active_audio: Vec<_> = observed.iter().filter(|(path, _)| {
+        path.parent() == Some(dir) && file_is_audio(path)
+    }).collect();
+    let [(audio, stamp)] = active_audio.as_slice() else { return Ok(false) };
+    let verified = same_leaf(audio, expected_audio)
+        && matches!(crate::setup::sha256_file(audio, &|| false), Ok(Some(found)) if found == expected)
+        && super::namespace::file_stamp(audio)?.as_ref() == Some(stamp);
+    Ok(verified)
 }
 
 fn publish_voice_files(stage: &std::path::Path, staged: &[(std::path::PathBuf, std::path::PathBuf)]) -> Result<(), String> {
@@ -1081,23 +1124,74 @@ fn whole_pack_file(path: &std::path::Path, size: u64, sha256: &str) -> bool {
 fn publish_pack(
     dir: &std::path::Path, ready: &[(String, std::path::PathBuf, u64, &str)],
 ) -> Result<(), String> {
-    // Hash only outside the namespace. Preserve byte-identical pack entries.
-    // A different existing raw file might be the person's voice: never replace it.
-    let complete = ready.iter().map(|(leaf, _, len, sha)| {
-        let path = dir.join(leaf);
-        let revisions = || std::fs::metadata(&path).ok().and_then(|m| Some((m.len(), m.modified().ok()?)));
-        let before = revisions();
-        whole_pack_file(&path, *len, sha).then(|| before.filter(|observed| Some(*observed) == revisions())).flatten()
-    }).collect::<Vec<_>>();
-    let writer = super::namespace::Writer::lock(dir)?;
-    let mut links = Vec::new();
-    for ((leaf, source, _, _), existing) in ready.iter().zip(complete) {
-        let path = writer.require_file(leaf)?;
-        if let Ok(meta) = std::fs::metadata(&path) {
-            if existing != Some((meta.len(), meta.modified().map_err(|e| e.to_string())?)) {
-                return Err(format!("voice pack file {} conflicts with an existing library file", leaf));
+    use std::collections::{BTreeMap, HashSet};
+    let target_slots: HashSet<_> = ready.iter().flat_map(|(leaf, _, _, _)| super::namespace::leaf_slots(leaf)).collect();
+    let observed = {
+        let writer = super::namespace::Writer::lock(dir)?;
+        for (leaf, _, _, _) in ready {
+            writer.require_file(leaf)?;
+        }
+        namespace_snapshot(dir, &target_slots)?
+    };
+
+    // Expected bytes for entries already present are known from the whole
+    // pinned manifest even when a neighboring app supplies only missing files.
+    let mut expected: BTreeMap<String, (u64, &str)> = pack_files()
+        .map(|(leaf, len, sha)| (leaf.to_uppercase(), (len, sha))).collect();
+    expected.extend(ready.iter().map(|(leaf, _, len, sha)| (leaf.to_uppercase(), (*len, *sha))));
+    let mut owned = HashSet::new();
+    let mut verified_audio_slots = HashSet::new();
+    for (path, stamp) in &observed {
+        if path.parent() != Some(dir) {
+            continue;
+        }
+        let Some(leaf) = path.file_name().and_then(|s| s.to_str()) else { continue };
+        if expected.get(&leaf.to_uppercase()).is_some_and(|(len, sha)| whole_pack_file(path, *len, sha))
+            && super::namespace::file_stamp(path)?.as_ref() == Some(stamp)
+        {
+            owned.insert(path);
+            if file_is_audio(path) {
+                verified_audio_slots.extend(super::namespace::leaf_slots(leaf));
             }
-        } else {
+        }
+    }
+
+    let writer = super::namespace::Writer::lock(dir)?;
+    if namespace_snapshot(dir, &target_slots)? != observed {
+        return Err("voice library changed while preparing the pack; retry".into());
+    }
+    let mut links = Vec::new();
+    for (leaf, source, _, _) in ready {
+        let path = writer.require_file(leaf)?;
+        let slots = super::namespace::leaf_slots(leaf);
+        let conflict = || format!("voice pack file {leaf} conflicts with an existing library voice or sidecar");
+        let mut target_exists = false;
+        for (existing, _) in &observed {
+            let Some(other) = existing.file_name().and_then(|s| s.to_str()) else { continue };
+            let shared: Vec<_> = super::namespace::leaf_slots(other).intersection(&slots).cloned().collect();
+            if shared.is_empty() {
+                continue;
+            }
+            if existing.parent() == Some(dir) && same_leaf(existing, &path) {
+                if !owned.contains(existing) {
+                    return Err(conflict());
+                }
+                target_exists = true;
+                continue;
+            }
+            // A favorite/photo/card belonging to an independently verified
+            // installed pack audio is left alone. An unknown active variant,
+            // or merely similarly named orphan metadata, proves no ownership.
+            let decorative = existing.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| {
+                ["json", "jpg", "png", "webp"].into_iter().any(|known| ext.eq_ignore_ascii_case(known))
+            }) && !other.to_ascii_lowercase().ends_with(".words.json");
+            if !owned.contains(existing)
+                && !(decorative && shared.iter().all(|slot| verified_audio_slots.contains(slot)))
+            {
+                return Err(conflict());
+            }
+        }
+        if !target_exists {
             links.push((source.clone(), path));
         }
     }
@@ -1140,6 +1234,66 @@ fn take_pack_from_neighbor(dir: &std::path::Path) -> Result<Option<String>, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pack_cannot_attach_to_a_foreign_audio_extension_or_sidecar_alias() {
+        let root = tempfile::tempdir().unwrap();
+        let stage = root.path().join("stage");
+        std::fs::create_dir(&stage).unwrap();
+        let one = stage.join("voice.mp3");
+        let two = stage.join("voice.txt");
+        std::fs::write(&one, b"known audio").unwrap();
+        std::fs::write(&two, b"known text").unwrap();
+        let audio_sha = crate::setup::sha256_file(&one, &|| false).unwrap().unwrap();
+        let text_sha = crate::setup::sha256_file(&two, &|| false).unwrap().unwrap();
+        let ready = [
+            ("Actor.mp3".to_string(), one, 11, audio_sha.as_str()),
+            ("Actor.MP3.txt".to_string(), two, 10, text_sha.as_str()),
+        ];
+        for (i, foreign) in ["Actor.wav", "Actor.MP3.wav", "ACTOR.json"].into_iter().enumerate() {
+            let voices = root.path().join(format!("ordinary-{i}"));
+            std::fs::create_dir(&voices).unwrap();
+            let given = voices.join(foreign);
+            std::fs::write(&given, b"user-owned sentinel").unwrap();
+            let error = publish_pack(&voices, &ready).unwrap_err();
+            assert!(error.contains("conflicts with an existing library voice or sidecar"), "{error}");
+            assert_eq!(std::fs::read(&given).unwrap(), b"user-owned sentinel");
+            assert!(!voices.join("Actor.mp3").exists());
+            assert!(!voices.join("Actor.MP3.txt").exists());
+        }
+
+        let owned = root.path().join("known");
+        std::fs::create_dir(&owned).unwrap();
+        std::fs::write(owned.join("Actor.mp3"), b"known audio").unwrap();
+        std::fs::write(owned.join("Actor.json"), b"custom settings to keep").unwrap();
+        publish_pack(&owned, &ready).unwrap();
+        assert_eq!(std::fs::read(owned.join("Actor.json")).unwrap(), b"custom settings to keep");
+        assert_eq!(std::fs::read(owned.join("Actor.MP3.txt")).unwrap(), b"known text");
+    }
+
+    #[test]
+    fn catalog_existing_slot_requires_the_single_verified_expected_audio() {
+        let voices = tempfile::tempdir().unwrap();
+        let dir = voices.path();
+        let selected = dir.join("Actor.mp3");
+        let slots = super::super::namespace::voice_alias_slots("Actor");
+        let empty = namespace_snapshot(dir, &slots).unwrap();
+        assert!(catalog_slot_is_owned(dir, &empty, &selected, None).unwrap());
+
+        std::fs::write(dir.join("Actor.json"), b"orphan metadata").unwrap();
+        let meta_only = namespace_snapshot(dir, &slots).unwrap();
+        assert!(!catalog_slot_is_owned(dir, &meta_only, &selected, Some("arbitrary")).unwrap());
+        std::fs::write(&selected, b"official bytes").unwrap();
+        let wanted = crate::setup::sha256_file(&selected, &|| false).unwrap().unwrap();
+        let verified = namespace_snapshot(dir, &slots).unwrap();
+        assert!(catalog_slot_is_owned(dir, &verified, &selected, Some(&wanted)).unwrap());
+        assert!(!catalog_slot_is_owned(dir, &verified, &selected, Some("other revision")).unwrap());
+        assert!(!catalog_slot_is_owned(dir, &verified, &selected, None).unwrap());
+
+        std::fs::write(dir.join("Actor.wav"), b"different local voice").unwrap();
+        let foreign = namespace_snapshot(dir, &slots).unwrap();
+        assert!(!catalog_slot_is_owned(dir, &foreign, &selected, Some(&wanted)).unwrap());
+    }
 
     #[test]
     fn pack_keeps_verified_existing_bytes_and_refuses_changed_or_reserved_entries() {
