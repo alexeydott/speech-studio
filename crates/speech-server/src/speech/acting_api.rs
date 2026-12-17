@@ -1,24 +1,25 @@
 //! Acting is deliberately opt-in. No extra recorder or sessions in legacy mode.
 use super::{api, project, storage};
 use crate::{
-    AppState, jobs,
+    jobs,
     performance::{
         capture::{Capture, Intent, Scope},
         features,
         types::*,
     },
+    AppState,
 };
 use axum::{
-    Extension, Json, Router,
     extract::{DefaultBodyLimit, Multipart, Path, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
+    Extension, Json, Router,
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::sync::{
-    Arc, Mutex,
     atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
 };
 use uuid::Uuid;
 mod agent;
@@ -400,6 +401,7 @@ fn editor_view(st: &AppState, pid: &str, e: &Editor) -> Result<Json<Value>, Erro
     let mut view = json!({
         "nonce":e.nonce.to_string(),
         "batchEnabled":true,
+        "agentProposalsEnabled":true,
         "revision":rev,
         "styles":per.and_then(|x|x.styles.as_deref()).unwrap_or_default(),
         "blocks":rows
@@ -648,7 +650,11 @@ async fn command(
     if op.starts_with("line/") && !rt.sessions.supports_line() {
         return Err(Error::Missing);
     }
-    let e = rt.sessions.get(&h, &pid, false)?;
+    let e = if op == "agent/list" {
+        rt.sessions.peek(&h, &pid)?
+    } else {
+        rt.sessions.get(&h, &pid, false)?
+    };
     let (s, id) = scope(&e, pid, &v)?;
     if !e.line_enabled && v.get("target_block").is_some() {
         return Err(Error::Invalid);
@@ -754,7 +760,7 @@ async fn command(
     Ok(Json(e.replay.finish(op, id, result)?).into_response())
 }
 async fn suggest(st: AppState, e: Arc<Editor>, s: Scope, v: Value) -> Result<Value, Error> {
-    use super::scene_director::{CueError, suggest};
+    use super::scene_director::{suggest, CueError};
     let chapter = field(&v, "chapter")?.to_owned();
     let bid = field(&v, "block")?.to_owned();
     let pid = s.pid;

@@ -127,8 +127,24 @@ impl Sessions {
         Ok(())
     }
     pub fn get(&self, h: &HeaderMap, pid: &str, open: bool) -> Result<Arc<Editor>, Error> {
+        self.get_at(h, pid, open, true, Instant::now())
+    }
+
+    /// Passive inbox polling must not keep recording/sample authority alive.
+    pub fn peek(&self, h: &HeaderMap, pid: &str) -> Result<Arc<Editor>, Error> {
+        self.get_at(h, pid, false, false, Instant::now())
+    }
+
+    fn get_at(
+        &self,
+        h: &HeaderMap,
+        pid: &str,
+        open: bool,
+        touch: bool,
+        now: Instant,
+    ) -> Result<Arc<Editor>, Error> {
         let k = owner(h, pid, open)?;
-        let pending = expired(&self.0, Instant::now())?;
+        let pending = expired(&self.0, now)?;
         if !pending.is_empty() {
             if let Ok(runtime) = tokio::runtime::Handle::try_current() {
                 drop(runtime.spawn_blocking(move || cleanup(pending)));
@@ -143,10 +159,7 @@ impl Sessions {
             }
             all.insert(
                 k.clone(),
-                (
-                    Instant::now(),
-                    Arc::new(Editor::new(self.2.clone(), self.3)),
-                ),
+                (now, Arc::new(Editor::new(self.2.clone(), self.3))),
             );
         }
         let (t, e) = all.get_mut(&k).ok_or(Error::Conflict)?;
@@ -154,7 +167,9 @@ impl Sessions {
             return Err(Error::Forbidden);
         }
         e.check()?;
-        *t = Instant::now();
+        if touch {
+            *t = (*t).max(now);
+        }
         Ok(e.clone())
     }
 }
@@ -245,6 +260,36 @@ mod tests {
         drop(admission);
         cleanup(pending);
         next.check().unwrap();
+    }
+    #[test]
+    fn authenticated_inbox_poll_never_refreshes_or_opens_an_editor_lease() {
+        let mut h = headers();
+        let s = Sessions::new(Capture::new(), false);
+        let now = Instant::now();
+        let pid = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        assert!(s.peek(&h, pid).is_err());
+        let first = s.get_at(&h, pid, true, true, now).unwrap();
+        h.insert("x-acting-nonce", first.nonce.to_string().parse().unwrap());
+        let key = owner(&h, pid, false).unwrap();
+        assert!(Arc::ptr_eq(&first, &s.peek(&h, pid).unwrap()));
+        assert_eq!(s.0.lock().unwrap().get(&key).unwrap().0, now);
+        let near = now + TTL - Duration::from_secs(1);
+        assert!(s.get_at(&h, pid, false, false, near).is_ok());
+        assert!(matches!(
+            s.get_at(&h, pid, false, false, now + TTL),
+            Err(Error::Conflict)
+        ));
+        assert!(matches!(first.check(), Err(Error::Conflict)));
+        assert!(s.peek(&h, pid).is_err());
+
+        let reopened = s.get_at(&h, pid, true, true, now + TTL).unwrap();
+        h.insert(
+            "x-acting-nonce",
+            reopened.nonce.to_string().parse().unwrap(),
+        );
+        let deliberate = now + TTL + Duration::from_secs(1);
+        s.get_at(&h, pid, false, true, deliberate).unwrap();
+        assert_eq!(s.0.lock().unwrap().get(&key).unwrap().0, deliberate);
     }
     #[test]
     fn reopening_cannot_spend_another_lease_receipt() {

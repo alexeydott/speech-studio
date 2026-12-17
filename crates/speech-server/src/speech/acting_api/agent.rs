@@ -603,6 +603,7 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         let v: Value =
             serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap();
+        assert_eq!(v["agentProposalsEnabled"], true);
         let nonce = v["nonce"].as_str().unwrap();
         let base = json!({"expected_revision":rev,"request_id":Uuid::new_v4().to_string()});
         let post = |tail: &str| req("POST", tail).header("x-acting-nonce", nonce);
