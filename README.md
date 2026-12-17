@@ -8,7 +8,7 @@
 
 [![License](https://img.shields.io/github/license/timoncool/speech-studio?style=flat-square)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/timoncool/speech-studio?style=flat-square)](https://github.com/timoncool/speech-studio/stargazers)
-[![Windows preview](https://img.shields.io/github/v/release/alexeydott/speech-studio?include_prereleases&label=Windows%20fork&style=flat-square)](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.7)
+[![Windows preview](https://img.shields.io/github/v/release/alexeydott/speech-studio?include_prereleases&label=Windows%20fork&style=flat-square)](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.8)
 [![Upstream release](https://img.shields.io/github/v/release/timoncool/speech-studio?include_prereleases&label=upstream%20release&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Upstream downloads](https://img.shields.io/github/downloads/timoncool/speech-studio/total?label=upstream%20downloads&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Last commit](https://img.shields.io/github/last-commit/alexeydott/speech-studio?style=flat-square)](https://github.com/alexeydott/speech-studio/commits)
@@ -219,13 +219,13 @@ On an NVIDIA machine the only thing you install by hand is a recent **[NVIDIA dr
 ## Quick start
 
 <!-- fork-release:start -->
-**Windows fork preview: [v0.6.1-preview.7](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.7).** Linked Drama 3 lines now follow the take selected after quality checks, even after a retry. Voice edits protect your transcript and word timings. A/B comparisons save both takes together. Switching models no longer interrupts the next request to an already loaded voice. For portable upgrades, extract the entire ZIP so the interface and executable match.
+**Windows fork preview: [v0.6.1-preview.8](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.8).** The acting editor is an opt-in preview. The single-file Windows build includes its interface and runtime DLLs; models and engine components are downloaded as needed.
 
-1. Download the NSIS installer, or extract the entire portable ZIP and run `speech-studio.exe` from the extracted folder. The standalone EXE is for an existing folder with the matching resources, not a fresh installation.
+1. Run the standalone `speech-studio.exe` in a writable folder with Microsoft Edge WebView2 Runtime installed, or use the NSIS installer. If you choose the portable ZIP, extract it in full.
 2. When upgrading, back up the app’s data and close Speech Studio. Install over the same location to keep its existing data. On first run, choose which models and engines to download.
 3. Paste text and choose **Create**, or switch to **Listening** and drop a recording.
 
-[Windows preview](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.7) · [Windows update feed](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [Build from source](desktop/src-tauri/STAGING.md)
+[Windows preview](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.8) · [Windows update feed](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [Build from source](desktop/src-tauri/STAGING.md)
 <!-- fork-release:end -->
 
 ## Experimental acting tools

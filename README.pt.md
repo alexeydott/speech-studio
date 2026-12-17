@@ -8,7 +8,7 @@
 
 [![License](https://img.shields.io/github/license/timoncool/speech-studio?style=flat-square)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/timoncool/speech-studio?style=flat-square)](https://github.com/timoncool/speech-studio/stargazers)
-[![Versão para Windows](https://img.shields.io/github/v/release/alexeydott/speech-studio?include_prereleases&label=Windows%20fork&style=flat-square)](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.7)
+[![Versão para Windows](https://img.shields.io/github/v/release/alexeydott/speech-studio?include_prereleases&label=Windows%20fork&style=flat-square)](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.8)
 [![Upstream release](https://img.shields.io/github/v/release/timoncool/speech-studio?include_prereleases&label=upstream%20release&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Upstream downloads](https://img.shields.io/github/downloads/timoncool/speech-studio/total?label=upstream%20downloads&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Last commit](https://img.shields.io/github/last-commit/alexeydott/speech-studio?style=flat-square)](https://github.com/alexeydott/speech-studio/commits)
@@ -214,13 +214,13 @@ Numa máquina NVIDIA, a única coisa instalada à mão é um **[driver NVIDIA](h
 ## Início rápido
 
 <!-- fork-release:start -->
-**Versão prévia do fork para Windows: [v0.6.1-preview.7](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.7).** Os blocos ligados do Drama 3 usam a tomada escolhida após o controlo de qualidade, mesmo depois de uma nova tentativa. A edição de voz protege a transcrição e os tempos de cada palavra. As duas tomadas de uma comparação A/B são guardadas em conjunto. Depois de mudar de modelo, pode continuar a usar uma voz já carregada. Ao atualizar a versão portátil, extraia todo o ZIP para que a interface e o executável sejam da mesma versão.
+**Versão prévia do fork para Windows: [v0.6.1-preview.8](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.8).** O editor de interpretação é um recurso experimental de ativação opcional. O executável único para Windows inclui a interface e as DLLs de execução; os modelos e mecanismos são baixados conforme necessário.
 
-1. Baixe o instalador NSIS ou extraia todo o ZIP portátil e execute `speech-studio.exe` na pasta extraída. O EXE separado é para uma pasta existente com os recursos correspondentes, não para uma instalação nova.
+1. Execute o `speech-studio.exe` independente em uma pasta com permissão de escrita e com o Microsoft Edge WebView2 Runtime instalado, ou use o instalador NSIS. Se escolher o ZIP portátil, extraia-o por completo.
 2. Antes de atualizar, faça uma cópia de segurança dos dados e feche o Speech Studio. Instale a nova versão no mesmo local para manter os dados existentes. Na primeira execução, escolha os modelos e mecanismos que deseja baixar.
 3. Cole o texto e selecione **Criar**, ou abra **Listening** e arraste uma gravação.
 
-[Versão para Windows](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.7) · [Canal de atualizações do Windows](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [Compilar a partir do código-fonte](desktop/src-tauri/STAGING.md)
+[Versão para Windows](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.8) · [Canal de atualizações do Windows](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [Compilar a partir do código-fonte](desktop/src-tauri/STAGING.md)
 <!-- fork-release:end -->
 
 ## Ferramentas experimentais de interpretação

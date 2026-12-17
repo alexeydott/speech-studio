@@ -6,7 +6,11 @@ release notes on GitHub are taken from the release's section.
 
 ## Unreleased
 
+## 0.6.1-preview.8 — 2026-12-17
+
 ### Added
+
+- **Single-file Windows download**: one EXE contains the interface and six runtime DLLs. Models and engine components are installed separately from inside the application; the signed installer and portable archive remain available.
 
 - **Experimental acting editor** (off by default): analyze a style demonstration, review scene transitions and run opt-in chapter batches of up to 32 blocks. A trial, a batch or a blind preference never approves a take. The comparison against the book remains a separate action.
 - **Separately gated line-review pilot**, in builds that include it: choose a Russian or Chinese reading profile, review local timing evidence, and explicitly retain project recordings before preparing a synthesis candidate. Where enabled, session recordings can produce private listening audio, not a saved take. The pilot does not do voice conversion.

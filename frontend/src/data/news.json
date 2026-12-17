@@ -1,5 +1,26 @@
 [
   {
+    "id": "speech-studio-0-6-1-preview-8",
+    "date": "2026-12-17",
+    "release": "https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.8",
+    "title": {
+      "en": "Speech Studio 0.6.1-preview.8",
+      "ru": "Speech Studio 0.6.1-preview.8",
+      "es": "Speech Studio 0.6.1-preview.8",
+      "fr": "Speech Studio 0.6.1-preview.8",
+      "pt": "Speech Studio 0.6.1-preview.8",
+      "zh": "Speech Studio 0.6.1-preview.8"
+    },
+    "body": {
+      "en": "The acting editor is an opt-in preview. The single-file Windows build includes its interface and runtime DLLs; models and engine components are downloaded as needed.",
+      "ru": "Актёрский редактор доступен как экспериментальный режим, который включается отдельно. Единый EXE для Windows содержит интерфейс и DLL среды выполнения; модели и движки скачиваются по мере необходимости.",
+      "es": "El editor de interpretación es una función preliminar que se activa de forma explícita. El ejecutable único para Windows incluye la interfaz y las DLL del entorno de ejecución; los modelos y los motores se descargan según se necesiten.",
+      "fr": "L’éditeur de jeu vocal est une fonction expérimentale à activer explicitement. L’exécutable Windows unique contient l’interface et les DLL d’exécution ; les modèles et les moteurs se téléchargent au besoin.",
+      "pt": "O editor de interpretação é um recurso experimental de ativação opcional. O executável único para Windows inclui a interface e as DLLs de execução; os modelos e mecanismos são baixados conforme necessário.",
+      "zh": "表演编辑器是需要手动启用的预览功能。Windows 单文件程序内置界面和运行库 DLL，模型及引擎组件按需下载。"
+    }
+  },
+  {
     "id": "speech-studio-0-6-1-preview-7",
     "date": "2026-12-16",
     "release": "https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.7",
