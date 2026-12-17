@@ -200,8 +200,11 @@ fn hash_open_take(file: &mut File, bytes: u64) -> Result<String, String> {
 }
 
 pub(in crate::speech) fn timing_candidate(take: &Take) -> bool {
-    take.source == "synth"
-        && take.direction.trim().is_empty()
+    take.source == "synth" && plain_timing_waveform(take)
+}
+
+pub(in crate::speech) fn plain_timing_waveform(take: &Take) -> bool {
+    take.direction.trim().is_empty()
         && take.cut.is_none()
         && take.alignment.is_none()
         && (0.1..=30.).contains(&take.duration)
@@ -219,6 +222,10 @@ pub(in crate::speech) fn stage_timing_input(paths: &SpeechPaths, pid: &str, take
     if !timing_candidate(take) {
         return Err(FORMAT.into());
     }
+    stage_exact_timing_bytes(paths, pid, take, dir)
+}
+
+pub(in crate::speech) fn stage_exact_timing_bytes(paths: &SpeechPaths, pid: &str, take: &Take, dir: &Path) -> Result<(std::path::PathBuf, String), String> {
     let (file, bytes, format) = open_take(paths, pid, take, 8 * 1024 * 1024)?;
     let mut input = Vec::with_capacity(bytes as usize);
     file.take(bytes + 1).read_to_end(&mut input).map_err(|_| DECODE)?;

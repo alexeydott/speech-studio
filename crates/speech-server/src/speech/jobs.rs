@@ -5,6 +5,8 @@
 
 pub(super) mod alignment;
 pub(super) mod acting;
+mod director_timing;
+pub(super) use director_timing::director_candidate_timing;
 mod qc_shared;
 
 use super::naming::{name_keys, sequence_width, EXPORT_NAME_KEYS};
@@ -1376,6 +1378,14 @@ pub(super) fn director_candidate(p: &SpeechPaths, pid: &str, id: &str, check: bo
     let tmp = file.path().join("take.flac");
     write_flac(&samples, &tmp)?;
     take.bytes = std::fs::metadata(&tmp).map_err(|e| e.to_string())?.len();
+    let observation_hash = if check && director_timing::plain_request(&source, original, &take,
+        voice.is_some(), rate.is_some(), matching.is_some(), &key, &render_key) && take.bytes <= 8 * 1024 * 1024
+    {
+        crate::setup::sha256_file(&tmp, &crate::jobs::cancelled).ok().flatten()
+    } else {
+        None
+    };
+    let candidate_file = take.file.clone();
     let mut moved = false;
     let number = super::storage::edit_checked(&p.workspace, pid, |fresh| {
         crate::jobs::check_cancelled()?;
@@ -1417,6 +1427,9 @@ pub(super) fn director_candidate(p: &SpeechPaths, pid: &str, id: &str, check: bo
     } else {
         None
     };
+    if let Some(hash) = observation_hash {
+        director_timing::observe(p, pid, id, number, &candidate_file, &key, &hash);
+    }
     crate::jobs::check_cancelled()?;
     Ok(json!({"candidate_take": number, "approved_take": approved, "reference_take":reference, "matched_rate":matched_rate, "rate":rate, "voice":voice, "qc_error": qc_error}))
 }
