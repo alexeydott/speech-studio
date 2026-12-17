@@ -11,7 +11,7 @@ mod pair;
 pub(in crate::speech) use attestation::{reattest, available as reattest_available};
 mod render;
 mod source;
-pub(in crate::speech) use source::ReferenceReview;
+pub(in crate::speech) use source::{proof_format, reviewed_reference, ReferenceReview};
 #[cfg(test)]
 pub(in crate::speech) mod tests;
 
@@ -697,7 +697,7 @@ fn preview_impl(
     let selected = selection(&project, b)?;
     let proposed_key = block_key(p, &project, b)?;
     let (voice_fingerprint, clip) = source::pin(
-        p, pid, &project, b, &voice, kind, number, mode, &lang, reference_proof.is_some(),
+        p, pid, &project, b, &voice, kind, number, mode, &lang, reference_proof.as_deref(),
     )?;
     if let Some(proof) = &reference_proof {
         if source::reference_evidence(p, &voice, mode, reference_review.map(|(_, review)| review))?.1 != *proof {

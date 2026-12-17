@@ -592,6 +592,8 @@ fn envelope<'a>(op: &'a str, v: &Value) -> Result<Option<&'a str>, Error> {
         "line/analyze" | "line/reopen" => &["block", "profile", "sample_id"],
         "line/result" => &["block", "review"],
         "line/listen" => &["block", "review", "from", "to"],
+        "reference/review" => &["block", "reference_mode"],
+        "reference/audio" => &["block", "reference_mode", "proof"],
         "line/audition/listen" => &["block", "audition_id"],
         "line/audition/plan" => &["block", "review", "language", "pronunciation"],
         "line/audition/start" => &["block", "plan_id", "accepted_losses", "variant", "budget"],
@@ -659,6 +661,59 @@ fn envelope<'a>(op: &'a str, v: &Value) -> Result<Option<&'a str>, Error> {
     }
     Ok(None)
 }
+fn reference_for_editor(
+    st: &AppState,
+    e: &Editor,
+    s: &Scope,
+    v: &Value,
+    audio: bool,
+) -> Result<Response, Error> {
+    use super::jobs::acting::{proof_format, reviewed_reference, source_hint};
+    e.check()?;
+    let p = current(st, s)?;
+    let id = field(v, "block")?;
+    let b = p.blocks().find(|b| b.id == id && !b.hidden).ok_or(Error::Missing)?;
+    let mode: Requested = serde_json::from_value(v["reference_mode"].clone()).map_err(|_| Error::Invalid)?;
+    if mode == Requested::Auto {
+        return Err(Error::Invalid);
+    }
+    let proof = if audio {
+        Some(field(v, "proof")?).filter(|proof| proof_format(proof)).ok_or(Error::Invalid)?
+    } else {
+        ""
+    };
+    let engine = p.engine_of(b);
+    let voice = p.voice_of(b).ok_or_else(|| Error::Sample("missing_voice".into()))?;
+    let paths = super::api::paths(st);
+    if !matches!(engine, "qwen3-tts" | "qwen3-tts-ru")
+        || crate::engines::get(engine).is_none_or(|model| model.presets.iter().any(|entry| entry.id == voice))
+        || source_hint(&paths, &p, b).0 != crate::performance::types::Source::Library
+    {
+        return Err(Error::Sample("unsupported_mode".into()));
+    }
+    let result = reviewed_reference(&paths, &voice, mode)
+        .map_err(|error| if audio { Error::Conflict } else { plans::failure(error) })?;
+    let _guard = e.live()?;
+    current(st, s)?;
+    if audio {
+        if result.proof != proof {
+            return Err(Error::Conflict);
+        }
+        Ok(([("content-type", "audio/wav")], result.audio).into_response())
+    } else {
+        let mut reply = json!({
+            "proof": result.proof,
+            "audioRevision": result.audio_revision,
+            "voice": voice,
+            "language": result.language.effective
+        });
+        if let Some(text) = result.transcript {
+            reply["transcript"] = json!(text);
+        }
+        Ok(Json(reply).into_response())
+    }
+}
+
 async fn command(
     State(st): State<AppState>,
     Extension(rt): Extension<Arc<Runtime>>,
@@ -679,6 +734,9 @@ async fn command(
         return Err(Error::Invalid);
     }
     let analyze = envelope(&op, &v)?;
+    if matches!(op.as_str(), "reference/review" | "reference/audio") {
+        return blocking(move || reference_for_editor(&st, &e, &s, &v, op == "reference/audio")).await;
+    }
     if op == "line/audition/listen" {
         let bytes = blocking(move || audition::listen(&st, &e, &s, &v)).await?;
         return Ok(([("content-type", "audio/flac")], bytes).into_response());

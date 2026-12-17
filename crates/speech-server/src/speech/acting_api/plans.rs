@@ -150,6 +150,7 @@ pub(super) fn plan(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<Va
         let plan = if let Some(ticket) = &prepared {
             let mut safe = ticket.plan.clone();
             safe.provenance.remove("params");
+            safe.provenance.remove("reference_review");
             json!(safe)
         } else {
             json!({"manual":true,"id":id,"losses":losses,"blockId":bid,"projectId":pid,"revision":rev,"reason":reason})

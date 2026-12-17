@@ -23,6 +23,58 @@ async fn call(
 }
 
 #[tokio::test]
+async fn editor_reference_review_audio_routes_are_private_and_revoke_stale_tokens() {
+    let tmp = tempfile::tempdir().unwrap();
+    let st = AppState::new(tmp.path());
+    let pid = Uuid::new_v4().simple().to_string();
+    let mut p = project::from_text("Test", "Hello.", "N");
+    p.settings.engine = "qwen3-tts".into();
+    p.settings.voice = Some("Actor".into());
+    let block = p.chapters[0].blocks[0].id.clone();
+    storage::save(&st.workspace, &pid, &p).unwrap();
+    std::fs::create_dir_all(&st.voices_dir).unwrap();
+    let card = crate::voices::VoiceCard { lang: "ru".into(), consent: "own".into(), ..Default::default() };
+    crate::voices::write_card(&st.voices_dir, "Actor", &card).unwrap();
+    crate::voices::write_transcript(&st.voices_dir, "Actor", "Exact source words").unwrap();
+    let path = st.voices_dir.join("Actor.wav");
+    let wav = crate::audio::wavio::encode_wav(&[0.1; 16_000], 16_000, 1);
+    std::fs::write(&path, &wav).unwrap();
+    let app = enabled().with_state(st.clone());
+    let win = Uuid::new_v4().to_string();
+    let editor = Uuid::new_v4().to_string();
+    let base = format!("/projects/{pid}/performance");
+    let req = |method: &str, path: &str| {
+        Request::builder().method(method).uri(path)
+            .header("host", "localhost:8797").header("origin", "http://localhost:8797")
+            .header("x-speech-window", &win).header("x-acting-editor", &editor)
+    };
+    let view = call(&app, req("GET", &base), Body::empty(), StatusCode::OK).await;
+    let post = |suffix: &str| req("POST", &format!("{base}/{suffix}"))
+        .header("x-acting-nonce", view["nonce"].as_str().unwrap()).header("content-type", "application/json");
+    let body = || json!({"expected_revision":view["revision"],"request_id":Uuid::new_v4().to_string(),
+        "block":block,"reference_mode":"in_context"});
+    call(&app, post("reference/review").header("x-speech-agent", "1"), Body::from(body().to_string()), StatusCode::FORBIDDEN).await;
+    let reply = call(&app, post("reference/review"), Body::from(body().to_string()), StatusCode::OK).await;
+    assert_eq!(reply["transcript"], "Exact source words");
+    assert_eq!(reply["voice"], "Actor");
+    assert_eq!(reply["language"], "ru");
+    let mut audio = body();
+    audio["proof"] = reply["proof"].clone();
+    let response = app.clone().oneshot(post("reference/audio").body(Body::from(audio.to_string())).unwrap()).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["content-type"], "audio/wav");
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    assert_eq!(to_bytes(response.into_body(), wav.len()).await.unwrap().as_ref(), wav.as_slice());
+    let mut changed_revision = audio.clone();
+    changed_revision["expected_revision"] = json!(view["revision"].as_u64().unwrap() + 1);
+    call(&app, post("reference/audio"), Body::from(changed_revision.to_string()), StatusCode::CONFLICT).await;
+    crate::voices::write_card(&st.voices_dir, "Actor", &crate::voices::VoiceCard { source: "updated".into(), ..card.clone() }).unwrap();
+    call(&app, post("reference/audio"), Body::from(audio.to_string()), StatusCode::CONFLICT).await;
+    crate::voices::write_card(&st.voices_dir, "Actor", &crate::voices::VoiceCard { consent: String::new(), ..card }).unwrap();
+    call(&app, post("reference/audio"), Body::from(audio.to_string()), StatusCode::CONFLICT).await;
+}
+
+#[tokio::test]
 async fn project_capture_real_router_replay_consent_and_analysis() {
     let tmp = tempfile::tempdir().unwrap();
     let st = AppState::new(tmp.path());

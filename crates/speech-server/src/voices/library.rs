@@ -418,6 +418,29 @@ impl ReferenceSnapshot {
     /// The selected voice name may now resolve to a different file. Copy from the opened file,
     /// not from the path; reserve at most the length observed on that handle. The namespace lock
     /// was released before the copy or any decoding.
+    pub(crate) fn audio_bytes(&mut self, max: usize) -> Result<Vec<u8>, String> {
+        let total = self.metadata().map_err(|e| e.to_string())?.len();
+        if total > max as u64 {
+            return Err("reference exceeds the review size limit".into());
+        }
+        let mut bytes = Vec::with_capacity(total as usize);
+        // Cap the writer too: never parse more than the authorized bound if an unmanaged
+        // process grows the file before read_audio captures its metadata.
+        struct Bounded<'a>(&'a mut Vec<u8>, usize);
+        impl io::Write for Bounded<'_> {
+            fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+                if data.len() > self.1 - self.0.len() {
+                    return Err(io::Error::other("reference exceeds the review size limit"));
+                }
+                self.0.extend_from_slice(data);
+                Ok(data.len())
+            }
+            fn flush(&mut self) -> io::Result<()> { Ok(()) }
+        }
+        self.read_audio(&mut Bounded(&mut bytes, max))?;
+        Ok(bytes)
+    }
+
     pub(crate) fn stage_audio(&mut self, work: &Path) -> Result<tempfile::NamedTempFile, String> {
         let mut stage = tempfile::Builder::new().prefix("ref-source-").suffix(&format!(".{}", self.voice.audio))
             .tempfile_in(work).map_err(|e| e.to_string())?;

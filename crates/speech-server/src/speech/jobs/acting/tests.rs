@@ -2100,6 +2100,16 @@ fn frozen_language_change_is_rejected_by_native_preview_without_touching_approve
     assert_eq!(before,after);
 }
 
+fn observed_reference_review(s: &Setup, mode: Requested) -> ReferenceReview {
+    let v = source::reviewed_reference(&s.p, VOICE, mode).unwrap();
+    serde_json::from_value(json!({
+        "audioRevision": v.audio_revision,
+        "proof": v.proof,
+        "transcriptDigest": v.transcript.as_deref().map(digest),
+        "consent": true
+    })).unwrap()
+}
+
 #[test]
 fn editor_reference_review_freezes_whole_clip_and_only_changes_reference_mode() {
     let s = setup("qwen3-tts");
@@ -2109,12 +2119,8 @@ fn editor_reference_review_freezes_whole_clip_and_only_changes_reference_mode() 
     crate::voices::write_card(&s.p.voices_dir, VOICE, &card).unwrap();
     let v = crate::voices::get(&s.p.voices_dir, VOICE).unwrap();
     let transcript_digest = digest(v.transcript.as_deref().unwrap().trim());
-    let in_context = serde_json::from_value::<ReferenceReview>(json!({
-        "audioRevision":v.audio_revision, "transcriptDigest":transcript_digest,"consent":true
-    })).unwrap();
-    let x_vector = serde_json::from_value::<ReferenceReview>(json!({
-        "audioRevision":v.audio_revision, "consent":true
-    })).unwrap();
+    let in_context = observed_reference_review(&s, Requested::InContext);
+    let x_vector = observed_reference_review(&s, Requested::XVectorOnly);
     assert!(in_context.valid(Requested::InContext));
     assert!(x_vector.valid(Requested::XVectorOnly));
     assert!(!in_context.valid(Requested::XVectorOnly));
@@ -2156,10 +2162,9 @@ fn editor_reference_review_freezes_whole_clip_and_only_changes_reference_mode() 
 #[test]
 fn editor_reference_review_does_not_infer_language_or_fall_back_to_asr() {
     let s = setup("qwen3-tts");
-    let v = crate::voices::get(&s.p.voices_dir, VOICE).unwrap();
-    let review: ReferenceReview = serde_json::from_value(json!({
-        "audioRevision": v.audio_revision, "transcriptDigest":digest("Original words"), "consent":true
-    })).unwrap();
+    let valid_card = crate::voices::VoiceCard { lang: "zh".into(), consent: "own".into(), ..Default::default() };
+    crate::voices::write_card(&s.p.voices_dir, VOICE, &valid_card).unwrap();
+    let review = observed_reference_review(&s, Requested::InContext);
     let prepare = || preview_reference(
         &s.p, &s.pid, "b17", crate::app::revision(&s.pid), s.options(), Requested::InContext, &review,
     );
@@ -2177,4 +2182,48 @@ fn editor_reference_review_does_not_infer_language_or_fall_back_to_asr() {
         rotate: true, ..card
     }).unwrap();
     assert!(prepare().err().unwrap().contains("unsupported_mode"));
+}
+
+#[test]
+fn editor_reference_review_cannot_authorize_changed_card_or_same_revision_wav() {
+    let s = setup("qwen3-tts");
+    let card = crate::voices::VoiceCard { lang: "zh".into(), consent: "own".into(), ..Default::default() };
+    crate::voices::write_card(&s.p.voices_dir, VOICE, &card).unwrap();
+    let mode = Requested::XVectorOnly;
+    let review = observed_reference_review(&s, mode);
+    let prepare = || preview_reference(
+        &s.p, &s.pid, "b17", crate::app::revision(&s.pid), s.options(), mode, &review,
+    );
+    assert!(prepare().is_ok());
+    for modified in [
+        crate::voices::VoiceCard { lang: "en".into(), ..card.clone() },
+        crate::voices::VoiceCard { source: "new source".into(), ..card.clone() },
+        crate::voices::VoiceCard { source_revision: "new authority revision".into(), ..card.clone() },
+        crate::voices::VoiceCard { consent: "permitted".into(), ..card.clone() },
+    ] {
+        crate::voices::write_card(&s.p.voices_dir, VOICE, &modified).unwrap();
+        assert!(prepare().err().unwrap().contains("stale_source"));
+    }
+    for (modified, reason) in [
+        (crate::voices::VoiceCard { consent: String::new(), ..card.clone() }, "missing_consent"),
+        (crate::voices::VoiceCard { kind: "design".into(), ..card.clone() }, "unsupported_mode"),
+    ] {
+        crate::voices::write_card(&s.p.voices_dir, VOICE, &modified).unwrap();
+        assert!(prepare().err().unwrap().contains(reason));
+    }
+    crate::voices::write_card(&s.p.voices_dir, VOICE, &card).unwrap();
+    let current = crate::voices::get(&s.p.voices_dir, VOICE).unwrap();
+    let path = s.p.voices_dir.join(format!("{VOICE}.wav"));
+    let stamp = std::fs::metadata(&path).unwrap().modified().unwrap();
+    let mut bytes = std::fs::read(&path).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    std::fs::write(&path, &bytes).unwrap();
+    std::fs::OpenOptions::new().write(true).open(&path).unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(stamp)).unwrap();
+    assert_eq!(crate::voices::get(&s.p.voices_dir, VOICE).unwrap().audio_revision, current.audio_revision);
+    assert!(prepare().err().unwrap().contains("stale_source"));
+    let evidence = source::reviewed_reference(&s.p, VOICE, mode).unwrap();
+    assert_eq!(evidence.audio, bytes);
+    std::fs::write(&path, b"not a WAV despite its extension").unwrap();
+    assert!(source::reviewed_reference(&s.p, VOICE, mode).err().unwrap().contains("unsupported_mode"));
 }

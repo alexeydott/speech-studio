@@ -167,6 +167,7 @@ pub(super) fn select_from(b: &Block, kind: VoiceKind, usable: impl FnOnce() -> b
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(in crate::speech) struct ReferenceReview {
     audio_revision: String,
+    proof: String,
     transcript_digest: Option<String>,
     consent: bool,
 }
@@ -175,6 +176,8 @@ impl ReferenceReview {
     pub(in crate::speech) fn valid(&self, mode: Requested) -> bool {
         !self.audio_revision.is_empty()
             && self.audio_revision.len() <= 128
+            && proof_format(&self.proof)
+            && self.consent
             && match (mode, &self.transcript_digest) {
                 (Requested::InContext, Some(hex)) => {
                     hex.len() == 64
@@ -188,18 +191,30 @@ impl ReferenceReview {
     }
 }
 
-/// An editor review authorizes one observed whole clip, not arbitrary supplied language/text.
-pub(super) fn reference_evidence(
+pub(in crate::speech) fn proof_format(proof: &str) -> bool {
+    proof.len() == 64 && proof.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+pub(in crate::speech) struct ReferenceEvidence {
+    pub language: Language,
+    pub proof: String,
+    pub audio_revision: String,
+    pub transcript: Option<String>,
+    pub audio: Vec<u8>,
+}
+
+/// An editor review refers to one verified whole WAV and its current, local permission metadata.
+pub(in crate::speech) fn reviewed_reference(
     p: &SpeechPaths,
     voice: &str,
     mode: Requested,
-    review: Option<&ReferenceReview>,
-) -> Result<(Language, String), String> {
+) -> Result<ReferenceEvidence, String> {
     let mut audio = library(p, voice)?;
     let v = &audio.voice;
-    if !matches!(v.card.consent.as_str(), "own" | "permitted" | "public")
-        || review.is_some_and(|r| !r.consent)
-    {
+    if v.card.kind != "clone" || v.audio != "wav" || v.card.rotate {
+        return Err(unsupported());
+    }
+    if !matches!(v.card.consent.as_str(), "own" | "permitted" | "public") {
         return Err(fail(Status::Inapplicable, Reason::MissingConsent));
     }
     let tag = v.card.lang.as_str();
@@ -209,40 +224,25 @@ pub(super) fn reference_evidence(
     {
         return Err(fail(Status::Inapplicable, Reason::AmbiguousLanguage));
     }
-    let transcript_digest = match mode {
+    let transcript = match mode {
         Requested::InContext => Some(
             v.transcript
                 .as_deref()
                 .map(str::trim)
-                .filter(|t| !t.is_empty() && !v.card.transcript_auto)
-                .map(digest)
+                .filter(|t| !t.is_empty() && t.len() <= 16 * 1024 && !v.card.transcript_auto)
+                .map(str::to_owned)
                 .ok_or_else(|| fail(Status::Inapplicable, Reason::MissingText))?,
         ),
         Requested::XVectorOnly => None,
         Requested::Auto => return Err(unsupported()),
     };
-    if review.is_some_and(|r| {
-        r.audio_revision != v.audio_revision || r.transcript_digest != transcript_digest
-    }) {
-        return Err(stale());
-    }
-    // Keep consent, library revision and transcript bound to the exact opened WAV.
-    // Finish the read from that handle; a reclaimed public name may now resolve elsewhere.
     let tag = tag.to_owned();
-    let audio_digest = audio.sha256()?;
+    let bytes = audio.audio_bytes(crate::performance::capture::MAX_BYTES)
+        .map_err(|_| unsupported())?;
+    check_reference_wav(&bytes)?;
+    let audio_digest = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect::<String>();
     let v = &audio.voice;
-    let proof = key(&(
-        "local-reference-review-v1",
-        mode,
-        audio_digest,
-        &v.audio_revision,
-        &tag,
-        &v.card.consent,
-        &v.card.source,
-        &v.card.source_revision,
-        v.card.rotate,
-        transcript_digest,
-    ))?;
+    let proof = reference_proof(voice, mode, v, &audio_digest)?;
     let lang = Language {
         selected: tag.clone(),
         effective: tag,
@@ -250,7 +250,70 @@ pub(super) fn reference_evidence(
         engine_code: None,
         pronunciation: None,
     };
-    Ok((lang, proof))
+    Ok(ReferenceEvidence { language: lang, proof, audio_revision: v.audio_revision.clone(), transcript, audio: bytes })
+}
+
+fn reference_proof(voice: &str, mode: Requested, v: &voices::Voice, audio_digest: &str) -> Result<String, String> {
+    key(&(
+        "local-reference-review-v2",
+        voice,
+        mode,
+        audio_digest,
+        &v.audio_revision,
+        &v.card.lang,
+        &v.card.consent,
+        &v.card.source,
+        &v.card.source_revision,
+        &v.card.kind,
+        &v.card.license,
+        v.card.rotate,
+        v.card.transcript_auto,
+        v.transcript.as_deref().map(digest),
+    ))
+}
+
+fn check_reference_wav(bytes: &[u8]) -> Result<(), String> {
+    let mut wav = hound::WavReader::new(std::io::Cursor::new(bytes)).map_err(|_| unsupported())?;
+    let spec = wav.spec();
+    if !(1..=2).contains(&spec.channels) || !(8_000..=192_000).contains(&spec.sample_rate)
+        || wav.duration() == 0
+    {
+        return Err(unsupported());
+    }
+    match spec.sample_format {
+        hound::SampleFormat::Int => {
+            // Verify that the declared last frame exists and is decodable.
+            wav.seek(wav.duration() - 1).map_err(|_| unsupported())?;
+            if !wav.samples::<i32>().take(spec.channels as usize).all(|s| s.is_ok()) {
+                return Err(unsupported());
+            }
+        }
+        hound::SampleFormat::Float => {
+            // A correctly shaped WAV may still contain non-finite floating point data.
+            for sample in wav.samples::<f32>() {
+                if !sample.map_err(|_| unsupported())?.is_finite() {
+                    return Err(unsupported());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn reference_evidence(
+    p: &SpeechPaths,
+    voice: &str,
+    mode: Requested,
+    review: Option<&ReferenceReview>,
+) -> Result<(Language, String), String> {
+    let evidence = reviewed_reference(p, voice, mode)?;
+    if review.is_some_and(|r| {
+        !r.valid(mode) || r.audio_revision != evidence.audio_revision || r.proof != evidence.proof
+            || r.transcript_digest != evidence.transcript.as_deref().map(digest)
+    }) {
+        return Err(stale());
+    }
+    Ok((evidence.language, evidence.proof))
 }
 
 pub(super) fn pin(
@@ -263,8 +326,9 @@ pub(super) fn pin(
     n: u32,
     mode: Requested,
     lang: &LanguagePlan,
-    reviewed: bool,
+    reviewed_proof: Option<&str>,
 ) -> Result<(String, Option<Pinned>), String> {
+    let reviewed = reviewed_proof.is_some();
     let limit = synth_ref_limit(p, project.engine_of(b));
     let source = select(project, b, limit, kind);
     if reviewed
@@ -306,7 +370,15 @@ pub(super) fn pin(
             let staged = snapshot.stage_audio(dir.path())?;
             let file = staged.path();
             let card = snapshot.voice;
-            let file_origin = key(&(hash(file)?, card.card.rotate, card.transcript.as_deref(), snapshot.words.as_ref()))?;
+            let audio_digest = hash(file)?;
+            let file_origin = key(&(&audio_digest, card.card.rotate, card.transcript.as_deref(), snapshot.words.as_ref()))?;
+            if let Some(expected) = reviewed_proof {
+                // Check the bytes actually pinned for synthesis, not merely a fresh read of
+                // the current library path. A transient replace/restore must not pass.
+                if reference_proof(v, mode, &card, &audio_digest)? != expected {
+                    return Err(stale());
+                }
+            }
             if file_origin != source_hash {
                 return Err(stale());
             }
