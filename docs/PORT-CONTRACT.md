@@ -697,3 +697,15 @@ not implied; these trials do not enable automatic adoption.
    Returns {plan,limitations,canAudition}. Only after review, send /candidate with block, plan_id,
    accepted_losses, variant:line and budget:1. The same K7 comparison and separate /accept rules
    apply. Missing models, unsupported profiles or ambiguous anchors cannot trigger another route.
+
+### Reopen a local acting candidate (U08)
+With acting enabled, a history row may advertise canReattest:true (advisory). Explicitly
+POST /reattest with {block,plan_id,candidate_take,expected_revision,request_id} under the
+current local editor lease. This is a read-only verification of a style candidate and its
+server-local witness, not of an import, a line sample, a neutral arm or an unpaired first use.
+On success {plan_id,take,restored:true} changes only the in-memory ticket. The editor row
+advertises reattested:true and cannot render this ticket. POST /reattest/compare separately
+with the same shape and a new UUID. Its job rechecks the saved snapshot, computes the normal
+neighbors comparison and issues restored_proof only on verified current inputs. After explicit
+listening choice, send this token alongside the exact comparison fields to /evidence and/or
+/accept. Ordinary comparison receipts, other leases and superseded comparisons do not qualify.

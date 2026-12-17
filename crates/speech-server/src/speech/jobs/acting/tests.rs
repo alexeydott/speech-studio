@@ -1082,3 +1082,222 @@ fn reviewed_line_uses_character_voice_and_publishes_measured_timing() {
     assert!(s.use_first(&d).is_err());
     assert!(block(&s.load(), "b17").unwrap().active.is_none());
 }
+
+fn history_setup() -> (Setup, u32, String, u64) {
+    let s = setup("qwen3-tts");
+    let initial = s.preview();
+    s.run(&initial, backend).unwrap();
+    s.use_first(&initial).unwrap();
+    let candidate = s.preview();
+    s.run(&candidate, backend).unwrap();
+    let n = candidate.number;
+    let id = candidate.plan.id.clone();
+    let rev = crate::app::revision(&s.pid);
+    drop(candidate);
+    (s, n, id, rev)
+}
+
+pub(in crate::speech) fn history_router_fixture(
+) -> (tempfile::TempDir, crate::AppState, String, u32, String, u64) {
+    let (s, n, id, rev) = history_setup();
+    let mut st = crate::AppState::new(&s.p.repo_root);
+    st.workspace = s.p.workspace;
+    st.voices_dir = s.p.voices_dir;
+    st.models_root = s.p.models_root;
+    (s._dir, st, s.pid, n, id, rev)
+}
+
+#[test]
+fn history_explicit_reattest_is_read_only_cannot_render_and_needs_fresh_neighbors() {
+    let (s, n, id, rev) = history_setup();
+    let lease: std::sync::Arc<std::sync::atomic::AtomicBool> = Default::default();
+    let state = s.load();
+    assert!(attestation::reopen(&s.p, &s.pid, "b17", rev, &id, n, lease.clone(), false).is_err());
+    let d = attestation::reopen(&s.p, &s.pid, "b17", rev, &id, n, lease.clone(), true).unwrap();
+    assert!(s.run(&d, |_| panic!("restore cannot render")).is_err());
+    assert_eq!(state, s.load());
+    assert_eq!(rev, crate::app::revision(&s.pid));
+    let mut req = first(&d);
+    req.selection = Selection::Approve;
+    req.approved_take = Some(1);
+    req.comparison = Some("fresh".into());
+    req.fingerprint = Some("fingerprint".into());
+    assert!(accept(&s.p, &s.pid, "b17", &d, &req, |_, _, _, _| Err(stale())).is_err());
+    accept(&s.p, &s.pid, "b17", &d, &req, |_, b, t, _| {
+        assert_eq!(b.active, Some(1));
+        assert_eq!(t.n, n);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(block(&s.load(), "b17").unwrap().approved_take, Some(n));
+    assert!(attestation::reopen(&s.p, &s.pid, "b17", rev, &id, n, lease, true).is_err());
+}
+
+#[test]
+fn history_refuses_missing_authority_altered_candidate_source_context_or_reference() {
+    for change in [
+        "candidate",
+        "voice",
+        "active_wav",
+        "trim",
+        "reading",
+        "witness",
+        "wrong_block",
+        "new_revision",
+        "lease",
+    ] {
+        let (s, n, id, rev) = history_setup();
+        let lease: std::sync::Arc<std::sync::atomic::AtomicBool> = Default::default();
+        let bid = if change == "wrong_block" {
+            "other"
+        } else {
+            "b17"
+        };
+        let p = s.load();
+        let b = block(&p, "b17").unwrap();
+        match change {
+            "candidate" => fs::write(
+                takes_dir(&s.p, &s.pid).join(&b.takes.last().unwrap().file),
+                b"changed",
+            )
+            .unwrap(),
+            "active_wav" => {
+                fs::write(takes_dir(&s.p, &s.pid).join(&b.takes[0].file), b"changed").unwrap()
+            }
+            "voice" => crate::audio::wavio::write_mono_f32(
+                &s.p.voices_dir.join(format!("{VOICE}.wav")),
+                &wave(0.5),
+                SR,
+            )
+            .unwrap(),
+            "trim" | "reading" | "new_revision" => {
+                // Even a concurrent write retaining the expected revision cannot fool the snapshot guard.
+                let mut proj = p.clone();
+                match change {
+                    "trim" => proj.block_mut("b17").unwrap().takes[0].cut = Some([0.1, 1.]),
+                    "reading" => proj
+                        .reading_revisions
+                        .insert("b17@1".into(), "Wrong reading".into())
+                        .map(|_| ())
+                        .unwrap(),
+                    _ => proj.name = "Edited".into(),
+                };
+                if change == "new_revision" {
+                    storage::save(&s.p.workspace, &s.pid, &proj).unwrap();
+                } else {
+                    fs::write(
+                        s.p.workspace.join(&s.pid).join("project.json"),
+                        serde_json::to_vec(&proj).unwrap(),
+                    )
+                    .unwrap();
+                }
+            }
+            "witness" => fs::remove_file(
+                s.p.workspace
+                    .join(&s.pid)
+                    .join(".acting-local")
+                    .join(format!("witness-{id}.json")),
+            )
+            .unwrap(),
+            "lease" => lease.store(true, std::sync::atomic::Ordering::Release),
+            _ => {}
+        }
+        assert!(
+            attestation::reopen(&s.p, &s.pid, bid, rev, &id, n, lease, true).is_err(),
+            "{change}"
+        );
+        let raw: SpeechProject = serde_json::from_slice(
+            &fs::read(s.p.workspace.join(&s.pid).join("project.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(block(&raw, "b17").unwrap().active, Some(1));
+    }
+}
+
+#[test]
+fn history_neutral_arm_never_restores_a_ticket() {
+    let s = setup("higgs");
+    let d = paired(&s, Some("emotion:anger"));
+    let reply = s.run(&d, backend).unwrap();
+    let rev = crate::app::revision(&s.pid);
+    let n = reply["neutral_take"].as_u64().unwrap() as u32;
+    let id = reply["neutral_plan_id"].as_str().unwrap();
+    assert!(
+        attestation::reopen(&s.p, &s.pid, "b17", rev, id, n, Default::default(), true).is_err()
+    );
+    assert!(attestation::reopen(
+        &s.p,
+        &s.pid,
+        "b17",
+        rev,
+        &d.plan.id,
+        d.number,
+        Default::default(),
+        true
+    )
+    .is_err());
+    s.use_first(&d).unwrap();
+    let d = paired(&s, Some("emotion:anger"));
+    let next = s.run(&d, backend).unwrap();
+    let rev = crate::app::revision(&s.pid);
+    let neutral = next["neutral_take"].as_u64().unwrap() as u32;
+    let neutral_id = next["neutral_plan_id"].as_str().unwrap();
+    assert!(attestation::reopen(
+        &s.p,
+        &s.pid,
+        "b17",
+        rev,
+        neutral_id,
+        neutral,
+        Default::default(),
+        true
+    )
+    .is_err());
+    let restored = attestation::reopen(
+        &s.p,
+        &s.pid,
+        "b17",
+        rev,
+        &d.plan.id,
+        d.number,
+        Default::default(),
+        true,
+    )
+    .unwrap();
+    assert_eq!(restored.neutral.as_ref().unwrap().number, neutral);
+}
+#[test]
+fn history_archive_does_not_carry_local_authority_to_import() {
+    let (s, n, id, rev) = history_setup();
+    let private =
+        s.p.workspace
+            .join(&s.pid)
+            .join(".acting-local")
+            .join(format!("witness-{id}.json"));
+    assert!(private.is_file());
+    let (name, _) = crate::speech::package::pack(&s.p, &s.pid, true).unwrap();
+    let portable = fs::read(s.p.workspace.join(&s.pid).join("exports").join(name)).unwrap();
+    let archive = zip::ZipArchive::new(std::io::Cursor::new(&portable)).unwrap();
+    assert!(archive.file_names().all(|x| {
+        let x = x.unwrap();
+        !x.contains("witness") && !x.contains("acting-local")
+    }));
+    let (copy, _) = crate::speech::package::unpack(&s.p, &portable).unwrap();
+    let new_rev = storage::load_with_revision(&s.p.workspace, &copy)
+        .unwrap()
+        .1;
+    assert!(attestation::reopen(
+        &s.p,
+        &copy,
+        "b17",
+        new_rev,
+        &id,
+        n,
+        Default::default(),
+        true
+    )
+    .is_err());
+    assert!(
+        attestation::reopen(&s.p, &s.pid, "b17", rev, &id, n, Default::default(), true).is_ok()
+    );
+}

@@ -576,3 +576,198 @@ async fn chapter_batch_router_does_not_dispatch_mixed_missing_or_stale_selection
     assert_eq!(after.chapters[0].blocks[0].review, "approved");
     assert!(st.jobs.list(Some(&pid)).await.is_empty());
 }
+
+#[tokio::test]
+async fn restored_routes_never_authorize_copied_identity_or_closed_editor() {
+    let tmp = tempfile::tempdir().unwrap();
+    let st = AppState::new(tmp.path());
+    let pid = Uuid::new_v4().simple().to_string();
+    let p = project::from_text("Test", "Hello.", "N");
+    storage::save(&st.workspace, &pid, &p).unwrap();
+    let before = storage::load_with_revision(&st.workspace, &pid).unwrap();
+    let disabled = disabled_routes().with_state(st.clone());
+    for op in ["reattest", "reattest/compare"] {
+        let request = Request::post(format!("/projects/{pid}/performance/{op}"))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            disabled.clone().oneshot(request).await.unwrap().status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+    let app = configured(false).with_state(st.clone());
+    let win = Uuid::new_v4().to_string();
+    let a = Uuid::new_v4().to_string();
+    let b = Uuid::new_v4().to_string();
+    let request = |method: &str, op: &str, e: &str| {
+        Request::builder()
+            .method(method)
+            .uri(format!("/projects/{pid}/performance{op}"))
+            .header("host", "localhost:8797")
+            .header("origin", "http://localhost:8797")
+            .header("x-speech-window", &win)
+            .header("x-acting-editor", e)
+            .header("content-type", "application/json")
+    };
+    let open = call(&app, request("GET", "", &a), Body::empty(), StatusCode::OK).await;
+    let nonce = open["nonce"].as_str().unwrap();
+    call(&app, request("GET", "", &b), Body::empty(), StatusCode::OK).await;
+    let req = json!({"request_id":Uuid::new_v4(),"expected_revision":before.1,
+        "block":p.chapters[0].blocks[0].id,"candidate_take":1,"plan_id":"aaaaaaaaaa"});
+    let post = |op: &str, e: &str| request("POST", op, e).header("x-acting-nonce", nonce);
+    for op in ["/reattest", "/reattest/compare"] {
+        call(
+            &app,
+            post(op, &b),
+            Body::from(req.to_string()),
+            StatusCode::FORBIDDEN,
+        )
+        .await;
+    }
+    for _ in [0, 1] {
+        call(
+            &app,
+            post("/reattest/compare", &a),
+            Body::from(req.to_string()),
+            StatusCode::CONFLICT,
+        )
+        .await;
+    }
+    let mut changed = req.clone();
+    changed["candidate_take"] = json!(2);
+    call(
+        &app,
+        post("/reattest/compare", &a),
+        Body::from(changed.to_string()),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    call(
+        &app,
+        post("/close", &a),
+        Body::from(json!({"request_id":Uuid::new_v4(),"expected_revision":before.1}).to_string()),
+        StatusCode::OK,
+    )
+    .await;
+    call(
+        &app,
+        post("/reattest/compare", &a),
+        Body::from(req.to_string()),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert!(st.jobs.list(None).await.is_empty());
+    assert_eq!(
+        storage::load_with_revision(&st.workspace, &pid).unwrap(),
+        before
+    );
+}
+
+#[tokio::test]
+async fn reattested_history_requires_fresh_private_neighbors_for_evidence_then_use() {
+    let (_dir, st, pid, n, plan, rev) = super::super::jobs::acting::tests::history_router_fixture();
+    let app = configured(false).with_state(st.clone());
+    let win = Uuid::new_v4().to_string();
+    let actor = Uuid::new_v4().to_string();
+    let other = Uuid::new_v4().to_string();
+    let request = |method: &str, op: &str, e: &str| {
+        Request::builder()
+            .method(method)
+            .uri(format!("/projects/{pid}/performance{op}"))
+            .header("host", "localhost:8797")
+            .header("origin", "http://localhost:8797")
+            .header("x-speech-window", &win)
+            .header("x-acting-editor", e)
+            .header("content-type", "application/json")
+    };
+    let open = call(
+        &app,
+        request("GET", "", &actor),
+        Body::empty(),
+        StatusCode::OK,
+    )
+    .await;
+    let other_view = call(
+        &app,
+        request("GET", "", &other),
+        Body::empty(),
+        StatusCode::OK,
+    )
+    .await;
+    let nonce = open["nonce"].as_str().unwrap();
+    let other_nonce = other_view["nonce"].as_str().unwrap();
+    let post = |op: &str| request("POST", op, &actor).header("x-acting-nonce", nonce);
+    let reattach = json!({"request_id":Uuid::new_v4(),"expected_revision":rev,
+        "block":"b17","candidate_take":n,"plan_id":plan});
+    let result = call(
+        &app,
+        post("/reattest"),
+        Body::from(reattach.to_string()),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(result, json!({"plan_id":plan,"take":n,"restored":true}));
+    let mut req = reattach.clone();
+    req["request_id"] = json!(Uuid::new_v4());
+    let job = call(
+        &app,
+        post("/reattest/compare"),
+        Body::from(req.to_string()),
+        StatusCode::OK,
+    )
+    .await;
+    let done = st
+        .jobs
+        .wait(job["job_id"].as_str().unwrap(), 15)
+        .await
+        .unwrap();
+    let r = &done["result"];
+    assert!(r["restored_proof"].is_string(), "{done}");
+    let accept = json!({"request_id":Uuid::new_v4(),"expected_revision":rev,"block":"b17","plan_id":plan,
+        "candidate_take":n,"approved_take":r["reference_take"],"mode":r["mode"],"fingerprint":r["fingerprint"],
+        "comparison":r["comparison"],"selection":"approve","confirmed":true});
+    call(
+        &app,
+        post("/accept"),
+        Body::from(accept.to_string()),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let mut checked = accept;
+    checked["restored_proof"] = r["restored_proof"].clone();
+    checked["request_id"] = json!(Uuid::new_v4());
+    call(
+        &app,
+        request("POST", "/evidence", &other).header("x-acting-nonce", other_nonce),
+        Body::from(checked.to_string()),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    call(
+        &app,
+        post("/evidence"),
+        Body::from(checked.to_string()),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        storage::load_with_revision(&st.workspace, &pid).unwrap().1,
+        rev
+    );
+    call(
+        &app,
+        post("/accept"),
+        Body::from(checked.to_string()),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        storage::load(&st.workspace, &pid)
+            .unwrap()
+            .blocks()
+            .next()
+            .unwrap()
+            .approved_take,
+        Some(n)
+    );
+}
