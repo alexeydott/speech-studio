@@ -70,6 +70,7 @@ pub(super) fn plan(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<Va
         let reply = json!({"plan_id":id,"revision":seen,"rows":view.rows()});
         (Pending::Scene(chapter.into(), view), reply)
     } else {
+        let (variant, _) = render::variant(v)?;
         let bid = field(v, "block")?;
         let edit = serde_json::from_value(v["edit"].clone()).map_err(|_| Error::Invalid)?;
         let draft = e.draft.lock().map_err(|_| Error::Busy)?;
@@ -104,7 +105,7 @@ pub(super) fn plan(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<Va
             && sample.is_none()
             && losses.is_empty();
         if can_try {
-            match render::prepare(st, e, s, &preview) {
+            match render::prepare(st, e, s, &preview, variant) {
                 Ok(ticket) => {
                     if protected {
                         blocked.clear()

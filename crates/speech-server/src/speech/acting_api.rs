@@ -44,6 +44,7 @@ struct Editor {
     replay: Replay,
     plans: Mutex<plans::Plans>,
     ticket: Mutex<Option<render::Ticket>>,
+    budget: Mutex<render::Budget>,
     draft: Mutex<Option<Draft>>,
 }
 struct Draft {
@@ -83,6 +84,7 @@ impl Editor {
             replay: Replay::default(),
             plans: Mutex::default(),
             ticket: Mutex::default(),
+            budget: Mutex::default(),
             draft: Mutex::new(None),
         }
     }
@@ -243,6 +245,9 @@ async fn open(
         use std::collections::HashMap;
         let roles:HashMap<_,_>=per.into_iter().flat_map(|x|x.characters.iter().flatten()).map(|c|(c.speaker.as_str(),c)).collect();
         let bindings:HashMap<_,_>=per.into_iter().flat_map(|x|x.bindings.iter().flatten()).map(|r|(r.block_id.as_str(),r)).collect();
+        let neutral:std::collections::HashSet<_>=per.into_iter().flat_map(|x|x.plans.iter().flatten())
+            .filter(|plan|plan.provenance.get("style_pair_arm").is_some_and(|arm|arm=="neutral"))
+            .map(|plan|plan.id.as_str()).collect();
         let mut takes=HashMap::new();
         for t in per.into_iter().flat_map(|x|x.takes.iter().flatten()){
             takes.entry(t.block_id.as_str()).or_insert_with(Vec::new).push(t);
@@ -266,7 +271,7 @@ async fn open(
             if let Some(style)=effective{row["effectiveStyle"]=json!(style)}
             if let Some(v)=previous{row["previous"]=json!(v)}
             else if b.match_previous{row["unavailable"]=json!("missing_source")}
-            let pairs=takes.remove(b.id.as_str()).unwrap_or_default().into_iter().map(|r|render::present(&mut row,b,rev,r,ticket.as_ref())).collect::<Vec<_>>();
+            let pairs=takes.remove(b.id.as_str()).unwrap_or_default().into_iter().map(|r|render::present(&mut row,b,rev,r,ticket.as_ref(),neutral.contains(r.plan_id.as_str()))).collect::<Vec<_>>();
             row["pairs"]=json!(pairs);
             rows.insert(b.id.clone(),row);
         }

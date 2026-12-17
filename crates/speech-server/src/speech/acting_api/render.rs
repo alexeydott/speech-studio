@@ -9,11 +9,46 @@ use crate::speech::{
 };
 pub(super) type Ticket = Arc<engine::Prepared>;
 
+/// Bound all plans for the same editor and block, not just each HTTP retry.
+/// A new project revision resets the budget; older queued requests stay stale.
+#[derive(Default)]
+pub(super) struct Budget {
+    revision: Option<u64>,
+    blocks: std::collections::HashMap<String, Vec<(String, u32)>>,
+}
+impl Budget {
+    fn reserve(&mut self, revision: u64, bid: &str, plan: &str, cost: u32) -> Result<(), Error> {
+        if self.revision.is_some_and(|r| r > revision) {
+            return Err(Error::Conflict);
+        }
+        if self.revision != Some(revision) {
+            self.blocks.clear();
+            self.revision = Some(revision)
+        }
+        let calls = self.blocks.entry(bid.to_string()).or_default();
+        if calls.iter().any(|(k, _)| k == plan) {
+            return Err(Error::Conflict);
+        }
+        if calls.iter().map(|(_, n)| n).sum::<u32>() + cost > 3 {
+            return Err(Error::Sample("render_budget".into()));
+        }
+        calls.push((plan.to_string(), cost));
+        Ok(())
+    }
+}
+pub(super) fn variant(v: &Value) -> Result<(&'static str, u32), Error> {
+    match (v.get("variant"), v.get("budget")) {
+        (None, None) => Ok(("style", 1)),
+        (Some(a), Some(n)) if a == "pair" && n.as_u64() == Some(2) => Ok(("pair", 2)),
+        _ => Err(Error::Invalid),
+    }
+}
 pub(super) fn prepare(
     st: &AppState,
     e: &Editor,
     s: &Scope,
     preview: &style::Preview,
+    variant: &str,
 ) -> Result<Ticket, Error> {
     let p = current(st, s)?;
     let mut binding = preview.binding.clone();
@@ -48,7 +83,7 @@ pub(super) fn prepare(
         instruction_language_checked: false,
         version: format!("{}:acting-v1", env!("CARGO_PKG_VERSION")),
         seed: None,
-        variant: "style".into(),
+        variant: variant.into(),
     };
     let mut prepared = engine::preview(&api::paths(st), &s.pid, &b.id, s.expected_revision, opts)
         .map_err(plans::failure)?;
@@ -79,15 +114,19 @@ pub(super) async fn candidate(
     if ticket.plan.snapshot.revision != s.expected_revision || losses != ticket.plan.losses {
         return Err(Error::Conflict);
     }
+    let (variant, budget) = variant(&v)?;
+    if (variant == "pair") != ticket.plan.provenance.contains_key("style_pair_mode") {
+        return Err(Error::Conflict);
+    }
     let req = Candidate {
         request_id: field(&v, "request_id")?.into(),
         expected_revision: s.expected_revision,
         performance: CandidatePerformance {
             plan_id: ticket.plan.id.clone(),
             route: ticket.plan.route,
-            variant: "style".into(),
+            variant: variant.into(),
             seed: None,
-            budget: 1,
+            budget,
         },
         check: Some(true),
         voice: None,
@@ -100,6 +139,26 @@ pub(super) async fn candidate(
     let work: jobs::JobFn = Box::new(move |_| {
         e.check().map_err(|_| "acting_conflict")?;
         jobs::check_cancelled()?;
+        let live = e
+            .ticket
+            .lock()
+            .map_err(|_| "acting_busy")?
+            .as_ref()
+            .is_some_and(|t| Arc::ptr_eq(t, &ticket));
+        if !live {
+            return Err("acting_conflict".into());
+        }
+        e.budget
+            .lock()
+            .map_err(|_| "acting_busy")?
+            .reserve(req.expected_revision, &bid, &ticket.plan.id, budget)
+            .map_err(|err| {
+                if matches!(err, Error::Conflict) {
+                    "acting_conflict"
+                } else {
+                    "render_budget"
+                }
+            })?;
         engine::candidate(&paths, &pid, &bid, &ticket, &req, &losses).map_err(|msg| {
             if msg == jobs::CANCELLED
                 || msg
@@ -147,8 +206,13 @@ pub(super) fn present(
     rev: u64,
     meta: &TakePerformance,
     ticket: Option<&Ticket>,
+    neutral: bool,
 ) -> Value {
     let mut pair = json!({"take":meta.take,"planId":meta.plan_id});
+    if neutral {
+        pair["reason"] = json!("neutral_listen_only");
+        return pair;
+    }
     let active = ticket.is_some_and(|t| {
         t.plan.id == meta.plan_id
             && t.plan.snapshot.block_id == b.id
@@ -225,4 +289,27 @@ pub(super) fn evidence(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Resul
     let result = verify(&current(st, s)?, true)?;
     verify(&current(st, s)?, false)?;
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn paired_calls_are_explicit_and_rerolls_share_the_block_budget() {
+        assert_eq!(variant(&json!({})).unwrap(), ("style", 1));
+        assert!(variant(&json!({"budget":2})).is_err());
+        assert!(variant(&json!({"variant":"pair","budget":3})).is_err());
+        assert_eq!(
+            variant(&json!({"variant":"pair","budget":2})).unwrap(),
+            ("pair", 2)
+        );
+        let mut b = Budget::default();
+        b.reserve(5, "a", "plan", 2).unwrap();
+        assert!(b.reserve(5, "a", "plan", 1).is_err());
+        assert!(b.reserve(5, "a", "pair2", 2).is_err());
+        b.reserve(5, "a", "other", 1).unwrap();
+        b.reserve(5, "b", "other", 2).unwrap();
+        b.reserve(6, "a", "new", 2).unwrap();
+        assert!(b.reserve(5, "a", "old", 1).is_err());
+    }
 }
