@@ -619,6 +619,11 @@ legacy `default_voice` for engines that require a voice and have no presets. A l
 and a reference transcript if needed are ranking preferences, not prerequisites for selection;
 set `voice` explicitly when a particular voice is needed. Unknown nonempty IDs return 400.
 
+The desktop's opt-in **Compare recognized text** section reads only saved substitution
+examples from actively selected, current takes that passed. It uses the already loaded
+project and status; no new response field, API, MCP tool, or additional recognition is
+involved. It does not modify the standard quality result or any review state.
+
 Let P be `/projects/{pid}/performance`. Enabled editor responses are no-store. The existing origin guard applies.
 Only the local editor opens a lease with GET P, the window UUID header `x-speech-window` and a fresh
 `x-acting-editor` UUID. The response contains revision, styles, block scopes and a process-local nonce.

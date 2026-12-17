@@ -33,7 +33,7 @@
 
 在包含新开关的构建中，打开**设置 → 语言与声音 → 实验性演绎模式**，然后重启。此模式默认关闭。已发布的 preview.8 仍使用[启动参数](docs/USER-GUIDE.md#experimental-acting-tools)。
 
-**引擎测试：** 在提供[句子集选择功能](docs/USER-GUIDE.md#test-an-engine-on-hard-phrases)的构建中，默认俄语难句保留，同时还可选择其他俄语或普通话句子集。核对普通话词语时，请在设置中选择已安装且兼容的识别模型，例如 CrisperWhisper；如果选了 GigaAM v4，测试不会自动切换模型。发音和演绎效果需要实际听辨。
+**引擎测试：** 在提供[句子集选择功能](docs/USER-GUIDE.md#test-an-engine-on-hard-phrases)的构建中，默认俄语难句保留，同时还可选择其他俄语或普通话句子集。核对普通话词语时，请在设置中选择已安装且兼容的识别模型，例如 CrisperWhisper；如果选了 GigaAM v4，测试不会自动切换模型。质量报告中的**核对识别文字**可查看已保存的字词替换记录，即使录音已通过检查。发音和演绎效果需要实际听辨。
 
 ## 给 AI 智能体
 

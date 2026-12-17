@@ -2153,7 +2153,9 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
           onAccepted={(take: AcceptedTake) => edit((p) => { const at = locate(p, directorCompare.block); if (at) Object.assign(p.chapters[at[0]].blocks[at[1]], take); return p; })}
           onRefresh={() => { reload(); refreshDirector(); }} />;
       })()}
-      {quality && <QualityReport pid={pid} blocks={blocks} onClose={() => setQuality(false)} onChanged={reload} onJump={(id) => { setSelected([id]); revealBlock(id); }} />}
+      {quality && <QualityReport key={pid} pid={pid} blocks={blocks}
+        diagnosticStatus={saving || pending() || error || conflict ? undefined : project.status}
+        onClose={() => setQuality(false)} onChanged={reload} onJump={(id) => { setSelected([id]); revealBlock(id); }} />}
       {linting && <LintDialog pid={pid} blocks={blocks} onClose={() => setLinting(false)} onJump={(id) => { setSelected([id]); revealBlock(id); }} />}
       {exporting && <ExportDialog pid={pid} project={project} onChange={edit} flush={flush} onClose={() => setExporting(false)} onVoiceMissing={(ids) => { setExporting(false); void runSynth({ ids, force: true }); }} onDone={(file) => { setExported(true); pushActivity(t("speech.exported", { file }), "done"); }} />}
       {delivery && <DeliveryDialog actingLeaseNotice={actingLeaseNotice} proposal={proposalDelivery} roleManners={project.performance?.characters} pid={pid} onCompare={(audition, pair) => { setProposalDelivery(undefined); setDelivery(null); setDirectorCompare({ block: delivery, audition, pair }); }} key={delivery} block={deliveryBlock} number={(blockIndex.get(delivery) ?? 0) + 1}

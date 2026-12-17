@@ -35,6 +35,13 @@ words the recognizer heard separately from audio warnings and manual approvals.
 Even a green summary does not verify stress, tones, accent, or whether the
 pauses and delivery suit the line. Listen to the clips for those qualities.
 
+In the quality report, open **Compare recognized text** to find saved
+substitutions in current takes that passed the ordinary word check. For example,
+the recognizer might return 买 where the line says 卖 even though the take passes.
+Select the block and listen: the recognizer may be wrong. The view shows only
+a limited number of saved examples. It does not run recognition again, change
+the quality result, or edit or approve audio.
+
 Choose **Pauses and sentence stress (Russian)** (**Паузы и фразовые ударения**)
 for a short listening check. In «Да какая разница, в общем-то, что я надену?»,
 listen for natural phrasing around the aside but no break inside

@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CheckCircle2, Loader2, ScanSearch, Wrench, X } from "lucide-react";
-import { speechApi, type Block, type QualityLight, type QualityReport as Report } from "../../lib/speech";
+import { speechApi, type Block, type QualityLight, type QualityReport as Report, type SpeechProject } from "../../lib/speech";
 import { followJob } from "../../lib/followJob";
 import { errorText } from "../../lib/voices";
 import { named } from "../../lib/a11y";
 import { useEscapeLayer } from "../../lib/escape";
 import HeardDiff from "./HeardDiff";
+import RecognitionAdvisory from "./RecognitionAdvisory";
 import { Tip } from "../Hint";
 
 const LIGHT_COLOR: Record<QualityLight, string> = { green: "var(--color-good)", amber: "var(--color-warn)", red: "var(--color-bad)", none: "var(--color-muted)" };
@@ -30,7 +31,10 @@ export function QualityButton({ pid, version, onOpen }: { pid: string; version: 
 
 /** How the voicing sounds by the check of its takes: the light, what is not checked yet (checked on a click), and the
  * failed takes, the worst first, with what the text says and what was heard; a click goes to the block. */
-export default function QualityReport({ pid, blocks, onJump, onChanged, onClose }: { pid: string; blocks: Block[]; onJump: (id: string) => void; onChanged: () => void; onClose: () => void }) {
+export default function QualityReport({ pid, blocks, diagnosticStatus, onJump, onChanged, onClose }: {
+  pid: string; blocks: Block[]; diagnosticStatus?: SpeechProject["status"];
+  onJump: (id: string) => void; onChanged: () => void; onClose: () => void;
+}) {
   const { t } = useTranslation();
   const [r, setR] = useState<Report | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -91,6 +95,8 @@ export default function QualityReport({ pid, blocks, onJump, onChanged, onClose 
                 </div>
               )}
               {r.checked > 0 && r.worst.length === 0 && <p className="flex items-center gap-2 text-[13px]"><CheckCircle2 size={15} style={{ color: "var(--color-good)" }} />{t("quality.allPassed")}</p>}
+              <RecognitionAdvisory key={pid} blocks={blocks} status={checking ? undefined : diagnosticStatus}
+                onJump={(id) => { onJump(id); onClose(); }} />
               {r.worst.length > 1 && (
                 <Tip text={t("quality.fixHint")}><button onClick={() => void fix(r.worst.map((w) => w.block))} disabled={checking} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--color-border)] text-[12px] hover:border-[var(--color-accent)] disabled:opacity-40"><Wrench size={13} />{t("quality.fixAll", { n: r.worst.length })}</button></Tip>
               )}

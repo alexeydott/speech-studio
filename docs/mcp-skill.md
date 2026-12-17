@@ -125,6 +125,13 @@ Call `settings_set` with `{"key":"higgs_model","value":"D:/voices/Demo"}`, subst
 
 ## Speech: voicing
 
+In the hard-phrase workflow a green `project_quality` summary does not rule out
+substitutions in the saved recognition result. Use the per-take `qc` data already
+available from `project_get` under existing permissions, and report substitutions
+as what the recognizer heard, not confirmed pronunciation errors. A person can open
+**Compare recognized text** in the desktop quality report without starting any new
+check. This view adds no MCP data or permission to edit or approve a take.
+
 ### Acting editor boundary
 
 Start with `studio_status`. Inspect the live MCP tool listing

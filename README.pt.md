@@ -33,7 +33,7 @@ Num projeto de Fala, clique com o botão direito numa área livre da linha do bl
 
 Nas compilações com a nova opção, ative **Configurações → Idioma e sons → Modo de interpretação experimental** e reinicie. Está desativada por padrão. A preview.8 publicada ainda usa [opções de inicialização](docs/USER-GUIDE.md#experimental-acting-tools).
 
-**Teste do motor:** Nas compilações com [seletor de conjuntos de frases](docs/USER-GUIDE.md#test-an-engine-on-hard-phrases), a lista russa padrão continua ao lado dos conjuntos adicionais em russo e mandarim. Para conferir as palavras em mandarim, escolha em Configurações um modelo instalado compatível, como CrisperWhisper; o teste não troca de modelo automaticamente se GigaAM v4 estiver selecionado. Escute para conferir a pronúncia e a interpretação.
+**Teste do motor:** Nas compilações com [seletor de conjuntos de frases](docs/USER-GUIDE.md#test-an-engine-on-hard-phrases), a lista russa padrão continua ao lado dos conjuntos adicionais em russo e mandarim. Para conferir as palavras em mandarim, escolha em Configurações um modelo instalado compatível, como CrisperWhisper; o teste não troca de modelo automaticamente se GigaAM v4 estiver selecionado. **Comparar o texto reconhecido**, no relatório de qualidade, mostra substituições salvas mesmo em tomadas que passaram na verificação. Escute para conferir a pronúncia e a interpretação.
 
 ## Para agentes de IA
 

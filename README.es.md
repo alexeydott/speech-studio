@@ -33,7 +33,7 @@ En un proyecto de Voz, pulsa con el botón derecho en una parte libre de la fila
 
 En las compilaciones con el nuevo ajuste, activa **Ajustes → Idioma y sonidos → Modo de interpretación experimental** y reinicia. Está desactivado por defecto. La preview.8 publicada aún usa [opciones de arranque](docs/USER-GUIDE.md#experimental-acting-tools).
 
-**Prueba del motor:** En las compilaciones con [selector de conjuntos de frases](docs/USER-GUIDE.md#test-an-engine-on-hard-phrases), la lista rusa de siempre sigue disponible junto con conjuntos adicionales en ruso y mandarín. Para comprobar las palabras en mandarín, elige en Ajustes un modelo instalado que lo admita, como CrisperWhisper; la prueba no cambiará de modelo automáticamente si está seleccionado GigaAM v4. Escucha para comprobar la pronunciación y la interpretación.
+**Prueba del motor:** En las compilaciones con [selector de conjuntos de frases](docs/USER-GUIDE.md#test-an-engine-on-hard-phrases), la lista rusa de siempre sigue disponible junto con conjuntos adicionales en ruso y mandarín. Para comprobar las palabras en mandarín, elige en Ajustes un modelo instalado que lo admita, como CrisperWhisper; la prueba no cambiará de modelo automáticamente si está seleccionado GigaAM v4. **Comparar el texto reconocido**, en el informe de calidad, muestra sustituciones guardadas incluso en tomas que pasaron la comprobación. Escucha para comprobar la pronunciación y la interpretación.
 
 ## Para agentes de IA
 

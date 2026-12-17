@@ -33,7 +33,7 @@ Dans un projet Parole, cliquez avec le bouton droit sur un espace vide du bloc o
 
 Dans les versions dotées du nouveau réglage, activez **Paramètres → Langue et sons → Mode de jeu expérimental**, puis redémarrez. L’option est désactivée par défaut. La preview.8 publiée utilise encore les [options de démarrage](docs/USER-GUIDE.md#experimental-acting-tools).
 
-**Test du moteur :** Dans les versions avec [choix du jeu de phrases](docs/USER-GUIDE.md#test-an-engine-on-hard-phrases), la liste russe par défaut reste disponible à côté de nouveaux jeux en russe et en mandarin. Pour vérifier les mots en mandarin, choisissez dans les paramètres un modèle installé compatible, comme CrisperWhisper ; le test ne changera pas automatiquement de modèle si GigaAM v4 est sélectionné. Écoutez pour vérifier la prononciation et le jeu.
+**Test du moteur :** Dans les versions avec [choix du jeu de phrases](docs/USER-GUIDE.md#test-an-engine-on-hard-phrases), la liste russe par défaut reste disponible à côté de nouveaux jeux en russe et en mandarin. Pour vérifier les mots en mandarin, choisissez dans les paramètres un modèle installé compatible, comme CrisperWhisper ; le test ne changera pas automatiquement de modèle si GigaAM v4 est sélectionné. **Comparer le texte reconnu**, dans le rapport de qualité, montre les substitutions enregistrées même pour les prises qui ont passé le contrôle. Écoutez pour vérifier la prononciation et le jeu.
 
 ## Pour les agents IA
 

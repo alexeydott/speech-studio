@@ -33,7 +33,7 @@ In a Speech project, right-click an empty part of a block row or the speaker nam
 
 In builds with the new setting, enable **Settings → Language & sounds → Experimental acting mode** and restart; it is off by default. The published preview.8 still uses the [startup flags](docs/USER-GUIDE.md#experimental-acting-tools).
 
-**Engine test:** In builds with the [phrase-set selector](docs/USER-GUIDE.md#test-an-engine-on-hard-phrases), the default Russian list stays available alongside additional Russian and Mandarin sets. For a Mandarin word check, select an installed compatible recognizer such as CrisperWhisper in Settings; the test will not switch away from GigaAM v4 automatically. Listen to check pronunciation and delivery.
+**Engine test:** In builds with the [phrase-set selector](docs/USER-GUIDE.md#test-an-engine-on-hard-phrases), the default Russian list stays available alongside additional Russian and Mandarin sets. For a Mandarin word check, select an installed compatible recognizer such as CrisperWhisper in Settings; the test will not switch away from GigaAM v4 automatically. **Compare recognized text** in the quality report shows saved substitutions even in takes that passed. Listen to check pronunciation and delivery.
 
 ## For AI agents
 
