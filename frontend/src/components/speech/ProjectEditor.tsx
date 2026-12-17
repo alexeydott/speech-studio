@@ -1710,6 +1710,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
       if (destination.section === "reading") return !scope.protectedBlock && !!scope.reading;
       return destination.section === "style" || !!scope.openLine;
     }
+    if (destination.pane === "prosody") return acting.value.blocks.has(destination.bid);
     if (destination.pane === "compare") return !!acting.value.blocks.get(destination.bid)?.pairs?.has(destination.take);
     return destination.batch ? !!acting.value.batch : !!acting.value.scenes;
   }
@@ -1718,6 +1719,9 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     if (destination.pane === "delivery") {
       setProposalDelivery(destination);
       setDelivery(destination.bid);
+    } else if (destination.pane === "prosody") {
+      setDirectorOpen(true);
+      setDirectorCompare({block:destination.bid});
     } else if (destination.pane === "compare") {
       setDirectorOpen(true);
       setDirectorCompare({block:destination.bid,audition:destination.take});

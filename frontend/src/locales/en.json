@@ -229,6 +229,7 @@
     "session": "A session recording can be checked and, when supported, auditioned privately. It cannot become a saved take."
   },
   "actingProposal": {
+    "prosody": "Review prosody after comparison",
     "reading": "Open Reading and language",
     "declineHint": "Decline this proposal without changing the project or starting a job.",
     "title": "Assistant proposals",

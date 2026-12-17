@@ -229,6 +229,7 @@
     "session": "La grabación de sesión se puede revisar y, si es compatible, escuchar en privado. No puede guardarse como toma."
   },
   "actingProposal": {
+    "prosody": "Revisar la prosodia tras la comparación",
     "reading": "Abrir Lectura e idioma",
     "declineHint": "Rechaza la propuesta sin modificar el proyecto ni iniciar una tarea.",
     "title": "Propuestas del asistente",

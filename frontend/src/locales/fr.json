@@ -229,6 +229,7 @@
     "session": "Une prise de session peut être vérifiée et, si possible, écoutée en privé. Elle ne peut pas devenir une prise enregistrée."
   },
   "actingProposal": {
+    "prosody": "Vérifier la prosodie après la comparaison",
     "reading": "Ouvrir Lecture et langue",
     "declineHint": "Refuse la proposition sans modifier le projet ni lancer de tâche.",
     "title": "Propositions de l’assistant",

@@ -229,6 +229,7 @@
     "session": "A gravação de sessão pode ser verificada e, se houver suporte, ouvida em privado. Não pode virar uma tomada salva."
   },
   "actingProposal": {
+    "prosody": "Verificar a prosódia após a comparação",
     "reading": "Abrir Leitura e idioma",
     "declineHint": "Recusa a proposta sem alterar o projeto nem iniciar uma tarefa.",
     "title": "Propostas do assistente",

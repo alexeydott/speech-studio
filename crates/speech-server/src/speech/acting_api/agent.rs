@@ -27,6 +27,7 @@ enum Mode {
     PairedStyle,
     RestoredHistory,
     Evidence,
+    Prosody,
 }
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -190,6 +191,12 @@ fn private_line_blocker(p: &project::SpeechProject, b: &project::Block) -> Optio
         _ => "manual_conflict",
     })
 }
+fn prosody_comparison(b: &project::Block) -> bool {
+    let Some(reference) = b.approved_take.or(b.active) else { return false; };
+    b.takes.iter().any(|take| take.n == reference && take.text == b.text)
+        && b.takes.iter().any(|take| take.n != reference && take.text == b.text)
+}
+
 fn validate(p: &project::SpeechProject, t: &Target, line: bool) -> Result<Value> {
     use self::Mode::*;
     let block = matches!(
@@ -204,6 +211,7 @@ fn validate(p: &project::SpeechProject, t: &Target, line: bool) -> Result<Value>
             | PairedStyle
             | RestoredHistory
             | Evidence
+            | Prosody
     );
     let chapter = matches!(t.mode, Scenes | Cue | Batch);
     let take = matches!(t.mode, Blind | RestoredHistory | Evidence);
@@ -260,7 +268,7 @@ fn validate(p: &project::SpeechProject, t: &Target, line: bool) -> Result<Value>
     }
     if let Some(b) = b {
         if crate::engines::is_cloud(p.engine_of(b))
-            && !matches!(t.mode, Role | Cue | Blind | Evidence | Reading)
+            && !matches!(t.mode, Role | Cue | Blind | Evidence | Reading | Prosody)
         {
             return Err(unavailable("unsupported_mode"));
         }
@@ -272,6 +280,9 @@ fn validate(p: &project::SpeechProject, t: &Target, line: bool) -> Result<Value>
             {
                 return Err(unavailable("comparison_unavailable"));
             }
+        }
+        if t.mode == Prosody && !prosody_comparison(b) {
+            return Err(unavailable("comparison_unavailable"));
         }
         if t.mode == Reading && !reading::available_for_handoff(p, b) {
             return Err(unavailable("reading_unavailable"));
@@ -371,6 +382,9 @@ fn run_enabled(st: &AppState, op: &str, args: Value, line_flag: bool) -> Result<
                 .transpose()?;
             if line_flag && block.is_some_and(|b| private_line_blocker(&p, b).is_none()) {
                 modes.push(Mode::LinePrivate);
+            }
+            if block.is_some_and(prosody_comparison) {
+                modes.push(Mode::Prosody);
             }
             if block.is_some_and(|b| reading::available_for_handoff(&p, b)) {
                 modes.push(Mode::Reading);
@@ -843,6 +857,37 @@ mod tests {
             relevant,
             vec![json!({"changed":"performance_requests","pid":pid})]
         );
+    }
+
+    #[test]
+    fn prosody_proposal_opens_only_a_block_and_never_names_a_take_or_an_observation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let st = AppState::new(tmp.path());
+        let mut p = project::from_text("Book", "Synthetic.", "A");
+        let b = &mut p.chapters[0].blocks[0];
+        b.active = Some(1);
+        b.takes = (1..=2).map(|n| project::Take {n, text:b.text.clone(), ..Default::default()}).collect();
+        let bid = b.id.clone();
+        let pid = Uuid::new_v4().simple().to_string();
+        storage::save(&st.workspace,&pid,&p).unwrap();
+        let rev = get(&st,&pid).unwrap().1;
+        let ctx = json!({"pid":pid,"expected_revision":rev,"bid":bid});
+        let caps = run_enabled(&st,"caps",ctx,false).unwrap();
+        assert!(caps["modes"].as_array().unwrap().contains(&json!("prosody")));
+        let data = json!({"pid":pid,"expected_revision":rev,"target":{"mode":"prosody","bid":bid}});
+        let preview = run_enabled(&st,"preview",data.clone(),false).unwrap();
+        assert_eq!(preview,json!({"eligible":true,"protected":false,"execution":"user_editor","writes_project":false}));
+        let mut invalid = data.clone();
+        invalid["target"]["take"] = json!(2);
+        assert!(matches!(run_enabled(&st,"preview",invalid,false),Err(Error::Invalid)));
+        invalid = data.clone();
+        invalid["expected_revision"] = json!(rev+1);
+        assert!(matches!(run_enabled(&st,"preview",invalid,false),Err(Error::Conflict)));
+        let mut submit = data;
+        submit["request_id"] = json!(Uuid::new_v4().to_string());
+        let reply = run_enabled(&st,"submit",submit,false).unwrap();
+        let status = run_enabled(&st,"status",json!({"pid":pid,"proposal_id":reply["proposal_id"]}),false).unwrap();
+        assert_eq!(status,json!({"proposal_id":reply["proposal_id"],"status":"awaiting_user","revision":rev}));
     }
 
     #[tokio::test]
