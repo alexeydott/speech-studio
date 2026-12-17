@@ -364,7 +364,7 @@ pub(super) async fn worker(
         let mut slot = e.audition.lock().map_err(|_| "acting_busy")?;
         e.check().map_err(err)?;
         let id = slot.publish(&s, &lease, result.bytes).map_err(err)?;
-        Ok(json!({"audition_id":id,"listen_only":true}))
+        Ok(json!({"audition_id":id.to_string(),"listen_only":true}))
     }))
 }
 pub(super) fn accept(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<Value, Error> {
