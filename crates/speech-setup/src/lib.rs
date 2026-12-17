@@ -97,12 +97,23 @@ pub fn models_root(repo_root: &Path) -> PathBuf {
     std::env::var_os("SPEECH_STUDIO_MODELS_ROOT").map(PathBuf::from).unwrap_or_else(|| repo_root.join("models"))
 }
 
+/// Process-specific native runtimes are not shared model weights. The app's
+/// loader, its children and the bundled VC runtime all use this installation.
+pub fn native_runtime_root(repo_root: &Path) -> PathBuf {
+    repo_root.join("models")
+}
+
+fn shared_model_suffix(relative: &Path) -> Option<&Path> {
+    let name = relative.strip_prefix("models").ok()?;
+    // These are ONNX Runtime and CUDA/VC dependencies, not model components.
+    (!["runtime", "higgs-engine", "cuda12-runtime"].iter().any(|dir| name.starts_with(dir)))
+        .then_some(name)
+}
+
 fn destination(repo_root: &Path, relative: &str) -> PathBuf {
     let relative = Path::new(relative);
-    match relative.strip_prefix("models") {
-        Ok(path) => models_root(repo_root).join(path),
-        Err(_) => repo_root.join(relative),
-    }
+    shared_model_suffix(relative)
+        .map_or_else(|| repo_root.join(relative), |name| models_root(repo_root).join(name))
 }
 
 // ── Тип файла-члена компонента ──────────────────────────────────────────────
@@ -2114,12 +2125,12 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
 }
 
 fn model_file(f: &FileSpec) -> bool {
-    Path::new(f.dest_rel).starts_with("models")
+    shared_model_suffix(Path::new(f.dest_rel)).is_some()
 }
 
 /// Stage model archives on the relocated model volume, leaving non-model archives in legacy storage.
 fn download_dir(repo_root: &Path, f: &FileSpec) -> PathBuf {
-    let root = if model_file(f) { models_root(repo_root) } else { repo_root.join("models") };
+    let root = if model_file(f) { models_root(repo_root) } else { native_runtime_root(repo_root) };
     root.join(".download")
 }
 
@@ -2427,7 +2438,7 @@ fn ensure_space_at(path: &Path, need: u64) -> Result<(), DlError> {
 }
 
 fn ensure_download_space<'a>(repo_root: &Path, files: impl Iterator<Item = (&'a FileSpec, u64)>) -> Result<(), DlError> {
-    let default = repo_root.join("models");
+    let default = native_runtime_root(repo_root);
     let models = models_root(repo_root);
     let (mut model_need, mut legacy_need) = (0u64, 0u64);
     for (f, need) in files {
@@ -4154,6 +4165,42 @@ mod tests {
         assert!(archive_installed(&root, &archive));
         assert_eq!(read_record(&root, &archive).unwrap().files[0].path, "models/synthetic/runtime.bin");
         assert!(!with_suffix(&root.join(archive.dest_rel), ".json").exists());
+
+        // A separate weight volume does not separate the loader from the
+        // ONNX/CUDA runtime installed for this app. Even a shadow copy with
+        // the same name must not count as installed in this runtime slot.
+        let runtime = FileSpec { dest_rel: "models/runtime/_test.tar.gz", ..archive };
+        let fake_shadow = models.join("runtime/runtime.bin");
+        std::fs::create_dir_all(fake_shadow.parent().unwrap()).unwrap();
+        std::fs::write(&fake_shadow, b"shadow").unwrap();
+        let runtime_part = part_path(&root, &runtime);
+        assert!(runtime_part.starts_with(native_runtime_root(&root).join(".download")));
+        std::fs::create_dir_all(runtime_part.parent().unwrap()).unwrap();
+        std::fs::write(&runtime_part, ARCHIVE).unwrap();
+        assert!(!archive_installed(&root, &runtime));
+        publish(&root, &runtime, &runtime_part, &live, &progress, 0, runtime.size).unwrap();
+        assert!(archive_installed(&root, &runtime));
+        assert_eq!(std::fs::read(root.join("models/runtime/runtime.bin")).unwrap(), b"lib");
+        assert_eq!(std::fs::read(&fake_shadow).unwrap(), b"shadow");
+        assert_eq!(record_path(&root, &runtime), root.join("models/runtime/_test.tar.gz.json"));
+        for candidate in dub_core::runtime::ort_candidates(&native_runtime_root(&root)) {
+            let rel = candidate.strip_prefix(&root).unwrap().to_string_lossy();
+            assert_eq!(destination(&root, &rel), candidate);
+        }
+        for rel in [
+            "models/higgs-engine/cudnn64_9.dll",
+            "models/higgs-engine/cublas64_13.dll",
+            "models/cuda12-runtime/cudart64_12.dll",
+        ] {
+            assert_eq!(destination(&root, rel), root.join(rel));
+        }
+        for rel in [
+            "models/transcribe-engine-cpu/transcribe.dll",
+            "models/drama-engine/drama_engine.dll",
+            "models/faces/wespeaker/model.onnx",
+        ] {
+            assert_eq!(destination(&root, rel), models.join(Path::new(rel).strip_prefix("models").unwrap()));
+        }
 
         let tool = FileSpec { dest_rel: "tools/synthetic/_engine.tar.gz", ..archive };
         assert!(part_path(&root, &tool).starts_with(root.join("models/.download")));

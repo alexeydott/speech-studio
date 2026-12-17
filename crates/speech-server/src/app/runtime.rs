@@ -18,7 +18,7 @@ pub fn ensure_library_path(repo_root: &Path) {
     {
         use std::os::unix::process::CommandExt;
 
-        let dir = models_root(repo_root).join("higgs-engine");
+        let dir = speech_setup::native_runtime_root(repo_root).join("higgs-engine");
         let current = std::env::var_os("LD_LIBRARY_PATH");
         if current.as_ref().is_some_and(|v| std::env::split_paths(v).any(|p| p == dir)) {
             return;
@@ -50,10 +50,10 @@ pub fn augment_path_for_tools(repo_root: &Path) {
     let mut dirs = vec![
         repo_root.join("tools").join("ffmpeg"),
         crate::setup::llama_dir(repo_root, crate::setup::llama_build()),
-        repo_root.join("models").join("higgs-engine"),
+        speech_setup::native_runtime_root(repo_root).join("higgs-engine"),
     ];
     if crate::engines::hw::gpu_report().cuda_build == Some(crate::engines::hw::CudaBuild::Cuda12) {
-        dirs.push(repo_root.join("models").join("cuda12-runtime"));
+        dirs.push(speech_setup::native_runtime_root(repo_root).join("cuda12-runtime"));
     }
     let sep = if cfg!(windows) { ";" } else { ":" };
     let cur = std::env::var("PATH").unwrap_or_default();
@@ -87,7 +87,7 @@ pub fn apply_gpu_choice(repo_root: &Path) {
 /// Маршрут прокси из models/active.json для всех HTTP-клиентов приложения (dub_llm::net): вызывать на старте.
 /// Сохранение формы прокси перестраивает его сразу, без рестарта.
 pub fn init_proxy_route(repo_root: &Path) {
-    models::apply_proxy_route(&repo_root.join("models"));
+    models::apply_proxy_route(&models_root(repo_root));
 }
 
 pub(super) const UI_LANG_FILE: &str = "ui-lang.txt";

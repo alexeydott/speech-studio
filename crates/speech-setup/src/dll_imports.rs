@@ -12,8 +12,8 @@ fn search_dirs(root: &Path) -> Vec<PathBuf> {
     vec![
         root.join("tools").join("ffmpeg"),
         root.join("tools").join("llama"),
-        root.join("models").join("higgs-engine"),
-        root.join("models").join("cuda12-runtime"),
+        setup::native_runtime_root(root).join("higgs-engine"),
+        setup::native_runtime_root(root).join("cuda12-runtime"),
     ]
 }
 
@@ -89,7 +89,7 @@ fn manifest_basenames(root: &Path, manifest: &[Component]) -> Vec<(String, PathB
             .map(|f| f.dest_rel)
             .chain(c.markers.iter().map(|m| m.rel));
         for rel in rels {
-            let p = root.join(rel);
+            let p = if c.delivery == Delivery::Download { setup::destination(root, rel) } else { root.join(rel) };
             if let Some(name) = p.file_name().and_then(|s| s.to_str()) {
                 out.push((
                     name.to_ascii_lowercase(),

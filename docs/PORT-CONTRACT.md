@@ -397,7 +397,7 @@ engine; the POST answers when that job is done, and a failed keep answers `bad_r
 | POST | /setup/remove | router.rs |
 | GET | /setup/status | router.rs |
 
-`GET /setup/status` includes `downloadDependencies` for Supertonic 3 and Qwen3-TTS. The map lists the components for the configured voicing device and, for the Russian stress adapter, the active Qwen talker quantization. `POST /setup/download` includes missing dependencies in the background job. If the request also names a Qwen talker quantization, that explicit choice takes precedence. Status, completed files, resumable downloads and model selection use `SPEECH_STUDIO_MODELS_ROOT` when set.
+`GET /setup/status` includes `downloadDependencies` for Supertonic 3 and Qwen3-TTS. The map lists the components for the configured voicing device and, for the Russian stress adapter, the active Qwen talker quantization. `POST /setup/download` includes missing dependencies in the background job. If the request also names a Qwen talker quantization, that explicit choice takes precedence. Model status, completed files, resumable downloads and selection use `SPEECH_STUDIO_MODELS_ROOT` when set. ONNX Runtime, CUDA/cuDNN, and bundled VC++ libraries remain in the application installation. The setup form installs and checks these runtime components at the same paths the loader uses.
 
 ### speaker-profiles
 

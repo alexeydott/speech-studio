@@ -157,7 +157,7 @@ pub(crate) fn check_binaries(
 ) -> Result<Vec<String>, String> {
     let mut problems = Vec::new();
     for (component, rel) in entries {
-        let entry = root.join(rel);
+        let entry = crate::destination(root, rel);
         if !entry.is_file() {
             problems.push(format!("{component}: no {rel} after installation"));
             continue;

@@ -99,8 +99,8 @@ pub fn exe(repo_root: &Path, build: Build) -> PathBuf {
 /// 13 runtime component (`models/higgs-engine`), the CUDA 12.9 one (`models/cuda12-runtime`).
 pub fn missing_libraries(repo_root: &Path, build: Build) -> Vec<&'static str> {
     let beside = repo_root.join("tools").join(build.folder());
-    let cuda13 = repo_root.join("models").join("higgs-engine");
-    let cuda12 = repo_root.join("models").join("cuda12-runtime");
+    let cuda13 = speech_setup::native_runtime_root(repo_root).join("higgs-engine");
+    let cuda12 = speech_setup::native_runtime_root(repo_root).join("cuda12-runtime");
     acpp_server::asset::missing_libraries(build, &[&beside, &cuda13, &cuda12])
 }
 
