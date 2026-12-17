@@ -179,10 +179,15 @@ pub(crate) async fn archive_read_guard(
     let visibility = || {
         let (workspace, library, pid) = (st.workspace.clone(), st.voices_dir.clone(), pid.clone());
         tokio::task::spawn_blocking(move || {
-            // If authority cannot be opened, fail closed only for locally reserved names.
+            // A local claim is durable before raw files can appear; unreserved legacy projects
+            // remain visible even if the configured voice-library authority is unavailable.
+            let local = project_visibility_unbound(&workspace, &pid)?;
+            if local != ImportVisibility::Pending {
+                return Ok(local);
+            }
             match ArchiveStores::open(&workspace, &library) {
                 Ok(stores) => stores.project_visibility(&pid),
-                Err(_) => project_visibility_unbound(&workspace, &pid),
+                Err(_) => Ok(local),
             }
         })
     };
@@ -3165,6 +3170,17 @@ mod route_tests {
         assert!(crate::voices::read_transcript(library, voice).is_none());
         assert!(crate::voices::read_words(library, voice).is_none());
         assert!(crate::voices::http::export_zip(library, &[voice.into()]).unwrap_err().contains("pending"));
+        assert_eq!(super::super::preparation::voice_tag(library, Some(voice)), format!("archive-pending:{voice}"));
+
+        // A server retaining the workspace but lacking the mounted voice authority still
+        // protects locally reserved IDs without turning unrelated projects into failures.
+        let mut no_authority = st.clone();
+        no_authority.voices_dir = root.path().join("unmounted-library");
+        let unplugged = crate::build_router(no_authority);
+        let (status, data) = send(&unplugged, request("GET", &format!("/projects/{pending}"), Value::Null)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{data}");
+        let (status, data) = send(&unplugged, request("GET", &format!("/projects/{ordinary}"), Value::Null)).await;
+        assert_eq!(status, StatusCode::OK, "{data}");
 
         let app = crate::build_router(st);
         for uri in ["/projects", "/projects?view=picker", "/projects?view=identity", "/voices", "/voices?brief=true"] {
