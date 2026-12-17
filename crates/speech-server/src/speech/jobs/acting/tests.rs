@@ -1268,9 +1268,10 @@ fn history_archive_does_not_carry_local_authority_to_import() {
     let (name, _) = crate::speech::package::pack(&s.p, &s.pid, true).unwrap();
     let portable = fs::read(s.p.workspace.join(&s.pid).join("exports").join(name)).unwrap();
     let archive = zip::ZipArchive::new(std::io::Cursor::new(&portable)).unwrap();
-    assert!(archive
-        .file_names()
-        .all(|x| !x.contains("witness") && !x.contains("acting-local")));
+    assert!(archive.file_names().all(|x| {
+        let x = x.unwrap();
+        !x.contains("witness") && !x.contains("acting-local")
+    }));
     let (copy, _) = crate::speech::package::unpack(&s.p, &portable).unwrap();
     let new_rev = storage::load_with_revision(&s.p.workspace, &copy)
         .unwrap()
