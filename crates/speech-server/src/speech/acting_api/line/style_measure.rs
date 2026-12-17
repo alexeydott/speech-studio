@@ -254,8 +254,8 @@ pub(super) fn check_replay(
 mod tests {
     use super::*;
 
-    #[test]
-    fn paired_review_persists_only_relative_aggregates_and_cannot_reuse_neutral_audio() {
+    #[tokio::test]
+    async fn paired_review_persists_only_relative_aggregates_and_cannot_reuse_neutral_audio() {
         let dir = tempfile::tempdir().unwrap();
         let mut st = AppState::new(dir.path());
         st.models_root = dir.path().join("no-models");

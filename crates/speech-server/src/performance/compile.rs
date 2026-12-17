@@ -618,7 +618,9 @@ fn controls(
                 format!("origin:{axis}"),
                 ["project", "character", "scene", "block", "selection"][layer].into(),
             );
-            if tempo
+            if axis.starts_with("rhythm_") {
+                loss(plan, axis, "manual", "no_verified_rhythm_control");
+            } else if tempo
                 && engine.id == "supertonic"
                 && engine
                     .params
