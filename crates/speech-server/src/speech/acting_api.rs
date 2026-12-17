@@ -17,7 +17,10 @@ use axum::{
     Extension, Json, Router,
 };
 use serde_json::{json, Value};
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
 use uuid::Uuid;
 mod plans;
 mod session;
@@ -33,6 +36,7 @@ impl Drop for Editor {
     }
 }
 struct Editor {
+    closed: Arc<AtomicBool>,
     capture: Capture,
     nonce: Uuid,
     replay: Replay,
@@ -47,10 +51,25 @@ struct Draft {
     style: Option<StyleRevision>,
 }
 impl Editor {
+    fn revoke(&self) {
+        self.closed.store(true, Ordering::Release);
+        self.capture.close_owner(self.nonce);
+        if let Ok(mut d) = self.draft.try_lock() {
+            *d = None
+        }
+    }
+    fn check(&self) -> Result<(), Error> {
+        if self.closed.load(Ordering::Acquire) {
+            Err(Error::Conflict)
+        } else {
+            Ok(())
+        }
+    }
     fn new(capture: Capture) -> Self {
         Self {
             capture,
             nonce: Uuid::new_v4(),
+            closed: Arc::default(),
             replay: Replay::default(),
             plans: Mutex::default(),
             draft: Mutex::new(None),
@@ -260,6 +279,7 @@ async fn upload(
         if let Some(v) = e.replay.begin("upload", id, hash.finalize())? {
             return Ok(Json(v));
         }
+        e.check()?;
         let result = current(&st, &s)
             .and_then(|_| permit.stage(i, &bytes).map(|p| json!(p)).map_err(sample));
         e.replay.finish("upload".into(), id, result).map(Json)
@@ -332,6 +352,7 @@ fn dispatch(
         c.cancel(s, field(v, "token")?).map_err(sample)?;
         return Ok(json!({}));
     }
+    e.check()?;
     let p = current(st, s)?;
     Ok(match op {
         "plan" => plans::plan(st, e, s, v)?,
@@ -424,7 +445,9 @@ fn analysis(st: AppState, s: Scope, e: Arc<Editor>, id: String) -> jobs::JobFn {
             "ru" | "en" | "fr" | "es" | "pt" => features::Tone::NonTonal,
             _ => features::Tone::Review,
         };
-        let a = features::analyze_until(&pcm, 16000, jobs::cancelled);
+        let a = features::analyze_until(&pcm, 16000, || {
+            jobs::cancelled() || e.closed.load(Ordering::Acquire)
+        });
         jobs::check_cancelled()?;
         let report = a
             .and_then(|a| a.style(&id, tone, true))
@@ -448,6 +471,7 @@ fn analysis(st: AppState, s: Scope, e: Arc<Editor>, id: String) -> jobs::JobFn {
             .filter(|d| d.sample.id == id)
             .ok_or("acting_conflict")?;
         jobs::check_cancelled()?;
+        e.check().map_err(|_| "acting_conflict")?;
         d.style = Some(style.clone());
         Ok(json!({"style":style}))
     })

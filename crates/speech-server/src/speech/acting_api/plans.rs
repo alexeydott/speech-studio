@@ -107,6 +107,7 @@ pub(super) fn apply(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<V
     let rev = s.expected_revision;
     let ws = &st.workspace;
     let mut plans = e.plans.lock().map_err(|_| Error::Busy)?;
+    e.check()?;
     if v.get("undo_id").is_some() {
         if v.get("plan_id").is_some() {
             return Err(Error::Invalid);

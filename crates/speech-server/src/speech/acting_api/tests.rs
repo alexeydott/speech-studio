@@ -191,4 +191,18 @@ async fn project_capture_real_router_replay_consent_and_analysis() {
         storage::load(&st.workspace, &pid).unwrap().name,
         "New title"
     );
+    call(
+        &app,
+        post("close"),
+        Body::from(meta().to_string()),
+        StatusCode::OK,
+    )
+    .await;
+    call(
+        &app,
+        post("plan"),
+        Body::from(meta().to_string()),
+        StatusCode::CONFLICT,
+    )
+    .await;
 }

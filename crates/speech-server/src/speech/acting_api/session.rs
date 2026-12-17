@@ -68,11 +68,19 @@ impl Sessions {
             std::thread::sleep(Duration::from_secs(15));
             let Some(table) = weak.upgrade() else { break };
             let Ok(mut all) = table.lock() else { break };
-            all.retain(|_, (t, _)| t.elapsed() < TTL);
+            all.retain(|_, (t, e)| {
+                if t.elapsed() < TTL {
+                    true
+                } else {
+                    e.revoke();
+                    false
+                }
+            });
         });
         Self(leases, Tombstones::default(), capture)
     }
     pub fn close(&self, e: &Editor) -> Result<(), Error> {
+        e.revoke();
         self.0
             .lock()
             .map_err(|_| Error::Busy)?
@@ -102,7 +110,14 @@ impl Sessions {
     pub fn get(&self, h: &HeaderMap, pid: &str, open: bool) -> Result<Arc<Editor>, Error> {
         let k = owner(h, pid, open)?;
         let mut all = self.0.lock().map_err(|_| Error::Busy)?;
-        all.retain(|_, (t, _)| t.elapsed() < TTL);
+        all.retain(|_, (t, e)| {
+            if t.elapsed() < TTL {
+                true
+            } else {
+                e.revoke();
+                false
+            }
+        });
         if open && !all.contains_key(&k) {
             if all.len() >= 32 {
                 return Err(Error::Busy);
