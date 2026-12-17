@@ -3483,7 +3483,7 @@
     "hint": "Observe le minutage des mots, les pauses et la hauteur de la prise enregistrée. Aucun modèle ne démarre, rien n’est modifié ni approuvé.",
     "stale": "La prise ou le projet a changé. Ouvrez la comparaison actuelle et réessayez.",
     "ineligibleTake": "La vérification nécessite une prise de synthèse ordinaire, intacte et non rognée, avec un minutage fiable des mots.",
-    "freshTimingRequired": "Le minutage vérifié manque ou ne correspond plus. Relancez la vérification du texte de la prise intacte.",
+    "freshTimingRequired": "Le minutage vérifié manque ou ne correspond plus. Si la vérification est proposée pour la prise active, relancez-la. Sinon, synthétisez une nouvelle prise ordinaire avec la vérification du texte activée.",
     "words": "Intervalles de mots vérifiés : {{count}}",
     "compounds": "Mots composés russes",
     "boundary": "Frontière {{index}} :",

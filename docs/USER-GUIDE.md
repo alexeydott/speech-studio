@@ -226,6 +226,12 @@ not be split automatically, sent to another engine or replaced with the
 original text. Saving leaves existing takes and authorizations intact.
 Undo is available only in the same editor session and before a later edit.
 
+### Check prosody after a comparison
+In builds with this Acting feature, listen before revealing a current
+same-wording comparison. Then choose **Check prosody** beside a saved take.
+See [prosody review in all six interface languages](acting-prosody.md) for the
+timing requirements, what the observations mean and how to listen again.
+
 ### Choose how Qwen uses a voice reference
 
 A compatible local Qwen Base block can audition a whole, permitted WAV from

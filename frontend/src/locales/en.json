@@ -3483,7 +3483,7 @@
     "hint": "Observes the saved take’s word timing, pauses and pitch. No models start, and nothing is edited or approved.",
     "stale": "This take or project changed. Open the current comparison and try again.",
     "ineligibleTake": "This check needs an unchanged, untrimmed take from regular synthesis, with verified word timing.",
-    "freshTimingRequired": "Verified word timing is missing or no longer matches. Run a fresh text check on the unchanged take.",
+    "freshTimingRequired": "Verified word timing is missing or no longer matches. If offered, run a fresh check of the active take. Otherwise make a new regular take with text checking on.",
     "words": "Checked word intervals: {{count}}",
     "compounds": "Russian compounds",
     "boundary": "Boundary {{index}}:",

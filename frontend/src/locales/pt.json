@@ -3483,7 +3483,7 @@
     "hint": "Observa os tempos das palavras, as pausas e a altura do tom na tomada salva. Nenhum modelo é iniciado, e nada é editado ou aprovado.",
     "stale": "A tomada ou o projeto mudou. Abra a comparação atual e tente novamente.",
     "ineligibleTake": "A verificação exige uma tomada de síntese normal, sem alterações ou cortes, com tempos das palavras verificados.",
-    "freshTimingRequired": "Os tempos verificados estão ausentes ou não correspondem mais. Repita a conferência de texto da tomada intacta.",
+    "freshTimingRequired": "Os tempos verificados estão ausentes ou não correspondem mais. Se a conferência estiver disponível para a tomada ativa, execute-a novamente. Caso contrário, sintetize uma nova tomada normal com a conferência de texto ativada.",
     "words": "Intervalos das palavras verificados: {{count}}",
     "compounds": "Palavras compostas em russo",
     "boundary": "Limite {{index}}:",

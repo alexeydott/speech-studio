@@ -197,7 +197,7 @@ settings edits, audio, paths, consent or approval flags:
 
 | Mode | Required fields inside `target` besides `mode` |
 |---|---|
-| `style`, `role`, `paired_style`, `reading` | `bid` |
+| `style`, `role`, `paired_style`, `reading`, `prosody` | `bid` |
 | `scenes` | `chapter` |
 | `cue` | `chapter`, `bid` in that chapter |
 | `line`, `line_private` | `bid`, explicit `profile:"ru@1"` or `"zh@1"` |
@@ -213,6 +213,13 @@ a retained Line source can only reopen it; private audition is unavailable
 checks. For an already consented **Project**-retained eligible recording with
 the requested profile, use `line`. Do not substitute private mode to salvage
 a retained-source approval or offer either as a voice conversion.
+
+For `prosody`, ask only for the advertised block-scoped handoff. Its destination
+is an unselected comparison, not a take, report, job or recording. The person
+chooses the takes, listens before revealing them, and invokes the read-only
+check. Do not call an undocumented route, reuse a comparison token as editor
+authority, or infer readiness from an `opened` proposal. The agent does not
+receive the prosody observations. See the [six-language review guide](acting-prosody.md).
 
 When the operator wants to compare two recordings of the same words to capture
 pace and pauses, open the delivery tools with a `style` or `line_private`
