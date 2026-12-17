@@ -757,7 +757,7 @@ pub(super) fn replay(
     receipt: Value,
 ) -> Result<Value, Error> {
     let _guard = e.live()?;
-    current(st, s)?;
+    let project = current(st, s)?;
     let state = e.line.lock().map_err(|_| Error::Busy)?;
     let review = state.review.as_ref().ok_or(Error::Conflict)?;
     // A failed pause check keeps the review ID for listening and correction,
@@ -765,26 +765,33 @@ pub(super) fn replay(
     if review.pause_unverified || !review.current.load(Ordering::Acquire) {
         return Err(Error::Conflict);
     }
-    let from_plan = match op {
+    let result = match op {
         "line/plan" => {
             review.check(s, v)?;
             if !review.retained {
                 return Err(Error::Conflict);
             }
             let plan_id = receipt["plan"]["id"].as_str().ok_or(Error::Conflict)?;
-            let ticket = e.ticket.lock().map_err(|_| Error::Busy)?;
-            if !ticket.as_ref().is_some_and(|t| {
-                t.plan.id == plan_id
-                    && t.plan.route == Route::TtsLine
-                    && t.plan.snapshot.project_id == s.pid
-                    && t.plan.snapshot.block_id == review.src.block
-                    && t.plan.snapshot.revision == s.expected_revision
-                    && !t.is_private_session()
-                    && !t.is_reattested()
-            }) {
-                return Err(Error::Conflict);
-            }
-            true
+            let ticket = e
+                .ticket
+                .lock()
+                .map_err(|_| Error::Busy)?
+                .as_ref()
+                .filter(|t| t.plan.id == plan_id)
+                .cloned()
+                .ok_or(Error::Conflict)?;
+            let paths = api::paths(st);
+            render::check_similarity(&paths.models_root, &project, &ticket)?;
+            ticket
+                .verify_retained_line_replay(
+                    &paths,
+                    &s.pid,
+                    &review.src.block,
+                    &project,
+                    s.expected_revision,
+                )
+                .map_err(|_| Error::Conflict)?;
+            receipt
         }
         "line/recheck" => {
             // The receipt names the resulting review, not the old input ID.
@@ -792,12 +799,16 @@ pub(super) fn replay(
                 s,
                 &json!({"block": v["block"], "review": receipt["review"]}),
             )?;
-            false
+            review.verified_audio(st, e, s)?;
+            review.view(s)?
         }
         _ => return Err(Error::Invalid),
     };
-    review.verified_audio(st, e, s)?;
-    let result = if from_plan { receipt } else { review.view(s)? };
+    // An ordinary project save can occur outside this editor's lease while
+    // the checks run. Do not reload the book and dictionary just to see it.
+    if crate::app::revision(&s.pid) != s.expected_revision {
+        return Err(Error::Conflict);
+    }
     e.check()?;
     Ok(result)
 }

@@ -2152,9 +2152,18 @@ async fn retained_line_replay_requires_current_review_ticket_and_frozen_recordin
     st.models_root = tmp.path().join("no-models");
     st.voices_dir = tmp.path().join("voices");
     std::fs::create_dir_all(&st.voices_dir).unwrap();
+    let global = crate::text::pron_dict::global_path(&st.repo_root);
+    assert!(global.starts_with(tmp.path()));
+    std::fs::create_dir_all(global.parent().unwrap()).unwrap();
+    let dictionary =
+        br#"{"version":1,"entries":[{"id":"fixture","find":"unrelated","say":"one"}]}"#;
+    let changed_dictionary =
+        br#"{"version":1,"entries":[{"id":"fixture","find":"unrelated","say":"two"}]}"#;
+    std::fs::write(&global, dictionary).unwrap();
     let text = "Мама мыла раму.";
     let pcm: Vec<_> = (0..24_000).map(|i| (i as f32 * 0.1).sin() * 0.2).collect();
-    crate::audio::wavio::write_mono_f32(&st.voices_dir.join("Fixture.wav"), &pcm, 24_000).unwrap();
+    let voice = st.voices_dir.join("Fixture.wav");
+    crate::audio::wavio::write_mono_f32(&voice, &pcm, 24_000).unwrap();
     crate::voices::write_transcript(&st.voices_dir, "Fixture", text).unwrap();
     let mut recorded = pcm;
     // A renderable line plan requires a real, verified quiet target. Keep
@@ -2307,6 +2316,50 @@ async fn retained_line_replay_requires_current_review_ticket_and_frozen_recordin
     send("line/plan", &initial, StatusCode::CONFLICT).await;
 
     let saved = storage::load_with_revision(&st.workspace, &pid).unwrap();
+    let original_voice = std::fs::read(&voice).unwrap();
+    let mut changed_voice = original_voice.clone();
+    *changed_voice.last_mut().unwrap() ^= 1;
+    let replace_exact_stamp = |path: &std::path::Path, bytes: &[u8]| {
+        let before = std::fs::metadata(path).unwrap();
+        assert_eq!(bytes.len() as u64, before.len());
+        let stamp = before.modified().unwrap();
+        std::fs::write(path, bytes).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+        let after = std::fs::metadata(path).unwrap();
+        assert_eq!(
+            (after.len(), after.modified().unwrap()),
+            (before.len(), stamp)
+        );
+    };
+    for (path, original, changed) in [
+        (&voice, original_voice.as_slice(), changed_voice.as_slice()),
+        (
+            &global,
+            dictionary.as_slice(),
+            changed_dictionary.as_slice(),
+        ),
+    ] {
+        replace_exact_stamp(path, changed);
+        assert_eq!(
+            storage::load_with_revision(&st.workspace, &pid).unwrap(),
+            saved
+        );
+        // The author recording and review remain current; only the synthesis
+        // receipt depends on the changed library voice or global dictionary.
+        assert_eq!(send("line/recheck", &checked, StatusCode::OK).await, review);
+        send("line/plan", &current, StatusCode::CONFLICT).await;
+        replace_exact_stamp(path, original);
+        assert_eq!(
+            send("line/plan", &current, StatusCode::OK).await,
+            current_plan
+        );
+    }
+
     let record = &saved
         .0
         .performance
@@ -2320,7 +2373,7 @@ async fn retained_line_replay_requires_current_review_ticket_and_frozen_recordin
     let mut changed = original.clone();
     *changed.last_mut().unwrap() ^= 1;
     std::fs::write(&asset, changed).unwrap();
-    send("line/plan", &current, StatusCode::UNPROCESSABLE_ENTITY).await;
+    send("line/plan", &current, StatusCode::CONFLICT).await;
     send("line/recheck", &checked, StatusCode::UNPROCESSABLE_ENTITY).await;
     std::fs::write(&asset, &original).unwrap();
     assert_eq!(

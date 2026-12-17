@@ -335,6 +335,7 @@ fn assets(
     pid: &str,
     project: &SpeechProject,
     b: &Block,
+    sample_checked_by_line_proof: Option<&str>,
 ) -> Result<String, String> {
     let mut files = vec![];
     for n in [b.active, b.approved_take, b.pinned].into_iter().flatten() {
@@ -353,7 +354,7 @@ fn assets(
         if !sample.consent || sample.availability != Availability::Available {
             return Err(fail(Status::Inapplicable, Reason::MissingConsent));
         }
-        if sample.asset_id.is_some() {
+        if sample.asset_id.is_some() && sample_checked_by_line_proof != Some(sample.id.as_str()) {
             let path = storage::asset_path(&p.workspace.join(pid), sample)?;
             if std::fs::metadata(&path).map_err(|_| stale())?.len() > 128 * 1024 * 1024 {
                 return Err(unsupported());
@@ -831,7 +832,7 @@ fn preview_impl(
     let perf = project.performance.as_ref().ok_or_else(stale)?;
     let context = ctx::context(&project, b)
         .ok_or_else(|| fail(Status::Inapplicable, Reason::MissingProfile))?;
-    let a = assets(p, pid, &project, b)?;
+    let a = assets(p, pid, &project, b, None)?;
     let models = RenderModels::capture(p, &[&engine]);
     let tag = engine_tag(p, &project, &engine);
     let artifact = artifacts(p, &engine, kind)?;
@@ -1119,6 +1120,27 @@ impl Prepared {
         self.verify(p, pid, bid, &current, rev)?;
         self.live()
     }
+    /// The receipt is not a new preview. Verify its existing ticket and local
+    /// inputs using the same proof as a render, without staging or running it.
+    pub(in crate::speech) fn verify_retained_line_replay(
+        &self,
+        p: &SpeechPaths,
+        pid: &str,
+        bid: &str,
+        project: &SpeechProject,
+        revision: u64,
+    ) -> Result<(), String> {
+        if self.plan.route != Route::TtsLine
+            || self.line.is_none()
+            || self.is_private_session()
+            || self.is_reattested()
+            || self.lease.is_none()
+        {
+            return Err(stale());
+        }
+        self.verify_inputs(p, pid, bid, project, revision, true)?;
+        self.live()
+    }
     fn live(&self) -> Result<(), String> {
         if self
             .lease
@@ -1137,6 +1159,18 @@ impl Prepared {
         project: &SpeechProject,
         revision: u64,
     ) -> Result<SpeechProject, String> {
+        self.verify_inputs(p, pid, bid, project, revision, false)
+    }
+
+    fn verify_inputs(
+        &self,
+        p: &SpeechPaths,
+        pid: &str,
+        bid: &str,
+        project: &SpeechProject,
+        revision: u64,
+        retained_replay: bool,
+    ) -> Result<SpeechProject, String> {
         self.live()?;
         let plan = &self.plan;
         let snap = &plan.snapshot;
@@ -1144,8 +1178,35 @@ impl Prepared {
             || pid != snap.project_id
             || bid != snap.block_id
             || guard_key(project)? != self.guard
-            || snap.original_key != block_key(p, project, block(project, bid)?)?
-            || snap.dictionary_hash != key(&dictionary(p, project))?
+        {
+            return Err(stale());
+        }
+        // A retry reads one bounded snapshot of the global dictionary. The
+        // semantic hash must match the ticket before using the same entries in
+        // both block keys; size and modification time are not proof.
+        let rules = if retained_replay {
+            const MAX_REPLAY_DICTIONARY_BYTES: usize = 64 * 1024 * 1024;
+            let mut entries = project.dictionary.clone();
+            entries.extend(
+                crate::text::pron_dict::load_global_bounded(
+                    &p.repo_root,
+                    MAX_REPLAY_DICTIONARY_BYTES,
+                )
+                .map_err(|_| stale())?,
+            );
+            if snap.dictionary_hash != key(&entries)? {
+                return Err(stale());
+            }
+            Some(crate::text::pron_dict::compiled(&entries))
+        } else {
+            None
+        };
+        let current_key = |book: &SpeechProject, b: &Block| match rules.as_deref() {
+            Some(rules) => Ok(block_key_with(p, book, b, rules)),
+            None => block_key(p, book, b),
+        };
+        if snap.original_key != current_key(project, block(project, bid)?)?
+            || (rules.is_none() && snap.dictionary_hash != key(&dictionary(p, project))?)
         {
             return Err(stale());
         }
@@ -1162,8 +1223,17 @@ impl Prepared {
             snap.transition.mode == LinkMode::Explicit,
         )?;
         let b = block(&proposed, bid)?;
-        if snap.proposed_key != block_key(p, &proposed, b)?
-            || assets(p, pid, &proposed, b)? != snap.settings_hash
+        let line_proof = self.line.as_ref();
+        let sample_checked_by_line_proof = match (retained_replay, line_proof, plan.sample.as_ref())
+        {
+            // Line's proof below reads and verifies this exact retained WAV.
+            // Asset checks still validate its metadata and all selected takes.
+            (true, Some(_), Some(sample)) => Some(sample.id.as_str()),
+            (true, _, _) => return Err(stale()),
+            (false, _, _) => None,
+        };
+        if snap.proposed_key != current_key(&proposed, b)?
+            || assets(p, pid, &proposed, b, sample_checked_by_line_proof)? != snap.settings_hash
             || selection(&proposed, b)? != snap.selected
             || source::fingerprint(
                 p,
@@ -1188,7 +1258,16 @@ impl Prepared {
         }
         if let Some(c) = &self.clip {
             c.verify()?;
-            if source::origin(p, pid, &proposed, b, &plan.voice_id, c.source)? != c.source_hash {
+            if source::origin(
+                p,
+                pid,
+                &proposed,
+                b,
+                &plan.voice_id,
+                c.source,
+                rules.as_deref(),
+            )? != c.source_hash
+            {
                 return Err(stale());
             }
             if let Some(link) = &c.matching {
@@ -1197,12 +1276,20 @@ impl Prepared {
                 }
             }
         }
-        if let Some(line) = &self.line {
+        if let Some(line) = line_proof {
             line.recheck(p, plan, &proposed)?;
         }
         if let Some(s) = &self.restored_source {
             if s.source != snap.transition.source
-                || source::origin(p, pid, &proposed, b, &plan.voice_id, s.source)? != s.hash
+                || source::origin(
+                    p,
+                    pid,
+                    &proposed,
+                    b,
+                    &plan.voice_id,
+                    s.source,
+                    rules.as_deref(),
+                )? != s.hash
             {
                 return Err(stale());
             }

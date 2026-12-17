@@ -130,16 +130,20 @@ pub(super) fn origin(
     b: &Block,
     v: &str,
     source: Source,
+    rules: Option<&Compiled>,
 ) -> Result<String, String> {
     match source {
-        Source::Library => {
-            library_origin(&mut library(p, v)?)
-        }
+        Source::Library => library_origin(&mut library(p, v)?),
         Source::OwnRef => key(&(hash(&own_path(p, pid, b)?)?, &b.own_ref)),
         _ => {
             let (left, take) = sp::continuation_source(project, b).ok_or_else(stale)?;
             let path = crate::speech::review_montage::take_path(p, pid, take)?;
-            if take.key != block_key(p, project, left)? {
+            let current = if let Some(rules) = rules {
+                block_key_with(p, project, left, rules)
+            } else {
+                block_key(p, project, left)?
+            };
+            if take.key != current {
                 return Err(stale());
             }
             key(&(left, take, hash(&path)?))
@@ -362,7 +366,7 @@ pub(super) fn pin(
     let mut previous = None;
     let mut matching = None;
     let mut start = 0.;
-    let source_hash = origin(p, pid, project, b, v, source)?;
+    let source_hash = origin(p, pid, project, b, v, source, None)?;
     let text = match source {
         Source::OwnRef => {
             let r = b.own_ref.as_ref().ok_or_else(stale)?;
@@ -491,7 +495,7 @@ pub(super) fn pin(
     };
     let text = text.filter(|s| !s.trim().is_empty() && compile::needs_transcript(mode));
     let audio = pcm(&wav, start)?;
-    if source_hash != origin(p, pid, project, b, v, source)?
+    if source_hash != origin(p, pid, project, b, v, source, None)?
         || fp != fingerprint(p, pid, b, v, source, kind)?
     {
         return Err(stale());
