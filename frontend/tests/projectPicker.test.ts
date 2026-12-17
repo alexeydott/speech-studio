@@ -70,7 +70,8 @@ it("keeps the existing hard-phrases action as the default without creating on se
     await act_(() => m.card("speech.way_more")!.click());
     const set = [...m.box.querySelectorAll("select")].find((el) => el.labels?.[0]?.textContent?.includes("speech.corpusSet"))!;
     expect(set.value).toBe("ru_hard");
-    expect([...set.options].map(({value}) => value)).toEqual(["ru_hard", "ru_acting", "zh_acting"]);
+    expect([...set.options].map(({value}) => value)).toEqual(["ru_hard", "ru_acting", "zh_acting", "ru_prosody"]);
+    expect(m.box.textContent).not.toContain("speech.corpusProsodyHint");
     expect(document.getElementById(set.getAttribute("aria-describedby")!)?.textContent).toContain("speech.corpusCheckHint");
     expect(m.card("speech.openPack")).toBeDefined();
     expect(create).not.toHaveBeenCalled();
@@ -111,7 +112,7 @@ it.each(["ru_acting", "zh_acting"] as const)("only submits %s on click and suppr
   expect(m.onOpen).not.toHaveBeenCalled();
 });
 
-it.each(["ru_acting", "zh_acting"] as const)("opens %s after a successful retry with the same set", async (corpus) => {
+it.each(["ru_acting", "zh_acting", "ru_prosody"] as const)("opens %s after a successful retry with the same set", async (corpus) => {
   vi.spyOn(speechApi, "picker").mockResolvedValue({view:"picker",projects:cards});
   const create = vi.spyOn(speechApi, "create")
     .mockRejectedValueOnce(new Error("request failed"))
@@ -124,6 +125,8 @@ it.each(["ru_acting", "zh_acting"] as const)("opens %s after a successful retry 
       set.value = corpus;
       set.dispatchEvent(new Event("change", {bubbles:true}));
     });
+    const hint = document.getElementById(set.getAttribute("aria-describedby")!)?.textContent;
+    expect(hint?.includes("speech.corpusProsodyHint")).toBe(corpus === "ru_prosody");
     const action = m.card("speech.corpus")!;
     await act_(() => action.click());
     expect(m.box.querySelector('[role="alert"]')?.textContent).toBe("request failed");

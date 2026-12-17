@@ -302,10 +302,10 @@ pub async fn create(State(st): State<AppState>, Json(body): Json<Value>) -> Resp
         .unwrap_or_default();
     let res = joined(tokio::task::spawn_blocking(crate::app::carry(move || -> Result<(String, Value), String> {
         let narrator = t!("speech-narrator");
-        let acting = corpus.as_deref().filter(|id| *id != "ru_hard");
-        let mut project = if let Some(id) = acting {
+        let optional_set = corpus.as_deref().filter(|id| *id != "ru_hard");
+        let mut project = if let Some(id) = optional_set {
             let name = if named { name.as_str() } else { id };
-            crate::speech::corpus::acting_project(id, name, &narrator)
+            crate::speech::corpus::optional_project(id, name, &narrator)
                 .ok_or_else(|| t!("speech-corpus-unknown", corpus = id.to_string()))?
         } else if corpus.is_some() {
             crate::speech::corpus::project(&if named { name } else { t!("speech-corpus-name") }, &narrator)
@@ -358,8 +358,8 @@ pub async fn create(State(st): State<AppState>, Json(body): Json<Value>) -> Resp
             project.settings.loudness = l;
         }
         // an engine that speaks only a library voice gets one, as the window offers it, so voicing does not fail for it
-        // Acting fixtures never auto-select a private library recording. Explicit user choices still apply.
-        if acting.is_none() && project.settings.voice.is_none() {
+        // Optional listening fixtures do not auto-select a library recording. Explicit choices still apply.
+        if optional_set.is_none() && project.settings.voice.is_none() {
             if let Some(m) = crate::engines::get(&project.settings.engine).filter(|m| m.needs_voice && m.presets.is_empty()) {
                 // under «auto» the voice is of the language the project's text is read in, not the library's first by name
                 let text: String = project.blocks().map(|b| b.text.as_str()).take(20).collect::<Vec<_>>().join(" ");
@@ -3181,6 +3181,7 @@ mod route_tests {
             ("ru_hard", "ru", crate::speech::corpus::phrases().len(), crate::speech::corpus::phrases()[0].text),
             ("ru_acting", "ru", 24, "Я же сказал, что вернусь."),
             ("zh_acting", "zh", 18, "我明天回来。"),
+            ("ru_prosody", "ru", 5, "Да какая разница, в общем-то, что я надену?"),
         ] {
             let body = json!({"name": "Catalog test", "corpus": id, "text": "never read this", "key": id});
             let (status, response) = send(&app, request("POST", "/projects", body.clone())).await;
@@ -3199,6 +3200,13 @@ mod route_tests {
             assert!(!raw.contains("never read this"));
             if id != "ru_hard" {
                 assert!(p["settings"]["voice"].is_null());
+                if id == "ru_prosody" {
+                    assert_eq!(texts.iter().map(|r| r.1.as_str()).collect::<Vec<_>>(),
+                        crate::speech::corpus::RU_PROSODY.map(|(_, text)| text));
+                    for (case_id, _) in crate::speech::corpus::RU_PROSODY {
+                        assert!(!raw.contains(case_id));
+                    }
+                }
                 for secret in ["Кто это обещал?", "Уточняет, кто дал обещание", "alignment_checks", "reference_checks", "negative_tests", "RU01", "ZH01", "谁回来？", ".wav"] {
                     assert!(!raw.contains(secret), "{secret}");
                 }
@@ -3214,7 +3222,7 @@ mod route_tests {
             assert_eq!(cached["project_id"], pid);
             assert_eq!(cached["existing"], true);
         }
-        for id in ["unknown_acting", "RU_ACTING", " ru_acting", "../ru_acting", "speech-studio-ru-acting.json"] {
+        for id in ["unknown_acting", "RU_ACTING", " ru_acting", "../ru_acting", "speech-studio-ru-acting.json", "RU_PROSODY", "../ru_prosody"] {
             // Even an existing key cannot bypass the corpus gate.
             let (status, body) = send(&app, request("POST", "/projects", json!({"corpus": id, "key": "ru_hard"}))).await;
             assert_eq!(status, StatusCode::BAD_REQUEST, "{id}: {body}");

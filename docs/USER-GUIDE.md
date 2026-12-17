@@ -24,13 +24,21 @@ The two optional **Delivery practice** sets contain Russian or Mandarin Chinese
 lines. Choose an engine and voice that support the set’s language in **Text**
 first. The test keeps your selections. If you leave the voice unset, the
 default hard-phrases test may choose a compatible library voice for an engine
-that needs one and has no presets. The two optional delivery practice sets do
-not auto-select a library voice. The phrase set, not the ordinary
+that needs one and has no presets. The optional sets do not auto-select a
+library voice. The phrase set, not the ordinary
 project-language setting, determines the language of the test text.
 
 Generate audio in the test project and open its quality report. Speech recognition
 checks which words were spoken; it does not judge tones, accent, or acting.
 Listen to the clips yourself for those qualities.
+
+Choose **Pauses and sentence stress (Russian)** (**Паузы и фразовые ударения**)
+for a short listening check. In «Да какая разница, в общем-то, что я надену?»,
+listen for natural phrasing around the aside but no break inside
+«общем-то». Listen for the same continuity in «всё-таки» and «кто-нибудь».
+Compare «Это я оставила письмо, а не ты» with «Я оставила письмо, а не ключи»:
+does the emphasis move from the speaker to what was left? These are listening
+prompts, not automatic scores or instructions to insert pauses.
 
 ## Custom Higgs voice from a LoRA
 

@@ -603,7 +603,10 @@ desktop HTML fallback.
 This is a trial UI, not a quality certification. Saved performance metadata and checked-take guards remain
 in force when disabled. An incompatible client must refresh or open a separate compatible copy, never strip metadata.
 
-`POST /projects` also accepts the embedded spoken-only corpora `ru_acting` (24 blocks) and `zh_acting` (18).
+`POST /projects` also accepts the embedded spoken-only corpora `ru_acting` (24 blocks), `zh_acting` (18),
+and `ru_prosody` (five Russian listening prompts, one per block).
+The prosody prompts are fixed literal text, with server-owned case IDs remaining outside project output.
+The existing recognition report checks words only; no pause or sentence-stress scoring is implied.
 No private voice is auto-selected for those fixtures. Unknown nonempty IDs return 400; `ru_hard` is unchanged.
 
 Let P be `/projects/{pid}/performance`. Enabled editor responses are no-store. The existing origin guard applies.

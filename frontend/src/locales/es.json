@@ -2105,11 +2105,13 @@
     "corpusSets": {
       "ru_hard": "Frases difíciles (ruso)",
       "ru_acting": "Práctica de interpretación (ruso)",
-      "zh_acting": "Práctica de interpretación (chino mandarín)"
+      "zh_acting": "Práctica de interpretación (chino mandarín)",
+      "ru_prosody": "Pausas y énfasis en la frase (ruso)"
     },
     "corpusHint": "El conjunto fija el idioma del texto. Elige un motor y una voz compatibles en la pestaña Texto; se conservará tu selección.",
     "corpusCheckHint": "Genera el audio del proyecto y abre el informe de calidad. El reconocimiento comprueba las palabras, no los tonos, el acento ni la interpretación.",
     "ways": "Cómo empezar",
+    "corpusProsodyHint": "Escucha si las palabras con guion se leen sin cortes, si las pausas entre grupos de palabras son naturales y qué palabra se destaca en cada contraste.",
     "way_text": "Texto",
     "way_files": "Archivos",
     "way_book": "Libro",

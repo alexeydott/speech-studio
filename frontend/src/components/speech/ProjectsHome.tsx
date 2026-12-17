@@ -33,7 +33,7 @@ const WAYS: { id: Way; icon: typeof Type }[] = [
   { id: "more", icon: MoreHorizontal },
 ];
 const WAY = "speech.start.way";
-const CORPORA = ["ru_hard", "ru_acting", "zh_acting"] as const;
+const CORPORA = ["ru_hard", "ru_acting", "zh_acting", "ru_prosody"] as const;
 type Corpus = NonNullable<Parameters<typeof speechApi.create>[0]["corpus"]>;
 
 function savedWay(): Way {
@@ -305,7 +305,10 @@ export default function ProjectsHome({ onOpen }: { onOpen: (pid: string) => void
                       {CORPORA.map((id) => <option key={id} value={id}>{t(`speech.corpusSets.${id}`)}</option>)}
                     </select>
                   </label>
-                  <p id={corpusHintId} className="text-[11px] text-[var(--color-muted)]">{t("speech.corpusHint")} {t("speech.corpusCheckHint")}</p>
+                  <p id={corpusHintId} className="text-[11px] text-[var(--color-muted)]">
+                    {t("speech.corpusHint")} {t("speech.corpusCheckHint")}
+                    {corpus === "ru_prosody" && <> {t("speech.corpusProsodyHint")}</>}
+                  </p>
                   <button type="button" onClick={() => void createCorpus()} disabled={busy} aria-describedby={corpusHintId} className={`${start} w-full`}>
                     <FlaskConical aria-hidden="true" size={15} className="mt-0.5 shrink-0 text-[var(--color-accent)]" />
                     <span className="text-[13px] font-medium">{t("speech.corpus")}</span>

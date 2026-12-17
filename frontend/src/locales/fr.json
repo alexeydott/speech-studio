@@ -2105,11 +2105,13 @@
     "corpusSets": {
       "ru_hard": "Phrases difficiles (russe)",
       "ru_acting": "Exercice d’interprétation (russe)",
-      "zh_acting": "Exercice d’interprétation (mandarin)"
+      "zh_acting": "Exercice d’interprétation (mandarin)",
+      "ru_prosody": "Pauses et accent de phrase (russe)"
     },
     "corpusHint": "Le jeu fixe la langue du texte. Choisissez un moteur et une voix compatibles dans l’onglet Texte ; votre choix est conservé.",
     "corpusCheckHint": "Générez l’audio du projet et ouvrez le rapport de qualité. La reconnaissance vérifie les mots, pas les tons, l’accent ni le jeu.",
     "ways": "Pour commencer",
+    "corpusProsodyHint": "Écoutez si les mots avec trait d’union restent d’un seul tenant, si les pauses entre groupes de mots sont naturelles et quel mot ressort dans chaque opposition.",
     "way_text": "Texte",
     "way_files": "Fichiers",
     "way_book": "Livre",

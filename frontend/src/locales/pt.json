@@ -2105,11 +2105,13 @@
     "corpusSets": {
       "ru_hard": "Frases difíceis (russo)",
       "ru_acting": "Prática de interpretação (russo)",
-      "zh_acting": "Prática de interpretação (mandarim)"
+      "zh_acting": "Prática de interpretação (mandarim)",
+      "ru_prosody": "Pausas e ênfase na frase (russo)"
     },
     "corpusHint": "O conjunto define o idioma do texto. Escolha um motor e uma voz compatíveis na aba Texto; suas escolhas serão mantidas.",
     "corpusCheckHint": "Gere o áudio do projeto e abra o relatório de qualidade. O reconhecimento verifica as palavras, não os tons, o sotaque ou a interpretação.",
     "ways": "Como começar",
+    "corpusProsodyHint": "Escute se as palavras com hífen são lidas sem cortes, se as pausas entre grupos de palavras soam naturais e qual palavra ganha destaque em cada contraste.",
     "way_text": "Texto",
     "way_files": "Arquivos",
     "way_book": "Livro",

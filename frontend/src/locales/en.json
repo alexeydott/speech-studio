@@ -2105,11 +2105,13 @@
     "corpusSets": {
       "ru_hard": "Hard phrases (Russian)",
       "ru_acting": "Delivery practice (Russian)",
-      "zh_acting": "Delivery practice (Mandarin Chinese)"
+      "zh_acting": "Delivery practice (Mandarin Chinese)",
+      "ru_prosody": "Pauses and sentence stress (Russian)"
     },
     "corpusHint": "The set fixes the text language. Choose an engine and voice that support it in the Text tab; your selections are kept.",
     "corpusCheckHint": "Voice the project and open the quality report. Speech recognition checks the words, not tones, accent, or acting.",
     "ways": "How to start",
+    "corpusProsodyHint": "Listen for an unbroken reading of hyphenated words, natural pauses between groups of words, and which word is emphasized in each contrast.",
     "way_text": "Text",
     "way_files": "Files",
     "way_book": "Book",
