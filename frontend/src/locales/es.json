@@ -1349,6 +1349,19 @@
     "talk": "Live",
     "talkHint": "Habla con un agente por voz ({{keys}})"
   },
+  "voiceAsr": {
+    "model": "Modelo de reconocimiento",
+    "auto": "Automático (según el idioma)",
+    "hint": "Se aplica al transcribir la referencia y al buscar fragmentos para esta voz. El modo automático usa el idioma guardado en la ficha o lo detecta si está en blanco. Se puede elegir manualmente un modelo compatible instalado. Aquí no se descarga nada.",
+    "selectionUnavailable": "Este modelo ya no está disponible para esta voz. Elige el modo automático u otro modelo.",
+    "optionsUnavailable": "No se pudo consultar la lista de modelos de reconocimiento instalados.",
+    "retry": "Reintentar",
+    "setLanguage": "Guarda el idioma en la ficha de la voz para elegir un modelo manualmente.",
+    "noCompatible": "No hay un modelo de reconocimiento instalado para el idioma de esta voz.",
+    "openModels": "Abrir Modelos",
+    "used": "Modelo utilizado: {{model}}",
+    "usedSaved": "Se usaron los tiempos de las palabras guardados."
+  },
   "voices": {
     "pairPitch": "Tono {{hz}} Hz",
     "pair": "Buscar pareja de voz",

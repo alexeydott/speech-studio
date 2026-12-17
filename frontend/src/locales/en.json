@@ -1349,6 +1349,19 @@
     "talk": "Live",
     "talkHint": "Talk with an agent by voice ({{keys}})"
   },
+  "voiceAsr": {
+    "model": "Recognition model",
+    "auto": "Auto (by language)",
+    "hint": "Applies to reference transcription and finding reference clips for this voice. Auto uses the saved voice language, or detects it if blank. A manual selection uses an installed compatible model. Nothing is downloaded here.",
+    "selectionUnavailable": "This model is no longer available for this voice. Choose Auto or another model.",
+    "optionsUnavailable": "Could not list the installed recognition models.",
+    "retry": "Retry",
+    "setLanguage": "Save a language on this voice’s card to choose a model manually.",
+    "noCompatible": "No installed recognition model matches this voice’s language.",
+    "openModels": "Open Models",
+    "used": "Model used: {{model}}",
+    "usedSaved": "Used the saved word timings."
+  },
   "voices": {
     "pairPitch": "Pitch {{hz}} Hz",
     "pair": "Find a voice pair",

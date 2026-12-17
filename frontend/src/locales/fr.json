@@ -1349,6 +1349,19 @@
     "talk": "Live",
     "talkHint": "Parler à un agent à voix haute ({{keys}})"
   },
+  "voiceAsr": {
+    "model": "Modèle de reconnaissance",
+    "auto": "Auto (selon la langue)",
+    "hint": "S’applique à la transcription de la référence et à la recherche d’extraits pour cette voix. Le mode automatique utilise la langue de la fiche ou la détecte si elle est absente. Vous pouvez choisir un modèle compatible déjà installé. Rien n’est téléchargé ici.",
+    "selectionUnavailable": "Ce modèle n’est plus disponible pour cette voix. Choisissez Auto ou un autre modèle.",
+    "optionsUnavailable": "Impossible de lister les modèles de reconnaissance installés.",
+    "retry": "Réessayer",
+    "setLanguage": "Enregistrez la langue dans la fiche de la voix pour choisir un modèle manuellement.",
+    "noCompatible": "Aucun modèle de reconnaissance installé ne correspond à la langue de cette voix.",
+    "openModels": "Ouvrir les modèles",
+    "used": "Modèle utilisé : {{model}}",
+    "usedSaved": "Les repères temporels de mots enregistrés ont été utilisés."
+  },
   "voices": {
     "pairPitch": "Hauteur {{hz}} Hz",
     "pair": "Trouver un duo",

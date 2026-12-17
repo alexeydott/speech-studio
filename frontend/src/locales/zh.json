@@ -1349,6 +1349,19 @@
     "talk": "Live",
     "talkHint": "用语音与智能体对话（{{keys}}）"
   },
+  "voiceAsr": {
+    "model": "识别模型",
+    "auto": "自动（按语言）",
+    "hint": "用于转写此声音的参考音频和查找参考片段。自动模式优先使用声音卡片中保存的语言；未填写时会检测语言。也可以手动选择已安装的兼容模型。这里不会下载任何内容。",
+    "selectionUnavailable": "此模型已不适用于当前声音。请选择自动模式或其他模型。",
+    "optionsUnavailable": "无法获取已安装的识别模型列表。",
+    "retry": "重试",
+    "setLanguage": "请先在声音卡片中保存语言，再手动选择模型。",
+    "noCompatible": "没有已安装的识别模型支持此声音的语言。",
+    "openModels": "打开模型设置",
+    "used": "使用的模型：{{model}}",
+    "usedSaved": "已使用保存的词级时间戳。"
+  },
   "voices": {
     "pairPitch": "音高 {{hz}} 赫兹",
     "pair": "寻找搭配声音",

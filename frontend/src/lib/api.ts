@@ -338,6 +338,9 @@ export type RefIssue = "long_pause" | "noisy" | "clipped" | "short";
 export type RefCandidate = { start: number; end: number; duration: number; max_pause: number; snr_db: number; clipping: number; text: string; score: number; issues: RefIssue[];
   jev?: { choice: string; probabilities: Record<string, number> }; jev_error?: string };
 export type RefSource = "auto" | "original" | "current";
+export type VoiceAsrModel = { id: string; label: string };
+export type VoiceAsrOptions = { language: string | null; models: VoiceAsrModel[]; preferred: string | null };
+export type VoiceAsrUsed = VoiceAsrModel & { language: string };
 export type RefSelection = { source: Exclude<RefSource, "auto">; source_hash: string; source_revision?: string; candidates: RefCandidate[]; selected: number | null; can_apply_current: boolean;
   method: "jev" | "heuristic" | "none"; jev: { status: "evaluated" | "not_installed" | "disabled" | "partial" | "unavailable" | "no_candidates"; error: string | null } };
 export type VoiceListing = { voices: VoiceEntry[]; broken: { name: string; error: string }[] };
@@ -595,7 +598,9 @@ export const api = {
   voicesDeleteMany: (names: string[]) => postCoded<VoiceListing & { deleted: string[] }>("/voices/delete", { names }),
   voiceSetCard: (name: string, card: Partial<VoiceCard>) => postCoded<{ voice: VoiceEntry }>("/voices/card", { name, card }),
   voiceSetTranscript: (name: string, text: string) => postCoded<{ voice: VoiceEntry }>("/voices/transcript", { name, text }),
-  voiceTranscribe: (name: string) => postCoded<{ job_id: string }>("/voices/transcribe", { name }),
+  voiceAsrOptions: (name: string, signal?: AbortSignal) =>
+    getCoded<VoiceAsrOptions>(`/voices/asr-options?name=${encodeURIComponent(name)}`, signal),
+  voiceTranscribe: (name: string, asr?: string) => postCoded<{ job_id: string }>("/voices/transcribe", { name, asr }),
   voiceClean: (name: string) => postCoded<{ job_id: string }>("/voices/clean", { name }),
   voiceDenoise: (name: string, db: number) => postCoded<{ job_id: string }>("/voices/denoise", { name, db }),
   voiceDesign: (description: string, sample: string, lang: string, count: number) => postCoded<{ job_id: string }>("/voices/design", { description, sample, lang, count }),
@@ -608,7 +613,7 @@ export const api = {
   /** The reference's loudness; `measure` only measures it, otherwise it is brought to -20 LUFS (the original kept). */
   voiceLevel: (name: string, measure: boolean) => postCoded<{ name: string; lufs: number; quiet: boolean; voice?: VoiceEntry }>("/voices/level", { name, measure }),
   voiceRefCandidates: (name: string) => postCoded<{ name: string; max_len: number; duration: number; candidates: RefCandidate[] }>("/voices/ref-candidates", { name }),
-  voiceRefSelect: (name: string, source: RefSource) => postCoded<{ job_id: string }>("/voices/ref-select", { name, source }),
+  voiceRefSelect: (name: string, source: RefSource, asr?: string) => postCoded<{ job_id: string }>("/voices/ref-select", { name, source, asr }),
   voiceRefKeep: (job_id: string, name: string, index: number) => postCoded<{ voice: VoiceEntry }>("/voices/ref-keep", { job_id, name, index }),
   voiceRefApply: (name: string, start: number, end: number, snapshot: { source_hash?: string; source_revision?: string; audio_revision?: string } = {}) => postCoded<{ voice: VoiceEntry }>("/voices/ref-apply", { name, start, end, ...snapshot }),
   voiceImport: (files: File[], opts: { name?: string; clean: boolean; transcribe: boolean }) => {
