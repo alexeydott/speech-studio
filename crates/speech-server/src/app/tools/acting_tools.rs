@@ -25,8 +25,11 @@ fn target() -> Value {
     )
 }
 pub(super) fn tools() -> Vec<Tool> {
-    if !crate::speech::acting_api::available() {
-        return vec![];
+    catalog(crate::speech::acting_api::available())
+}
+fn catalog(enabled: bool) -> Vec<Tool> {
+    if !enabled {
+        return Vec::new();
     }
     vec![
         Tool{name:"project_performance_capabilities",description:"Read acting modes at a saved project revision. No samples, transcripts or editor authority. Open the project first with project_get.",
@@ -49,4 +52,39 @@ fn status_schema() -> Value {
         json!({"pid":pid(),"proposal_id":{"type":"string","format":"uuid"}}),
         &["pid", "proposal_id"],
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn tools_are_gated_typed_and_never_dispatch_through_browser_routes() {
+        assert!(catalog(false).is_empty());
+        let tools = catalog(true);
+        let names: Vec<_> = tools.iter().map(|t| t.name).collect();
+        assert_eq!(
+            names,
+            [
+                "project_performance_capabilities",
+                "project_performance_preview",
+                "project_performance_request",
+                "project_performance_request_status",
+                "project_performance_request_cancel"
+            ]
+        );
+        for tool in tools {
+            let schema = (tool.schema)();
+            assert_eq!(schema["type"], "object");
+            assert_eq!(schema["additionalProperties"], false);
+            let c = (tool.call)(&Value::Null).unwrap();
+            assert!(c.path.starts_with(PREFIX));
+            assert!(matches!(c.payload, Payload::None));
+            let text = schema.to_string();
+            assert!(
+                !text.contains("transcript")
+                    && !text.contains("nonce")
+                    && !text.contains("consent")
+            );
+        }
+    }
 }
