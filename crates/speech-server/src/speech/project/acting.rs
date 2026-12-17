@@ -17,61 +17,60 @@ pub(in crate::speech) fn binding<'a>(p: &'a SpeechProject, b: &Block) -> Option<
 
 pub(in crate::speech) struct Context<'a> {
     pub character: &'a CharacterProfile,
-    pub mood: Option<&'a str>,
-    pub scene: Option<&'a str>,
-    pub style: Option<&'a str>,
-    epoch: Option<&'a str>,
+    pub state: crate::performance::scenes::State,
+    pub scene: Option<String>,
 }
 
 pub(in crate::speech) fn context<'a>(p: &'a SpeechProject, b: &Block) -> Option<Context<'a>> {
+    use crate::performance::scenes;
     let perf = p.performance.as_ref()?;
     let character = perf
         .characters
         .as_ref()?
         .iter()
         .find(|c| c.speaker == b.speaker)?;
-    let chapter = p
-        .chapters
-        .iter()
-        .find(|c| c.blocks.iter().any(|x| x.id == b.id))?;
-    let at = |id: &str| chapter.blocks.iter().position(|x| x.id == id);
-    let i = at(&b.id)?;
-    let mut scenes = perf.scenes.iter().flatten().filter(|s| {
-        s.origin != Origin::Proposed
-            && s.chapter == chapter.id
-            && at(&s.first_block).is_some_and(|j| j <= i)
-            && at(&s.last_block).is_some_and(|j| i <= j)
-    });
-    let mut mood = None;
-    let mut epoch = None;
-    let scene = scenes.next();
-    if scenes.next().is_some() {
-        return None;
-    }
-    if let Some(s) = scene {
-        for change in &s.changes {
-            if change.origin == Origin::Proposed
-                || change.character_id != character.id
-                || at(&change.block_id)? > i
-            {
-                continue;
+    let mut state = scenes::State {
+        mood: None,
+        style: binding(p, b)
+            .and_then(|b| b.style_rev.clone())
+            .or_else(|| character.default_style_rev.clone()),
+        from_style: None,
+        source: None,
+        fraction: 1.,
+        reset: false,
+        transition: None,
+    };
+    let mut scene = None;
+    if perf.scenes.iter().flatten().next().is_some() {
+        let chapter = p
+            .chapters
+            .iter()
+            .find(|c| c.blocks.iter().any(|x| x.id == b.id))?;
+        // Only state, never the UI context digest, enters eligibility. The
+        // real PID and revision are separately checked by the job snapshot.
+        let row = crate::speech::scene_persistence::read(p, "acting", &chapter.id, 0, |input| {
+            let confirmed = input
+                .current
+                .iter()
+                .filter(|s| s.origin == Origin::User)
+                .cloned()
+                .collect::<Vec<_>>();
+            let view = scenes::preview(input, &confirmed)?;
+            Ok(view.rows().iter().find(|r| r.block_id == b.id).cloned())
+        })
+        .ok()?;
+        if let Some(r) = row {
+            if r.character_id != character.id {
+                return None;
             }
-            if change.reset || change.mood_id.as_deref() != mood {
-                epoch = Some(change.block_id.as_str());
-            }
-            mood = change.mood_id.as_deref();
+            scene = Some(r.scene_id);
+            state = r.state;
         }
     }
-    let style = binding(p, b)
-        .and_then(|x| x.style_rev.as_deref())
-        .or_else(|| mood.and_then(|m| character.moods.get(m).map(String::as_str)))
-        .or(character.default_style_rev.as_deref());
     Some(Context {
         character,
-        mood,
-        scene: scene.map(|s| s.id.as_str()),
-        style,
-        epoch,
+        state,
+        scene,
     })
 }
 
@@ -132,18 +131,21 @@ pub(super) fn compatible(
         let (to, next) = boundary(r.language_plan.as_ref()?, 0, false)?;
         Some(
             a.character.id == b.character.id
-                && a.style == b.style
-                && a.mood == b.mood
-                && a.epoch == b.epoch
+                && a.state.style == b.state.style
+                && a.state.mood == b.state.mood
+                && a.state.source == b.state.source
+                && a.state.fraction == b.state.fraction
+                && a.state.transition == b.state.transition
                 && a.scene == b.scene
                 && plan
                     .provenance
                     .get("character")
                     .is_some_and(|id| *id == b.character.id)
-                && plan.provenance.get("scene").map(String::as_str) == b.scene
-                && plan.provenance.get("mood").map(String::as_str) == b.mood
-                && plan.provenance.get("epoch").map(String::as_str) == b.epoch
-                && plan.provenance.get("style_rev").map(String::as_str) == b.style
+                && plan.provenance.get("scene") == b.scene.as_ref()
+                && plan.provenance.get("mood") == b.state.mood.as_ref()
+                && plan.provenance.get("epoch") == b.state.source.as_ref()
+                && plan.provenance.get("scene_fraction") == Some(&b.state.fraction.to_string())
+                && plan.provenance.get("style_rev") == b.state.style.as_ref()
                 && from == to
                 && profile.id == next.id
                 && profile.version == next.version
@@ -185,11 +187,13 @@ pub(super) fn continuation<'a>(p: &'a SpeechProject, b: &Block) -> Option<Source
 }
 
 pub(in crate::speech) fn annotate(c: &Context<'_>, plan: &mut PerformancePlan) {
+    plan.provenance
+        .insert("scene_fraction".into(), c.state.fraction.to_string());
     for (k, v) in [
         ("character", Some(c.character.id.as_str())),
-        ("scene", c.scene),
-        ("mood", c.mood),
-        ("epoch", c.epoch),
+        ("scene", c.scene.as_deref()),
+        ("mood", c.state.mood.as_deref()),
+        ("epoch", c.state.source.as_deref()),
     ] {
         if let Some(v) = v {
             plan.provenance.insert(k.into(), v.into());
@@ -207,7 +211,7 @@ pub(super) fn update_key(
     let Some(binding) = binding(p, b) else { return };
     let l = binding.language_plan.as_ref();
     let ctx = context(p, b);
-    let style = ctx.as_ref().and_then(|c| c.style);
+    let style = ctx.as_ref().map(|c| (&c.state.style, c.state.fraction));
     let controls = binding
         .axes
         .iter()

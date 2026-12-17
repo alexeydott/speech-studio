@@ -7,7 +7,7 @@ struct Setup {
     pid: String,
     opts: BlockBinding,
 }
-const TEXT: &str = "Я же сказал, что вернусь";
+const TEXT: &str = "� �� ᪠���, �� ������";
 const VOICE: &str = "Acting-test";
 fn wave(shift: f32) -> Vec<f32> {
     (0..SR * 2)
@@ -586,4 +586,116 @@ fn stale_trim_clears_qc_and_alignment_on_an_edited_recording() {
     let t = &block(&changed, "b17").unwrap().takes[0];
     assert!(t.qc.is_none() && t.alignment.is_none());
     assert!(sp::previous_match(&changed, block(&changed, "right").unwrap()).is_none());
+}
+#[test]
+fn rotation_uses_words_for_the_same_bounds_and_checks_the_timing_revision() {
+    let mut s = setup("qwen3-tts");
+    let mut samples = Vec::new();
+    for i in 0..14 {
+        samples.extend(wave(i as f32));
+    }
+    crate::audio::wavio::write_mono_f32(&s.p.voices_dir.join(format!("{VOICE}.wav")), &samples, SR)
+        .unwrap();
+    let card = crate::voices::VoiceCard {
+        rotate: true,
+        ..Default::default()
+    };
+    crate::voices::write_card(&s.p.voices_dir, VOICE, &card).unwrap();
+    let mut words = vec![
+        crate::voices::ref_pick::Word {
+            word: "One.".into(),
+            start: 1.,
+            end: 10.,
+        },
+        crate::voices::ref_pick::Word {
+            word: "Two.".into(),
+            start: 15.,
+            end: 24.,
+        },
+    ];
+    crate::voices::write_words(&s.p.voices_dir, VOICE, &words).unwrap();
+    let d = s.preview();
+    let clip = d.clip.as_ref().unwrap();
+    assert!(["One.", "Two."].contains(&clip.text.as_deref().unwrap()));
+    assert!(clip.audio.from > 0);
+    s.opts.reference_mode = Some(Requested::XVectorOnly);
+    let paired = s.preview();
+    assert_eq!(paired.clip.as_ref().unwrap().audio, clip.audio);
+    assert!(paired.clip.as_ref().unwrap().text.is_none());
+    s.run(&d, backend).unwrap();
+    let next = s.preview();
+    assert_ne!(next.clip.as_ref().unwrap().audio.from, clip.audio.from);
+    words[0].start += 0.1;
+    crate::voices::write_words(&s.p.voices_dir, VOICE, &words).unwrap();
+    assert!(s.use_first(&d).is_err());
+}
+
+#[test]
+fn change_of_selected_model_artifact_refuses_the_old_snapshot() {
+    let s = setup("qwen3-tts");
+    let d = s.preview();
+    let folder = crate::engines::qwen_tts::dir(&s.p.models_root);
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join(crate::engines::qwen_tts::CODEC), b"replacement").unwrap();
+    assert!(s
+        .run(&d, |_| panic!("never synthesize after artifact change"))
+        .is_err());
+}
+
+#[test]
+fn confirmed_scene_state_uses_typed_transitions_and_resets() {
+    let s = setup("higgs");
+    let mut p = s.load();
+    let mut b = p.chapters[0].blocks[0].clone();
+    b.id = "right".into();
+    p.chapters[0].blocks.push(b);
+    let scene:ScenePlan=serde_json::from_value(json!({
+        "id":"typed","chapter":p.chapters[0].id,"firstBlock":"b17","lastBlock":"right",
+        "participants":["a"],"addressees":[],"intent":"calm",
+        "changes":[{"blockId":"b17","characterId":"a","moodId":"calm","reset":false,"origin":"user"}],
+        "tempoMarks":[],"transitions":["entry"],"transitionDetails":[{"id":"entry","blockId":"b17","steps":2,"action":"ask","strength":0.8}],
+        "reset":true,"origin":"user"
+    })).unwrap();
+    p.performance.as_mut().unwrap().scenes = Some(vec![scene]);
+    let a = ctx::context(&p, block(&p, "b17").unwrap()).unwrap();
+    let b = ctx::context(&p, block(&p, "right").unwrap()).unwrap();
+    assert_eq!(a.scene.as_deref(), Some("typed"));
+    assert_eq!((a.state.fraction, b.state.fraction), (0.5, 1.));
+    assert_eq!(a.state.mood.as_deref(), Some("calm"));
+}
+#[test]
+fn ending_editor_lease_stops_qc_publication_and_activation() {
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+    let s = setup("qwen3-tts");
+    let mut d = s.preview();
+    let lease = Arc::new(AtomicBool::new(false));
+    d.lease = Some(lease.clone());
+    let closed = execute(
+        &s.p,
+        &s.pid,
+        "b17",
+        &d,
+        &request(&d),
+        &d.plan.losses,
+        backend,
+        |_, _, _, _| {
+            lease.store(true, Ordering::Release);
+            Ok(crate::audio::qc::Check {
+                passed: true,
+                ..Default::default()
+            })
+        },
+    );
+    assert_eq!(closed.unwrap_err(), crate::jobs::CANCELLED);
+    assert!(block(&s.load(), "b17").unwrap().takes.is_empty());
+    let mut next = s.preview();
+    let lease = Arc::new(AtomicBool::new(false));
+    next.lease = Some(lease.clone());
+    s.run(&next, backend).unwrap();
+    lease.store(true, Ordering::Release);
+    assert_eq!(s.use_first(&next).unwrap_err(), crate::jobs::CANCELLED);
+    assert!(block(&s.load(), "b17").unwrap().active.is_none());
 }

@@ -133,6 +133,7 @@ fn overlay(
 }
 
 fn commit<T>(
+    d: &Prepared,
     p: &SpeechPaths,
     pid: &str,
     expected: u64,
@@ -144,6 +145,7 @@ fn commit<T>(
             return Err(stale());
         }
         let out = edit(&mut project)?;
+        d.live()?;
         storage::save_checked_revision(&p.workspace, pid, &project, rev).map_err(|e| {
             if e == "performance: stale project" {
                 stale()
@@ -165,6 +167,7 @@ pub(in crate::speech) struct Options {
     pub variant: String,
 }
 pub(in crate::speech) struct Prepared {
+    pub lease: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub plan: PerformancePlan,
     pub input_key: String,
     pub target_key: String,
@@ -235,6 +238,64 @@ fn assets(
         crate::engines::stress::omograph_model(&p.models_root),
     ))
 }
+
+/// Adapter tags pin the host's model choice. Include the selected files'
+/// identities as well: replacing an artifact under the same quant must not
+/// authorize an old audition. Never persist model paths or device settings.
+fn artifacts(p: &SpeechPaths, engine: &str, kind: VoiceKind) -> Result<String, String> {
+    use crate::engines::{models, qwen_tts as q};
+    let root = &p.models_root;
+    let mut paths = Vec::new();
+    match engine {
+        "qwen3-tts" | "qwen3-tts-ru" => {
+            paths.push(q::dir(root).join(q::CODEC));
+            if let Some(path) = q::talker(root, &models::qwen_quant(root), kind == VoiceKind::Clone)
+            {
+                paths.push(path)
+            }
+            if engine == q::ENGINE_STRESS {
+                paths.push(q::dir(root).join(q::STRESS_LORA))
+            }
+        }
+        "voxcpm2" => paths.push(crate::engines::voxcpm::gguf(root)),
+        "audio8" => paths.push(crate::engines::audio8::gguf(root)),
+        "higgs" => paths.push(models::higgs_source(root)?.0),
+        "drama3" | "supertonic" => {
+            let folder = if engine == "drama3" {
+                paths.push(models::drama_dll(root));
+                root.join(engine)
+            } else {
+                crate::engines::supertonic::dir(root)
+            };
+            if folder.is_dir() {
+                for entry in std::fs::read_dir(folder).map_err(|_| stale())? {
+                    paths.push(entry.map_err(|_| stale())?.path())
+                }
+            }
+        }
+        _ => return Err(unsupported()),
+    }
+    if let Some(exe) = std::env::var_os("SPEECH_STUDIO_AUDIOCPP_SERVER") {
+        paths.push(exe.into())
+    }
+    paths.sort();
+    let mut identities = Vec::new();
+    for path in paths {
+        let stamp = match std::fs::metadata(&path) {
+            Ok(m) => Some((m.len(), m.modified().map_err(|_| stale())?)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            _ => return Err(stale()),
+        };
+        identities.push((path, stamp));
+    }
+    let settings = models::load_selection(root);
+    key(&(
+        identities,
+        settings.get("tts_backend"),
+        settings.get("drama_vram_limit_mb"),
+    ))
+}
+
 fn selection(project: &SpeechProject, b: &Block) -> Result<SelectionSnapshot, String> {
     let selected = b
         .takes
@@ -334,6 +395,7 @@ pub(in crate::speech) fn preview(
     let a = assets(p, pid, &project, b)?;
     let models = RenderModels::capture(p, &[&engine]);
     let tag = engine_tag(p, &project, &engine);
+    let artifact = artifacts(p, &engine, kind)?;
     let selected = selection(&project, b)?;
     let proposed_key = block_key(p, &project, b)?;
     let mode = o.binding.reference_mode.unwrap_or(Requested::Auto);
@@ -376,7 +438,10 @@ pub(in crate::speech) fn preview(
         proposed_key,
     };
     let mut inherited = o.binding.clone();
-    inherited.style_rev = context.style.map(str::to_owned);
+    inherited.style_rev = context.state.style.clone();
+    if context.state.transition.is_some() && o.binding.style_rev.is_none() {
+        inherited.intensity = Some(inherited.intensity.unwrap_or(1.) * context.state.fraction);
+    }
     let locks = context
         .character
         .locks
@@ -405,8 +470,8 @@ pub(in crate::speech) fn preview(
         library: c.filter(|x| x.source == Source::Library).map(|x| x.clip()),
         previous,
         character: &context.character.id,
-        scene: context.scene,
-        mood: context.mood,
+        scene: context.scene.as_deref(),
+        mood: context.state.mood.as_deref(),
         fit_conflict: project.settings.timeline
             || crate::text::markup::has_explicit_pause(&prepared.text),
     };
@@ -435,6 +500,11 @@ pub(in crate::speech) fn preview(
     })
     .map_err(failure)?;
     let mut plan = output.plan;
+    if let Some(previous) = &plan.snapshot.transition.previous {
+        if previous.audio != c.ok_or_else(stale)?.audio {
+            return Err(stale());
+        }
+    }
     if output.clip.as_ref().map(|x| (x.audio, x.transcript))
         != c.map(|x| (&x.audio, x.text.as_deref()))
     {
@@ -452,6 +522,7 @@ pub(in crate::speech) fn preview(
     }
     ctx::annotate(&context, &mut plan);
     plan.provenance.insert("model".into(), tag.clone());
+    plan.provenance.insert("artifacts".into(), artifact.clone());
     plan.provenance
         .insert("seed".into(), params.seed.to_string());
     plan.provenance.insert(
@@ -481,6 +552,7 @@ pub(in crate::speech) fn preview(
             &engine,
             &tag,
             &o.version,
+            &artifact,
             &voice,
             &params,
             &output.text,
@@ -499,6 +571,8 @@ pub(in crate::speech) fn preview(
     ))?;
     let target_key = key(&(
         &plan.targets,
+        &context.state,
+        &context.scene,
         &lang.profile,
         &lang.segments,
         &plan.snapshot.selected,
@@ -511,6 +585,7 @@ pub(in crate::speech) fn preview(
     plan.provenance
         .insert("target_key".into(), target_key.clone());
     let frozen = Prepared {
+        lease: None,
         plan,
         input_key,
         target_key,
@@ -533,6 +608,16 @@ pub(in crate::speech) fn preview(
 }
 
 impl Prepared {
+    fn live(&self) -> Result<(), String> {
+        if self
+            .lease
+            .as_ref()
+            .is_some_and(|v| v.load(std::sync::atomic::Ordering::Acquire))
+        {
+            return Err(crate::jobs::CANCELLED.into());
+        }
+        crate::jobs::check_cancelled()
+    }
     fn verify(
         &self,
         p: &SpeechPaths,
@@ -541,7 +626,7 @@ impl Prepared {
         project: &SpeechProject,
         revision: u64,
     ) -> Result<SpeechProject, String> {
-        crate::jobs::check_cancelled()?;
+        self.live()?;
         let plan = &self.plan;
         let snap = &plan.snapshot;
         if revision != snap.revision
@@ -573,6 +658,8 @@ impl Prepared {
                 snap.transition.source,
                 plan.voice_kind,
             )? != snap.voice_fingerprint
+            || plan.provenance.get("artifacts")
+                != Some(&artifacts(p, &plan.engine, plan.voice_kind)?)
             || plan.provenance.get("model") != Some(&engine_tag(p, &proposed, &plan.engine))
         {
             return Err(stale());
@@ -693,7 +780,7 @@ fn execute(
     let number = take.n;
     let destination = takes_dir(p, pid).join(&take.file);
     let mut moved = false;
-    let result = commit(p, pid, revision, |fresh| {
+    let result = commit(d, p, pid, revision, |fresh| {
         d.verify(p, pid, bid, fresh, crate::app::revision(pid))?;
         if next_take_number(block(fresh, bid)?)? != number || source::hash(&tmp)? != output {
             return Err(stale());
@@ -704,6 +791,7 @@ fn execute(
         per.takes.get_or_insert_with(Vec::new).push(meta);
         fresh.block_mut(bid).ok_or_else(stale)?.takes.push(take);
         std::fs::create_dir_all(takes_dir(p, pid)).map_err(|e| e.to_string())?;
+        d.live()?;
         if let Some(job) = crate::jobs::current() {
             job.begin_commit()?
         }
@@ -735,7 +823,7 @@ pub(in crate::speech) fn accept(
     request: &Accept,
     verify_pair: impl FnOnce(&SpeechProject, &Block, &Take, &Accept) -> Result<(), String>,
 ) -> Result<Value, String> {
-    commit(p, pid, request.expected_revision, |project| {
+    commit(d, p, pid, request.expected_revision, |project| {
         let rev = crate::app::revision(pid);
         if rev != request.expected_revision
             || rev != d.plan.snapshot.revision + 1
@@ -831,6 +919,7 @@ pub(in crate::speech) fn accept(
             live.review = "approved".into();
             live.pinned = live.pinned.map(|_| d.number);
         }
+        d.live()?;
         if let Some(job) = crate::jobs::current() {
             job.begin_commit()?
         }

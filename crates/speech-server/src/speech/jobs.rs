@@ -2387,8 +2387,8 @@ fn synth_scope(p: &SpeechPaths, pid: &str, scope: &Scope, progress: &dyn Fn(Valu
     let ordered = wanted(&project, scope);
     let wanted: HashSet<_> = ordered.iter().collect();
     // Do not transcribe a managed x-vector voice or download components in the legacy path.
-    if project.blocks().any(|b| wanted.contains(&b.id) && !b.hidden && sp::acting::binding(&project,b).is_some() && should_render(&project,b,&block_key(p,&project,b).unwrap_or_default(),scope)) {
-        return Err(acting::unsupported());
+    for b in project.blocks().filter(|b| wanted.contains(&b.id) && !b.hidden && sp::acting::binding(&project, b).is_some()) {
+        if should_render(&project, b, &block_key(p, &project, b)?, scope) { return Err(acting::unsupported()); }
     }
     let mut used: Vec<&str> = vec![project.settings.engine.as_str()];
     for b in project.blocks().filter(|b| wanted.contains(&b.id)) {
@@ -3005,6 +3005,7 @@ pub fn fix_take(p: &SpeechPaths, pid: &str, id: &str, progress: &dyn Fn(Value)) 
     let project = crate::speech::load(&p.workspace, pid)?;
     let b = project.blocks().find(|b| b.id == id).cloned().ok_or_else(|| t!("speech-no-block", id = id.to_string()))?;
     let old = b.active.and_then(|n| b.takes.iter().find(|t| t.n == n)).cloned().ok_or_else(|| t!("speech-fix-no-take"))?;
+    if super::acting::managed(&project, id, &old) { return Err(acting::unsupported()); }
     if !old.qc.as_ref().is_some_and(|c| c.text_checked) {
         check_takes(p, pid, &BTreeMap::from([(id.to_string(), vec![old.n])]), true, false, progress)?;
     }
@@ -3256,6 +3257,7 @@ pub fn revoice_range(p: &SpeechPaths, pid: &str, id: &str, from: usize, to: usiz
     let origin_text = b.text.clone();
     let was_review = (b.review.clone(), b.approved_take, b.approved_take_inferred);
     let old = b.active.and_then(|n| b.takes.iter().find(|t| t.n == n)).cloned().ok_or_else(|| t!("speech-fragment-no-take"))?;
+    if super::acting::managed(&project, id, &old) { return Err(acting::unsupported()); }
     let old_key = old.key.clone();
     let models = RenderModels::capture(p, &[project.engine_of(&b)]);
     let compiled = pron_dict::compiled_with_global(&p.repo_root, &project.dictionary)?;
