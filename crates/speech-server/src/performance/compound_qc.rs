@@ -114,7 +114,7 @@ fn measure(
     let l = convert(left)?;
     let r = convert(right)?;
     let gap = l.end..r.start;
-    if gap.start > gap.end {
+    if gap.is_empty() {
         return None;
     }
     let window = FLANK_WINDOW_MS * HZ_PER_MS;
@@ -127,29 +127,42 @@ fn measure(
         return None;
     }
 
-    // Only a quiet run entirely within the attested ASR gap is evidence.
-    // A long run straddling either boundary invalidates the inference instead
-    // of being cropped into a conveniently short or long pause.
-    let mut longest = None::<&Range<usize>>;
+    // A continuous intersection of acoustic quiet and the independent ASR
+    // gap is a lower bound on the internal break. Unobserved quiet outside
+    // the gap never counts. Touching ASR words provide no measure; a boundary
+    // straddle too small to meet the advisory is not a negative verdict.
+    let mut longest = None::<Range<usize>>;
+    let mut straddles = false;
     for q in &quiet[quiet.partition_point(|q| q.samples.end <= gap.start)..] {
-        if q.samples.start >= gap.end && (gap.start != gap.end || q.samples.start > gap.end) {
+        if q.samples.start >= gap.end {
             break;
         }
-        if q.samples.start < gap.start || q.samples.end > gap.end {
-            if q.samples.len() >= EXTENDED_QUIET_MS * HZ_PER_MS {
-                return None;
-            }
-            continue;
+        let inside = q.samples.start.max(gap.start)..q.samples.end.min(gap.end);
+        straddles |= inside != q.samples;
+        if longest
+            .as_ref()
+            .is_none_or(|prior| inside.len() > prior.len())
+        {
+            longest = Some(inside);
         }
-        if longest.is_none_or(|prior| q.samples.len() > prior.len()) {
-            longest = Some(&q.samples);
-        }
+    }
+    // Round inwards so we never claim quiet outside the measured interval.
+    let quiet_ms = longest
+        .map(|q| {
+            (
+                q.start.div_ceil(HZ_PER_MS) as u32,
+                (q.end / HZ_PER_MS) as u32,
+            )
+        })
+        .filter(|(start, end)| start < end);
+    if straddles && quiet_ms.is_none_or(|(start, end)| end - start < EXTENDED_QUIET_MS as u32) {
+        return None;
     }
     Some(Evidence {
         asr_from_ms: (left[1] * 1000.).round() as u32,
         asr_to_ms: (right[0] * 1000.).round() as u32,
-        quiet_from_ms: longest.map(|q| (q.start / HZ_PER_MS) as u32),
-        quiet_to_ms: longest.map(|q| (q.end / HZ_PER_MS) as u32),
+        quiet_from_ms: quiet_ms.map(|(start, _)| start),
+        quiet_to_ms: quiet_ms.map(|(_, end)| end),
     })
 }
 
@@ -326,10 +339,25 @@ mod tests {
         let w = inspect(&p, &wrong, &signal(500..850), 16000);
         assert_eq!(w.seams[0].status, Status::Unverified);
         assert!(w.punctuation[0].evidence.is_none());
-        let crossing = inspect(&p, &words(0.85), &signal(450..850), 16000);
+        let crossing = inspect(&p, &words(0.85), &signal(450..690), 16000);
         assert_eq!(crossing.seams[0].status, Status::Unverified);
         let silent = inspect(&p, &words(0.85), &[0.; 1600 * HZ_PER_MS], 16000);
         assert_eq!(silent.seams[0].status, Status::Unverified);
+    }
+
+    #[test]
+    fn positive_intersection_is_a_lower_bound_but_touching_words_are_unknown() {
+        let p = projection(TEXT, TEXT, TEXT);
+        let r = inspect(&p, &words(0.85), &signal(500..890), 16000);
+        assert_eq!(r.seams[0].status, Status::QuietBreak);
+        let e = r.seams[0].evidence.as_ref().unwrap();
+        assert_eq!((e.quiet_from_ms, e.quiet_to_ms), (Some(500), Some(850)));
+
+        let mut touching = words(0.55);
+        touching[3].1 = touching[2].2;
+        let r = inspect(&p, &touching, &signal(500..550), 16000);
+        assert_eq!(r.seams[0].status, Status::Unverified);
+        assert!(r.seams[0].evidence.is_none());
     }
 
     #[test]
@@ -348,6 +376,44 @@ mod tests {
         let r = inspect(&p, &words(0.85), &sig, 24_000);
         assert_eq!(r.seams[0].status, Status::QuietBreak);
         assert_eq!(r.seams[0].evidence.as_ref().unwrap().asr_to_ms, 850);
+    }
+
+    #[test]
+    #[ignore = "requires a local consented WAV and independently timed transcript manifest"]
+    fn real_compound_takes_check_measured_and_unverified_seams() {
+        use sha2::{Digest, Sha256};
+        #[derive(serde::Deserialize)]
+        struct Case {
+            wav: std::path::PathBuf,
+            sha256: String,
+            text: String,
+            words: Vec<(String, f64, f64)>,
+            after: u32,
+            expected: String,
+        }
+        let manifest = std::env::var_os("SPEECH_STUDIO_COMPOUND_QC_FIXTURES")
+            .expect("set SPEECH_STUDIO_COMPOUND_QC_FIXTURES to the private JSON manifest");
+        let cases: Vec<Case> = serde_json::from_slice(&std::fs::read(manifest).unwrap()).unwrap();
+        assert!(cases.iter().any(|c| c.expected == "quietBreak"));
+        assert!(cases.iter().any(|c| c.expected == "unverified"));
+        for c in cases {
+            let bytes = std::fs::read(&c.wav).unwrap();
+            assert_eq!(
+                format!("{:x}", Sha256::digest(&bytes)),
+                c.sha256.to_ascii_lowercase()
+            );
+            let (pcm, rate) = crate::audio::wavio::read_mono_f32(&c.wav).unwrap();
+            let p = projection(&c.text, &c.text, &c.text);
+            let report = inspect(&p, &c.words, &pcm, rate);
+            let wire = evidence_row(&report);
+            let row = wire["seams"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["after"] == c.after)
+                .expect("fixture must contain the protected seam");
+            assert_eq!(row["status"], c.expected);
+        }
     }
 
     #[test]
