@@ -240,6 +240,10 @@
     "undo": "Deshacer cambios en escenas"
   },
   "styleEditor": {
+    "applied": "Estilo de Acting guardado.",
+    "undo": "Deshacer estilo",
+    "undoHint": "Revierte solo este cambio de estilo. Un cambio posterior del proyecto impide deshacerlo.",
+    "undoStale": "El proyecto cambió. Ya no se puede deshacer este cambio de estilo aquí.",
     "manualPlan": "Solo ajustes. Este plan no ofrece prueba de audio.",
     "unavailable": "La interpretación no está disponible.",
     "prefer": "Elegir lado {{side}}",

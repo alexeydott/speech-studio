@@ -240,6 +240,10 @@
     "undo": "Annuler les changements de scène"
   },
   "styleEditor": {
+    "applied": "Style Acting enregistré.",
+    "undo": "Annuler le style",
+    "undoHint": "Annule uniquement cette modification du style. Une nouvelle modification du projet rend cette annulation indisponible.",
+    "undoStale": "Le projet a changé. Cette modification du style ne peut plus être annulée ici.",
     "manualPlan": "Réglages seuls. Ce plan ne propose pas de préécoute.",
     "unavailable": "Le mode de jeu est indisponible.",
     "prefer": "Choisir le côté {{side}}",

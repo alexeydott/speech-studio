@@ -21,6 +21,8 @@ export interface StyleEdit {
   unlink: boolean;
 }
 
+export type StyleUndoReceipt = { revision: number; undo_id: string };
+
 export interface StylePreview {
   plan: PerformancePlan | { manual: true; id: string; losses: string[]; projectId: string; blockId: string; revision: number; reason?: string };
   affected: string[];

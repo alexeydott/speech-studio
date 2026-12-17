@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ContextType } from "
 import { errorText } from "../voices";
 import i18n from "../i18n";
 import type { SpeechProject } from "../speech";
-import type { ActingContext } from "./editor";
+import type { ActingContext, StyleUndoReceipt } from "./editor";
 import { actingTransport, type ActingTransport, type Session } from "./transport";
 
 type Inputs = {
@@ -12,10 +12,14 @@ type Inputs = {
 };
 
 type EditorContext = NonNullable<ContextType<typeof ActingContext>>;
+type StyleNotice = { session: Session; receipt: StyleUndoReceipt };
 
 export function useActingSession({ pid, project, revision, disabled, isPending, refresh }: Inputs, transport: ActingTransport = actingTransport) {
   const [editor] = useState(() => crypto.randomUUID());
-  const [read, setRead] = useState<{ project: SpeechProject; revision: number; value: EditorContext }>();
+  const [read, setRead] = useState<{ project: SpeechProject; session: Session; value: EditorContext }>();
+  const [notice, setNotice] = useState<StyleNotice>();
+  const [undoError, setUndoError] = useState<{pid: string; message: string}>();
+  const pendingReceipt = useRef<StyleNotice | undefined>(undefined);
   const [error, setError] = useState("");
   const absent = useRef<string | undefined>(undefined);
   const lease = useRef<Session | undefined>(undefined);
@@ -65,17 +69,52 @@ export function useActingSession({ pid, project, revision, disabled, isPending, 
         const dto = blocks[block.id];
         const key = JSON.stringify([editor, revision, block.id, dto.key]);
         return [[block.id, transport.bind(session, block.id, { ...dto, key }, styles, requireCurrent, () => callbacks.current.refresh(),
-          block.review === "approved" || block.approved_take != null, data.lineEnabled === true, data.linePrivateAuditionEnabled === true, data.jevAdvisoryEnabled === true)] as const];
+          block.review === "approved" || block.approved_take != null, data.lineEnabled === true, data.linePrivateAuditionEnabled === true, data.jevAdvisoryEnabled === true,
+          receipt => {
+            const active = lease.current;
+            if (active?.pid !== pid || active.editor !== editor || active.nonce !== nonce || active.revision > receipt.revision) return;
+            const next = {session,receipt};
+            pendingReceipt.current = next;
+            setUndoError(undefined);
+            setNotice(next);
+          })] as const];
       })));
       const batch = data.batchEnabled === true ? transport.batch(session, requireCurrent, () => callbacks.current.refresh()) : undefined;
       const proposals = data.agentProposalsEnabled === true ? transport.proposals(session, requireCurrent) : undefined;
-      setRead({ project, revision, value: { pid, blocks: scopes, batch, proposals, scenes: transport.scenes(session, requireCurrent, () => callbacks.current.refresh()) } });
+      setRead({ project, session, value: { pid, blocks: scopes, batch, proposals, scenes: transport.scenes(session, requireCurrent, () => callbacks.current.refresh()) } });
     }).catch(e => {
       if (!op.signal.aborted) { setRead(undefined); setError(errorText(e)); }
     });
     return () => { op.abort(); };
   }, [pid, project, revision, disabled, transport, editor]);
 
-  const value = !disabled && read?.value.pid === pid && read.project === project && read.revision === revision ? read.value : null;
-  return { value, error };
+  const value = !disabled && read?.value.pid === pid && read.project === project && read.session.revision === revision ? read.value : null;
+  const own = notice?.session.pid === pid ? notice : undefined;
+  const stale = !!own && ((revision ?? -1) > own.receipt.revision ||
+    (!!value && read?.session.nonce !== own.session.nonce));
+  const ready = !!own && !stale && !!value?.scenes && revision === own.receipt.revision;
+  const dismissUndo = () => {
+    pendingReceipt.current = undefined;
+    setNotice(undefined);
+    setUndoError(undefined);
+  };
+  const undoStyle = async () => {
+    if (!own || !ready || own !== pendingReceipt.current || callbacks.current.isPending() ||
+      lease.current?.pid !== own.session.pid || lease.current.nonce !== own.session.nonce ||
+      lease.current.editor !== own.session.editor || lease.current.revision !== own.receipt.revision ||
+      !value?.scenes) return;
+    // Claim locally before awaiting: no duplicate request or replay after a
+    // lost response. The server independently checks the exact inverse delta.
+    dismissUndo();
+    try { await value.scenes.undo(own.receipt.undo_id); }
+    catch (e) {
+      if (!pendingReceipt.current && lease.current?.pid === own.session.pid && lease.current.nonce === own.session.nonce) {
+        setUndoError({ pid, message: errorText(e) });
+      }
+    }
+  };
+  const styleUndo = own || undoError?.pid === pid ? {
+    ready, stale, undo: undoStyle, dismiss: dismissUndo, error: undoError?.pid === pid ? undoError.message : undefined,
+  } : undefined;
+  return { value, error, styleUndo };
 }

@@ -240,6 +240,10 @@
     "undo": "Undo scene changes"
   },
   "styleEditor": {
+    "applied": "Acting style saved.",
+    "undo": "Undo style",
+    "undoHint": "Revert only this style edit. Any later project change makes this undo unavailable.",
+    "undoStale": "The project changed. This style edit can no longer be undone here.",
     "manualPlan": "Settings only. No audio preview available for this plan.",
     "unavailable": "Acting is unavailable.",
     "prefer": "Choose side {{side}}",

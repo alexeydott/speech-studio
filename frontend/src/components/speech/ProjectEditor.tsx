@@ -66,6 +66,7 @@ import ExportDialog from "./ExportDialog";
 import DictionaryDialog from "./DictionaryDialog";
 import SearchReplace from "./SearchReplace";
 import ProjectTimeline, { type Montage, type OverlapChoice } from "./ProjectTimeline";
+import StyleUndoNotice from "../performance/StyleUndoNotice";
 import AgentProposals from "../performance/AgentProposals";
 import type { ProposalDestination } from "../../lib/performance/proposals";
 import BatchAuditions from "../performance/BatchAuditions";
@@ -1724,6 +1725,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
   return (
     <ActingContext.Provider value={acting.value}>
     <main className="flex-1 min-h-0 flex flex-col" data-mcp-page={`Speech: ${project.name}`}>
+      {acting.styleUndo && <StyleUndoNotice notice={acting.styleUndo} />}
       <AgentProposals pid={pid} project={project} actions={acting.value?.proposals} open={openProposal} />
       {acting.error && <p role="status" className="px-3 text-xs text-[var(--color-warn)]">{t("styleEditor.unavailable")}</p>}
       <div className="flex flex-wrap lg:flex-nowrap items-center gap-x-2 gap-y-2 px-3 md:px-5 py-2.5 border-b border-[var(--color-border)] bg-[var(--color-surface)]/60">

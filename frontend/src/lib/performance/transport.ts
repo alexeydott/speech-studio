@@ -5,7 +5,7 @@ import { followJob } from "../followJob";
 import i18n from "../i18n";
 import { proposalFrom, type ProposalActions } from "./proposals";
 import { actingError } from "./errors";
-import type { ActingScope, AuditionPair, SceneActions, SceneCue, ScenePreview, StyleEdit, StylePreview, TakeEvidence } from "./editor";
+import type { ActingScope, AuditionPair, SceneActions, SceneCue, ScenePreview, StyleEdit, StylePreview, TakeEvidence, StyleUndoReceipt } from "./editor";
 import type { CaptureDriver } from "../../components/performance/SampleCapture";
 import { sameRevision, type LineReading, type LineReview, type LineScope, type PrivateLinePlan } from "./lineEditor";
 import { exactBatchSelection, MAX_BATCH_BLOCKS, type BatchActions, type BatchPreview, type BatchStatus } from "./batch";
@@ -76,7 +76,7 @@ export interface ActingTransport {
   proposals(session: Session, guard: () => void): ProposalActions;
   batch(session: Session, guard: () => void, refresh: () => void): BatchActions;
   scenes(session: Session, guard: () => void, refresh: () => void): SceneActions;
-  bind(session: Session, bid: string, dto: ScopeRead, styles: StyleRevision[], guard: () => void, refresh: () => void, protectedBlock: boolean, lineEnabled?: boolean, privateLineEnabled?: boolean, jevAdvisoryEnabled?: boolean): ActingScope;
+  bind(session: Session, bid: string, dto: ScopeRead, styles: StyleRevision[], guard: () => void, refresh: () => void, protectedBlock: boolean, lineEnabled?: boolean, privateLineEnabled?: boolean, jevAdvisoryEnabled?: boolean, onStyleApplied?: (receipt: StyleUndoReceipt) => void): ActingScope;
 }
 
 export const actingTransport: ActingTransport = {
@@ -188,7 +188,7 @@ export const actingTransport: ActingTransport = {
       },
     };
   },
-  bind(s, block, dto, styles, guard, refresh, protectedBlock, lineEnabled, privateLineEnabled, jevAdvisoryEnabled) {
+  bind(s, block, dto, styles, guard, refresh, protectedBlock, lineEnabled, privateLineEnabled, jevAdvisoryEnabled, onStyleApplied) {
     const previewed = new Map<string, {view: StylePreview; pair?: true}>();
     let sample: string | undefined;
     async function send<T>(path: string, data: object, signal?: AbortSignal, file?: File): Promise<T> {
@@ -409,7 +409,14 @@ export const actingTransport: ActingTransport = {
       async apply(plan_id, accepted_losses, signal) {
         const p = previewed.get(plan_id)?.view;
         if (!p?.canApply || p.blocked.length || protectedBlock) throw fail();
-        await mutation("/apply", { plan_id, accepted_losses, selected_ids: p.affected }, signal);
+        guard();
+        signal.throwIfAborted();
+        try {
+          const receipt = await (await post(s, "/apply", { plan_id, accepted_losses, selected_ids: p.affected })).json() as StyleUndoReceipt;
+          if (!Number.isSafeInteger(receipt?.revision) || receipt.revision !== s.revision + 1 ||
+            typeof receipt.undo_id !== "string" || !/^[0-9a-f]{32}$/u.test(receipt.undo_id)) throw fail();
+          onStyleApplied?.(receipt);
+        } finally { refresh(); }
       },
       async audition(plan_id, accepted_losses, signal) {
         const p = previewed.get(plan_id);

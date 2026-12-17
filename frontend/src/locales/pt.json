@@ -240,6 +240,10 @@
     "undo": "Desfazer alterações nas cenas"
   },
   "styleEditor": {
+    "applied": "Estilo de Acting salvo.",
+    "undo": "Desfazer estilo",
+    "undoHint": "Desfaz apenas esta alteração de estilo. Alterar o projeto depois impede desfazê-la.",
+    "undoStale": "O projeto mudou. Não é mais possível desfazer esta alteração de estilo aqui.",
     "manualPlan": "Só configurações. Este plano não oferece teste de áudio.",
     "unavailable": "A interpretação está indisponível.",
     "prefer": "Escolher lado {{side}}",

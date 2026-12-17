@@ -240,6 +240,10 @@
     "undo": "撤销场景更改"
   },
   "styleEditor": {
+    "applied": "演绎风格已保存。",
+    "undo": "撤销风格",
+    "undoHint": "只撤销本次风格修改。项目有后续改动时将无法撤销。",
+    "undoStale": "项目已发生变化，无法在这里撤销本次风格修改。",
     "manualPlan": "仅保存设置。此方案不支持音频试听。",
     "unavailable": "表演功能不可用。",
     "prefer": "选择 {{side}}",
