@@ -1913,15 +1913,16 @@ async fn routed_prosody_trajectory(director: bool, listen_only: bool) {
     if listen_only {
         assert_eq!(pair["can_accept"], false);
         let accept = format!("/projects/{pid}/blocks/{bid}/director-review/accept");
-        call(
+        let refused = call(
             &app,
             request("POST", &accept),
             Body::from(json!({
                 "candidate_take":2, "approved_take":1, "mode":"line",
                 "fingerprint":pair["fingerprint"], "comparison":comparison,
             }).to_string()),
-            StatusCode::BAD_REQUEST,
+            StatusCode::CONFLICT,
         ).await;
+        assert_eq!(refused["error"], "director_review_changed");
         assert_eq!(snapshot(), (saved.clone(), rev));
     }
     let check_path = format!("{lease}/prosody/check");
