@@ -368,7 +368,7 @@ fn russian_pause_seam_policy_does_not_reclassify_spaced_dashes_or_other_scripts(
         ("ru", "общем - то", "общем", "то", 5),
         ("ru", "общем — то", "общем", "то", 5),
         ("en", "общем\u{2011}то", "общем", "то", 5),
-        ("ru", "well\u{2010}known", "well", "known", 4),
+        ("ru", "well\u{2011}known", "well", "known", 4),
     ] {
         let p = Projection::from_prepared(text, &opts(lang, &[]), text, text).unwrap();
         let timed = [(left.into(), 0., 0.3), (right.into(), 0.55, 0.8)];
@@ -377,6 +377,18 @@ fn russian_pause_seam_policy_does_not_reclassify_spaced_dashes_or_other_scripts(
         assert!(c.exact(), "{lang}: {text}");
         assert_eq!(c.gap(seam), Ok([0.3, 0.55]), "{lang}: {text}");
     }
+
+    // U+2010 was already a general atomic text boundary for Latin. The
+    // Russian pause mask neither claims that seam nor opens the old guard.
+    let text = "well\u{2010}known";
+    let p = Projection::from_prepared(text, &opts("ru", &[]), text, text).unwrap();
+    assert!(p.protected_pause_seams.is_empty());
+    assert_eq!(p.pause(4), Err(Inapplicable));
+    let timed = [("well".into(), 0., 0.3), ("known".into(), 0.55, 0.8)];
+    let c = compare(&p, &timed, None, None).unwrap();
+    assert!(c.exact());
+    assert_eq!(c.gap(4), Err(Inapplicable));
+
 }
 
 #[test]
