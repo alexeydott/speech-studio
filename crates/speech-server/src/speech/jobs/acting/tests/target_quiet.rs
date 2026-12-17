@@ -18,8 +18,10 @@ pub(in crate::speech) fn seed(p:&SpeechPaths,pid:&str,proj:&mut SpeechProject)->
     proj.settings.qc.asr_check=false;proj.settings.qc.similarity=false;
     proj.settings.qc.heuristics.clear();proj.settings.qc.takes=1;
     let mut b=proj.chapters[0].blocks[0].clone();
-    const MARKED:&str="Я же сказал, что верн+усь";
-    let bid=sp::new_id();b.id=bid.clone();b.text=MARKED.into();b.voice=Some("F5".into());b.engine=Some("supertonic".into());
+    // Hand-authored markup is intentionally not eligible. Use the supported
+    // plain target plus a real project dictionary stress, like a normal book.
+    proj.dictionary.push(crate::text::pron_dict::Entry{id:"targetstress".into(),find:"вернусь".into(),say:"верн+усь".into(),..Default::default()});
+    let bid=sp::new_id();b.id=bid.clone();b.text=TEXT.into();b.voice=Some("F5".into());b.engine=Some("supertonic".into());
     let dir=takes_dir(p,pid);fs::create_dir_all(&dir).unwrap();let file=dir.join("rhythm-baseline.wav");
     crate::audio::wavio::write_mono_f32(&file,&target_pcm(),SR).unwrap();
     let digest=source::hash(&file).unwrap();let timed=times(900);
@@ -28,7 +30,7 @@ pub(in crate::speech) fn seed(p:&SpeechPaths,pid:&str,proj:&mut SpeechProject)->
     let b=proj.blocks().find(|b|b.id==bid).unwrap();
     let key=block_key(p,proj,b).unwrap();
     let take=Take{n:1,file:"rhythm-baseline.wav".into(),duration:2.,fit_stretch:1.,native_speed:1.,voice:"F5".into(),
-        bytes:fs::metadata(file).unwrap().len(),source:"synth".into(),text:MARKED.into(),spoken:"Я же сказал, что верну\u{0301}сь".into(),key,qc:Some(qc),..Default::default()};
+        bytes:fs::metadata(file).unwrap().len(),source:"synth".into(),text:TEXT.into(),spoken:"Я же сказал, что верну\u{0301}сь".into(),key,qc:Some(qc),..Default::default()};
     let b=proj.block_mut(&bid).unwrap();b.takes.push(take);b.active=Some(1);
     bid
 }
