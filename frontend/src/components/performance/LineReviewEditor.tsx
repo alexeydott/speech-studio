@@ -14,14 +14,14 @@ import SampleCapture from "./SampleCapture";
 import VoiceConversionUnavailable from "./VoiceConversionUnavailable";
 import { reviewButton } from "../speech/directorReviewUi";
 
-type Props = { pid: string; block: Block; scope: ActingScope; onCompare?: (take: number) => void };
+type Props = { startOpen?: boolean; pid: string; block: Block; scope: ActingScope; onCompare?: (take: number) => void };
 const profiles: LineProfile[] = ["ru@1","zh@1"];
 const inputStyle = "rounded border border-[var(--color-border)] p-1 bg-[var(--color-surface)]";
 
-export default function LineReviewEditor({ pid, block, scope, onCompare }: Props) {
+export default function LineReviewEditor({ pid, block, scope, onCompare, startOpen }: Props) {
   const help = useActingHelp("line");
   const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(!!startOpen);
   return <section className="space-y-2 rounded border border-[var(--color-border)] p-2">
     <ActingHelpNotes help={help} visible={open ? undefined : "line"} />
     <button {...help.control("line")} type="button" className={reviewButton} aria-expanded={open} onClick={() => setOpen(!open)}>{t("actingLine.title")}</button>

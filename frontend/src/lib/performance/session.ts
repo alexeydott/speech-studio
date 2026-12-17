@@ -68,7 +68,8 @@ export function useActingSession({ pid, project, revision, disabled, isPending, 
           block.review === "approved" || block.approved_take != null, data.lineEnabled === true, data.linePrivateAuditionEnabled === true)] as const];
       })));
       const batch = data.batchEnabled === true ? transport.batch(session, requireCurrent, () => callbacks.current.refresh()) : undefined;
-      setRead({ project, revision, value: { pid, blocks: scopes, batch, scenes: transport.scenes(session, requireCurrent, () => callbacks.current.refresh()) } });
+      const proposals = data.agentProposalsEnabled === true ? transport.proposals(session, requireCurrent) : undefined;
+      setRead({ project, revision, value: { pid, blocks: scopes, batch, proposals, scenes: transport.scenes(session, requireCurrent, () => callbacks.current.refresh()) } });
     }).catch(e => {
       if (!op.signal.aborted) { setRead(undefined); setError(errorText(e)); }
     });

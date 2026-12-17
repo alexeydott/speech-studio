@@ -523,6 +523,7 @@ export const SETTINGS_CHANGED = "speech:settings-changed";
 export const VOICES_CHANGED = "speech:voices-changed";
 export const JOBS_CHANGED = "speech:jobs-changed";
 export const JOURNAL_CHANGED = "speech:journal-changed";
+export const PERFORMANCE_REQUESTS_CHANGED = "speech:performance-requests-changed";
 export const ROLE_CHANGED = "speech:role-changed";
 
 /** A notice of the studio: what changed, which project, its revision, who changed it, and a job's facts. */
@@ -552,6 +553,7 @@ const EVENTS: Record<string, string[]> = {
   jobs: [JOBS_CHANGED],
   journal: [JOURNAL_CHANGED],
   role: [ROLE_CHANGED],
+  performance_requests: [PERFORMANCE_REQUESTS_CHANGED],
 };
 const EVERYTHING = [PROJECT_CHANGED, PROJECTS_CHANGED, SETTINGS_CHANGED, VOICES_CHANGED, JOURNAL_CHANGED];
 

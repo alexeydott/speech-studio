@@ -103,3 +103,13 @@ reattests the exact take, then runs a fresh neighbors comparison in the same
 lease. Only that comparison's opaque proof may accompany a separate approval or
 post-choice evidence request. Closing or changing the comparison discards the
 local proof. Imported, neutral, and unpaired first-use history are not eligible.
+
+MCP proposals are navigation only. When GET explicitly advertises agentProposalsEnabled:true,
+the focused project editor reads its scoped
+pending proposals through /agent/list on open or focus. performance_requests events only wake that
+read. There is no interval or recording lease keepalive. A proposal does not carry editor credentials or permission to execute a
+workflow. After an explicit Open or Decline, /agent/respond consumes a matching
+request at the current revision. Only an exact, valid Open receipt can open the
+corresponding existing editor panel. No capture, synthesis, request to Jev,
+retention, adoption, or export is initiated. A different revision or closed
+editor discards the pending response and cannot navigate the new editor.

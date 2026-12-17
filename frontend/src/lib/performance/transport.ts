@@ -2,6 +2,7 @@ import type { Comparison } from "../directorReview";
 import { api, apiFetch, BASE } from "../api";
 import { followJob } from "../followJob";
 import i18n from "../i18n";
+import { proposalFrom, type ProposalActions } from "./proposals";
 import { actingError } from "./errors";
 import type { ActingScope, AuditionPair, SceneActions, SceneCue, ScenePreview, StyleEdit, StylePreview, TakeEvidence } from "./editor";
 import type { CaptureDriver } from "../../components/performance/SampleCapture";
@@ -15,7 +16,7 @@ export type ScopeRead = Pick<ActingScope, "key" | "binding" | "effectiveStyle" |
   pairs?: Candidate[];
   first?: Candidate;
 };
-export type ContextRead = Pick<Session, "nonce" | "revision"> & { styles: StyleRevision[]; blocks: Record<string, ScopeRead>; lineEnabled?: boolean; linePrivateAuditionEnabled?: boolean; batchEnabled?: boolean };
+export type ContextRead = Pick<Session, "nonce" | "revision"> & { styles: StyleRevision[]; blocks: Record<string, ScopeRead>; lineEnabled?: boolean; linePrivateAuditionEnabled?: boolean; batchEnabled?: boolean; agentProposalsEnabled?: boolean };
 
 const route = (pid: string) => BASE + "/projects/" + encodeURIComponent(pid) + "/performance";
 const fail = (key: "speech.deliveryChanged" | "styleEditor.unavailable" | "styleEditor.noAnalysis" = "speech.deliveryChanged") => new Error(i18n.t(key));
@@ -42,12 +43,12 @@ async function read(pid: string, editor: string, signal: AbortSignal): Promise<C
   return value;
 }
 
-function post(s: Session, path: string, data: object, signal?: AbortSignal, file?: File, keepalive = false, requestId: string = crypto.randomUUID()) {
+function post(s: Session, path: string, data: object, signal?: AbortSignal, file?: File, keepalive = false, requestId: string = crypto.randomUUID(), allowMissing = false) {
   const meta = { request_id: requestId, expected_revision: s.revision, ...data };
   const headers = new Headers({ "x-speech-peek": "1", "x-acting-editor": s.editor, "x-acting-nonce": s.nonce });
   if (!file) {
     headers.set("Content-Type", "application/json");
-    return apiFetch(route(s.pid) + path, { method: "POST", headers, body: JSON.stringify(meta), signal, keepalive }).then(check);
+    return apiFetch(route(s.pid) + path, { method: "POST", headers, body: JSON.stringify(meta), signal, keepalive }).then(response => allowMissing && response.status === 404 ? response : check(response));
   }
   const body = new FormData();
   body.append("meta", JSON.stringify(meta));
@@ -71,6 +72,7 @@ async function job<T>(start: Promise<Response>, signal: AbortSignal, kind: "anal
 export interface ActingTransport {
   read: typeof read;
   close(session: Session): Promise<void>;
+  proposals(session: Session, guard: () => void): ProposalActions;
   batch(session: Session, guard: () => void, refresh: () => void): BatchActions;
   scenes(session: Session, guard: () => void, refresh: () => void): SceneActions;
   bind(session: Session, bid: string, dto: ScopeRead, styles: StyleRevision[], guard: () => void, refresh: () => void, protectedBlock: boolean, lineEnabled?: boolean, privateLineEnabled?: boolean): ActingScope;
@@ -79,6 +81,31 @@ export interface ActingTransport {
 export const actingTransport: ActingTransport = {
   read,
   async close(session) { await post(session, "/close", {}, undefined, undefined, true); },
+  proposals(session,guard) {
+    return {
+      async list(signal) {
+        guard(); signal.throwIfAborted();
+        const response = await post(session,"/agent/list",{},signal,undefined,false,undefined,true);
+        if (response.status === 404) return null;
+        const body = await response.json() as { requests?: unknown[] };
+        guard(); signal.throwIfAborted();
+        if (!Array.isArray(body?.requests) || body.requests.length > 24) throw fail();
+        const parsed = body.requests.map(proposalFrom);
+        if (parsed.some(row => !row) || new Set(parsed.map(row => row?.proposal_id)).size !== parsed.length) throw fail();
+        return parsed.flatMap(row => row ? [row] : []);
+      },
+      async respond(row,decision,signal) {
+        guard(); signal.throwIfAborted();
+        if (!proposalFrom(row)) throw fail();
+        const body = await (await post(session,"/agent/respond",{proposal_id:row.proposal_id,decision},signal)).json() as { status?: unknown; request?: unknown };
+        guard(); signal.throwIfAborted();
+        if (decision === "decline" && body.status === "declined" && body.request === null) return null;
+        const target = body.status === "opened" && proposalFrom(body.request);
+        if (decision !== "open" || !target || JSON.stringify(target) !== JSON.stringify(row)) throw fail();
+        return target;
+      },
+    };
+  },
   batch(session, guard, refresh) {
     let verified: BatchPreview | undefined;
     let startRequest: { requestId: string; payload: string } | undefined;

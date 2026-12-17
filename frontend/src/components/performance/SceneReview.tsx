@@ -10,12 +10,12 @@ import type { ScenePlan } from "../../lib/performance/types";
 import SceneTransitionEditor from "./SceneTransitionEditor";
 import { reviewButton } from "../speech/directorReviewUi";
 
-export default function SceneReview({ project, actions, onJump }: {
-  project: SpeechProject; actions?: SceneActions; onJump: (block: string) => void;
+export default function SceneReview({ project, actions, onJump, initialChapter }: {
+  initialChapter?: string; project: SpeechProject; actions?: SceneActions; onJump: (block: string) => void;
 }) {
   const help = useActingHelp("scene", "cue");
   const { t } = useTranslation();
-  const [chapterId, setChapter] = useState(project.chapters[0]?.id ?? "");
+  const [chapterId, setChapter] = useState(initialChapter ?? project.chapters[0]?.id ?? "");
   const [draftState, setDraft] = useState<{ value: ScenePlan; revision: number }>();
   const draft = draftState?.revision === actions?.revision ? draftState?.value : undefined;
   const [preview, setPreview] = useState<ScenePreview>();
@@ -86,7 +86,7 @@ export default function SceneReview({ project, actions, onJump }: {
   }
 
   if (!actions) return null;
-  return <details className="space-y-2 rounded-md border border-[var(--color-border)] p-2">
+  return <details open={initialChapter ? true : undefined} className="space-y-2 rounded-md border border-[var(--color-border)] p-2">
     <summary {...help.control("scene")}>{t("actingScenes.title")}</summary>
     <ActingHelpNotes help={help} visible="scene" />
     <fieldset disabled={busy || !actions} className="space-y-2">

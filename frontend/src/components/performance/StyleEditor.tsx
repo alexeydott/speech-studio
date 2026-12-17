@@ -25,6 +25,7 @@ export function ActingSource({ source, previous, masked, reason }: {
 }
 
 type Props = {
+  startOpen?: boolean;
   pid: string; block: Block; scope: ActingScope; input: RefObject<HTMLTextAreaElement | null>;
   onSaved: () => void; onCompare: (take: number, pair?: AuditionPair) => void;
 };
@@ -32,7 +33,7 @@ type Props = {
 export default function StyleEditor(props: Props) {
   const help = useActingHelp("style");
   const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(!!props.startOpen);
   return <section className="space-y-2 rounded-lg bg-[var(--color-surface-2)] p-3">
     <ActingHelpNotes help={help} visible={open ? undefined : "style"} />
     <button {...help.control("style")} type="button" aria-expanded={open} className={control} onClick={() => setOpen(!open)}>{t("styleEditor.title")}</button>

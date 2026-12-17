@@ -10,12 +10,13 @@ import { reviewButton } from "../speech/directorReviewUi";
 
 const reasons = ["hidden","outside_scene","no_accepted_binding","manual","protected","before_resume","needs_fresh_recipe","broken_link","unsupported_route"] as const;
 
-export default function BatchAuditions({ pid, project, actions, visible, onJump }: {
-  pid: string; project: SpeechProject; actions?: BatchActions; visible: boolean; onJump: (block: string) => void;
+export default function BatchAuditions({ pid, project, actions, visible, onJump, entry }: {
+  entry?: {chapter:string; serial:number}; pid: string; project: SpeechProject; actions?: BatchActions; visible: boolean; onJump: (block: string) => void;
 }) {
   const help = useActingHelp("batch", "resume", "losses");
   const { t } = useTranslation();
-  const [chapter, setChapter] = useState(project.chapters[0]?.id ?? "");
+  const [seenEntry, setSeenEntry] = useState(entry);
+  const [chapter, setChapter] = useState(entry?.chapter ?? project.chapters[0]?.id ?? "");
   const [selected, setSelected] = useState<string[]>([]);
   const [approved, setApproved] = useState<string[]>([]);
   const [prepared, setPrepared] = useState<{ owner: BatchActions; value: BatchPreview }>();
@@ -35,6 +36,12 @@ export default function BatchAuditions({ pid, project, actions, visible, onJump 
   const preview = prepared?.owner === actions ? prepared?.value : undefined;
   const terminal = status?.outcome;
   const frozen = !!running && !terminal;
+  if (entry !== seenEntry && !frozen && !busy) {
+    setSeenEntry(entry);
+    if (entry) {
+      setChapter(entry.chapter); setSelected([]); setApproved([]); setPrepared(undefined); setResume(undefined); setFilter("");
+    }
+  }
 
   const showStatus = useCallback((next: BatchStatus) => {
     if (currentStatus.current?.outcome && next.running) return;
@@ -103,7 +110,7 @@ export default function BatchAuditions({ pid, project, actions, visible, onJump 
   }
 
   if ((!actions && !running) || (!visible && !frozen)) return null;
-  return <section className="mx-5 my-2 space-y-2 rounded border border-[var(--color-border)] p-2 text-xs">
+  return <section id="acting-chapter-batch" tabIndex={-1} className="mx-5 my-2 space-y-2 rounded border border-[var(--color-border)] p-2 text-xs">
     <h3 className="font-medium">{t("actingBatch.title")}</h3>
     <ActingHelpNotes help={help} visible="batch" />
     <p>{t("actingBatch.listenOnly")}</p>
@@ -126,7 +133,7 @@ export default function BatchAuditions({ pid, project, actions, visible, onJump 
       {terminal.nextBlock && lines.some(line => line.id === terminal.nextBlock && !line.hidden) && <button {...help.control("resume")} type="button" className={reviewButton}
         onClick={() => { clearPreview(); setResume(terminal.nextBlock ?? undefined); }}>{t("actingBatch.prepareResume")}</button>}
     </>}
-    {actions && !frozen && <details>
+    {actions && !frozen && <details open={entry ? true : undefined}>
       <summary {...help.control("batch")}>{t("actingBatch.configure")}</summary>
       <fieldset className="space-y-2" disabled={busy}>
         <label>{t("actingScenes.chapter")} <select {...help.control("batch")} value={chapter} onChange={e => { setChapter(e.target.value); setSelected([]); setResume(undefined); setFilter(""); clearPreview(); }}>

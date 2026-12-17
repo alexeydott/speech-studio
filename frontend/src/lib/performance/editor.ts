@@ -1,4 +1,5 @@
 import type { LineProfile, LineScope } from "./lineEditor";
+import type { ProposalActions } from "./proposals";
 import type { BatchActions } from "./batch";
 import type { Comparison } from "../directorReview";
 import { createContext, useContext } from "react";
@@ -89,7 +90,7 @@ export interface SceneActions {
   undo(receipt: string): Promise<void>;
 }
 
-export const ActingContext = createContext<{ pid: string; blocks: ReadonlyMap<string, ActingScope>; scenes?: SceneActions; batch?: BatchActions } | null>(null);
+export const ActingContext = createContext<{ pid: string; blocks: ReadonlyMap<string, ActingScope>; scenes?: SceneActions; batch?: BatchActions; proposals?: ProposalActions } | null>(null);
 
 export function useActing(pid: string, blockId: string) {
   const editor = useContext(ActingContext);

@@ -12,7 +12,8 @@ import DirectorPronunciation from "./DirectorPronunciation";
 import { reviewButton } from "./directorReviewUi";
 import { useDirectorJob } from "./useDirectorJob";
 
-export default function DirectorReviewPanel({ pid, report, onReport, tempo, onTempo, clock, onJump, onPlay, onPlayJoin, onCompare, flush, onRefresh, project, refresh }: {
+export default function DirectorReviewPanel({ sceneRequest, pid, report, onReport, tempo, onTempo, clock, onJump, onPlay, onPlayJoin, onCompare, flush, onRefresh, project, refresh }: {
+  sceneRequest?: { chapter: string; serial: number };
   pid: string; report: DirectorReport | null; onReport: (report: DirectorReport) => void;
   tempo: string | null; onTempo: (block: string) => void; clock: (position: number) => string;
   onJump: (block: string) => void; onPlay: (block: string) => void; onPlayJoin: (url: string) => void;
@@ -74,7 +75,7 @@ export default function DirectorReviewPanel({ pid, report, onReport, tempo, onTe
   };
   const decision = join?.jev && Object.values(join.jev.answer.answers)[0];
   return <div className="space-y-2 text-xs">
-    <SceneReview project={project} actions={acting?.scenes} onJump={onJump} />
+    <SceneReview key={sceneRequest?.serial} initialChapter={sceneRequest?.chapter} project={project} actions={acting?.scenes} onJump={onJump} />
     <div className="flex flex-wrap items-center gap-2">
       <button title={t("hint.directorAnalyze")} className={reviewButton} onClick={() => analyze()} disabled={job.busy}>{t("directorReview.analyze")}</button>
       <label>{t("directorReview.threshold")} <input title={t("hint.directorThreshold")} className="w-16 rounded border border-[var(--color-border)] px-1" type="number" min={0} max={100} value={threshold} disabled={job.busy}

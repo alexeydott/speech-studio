@@ -65,6 +65,8 @@ import ExportDialog from "./ExportDialog";
 import DictionaryDialog from "./DictionaryDialog";
 import SearchReplace from "./SearchReplace";
 import ProjectTimeline, { type Montage, type OverlapChoice } from "./ProjectTimeline";
+import AgentProposals from "../performance/AgentProposals";
+import type { ProposalDestination } from "../../lib/performance/proposals";
 import BatchAuditions from "../performance/BatchAuditions";
 import DirectorReviewPanel from "./DirectorReviewPanel";
 import DirectorCompare from "./DirectorCompare";
@@ -300,6 +302,9 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
   const [recast, setRecast] = useState<{ speaker: string; to: string | null } | null>(null);
   const [anchor, setAnchor] = useState<string | null>(null);
   const [delivery, setDelivery] = useState<string | null>(null);
+  const [proposalDelivery, setProposalDelivery] = useState<"style" | "line">();
+  const [batchRequest, setBatchRequest] = useState<{chapter:string; serial:number}>();
+  const [sceneRequest, setSceneRequest] = useState<{chapter: string; serial: number}>();
   const [menu, setMenu] = useState<{ left: number; top: number; id: string } | null>(null);
   const [textDialog, setTextDialog] = useState(false);
   const [fragment, setFragment] = useState<string | null>(null);
@@ -1665,6 +1670,34 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
       </main>
     );
   }
+  function openProposal(destination: ProposalDestination) {
+    if (!acting.value || delivery || directorCompare) return false;
+    if (destination.pane === "delivery") {
+      const scope = acting.value.blocks.get(destination.bid);
+      if (!scope || (destination.section === "line" && !scope.openLine && !scope.line)) return false;
+      setProposalDelivery(destination.section);
+      setDelivery(destination.bid);
+    } else if (destination.pane === "compare") {
+      if (!acting.value.blocks.get(destination.bid)?.pairs?.has(destination.take)) return false;
+      setDirectorOpen(true);
+      setDirectorCompare({block:destination.bid,audition:destination.take});
+    } else {
+      if (destination.batch ? !acting.value.batch : !acting.value.scenes) return false;
+      setDirectorOpen(true);
+      if (destination.batch) {
+        setBatchRequest(current => ({chapter:destination.chapter,serial:(current?.serial ?? 0) + 1}));
+        window.requestAnimationFrame(() => {
+          const panel = document.getElementById("acting-chapter-batch");
+          panel?.scrollIntoView({block:"nearest"}); panel?.focus();
+        });
+      }
+      else {
+        setSceneRequest(current => ({chapter:destination.chapter,serial:(current?.serial ?? 0) + 1}));
+        if (destination.bid) revealBlock(destination.bid,{smooth:true});
+      }
+    }
+    return true;
+  }
   const menuIdList = menuIds().filter((id) => blockIndex.has(id));
   const menuTarget = menu ? blocks.find((b) => b.id === menu.id) : undefined;
   const deliveryBlock = delivery ? blocks.find((b) => b.id === delivery) : undefined;
@@ -1675,6 +1708,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
   return (
     <ActingContext.Provider value={acting.value}>
     <main className="flex-1 min-h-0 flex flex-col" data-mcp-page={`Speech: ${project.name}`}>
+      <AgentProposals pid={pid} project={project} actions={acting.value?.proposals} open={openProposal} />
       {acting.error && <p role="status" className="px-3 text-xs text-[var(--color-warn)]">{t("styleEditor.unavailable")}</p>}
       <div className="flex flex-wrap lg:flex-nowrap items-center gap-x-2 gap-y-2 px-3 md:px-5 py-2.5 border-b border-[var(--color-border)] bg-[var(--color-surface)]/60">
         <button onClick={onBack} className="grid place-items-center w-9 h-9 rounded-md text-[var(--color-muted)] hover:text-[var(--color-text)]" {...named(t("speech.allProjects"))}><ArrowLeft size={16} /></button>
@@ -1752,12 +1786,12 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
 
       {directorOpen && <section aria-label={t("directorReview.title")} className="border-b border-[var(--color-border)] bg-[var(--color-surface)]/70 px-5 py-3">
         <div className="flex items-center gap-2 mb-2"><h2 className="font-semibold text-sm">{t("directorReview.title")}</h2><Hint text={t("hint.directorOpen")} /><button title={t("a11y.close")} onClick={() => setDirectorOpen(false)} className="ml-auto text-xs text-[var(--color-muted)] hover:text-[var(--color-text)]">{t("a11y.close")}</button></div>
-        <DirectorReviewPanel pid={pid} report={directorReport} onReport={setDirectorReport} tempo={directorTempo} onTempo={setDirectorTempo}
+        <DirectorReviewPanel sceneRequest={sceneRequest} pid={pid} report={directorReport} onReport={setDirectorReport} tempo={directorTempo} onTempo={setDirectorTempo}
           clock={(s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`} onJump={(id) => revealBlock(id, { smooth: true })}
           onPlay={(id) => { const block = blocks.find((item) => item.id === id); if (block) playBlock(block, []); }} onPlayJoin={playDirectorJoin}
           onCompare={openDirectorCompare} flush={flush} onRefresh={refreshDirector} project={project} refresh={projectSaved} />
       </section>}
-      <BatchAuditions pid={pid} visible={directorOpen} project={project} actions={acting.value?.batch} onJump={id => revealBlock(id,{smooth:true})} />
+      <BatchAuditions entry={batchRequest} pid={pid} visible={directorOpen} project={project} actions={acting.value?.batch} onJump={id => revealBlock(id,{smooth:true})} />
 
       {selected.length > 0 && (
         <div role="toolbar" aria-label={t("speech.selection")} className="flex flex-wrap items-center gap-2 px-5 py-2 border-b border-[var(--color-border)] bg-[color-mix(in_oklab,var(--color-accent)_8%,var(--color-surface))]">
@@ -2036,11 +2070,11 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
       {quality && <QualityReport pid={pid} blocks={blocks} onClose={() => setQuality(false)} onChanged={reload} onJump={(id) => { setSelected([id]); revealBlock(id); }} />}
       {linting && <LintDialog pid={pid} blocks={blocks} onClose={() => setLinting(false)} onJump={(id) => { setSelected([id]); revealBlock(id); }} />}
       {exporting && <ExportDialog pid={pid} project={project} onChange={edit} flush={flush} onClose={() => setExporting(false)} onVoiceMissing={(ids) => { setExporting(false); void runSynth({ ids, force: true }); }} onDone={(file) => { setExported(true); pushActivity(t("speech.exported", { file }), "done"); }} />}
-      {delivery && <DeliveryDialog pid={pid} onCompare={(audition, pair) => { setDelivery(null); setDirectorCompare({ block: delivery, audition, pair }); }} key={delivery} block={deliveryBlock} number={(blockIndex.get(delivery) ?? 0) + 1}
+      {delivery && <DeliveryDialog initialActingPane={proposalDelivery} pid={pid} onCompare={(audition, pair) => { setProposalDelivery(undefined); setDelivery(null); setDirectorCompare({ block: delivery, audition, pair }); }} key={delivery} block={deliveryBlock} number={(blockIndex.get(delivery) ?? 0) + 1}
         engine={deliveryBlock ? engineOf(project, deliveryBlock) : ""} voice={deliveryBlock ? voiceOf(project, deliveryBlock) : null}
-        onClose={() => setDelivery(null)} onApply={(change) => {
+        onClose={() => { setProposalDelivery(undefined); setDelivery(null); }} onApply={(change) => {
           if (deliveryBlock && deliveryBlock.review !== "approved") actions(deliveryBlock).patch(change);
-          setDelivery(null);
+          setProposalDelivery(undefined); setDelivery(null);
         }} />}
       {menu && (
           <>
