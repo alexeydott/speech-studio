@@ -160,7 +160,7 @@ pub async fn create(State(st): State<AppState>, Json(body): Json<Value>) -> Resp
     let sampling = SamplingArgs::of(&body);
     let loudness = body.get("loudness").and_then(Value::as_str).filter(|l| !l.is_empty()).map(str::to_string);
     let corpus = body.get("corpus").and_then(Value::as_str).filter(|c| !c.is_empty()).map(str::to_string);
-    if let Some(c) = corpus.as_deref().filter(|c| *c != "ru_hard") {
+    if let Some(c) = corpus.as_deref().filter(|c| !crate::speech::corpus::ids().contains(c)) {
         return refuse(StatusCode::BAD_REQUEST, "bad_project", t!("speech-corpus-unknown", corpus = c.to_string()));
     }
     let named = body.get("name").and_then(Value::as_str).is_some_and(|n| !n.trim().is_empty());
@@ -176,7 +176,12 @@ pub async fn create(State(st): State<AppState>, Json(body): Json<Value>) -> Resp
         .unwrap_or_default();
     let res = joined(tokio::task::spawn_blocking(crate::app::carry(move || -> Result<(String, Value), String> {
         let narrator = t!("speech-narrator");
-        let mut project = if corpus.is_some() {
+        let acting = corpus.as_deref().filter(|id| *id != "ru_hard");
+        let mut project = if let Some(id) = acting {
+            let name = if named { name.as_str() } else { id };
+            crate::speech::corpus::acting_project(id, name, &narrator)
+                .ok_or_else(|| t!("speech-corpus-unknown", corpus = id.to_string()))?
+        } else if corpus.is_some() {
             crate::speech::corpus::project(&if named { name } else { t!("speech-corpus-name") }, &narrator)
         } else if !files.is_empty() {
             sp::from_files_split(&name, &files, &narrator, &split)
@@ -227,7 +232,8 @@ pub async fn create(State(st): State<AppState>, Json(body): Json<Value>) -> Resp
             project.settings.loudness = l;
         }
         // an engine that speaks only a library voice gets one, as the window offers it, so voicing does not fail for it
-        if project.settings.voice.is_none() {
+        // Acting fixtures never auto-select a private library recording. Explicit user choices still apply.
+        if acting.is_none() && project.settings.voice.is_none() {
             if let Some(m) = crate::engines::get(&project.settings.engine).filter(|m| m.needs_voice && m.presets.is_empty()) {
                 // under «auto» the voice is of the language the project's text is read in, not the library's first by name
                 let text: String = project.blocks().map(|b| b.text.as_str()).take(20).collect::<Vec<_>>().join(" ");
@@ -2710,6 +2716,55 @@ mod route_tests {
         let status = response.status();
         let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         (status, serde_json::from_slice(&bytes).unwrap())
+    }
+
+    #[tokio::test]
+    async fn project_create_uses_only_registered_corpus_text_and_keeps_ru_hard() {
+        let root = tempfile::tempdir().unwrap();
+        let app = crate::build_router(crate::AppState::new(root.path()));
+        for (id, lang, count, first) in [
+            ("ru_hard", "ru", crate::speech::corpus::phrases().len(), crate::speech::corpus::phrases()[0].text),
+            ("ru_acting", "ru", 24, "Я же сказал, что вернусь."),
+            ("zh_acting", "zh", 18, "我明天回来。"),
+        ] {
+            let body = json!({"name": "Catalog test", "corpus": id, "text": "never read this", "key": id});
+            let (status, response) = send(&app, request("POST", "/projects", body.clone())).await;
+            assert_eq!(status, StatusCode::OK, "{response}");
+            let pid = response["project_id"].as_str().unwrap();
+            let p = &response["project"];
+            assert_eq!(p["name"], "Catalog test");
+            assert_eq!(p["settings"]["lang"], lang);
+            assert_eq!(p["settings"]["qc"]["asr_check"], true);
+            assert_eq!(p["settings"]["normalize"], true);
+            assert_eq!(p["settings"]["auto_stress"], lang == "ru");
+            let texts = blocks(p);
+            assert_eq!(texts.len(), count);
+            assert_eq!(texts[0].1, first);
+            let raw = p.to_string();
+            assert!(!raw.contains("never read this"));
+            if id != "ru_hard" {
+                assert!(p["settings"]["voice"].is_null());
+                for secret in ["Кто это обещал?", "Уточняет, кто дал обещание", "alignment_checks", "reference_checks", "negative_tests", "RU01", "ZH01", "谁回来？", ".wav"] {
+                    assert!(!raw.contains(secret), "{secret}");
+                }
+            } else {
+                assert_eq!(texts.iter().map(|r| r.1.as_str()).collect::<Vec<_>>(),
+                    crate::speech::corpus::phrases().iter().map(|r| r.text).collect::<Vec<_>>());
+            }
+            let (status, reopened) = send(&app, request("GET", &format!("/projects/{pid}"), Value::Null)).await;
+            assert_eq!(status, StatusCode::OK, "{reopened}");
+            assert_eq!(blocks(&reopened), texts);
+            let (status, cached) = send(&app, request("POST", "/projects", body)).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(cached["project_id"], pid);
+            assert_eq!(cached["existing"], true);
+        }
+        for id in ["unknown_acting", "RU_ACTING", " ru_acting", "../ru_acting", "speech-studio-ru-acting.json"] {
+            // Even an existing key cannot bypass the corpus gate.
+            let (status, body) = send(&app, request("POST", "/projects", json!({"corpus": id, "key": "ru_hard"}))).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{id}: {body}");
+            assert_eq!(body["error"], "bad_project");
+        }
     }
 
     /// A project as the window saved it: a name, settings, a cast, characters and a block whose take is on disk.

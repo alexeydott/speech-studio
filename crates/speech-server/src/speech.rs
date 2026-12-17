@@ -5,7 +5,7 @@ mod bench;
 mod book_import;
 pub(crate) mod book_operations;
 mod book_rebuild;
-mod corpus;
+pub(crate) mod corpus;
 mod creation;
 mod director;
 mod director_api;

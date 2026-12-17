@@ -43,6 +43,108 @@ pub fn project(name: &str, narrator: &str) -> crate::speech::project::SpeechProj
     p
 }
 
+// The registry is the public catalogue, but its filenames are logical keys, not filesystem paths.
+const ACTING_REGISTRY: &str = include_str!("../../data/acting/speech-studio-acting-corpora.json");
+const ACTING_RU: &str = include_str!("../../data/acting/speech-studio-ru-acting.json");
+const ACTING_ZH: &str = include_str!("../../data/acting/speech-studio-zh-acting.json");
+
+#[derive(serde::Deserialize)]
+struct Registry {
+    schema: u32,
+    spec_revision: String,
+    corpora: Vec<Entry>,
+}
+
+#[derive(serde::Deserialize)]
+struct Entry {
+    id: String,
+    lang: String,
+    profile: String,
+    file: String,
+}
+
+/// Only the spoken text is read from each row. Prompts, contrast answers, scenes and annotations
+/// are intentionally not mapped into projects (nor any path, reference or voice fields).
+#[derive(serde::Deserialize)]
+struct Case {
+    id: String,
+    text: String,
+}
+
+#[derive(serde::Deserialize)]
+struct Pilot {
+    schema: u32,
+    spec_revision: String,
+    corpus: String,
+    lang: String,
+    profile: String,
+    cases: Vec<Case>,
+}
+
+fn load_acting(json: &str) -> Option<Vec<Pilot>> {
+    let registry: Registry = serde_json::from_str(json).ok()?;
+    if registry.schema != 1 || registry.spec_revision != "1.4" || registry.corpora.is_empty() {
+        return None;
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut pilots = Vec::new();
+    for entry in registry.corpora {
+        let fixture = match (entry.id.as_str(), entry.lang.as_str(), entry.file.as_str()) {
+            ("ru_acting", "ru", "speech-studio-ru-acting.json") => ACTING_RU,
+            ("zh_acting", "zh", "speech-studio-zh-acting.json") => ACTING_ZH,
+            _ => return None,
+        };
+        if !seen.insert(entry.id.clone()) {
+            return None;
+        }
+        let pilot: Pilot = serde_json::from_str(fixture).ok()?;
+        if pilot.schema != registry.schema
+            || pilot.spec_revision != registry.spec_revision
+            || pilot.corpus != entry.id
+            || pilot.lang != entry.lang
+            || pilot.profile != entry.profile
+            || pilot.profile.trim().is_empty()
+            || pilot.cases.is_empty()
+        {
+            return None;
+        }
+        let mut cases = std::collections::HashSet::new();
+        if pilot.cases.iter().any(|r| r.id.trim().is_empty() || r.text.trim().is_empty() || !cases.insert(&r.id)) {
+            return None;
+        }
+        pilots.push(pilot);
+    }
+    Some(pilots)
+}
+
+fn acting() -> &'static [Pilot] {
+    static PILOTS: std::sync::OnceLock<Vec<Pilot>> = std::sync::OnceLock::new();
+    PILOTS.get_or_init(|| load_acting(ACTING_REGISTRY).unwrap_or_else(|| {
+        eprintln!("invalid embedded acting corpus registry; acting corpora disabled");
+        Vec::new()
+    }))
+}
+
+pub(crate) fn ids() -> Vec<&'static str> {
+    std::iter::once("ru_hard").chain(acting().iter().map(|p| p.corpus.as_str())).collect()
+}
+
+pub(super) fn acting_project(id: &str, name: &str, narrator: &str) -> Option<crate::speech::project::SpeechProject> {
+    let pilot = acting().iter().find(|p| p.corpus == id)?;
+    let mut p = crate::speech::project::from_text(name, "", narrator);
+    p.chapters[0].blocks = pilot.cases.iter().map(|case| crate::speech::project::Block {
+        id: crate::speech::project::new_id(),
+        speaker: narrator.to_string(),
+        text: case.text.clone(),
+        ..Default::default()
+    }).collect();
+    p.settings.lang = pilot.lang.clone();
+    p.settings.normalize = true;
+    p.settings.auto_stress = pilot.lang == "ru";
+    p.settings.qc.asr_check = true;
+    Some(p)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -64,6 +166,24 @@ mod tests {
             assert!(KINDS.contains(&p.kind), "{}: kind {}", p.text, p.kind);
             assert!(!p.text.trim().is_empty() && !p.read.trim().is_empty(), "{}: no reading", p.text);
         }
+    }
+
+    #[test]
+    fn acting_catalog_checks_the_embedded_registry_before_publishing_entries() {
+        assert_eq!(ids(), ["ru_hard", "ru_acting", "zh_acting"]);
+        let mut raw: serde_json::Value = serde_json::from_str(ACTING_REGISTRY).unwrap();
+        let original = raw.clone();
+        raw["corpora"][0]["file"] = serde_json::json!("../speech-studio-ru-acting.json");
+        assert!(load_acting(&raw.to_string()).is_none());
+        raw = original.clone();
+        raw["corpora"][0]["profile"] = serde_json::json!("unknown");
+        assert!(load_acting(&raw.to_string()).is_none());
+        raw = original.clone();
+        raw["corpora"][1] = original["corpora"][0].clone();
+        assert!(load_acting(&raw.to_string()).is_none());
+        raw = original;
+        raw["schema"] = serde_json::json!(2);
+        assert!(load_acting(&raw.to_string()).is_none());
     }
 
     /// SPEECH_STUDIO_ROOT: a studio root with RUAccent and onnxruntime.
