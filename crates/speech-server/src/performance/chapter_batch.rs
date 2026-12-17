@@ -1,6 +1,5 @@
-//! Selected, resumable review of accepted chapter bindings. A batch is not a
-//! partially authorized series of render jobs: it can authorize only its next
-//! reviewed K7 ticket, then the caller must review the new durable revision.
+//! Read-only projection for selected, resumable chapter auditions. The runtime
+//! supervisor owns authorization and revalidates every explicitly granted row.
 use super::{
     project::{Block, SpeechProject, Take},
     scene_persistence, storage,
@@ -67,7 +66,6 @@ pub(crate) struct Batch {
     pub revision: u64,
     pub chapter_id: String,
     pub rows: Vec<Entry>,
-    review_key: String,
     scope_key: String,
     recipes: BTreeMap<String, String>,
 }
@@ -77,12 +75,6 @@ pub(crate) struct Batch {
 pub(crate) struct Goal<'a> {
     pub plan: &'a PerformancePlan,
     pub binding: &'a BlockBinding,
-    pub cost: u32,
-}
-pub(crate) struct Next<'a> {
-    pub block_id: &'a str,
-    pub plan_id: &'a str,
-    pub losses: &'a [String],
     pub cost: u32,
 }
 impl Batch {
@@ -96,7 +88,6 @@ impl Batch {
             revision,
             chapter_id: "chapter".into(),
             rows,
-            review_key: String::new(),
             scope_key: "scope".into(),
             recipes,
         }
@@ -106,41 +97,6 @@ impl Batch {
     }
     pub(crate) fn recipe(&self, block: &str) -> Option<&str> {
         self.recipes.get(block).map(String::as_str)
-    }
-    /// Call with a newly reviewed batch from the same input. A match grants at
-    /// most the next Ready row, not permission to skip ahead. Debit/dispatch
-    /// through the existing K7 quota and one-use ticket owned by the caller.
-    pub(crate) fn authorize<'a>(
-        &'a self,
-        fresh: &Batch,
-        block: &str,
-        losses: &[String],
-    ) -> Result<Next<'a>, Status> {
-        if self != fresh {
-            return Err(Status::Stale);
-        }
-        let entry = self
-            .rows
-            .iter()
-            .find(|r| matches!(r.outcome, State::Ready { .. }))
-            .ok_or(Status::Inapplicable)?;
-        let State::Ready {
-            plan_id,
-            losses: expected,
-            cost,
-        } = &entry.outcome
-        else {
-            unreachable!()
-        };
-        if entry.block_id != block || expected.as_slice() != losses {
-            return Err(Status::Inapplicable);
-        }
-        Ok(Next {
-            block_id: &entry.block_id,
-            plan_id,
-            losses: expected,
-            cost: *cost,
-        })
     }
 }
 
@@ -261,7 +217,6 @@ fn prepared<'a>(
         .collect();
     let mut after = resume.is_none();
     let mut entries = Vec::new();
-    let mut evidence = Vec::new();
     let mut recipes = BTreeMap::new();
     for line in input.lines {
         if resume == Some(line.id) {
@@ -318,7 +273,6 @@ fn prepared<'a>(
             {
                 return Err(Status::Stale);
             }
-            evidence.push(hash(&(binding, g.plan, g.cost))?);
             let mut recipe = g.plan.clone();
             recipe.snapshot.revision = 0;
             recipe.id.clear();
@@ -367,7 +321,6 @@ fn prepared<'a>(
     }
     // Include accepted source, text/reading/language, states, ordered hidden
     // inputs, tempo and previous-neighbor changes in the bound review.
-    let review_key = hash(&(input, &selected, resume, evidence, &entries))?;
     let scope_key = hash(&(
         input.project,
         input.id,
@@ -380,7 +333,6 @@ fn prepared<'a>(
         revision: input.revision,
         chapter_id: input.id.into(),
         rows: entries,
-        review_key,
         scope_key,
         recipes,
     })
@@ -554,26 +506,19 @@ mod tests {
         let reopened = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
         let fresh = run(&reopened, &plan, 7, &want, Some("b3"), |_| None).unwrap();
         assert_eq!(batch, fresh);
-        let next = batch.authorize(&fresh, "b3", &plan.losses).unwrap();
         assert_eq!(
-            (next.block_id, next.plan_id, next.cost),
-            ("b3", "prepared", 1)
+            fresh.rows[1].outcome,
+            State::Ready {
+                plan_id: "prepared".into(),
+                losses: plan.losses.clone(),
+                cost: 1
+            }
         );
-        assert_eq!(next.losses, plan.losses);
-        assert!(matches!(
-            batch.authorize(&fresh, "b4", &plan.losses),
-            Err(Status::Inapplicable)
-        ));
-        assert!(matches!(
-            batch.authorize(&fresh, "b3", &ids(&["unexpected"])),
-            Err(Status::Inapplicable)
-        ));
+        assert!(fresh.recipe("b3").is_some());
+        assert!(fresh.recipe("b4").is_none());
         p.chapters[0].blocks[1].text = "Changed context".into();
-        let fresh = run(&p, &plan, 7, &want, Some("b3"), |_| None).unwrap();
-        assert!(matches!(
-            batch.authorize(&fresh, "b3", &plan.losses),
-            Err(Status::Stale)
-        ));
+        let changed = run(&p, &plan, 7, &want, Some("b3"), |_| None).unwrap();
+        assert_ne!(batch.scope_key(), changed.scope_key());
         assert!(run(&p, &plan, 7, &want, Some("b4"), |_| None).is_err());
         assert!(run(&p, &plan, 7, &ids(&["b7"]), None, |_| None).is_err());
     }
