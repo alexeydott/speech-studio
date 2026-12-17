@@ -1833,7 +1833,7 @@ mod author_review_budget_tests {
     #[test]
     fn legitimate_large_literal_refuses_diagnostic_without_expanding_narration() {
         let entry = crate::text::pron_dict::Entry {
-            kind: "word".into(), find: "Слово".into(), say: "а".repeat(100), ..Default::default()
+            id: "review-budget-fixture".into(), kind: "word".into(), find: "Слово".into(), say: "а".repeat(100), ..Default::default()
         };
         let scope = crate::text::pron_dict::Scope { lang:"ru", voice:None, engine:"qwen3-tts" };
         let text = "Слово ".repeat(220);
