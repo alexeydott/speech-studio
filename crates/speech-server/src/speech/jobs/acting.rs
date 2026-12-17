@@ -1240,10 +1240,19 @@ fn execute_session(
         &mut run,
         &mut check,
     )?;
-    let safe = !take.fit_over
-        && take.flawed.is_empty()
-        && take.qc.as_ref().is_some_and(|q| q.ok() && q.text_checked);
-    if !safe {
+    let qc = take.qc.as_ref();
+    let qc_ok = qc.is_some_and(|q| q.ok());
+    let text_checked = qc.is_some_and(|q| q.text_checked);
+    if take.fit_over || !take.flawed.is_empty() || !qc_ok || !text_checked {
+        // Only bounded categories: no reading, transcript, filename or reference IDs.
+        tracing::warn!(
+            stage = "private_audition_eligibility",
+            fit_over = take.fit_over,
+            render_flawed = !take.flawed.is_empty(),
+            qc_ok,
+            text_checked,
+            "acting candidate rejected"
+        );
         return Err(fail(Status::Inapplicable, Reason::FailedQc));
     }
     let mut bytes = Vec::new();
@@ -1328,11 +1337,17 @@ fn render_arm(
     take.bytes = std::fs::metadata(&tmp).map_err(|e| e.to_string())?.len();
     let (now, rev) = storage::load_with_revision(&p.workspace, pid)?;
     d.verify(p, pid, bid, &now, rev)?;
-    let mut checked = check(project, b, &take, &tmp, None)?;
+    let mut checked = check(project, b, &take, &tmp, None).inspect_err(|_| {
+        if arm.line.is_some() {
+            tracing::warn!(stage = "line_dry_check", "acting candidate rejected");
+        }
+    })?;
     let mut timing = None;
     if let Some(line) = &arm.line {
         let original = samples.len();
-        let mut measurements = line.render(&mut samples, &checked)?;
+        let mut measurements = line.render(&mut samples, &checked).inspect_err(|_| {
+            tracing::warn!(stage = "line_pause_edit", "acting candidate rejected");
+        })?;
         if samples.len() != original {
             let (now, rev) = storage::load_with_revision(&p.workspace, pid)?;
             d.verify(p, pid, bid, &now, rev)?;
@@ -1356,7 +1371,9 @@ fn render_arm(
             let (now, rev) = storage::load_with_revision(&p.workspace, pid)?;
             d.verify(p, pid, bid, &now, rev)?;
             let reviewed = line.checked_pause(&take, &final_wav, &measurements, &checked)?;
-            checked = check(project, b, &take, &final_wav, Some(&reviewed))?;
+            checked = check(project, b, &take, &final_wav, Some(&reviewed)).inspect_err(|_| {
+                tracing::warn!(stage = "line_edited_check", "acting candidate rejected");
+            })?;
             reviewed.verify_output(&take, &final_wav)?;
             let (now, rev) = storage::load_with_revision(&p.workspace, pid)?;
             d.verify(p, pid, bid, &now, rev)?;
@@ -1371,7 +1388,10 @@ fn render_arm(
             / f64::from(SR);
         take.tidy = Some(kept);
         take.tidy_pauses = Some(kept);
-        line.final_check(take.duration, &checked, &mut measurements)?;
+        line.final_check(take.duration, &checked, &mut measurements)
+            .inspect_err(|_| {
+                tracing::warn!(stage = "line_pause_verification", "acting candidate rejected");
+            })?;
         timing = Some(serde_json::to_string(&measurements).map_err(|_| unsupported())?);
     }
 

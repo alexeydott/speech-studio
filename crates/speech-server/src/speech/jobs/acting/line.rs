@@ -23,6 +23,11 @@ const PAUSE_LIMIT_MS: u32 = 2000;
 const TOTAL_LIMIT_MS: u32 = 4000;
 const ASR_TOLERANCE_MS: f64 = 100.;
 
+fn gap_matches_target(actual_ms: f64, target_ms: u32) -> bool {
+    // Seconds-to-ms conversion must not reject an exact boundary on roundoff.
+    (actual_ms - f64::from(target_ms)).abs() <= ASR_TOLERANCE_MS + 1e-9
+}
+
 /// Ephemeral proof for the exact, newly staged output of an already verified line.
 /// It is never persisted on a Take and is not accepted from a request or archive.
 pub(super) struct CheckedPause<'a> {
@@ -89,7 +94,7 @@ impl<'a> CheckedPause<'a> {
             // silence somewhere else (or even an overshoot here) is still a defect.
             let tolerance_s = ASR_TOLERANCE_MS / 1000.;
             let sr = f64::from(SR);
-            if (actual_ms - f64::from(m.target_ms)).abs() <= ASR_TOLERANCE_MS
+            if gap_matches_target(actual_ms, m.target_ms)
                 && a <= start as f64 / sr + tolerance_s
                 && b >= end as f64 / sr - tolerance_s
             {
@@ -480,8 +485,11 @@ impl Line {
             let [a, b] = result
                 .gap(g.after)
                 .map_err(|s| fail(s, Reason::AmbiguousRange))?;
-            m.final_ms = Some(((b - a) * 1000.).round() as u32);
-            if (b - a) * 1000. + ASR_TOLERANCE_MS < f64::from(g.ms) {
+            let actual_ms = (b - a) * 1000.;
+            m.final_ms = Some(actual_ms.round() as u32);
+            // Never shorten the character's output. If its natural pause is
+            // too long, stop rather than certify a cadence we didn't match.
+            if !gap_matches_target(actual_ms, g.ms) {
                 return Err(fail(Status::Inapplicable, Reason::FailedQc));
             }
         }
@@ -517,6 +525,16 @@ mod tests {
         let words = vec![("one".into(), 0., 0.25), ("two".into(), 0.5, 0.8)];
         (projection, samples, words)
     }
+    #[test]
+    fn timing_tolerance_is_symmetric() {
+        for actual_ms in [200., 300., 400.] {
+            assert!(gap_matches_target(actual_ms, 300));
+        }
+        for actual_ms in [199., 401., f64::NAN] {
+            assert!(!gap_matches_target(actual_ms, 300));
+        }
+    }
+
     #[test]
     fn adds_residual_once_and_keeps_original_samples() {
         let (p, mut audio, words) = fixture();

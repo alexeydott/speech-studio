@@ -1040,6 +1040,23 @@ fn line_fixture_with_similarity(
 
 #[test]
 fn reviewed_line_uses_character_voice_and_publishes_measured_timing() {
+    reviewed_line_timing(1. / 3., 0.5, true);
+}
+
+#[test]
+fn reviewed_line_rejects_already_oversized_pause_without_publishing() {
+    // Character synthesis already left a 500 ms gap at a 300 ms target.
+    // Generic word and acoustic QC can pass, but don't claim timing matched.
+    reviewed_line_timing(0.7, 0.7, false);
+}
+
+#[test]
+fn reviewed_line_keeps_a_natural_pause_within_timing_tolerance() {
+    // An acceptable natural pause should not be shortened or re-rendered.
+    reviewed_line_timing(0.575, 0.575, true);
+}
+
+fn reviewed_line_timing(dry_start: f64, final_start: f64, expect_pass: bool) {
     use std::sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
@@ -1085,7 +1102,8 @@ fn reviewed_line_uses_character_voice_and_publishes_measured_timing() {
             let mut synth = backend(req)?;
             assert_eq!(req.ref_text, Some("Original words"));
             synth.samples = vec![0.2; 3 * SR as usize];
-            synth.samples[SR as usize / 5..SR as usize / 3].fill(0.);
+            synth.samples[SR as usize / 5..(dry_start * f64::from(SR)).round() as usize]
+                .fill(0.);
             Ok(synth)
         },
         |_, _, _, _, _| {
@@ -1101,7 +1119,7 @@ fn reviewed_line_uses_character_voice_and_publishes_measured_timing() {
                         let start = if i == 0 {
                             0.
                         } else {
-                            (i as f64 - 1.) * 0.35 + if shift { 0.5 } else { 1. / 3. }
+                            (i as f64 - 1.) * 0.35 + if shift { final_start } else { dry_start }
                         };
                         (w.clone(), start, start + 0.2)
                     })
@@ -1109,10 +1127,17 @@ fn reviewed_line_uses_character_voice_and_publishes_measured_timing() {
                 ..Default::default()
             })
         },
-    )
-    .unwrap();
-    assert_eq!(checks, 2);
-    assert_eq!(outcome["first"], true);
+    );
+    assert_eq!(checks, if dry_start == final_start { 1 } else { 2 });
+    if !expect_pass {
+        assert!(outcome.unwrap_err().contains("failed_qc"));
+        let p = s.load();
+        let b = block(&p, "b17").unwrap();
+        assert!(b.takes.is_empty() && b.active.is_none() && b.approved_take.is_none());
+        assert_eq!(crate::app::revision(&s.pid), rev);
+        return;
+    }
+    assert_eq!(outcome.unwrap()["first"], true);
     let p = s.load();
     let plan = ctx::frozen(&p, "b17", 1).unwrap();
     assert_eq!(plan.route, Route::TtsLine);
