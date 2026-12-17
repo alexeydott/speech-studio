@@ -69,6 +69,9 @@ impl Editor {
         self.closed.store(true, Ordering::Release);
         let _guard = self.lifecycle.lock().unwrap_or_else(|p| p.into_inner());
         self.capture.close_owner(self.nonce);
+        if let Ok(mut line) = self.line.lock() {
+            *line = line::Workspace::default()
+        }
         if let Ok(mut d) = self.draft.try_lock() {
             *d = None
         }
@@ -564,11 +567,11 @@ async fn command(
     h: HeaderMap,
     Json(v): Json<Value>,
 ) -> Result<Response, Error> {
-    let e = rt.sessions.get(&h, &pid, false)?;
-    let (s, id) = scope(&e, pid, &v)?;
-    if op.starts_with("line/") && !e.line_enabled {
+    if op.starts_with("line/") && !rt.sessions.supports_line() {
         return Err(Error::Missing);
     }
+    let e = rt.sessions.get(&h, &pid, false)?;
+    let (s, id) = scope(&e, pid, &v)?;
     if !e.line_enabled && v.get("target_block").is_some() {
         return Err(Error::Invalid);
     }

@@ -82,6 +82,9 @@ fn cleanup(pending: Vec<Arc<Editor>>) {
 
 pub(super) struct Sessions(Arc<Table>, Tombstones, Capture, bool);
 impl Sessions {
+    pub fn supports_line(&self) -> bool {
+        self.3
+    }
     pub fn new(capture: Capture, line_enabled: bool) -> Self {
         let leases = Arc::new(Table::default());
         let weak = Arc::downgrade(&leases);

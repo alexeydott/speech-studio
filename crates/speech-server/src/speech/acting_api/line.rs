@@ -196,6 +196,7 @@ fn clip(wav: &[u8], a: &AudioSlice, from: u32, to: u32) -> Result<Vec<u8>, Error
     ))
 }
 struct Review {
+    current: Arc<AtomicBool>,
     id: String,
     rev: u64,
     src: Source,
@@ -213,6 +214,13 @@ struct Anchor {
     audio_frame: u32,
 }
 
+// A queued renderer can retain an Arc to an earlier Prepared even after a
+// correction. Invalidate its witness before publishing the replacement ID.
+impl Drop for Review {
+    fn drop(&mut self) {
+        self.current.store(false, Ordering::Release)
+    }
+}
 impl Review {
     fn check(&self, s: &Scope, v: &Value) -> Result<(), Error> {
         if self.rev != s.expected_revision
@@ -393,6 +401,7 @@ pub(super) async fn analyze(
             return Err("acting_asr_failed".into());
         }
         let review = Review {
+            current: Arc::new(AtomicBool::new(true)),
             id: sid(),
             rev: s.expected_revision,
             src,
@@ -495,6 +504,8 @@ fn recheck(r: &mut Review, s: &Scope, v: &Value) -> Result<Value, Error> {
             }
         }
     }
+    r.current.store(false, Ordering::Release);
+    r.current = Arc::new(AtomicBool::new(true));
     r.anchors = anchors;
     r.id = sid();
     r.view(s)
@@ -662,12 +673,13 @@ pub(super) fn dispatch(
     }
     // This callback is also run under the writer. Never recurse into load_retained.
     let author = s.pid.clone();
+    let current = r.current.clone();
     let proof = engine::LineProof {
         evidence: Arc::new(evidence),
         audio: Arc::new(move |paths, pid, actual| {
             use std::io::Read;
             let stale = || "performance: stale line source".to_owned();
-            if author != pid || *actual != sample {
+            if !current.load(Ordering::Acquire) || author != pid || *actual != sample {
                 return Err(stale());
             }
             let path =
@@ -682,6 +694,9 @@ pub(super) fn dispatch(
                 return Err(stale());
             }
             storage::check_wav(actual, &bytes).map_err(|_| stale())?;
+            if !current.load(Ordering::Acquire) {
+                return Err(stale());
+            }
             Ok(actual.audio.clone())
         }),
     };
@@ -831,6 +846,7 @@ mod tests {
             .unwrap();
         let id = sample.id.clone();
         let review = Review {
+            current: Arc::new(AtomicBool::new(true)),
             id: sid(),
             rev,
             src,
@@ -848,6 +864,7 @@ mod tests {
         assert_eq!(view["issues"], json!([]));
         assert_eq!(view["timings"][0]["from"], 1760);
         let mut body = json!({"block":bid,"review":review.id,"language":true,"pronunciation":true,"confirmed":true});
+        let authority = review.current.clone();
         editor.line.lock().unwrap().review = Some(review);
         let pcm = listen(
             &st,
@@ -869,6 +886,7 @@ mod tests {
         assert!(dispatch(&st, &editor, &s, "line/recheck", &correction).is_err());
         correction["timings"][0]["to"] = json!(4800);
         let next = dispatch(&st, &editor, &s, "line/recheck", &correction).unwrap();
+        assert!(!authority.load(Ordering::Acquire));
         assert!(dispatch(&st, &editor, &s, "line/retain", &body).is_err());
         body["review"] = next["id"].clone();
         body["pronunciation"] = json!(false);
