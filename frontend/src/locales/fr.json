@@ -23,6 +23,17 @@
     "listenOnly": "Écoute seule. La prise active ne change pas.",
     "reviewBook": "Comparer la prise dirigée au livre"
   },
+  "actingErrors": {
+    "acting_asr_unavailable": "La reconnaissance locale est indisponible. Vérifiez le modèle et la langue parlée.",
+    "acting_asr_failed": "La reconnaissance vocale locale a échoué.",
+    "acting_vad_unavailable": "La détection vocale locale est indisponible. Vérifiez Silero VAD et l’environnement transcribe.cpp choisi.",
+    "acting_vad_failed": "La détection locale d’activité vocale a échoué.",
+    "acting_qc_failed": "L’essai n’a pas passé les contrôles qualité.",
+    "acting_qc_normalization_failed": "Impossible de normaliser le son pour le contrôle qualité.",
+    "acting_voice_check_failed": "La vérification de l’identité vocale a échoué.",
+    "acting_alignment_failed": "Impossible d’aligner la parole de façon fiable.",
+    "acting_store_failed": "Impossible d’enregistrer l’essai. La prise active n’a pas été remplacée."
+  },
   "actingScenes": {
     "suggest": "Suggérer une action de jeu",
     "noSuggestion": "Aucune suggestion étayée pour cette réplique.",
