@@ -178,6 +178,11 @@ pub(super) struct Workspace {
 // Held by the blocking preflight and then the queued closure. A cancelled
 // request or a dropped queued job releases the permit without another callback.
 impl Workspace {
+    pub(super) fn affects(&self, block: &str) -> bool {
+        self.draft.as_ref().is_some_and(|(b, _)| b == block)
+            || self.review.as_ref().is_some_and(|r| r.src.block == block)
+    }
+
     fn admit(&mut self) -> Result<Arc<()>, Error> {
         if self.analysis.upgrade().is_some() {
             return Err(Error::Busy);

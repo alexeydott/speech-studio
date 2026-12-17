@@ -29,6 +29,7 @@ mod batch;
 mod batch_route;
 mod line;
 mod plans;
+mod reading;
 mod reattest;
 mod render;
 mod session;
@@ -52,6 +53,7 @@ struct Editor {
     scope_key: Uuid,
     replay: Replay,
     plans: Mutex<plans::Plans>,
+    reading: Mutex<reading::Slot>,
     batch: Mutex<batch_route::Slot>,
     ticket: Mutex<Option<render::Ticket>>,
     restored_proof: Mutex<Option<reattest::Proof>>,
@@ -89,6 +91,9 @@ impl Editor {
         if let Ok(mut line) = self.line.lock() {
             *line = line::Workspace::default()
         }
+        if let Ok(mut reading) = self.reading.lock() {
+            *reading = reading::Slot::default();
+        }
         if let Ok(mut d) = self.draft.try_lock() {
             *d = None
         }
@@ -115,6 +120,7 @@ impl Editor {
             lifecycle: Mutex::new(()),
             replay: Replay::default(),
             plans: Mutex::default(),
+            reading: Mutex::default(),
             batch: Mutex::default(),
             ticket: Mutex::default(),
             restored_proof: Mutex::default(),
@@ -362,6 +368,9 @@ fn editor_view(st: &AppState, pid: &str, e: &Editor) -> Result<Json<Value>, Erro
         if let Some(r) = binding {
             row["binding"] = json!(r)
         }
+        if reading::available(&p, b) {
+            row["readingEnabled"] = json!(true);
+        }
         if let Some(style) = role.and_then(|c| c.default_style_rev.as_ref()) {
             row["characterStyle"] = json!(style)
         }
@@ -595,6 +604,10 @@ fn envelope<'a>(op: &'a str, v: &Value) -> Result<Option<&'a str>, Error> {
         "record/pulse" => &["session"],
         "record/stop" => &["session", "target_block"],
         "line/reading" => &["block", "profile"],
+        "reading/view" => &["block"],
+        "reading/preview" => &["block", "text", "profile", "translation_confirmed", "annotation_only", "segments"],
+        "reading/apply" => &["block", "plan_id", "confirmed"],
+        "reading/undo" => &["block", "undo_id", "confirmed"],
         "line/analyze" | "line/reopen" => &["block", "profile", "sample_id"],
         "line/result" => &["block", "review"],
         "line/listen" => &["block", "review", "from", "to"],
@@ -757,7 +770,7 @@ async fn command(
         let bytes = blocking(move || line::listen(&st, &e, &s, &v)).await?;
         return Ok(([("content-type", "audio/wav")], bytes).into_response());
     }
-    if matches!(op.as_str(), "line/reading" | "line/result" | "agent/list") {
+    if matches!(op.as_str(), "line/reading" | "line/result" | "agent/list" | "reading/view" | "reading/preview") {
         let result = blocking(move || dispatch(&st, &rt, &e, &s, &op, &v, &h)).await?;
         return Ok(Json(result).into_response());
     }
@@ -896,6 +909,7 @@ fn dispatch(
     let _guard = e.live()?;
     Ok(match op {
         o if o.starts_with("line/") => line::dispatch(st, e, s, o, v)?,
+        o if o.starts_with("reading/") => reading::dispatch(st, e, s, o, v, &p)?,
         "plan" => plans::plan(st, e, s, v)?,
         "batch/preview" => batch_route::preview(st, e, s, v)?,
         "agent/list" | "agent/respond" => agent::person(st, e, s, op, v)?,

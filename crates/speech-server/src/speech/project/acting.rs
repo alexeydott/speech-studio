@@ -253,6 +253,12 @@ pub(super) fn compatible_indexed<'p>(
         let past = &plan.snapshot;
         let l = indexed_binding(p, left, index)?;
         let r = indexed_binding(p, right, index)?;
+        let review_only = crate::speech::acting::language::review_only;
+        if l.language_plan.as_ref().is_some_and(review_only)
+            || r.language_plan.as_ref().is_some_and(review_only)
+        {
+            return Some(false);
+        }
         let text = p.reading_text(&past.reading.selected).ok()?;
         let (from, profile) = boundary(&past.language_plan, text.chars().count() as u32, true)?;
         let (to, next) = boundary(r.language_plan.as_ref()?, 0, false)?;

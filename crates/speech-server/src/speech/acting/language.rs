@@ -7,7 +7,7 @@ use crate::{
     speech::project::{Block, SpeechProject},
 };
 
-fn primary(tag: &str) -> Option<&str> {
+pub(in crate::speech) fn primary(tag: &str) -> Option<&str> {
     let mut parts = tag.split('-');
     let root = parts.next()?;
     ((2..=8).contains(&root.len())
@@ -20,7 +20,7 @@ fn primary(tag: &str) -> Option<&str> {
     .then_some(root)
 }
 
-fn language(tag: &str, source: LanguageSource) -> Language {
+pub(in crate::speech) fn language(tag: &str, source: LanguageSource) -> Language {
     Language {
         selected: tag.into(),
         effective: tag.into(),
@@ -351,7 +351,7 @@ mod tests {
     }
 }
 
-fn line_profile(id: &str) -> Option<ReadingProfile> {
+pub(in crate::speech) fn line_profile(id: &str) -> Option<ReadingProfile> {
     let (id, corpus_rule, alignment_unit, metric_unit, pronunciation) = match id {
         "ru@1" => ("ru", "ru-pilot-1", "word", "word", ["stress", "yo"]),
         "zh@1" => (
@@ -374,7 +374,7 @@ fn line_profile(id: &str) -> Option<ReadingProfile> {
     })
 }
 
-fn declared_line_language(id: &str, tag: &str) -> bool {
+pub(in crate::speech) fn declared_line_language(id: &str, tag: &str) -> bool {
     match id {
         "ru" => ["ru", "ru-RU"]
             .iter()
@@ -387,7 +387,7 @@ fn declared_line_language(id: &str, tag: &str) -> bool {
     }
 }
 
-fn checked_line_script(id: &str, text: &str) -> bool {
+pub(in crate::speech) fn checked_line_script(id: &str, text: &str) -> bool {
     use regex::Regex;
     use std::sync::LazyLock;
     static NON_HAN_LETTER: LazyLock<Regex> =
@@ -402,6 +402,13 @@ fn checked_line_script(id: &str, text: &str) -> bool {
             "zh" => !NON_HAN_LETTER.is_match(&visible),
             _ => false,
         }
+}
+
+pub(in crate::speech) fn review_only(plan: &LanguagePlan) -> bool {
+    plan.speech_lang.source == LanguageSource::Block
+        && plan.speech_lang.engine_code.is_none()
+        && matches!(plan.profile.id.as_str(), "ru" | "zh")
+        && plan.profile.version == "1"
 }
 
 // A managed Inherit Apply may store the default reading and the same ordinary
@@ -442,6 +449,9 @@ pub(crate) fn resolve_line(
     sample_lang: Option<&str>,
     profile_id: &str,
 ) -> Result<LanguagePlan, String> {
+    if binding.language_plan.as_ref().is_some_and(review_only) {
+        return Err("reading_annotation_only".into());
+    }
     let profile = line_profile(profile_id).ok_or("missing_profile")?;
     let bootstrap = line_bootstrap_allowed(project, block, binding);
     let mut plan = if bootstrap {

@@ -617,6 +617,32 @@ fn project_reading(
     Ok(projection)
 }
 
+/// Model-free editor preflight. The runtime later derives its own U/E for
+/// the same immutable S; preview never invokes the optional stress model.
+pub(in crate::speech) fn author_projection(
+    p: &SpeechPaths,
+    project: &SpeechProject,
+    block: &Block,
+    text: &str,
+    lang: &str,
+) -> Result<Projection, String> {
+    let entries = dictionary(p, project);
+    let voice = project.voice_of(block);
+    let engine = project.engine_of(block);
+    let opts = prep_opts(p, project, lang, engine, voice.as_deref(), &entries, false);
+    let prepared = preparation::prepare(text, &opts)?;
+    let rules = crate::text::prep::Opts {
+        lang,
+        engine,
+        voice: voice.as_deref(),
+        entries: &entries,
+        normalize: opts.normalize,
+        normalize_off: opts.normalize_off,
+    };
+    Projection::from_prepared(text, &rules, &prepared.text, &prepared.engine_text)
+        .map_err(|status| fail(status, Reason::AmbiguousRange))
+}
+
 fn preview_impl(
     p: &SpeechPaths,
     pid: &str,
@@ -654,6 +680,9 @@ fn preview_impl(
         .language_plan
         .clone()
         .ok_or_else(|| fail(Status::Inapplicable, Reason::MissingProfile))?;
+    if crate::speech::acting::language::review_only(&lang) {
+        return Err("reading_annotation_only".into());
+    }
     crate::speech::acting::language::check_block_override(original, &o.binding, &lang)
         .map_err(|reason| {
             if reason == "ambiguous_language" {

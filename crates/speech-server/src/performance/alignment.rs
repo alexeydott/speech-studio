@@ -57,6 +57,12 @@ fn boundaries(text: &str, ru: bool) -> Vec<bool> {
         .collect()
 }
 
+/// Boundaries for manually authored ranges when no synthesis adapter is
+/// admitted. Use the stricter stress grouping for both pilot profiles.
+pub(crate) fn manual_boundaries(text: &str) -> Vec<bool> {
+    boundaries(text, true)
+}
+
 #[derive(Default)]
 struct Trace(Vec<MapStep>);
 impl Trace {
