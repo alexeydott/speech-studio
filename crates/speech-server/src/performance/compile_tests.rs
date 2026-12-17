@@ -433,7 +433,7 @@ fn reviewed_relative_pace_requires_language_calibration_and_never_sets_pause_off
         req.style.revisions = &revisions;
         let got = compile(req).unwrap();
         match got.speed {
-            Some(speed) if qualified => assert!((speed - 1.25).abs() < 1e-12),
+            Some(speed) if qualified => assert!((speed - 1.25_f64.powf(0.65)).abs() < 1e-12),
             None if !qualified => assert!(got.plan.losses.iter().any(|loss| loss.contains("pace_requires_language_calibration"))),
             _ => panic!("unexpected measured pace {:?}", got.speed),
         }
