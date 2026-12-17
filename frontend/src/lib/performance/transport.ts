@@ -1,7 +1,7 @@
 import { api, apiFetch, BASE } from "../api";
 import { followJob } from "../followJob";
 import i18n from "../i18n";
-import type { ActingScope, SceneActions, ScenePreview, StyleEdit, StylePreview } from "./editor";
+import type { ActingScope, SceneActions, SceneCue, ScenePreview, StyleEdit, StylePreview } from "./editor";
 import type { StyleRevision } from "./types";
 
 export type Session = { pid: string; editor: string; nonce: string; revision: number };
@@ -70,6 +70,17 @@ export const actingTransport: ActingTransport = {
   scenes(session, guard, refresh) {
     return {
       revision: session.revision,
+      async suggest(chapter, block, signal) {
+        guard();
+        signal.throwIfAborted();
+        const { cue } = await job<{ cue: SceneCue | null }>(post(session,"/suggest",{chapter,block}),signal,"analyze");
+        guard();
+        if (cue === null) return null;
+        if (!cue || cue.blockId !== block || cue.revision !== session.revision || !cue.characterId || !cue.context ||
+          !cue.language || !cue.evidence?.expected || !["unknown","hide","persuade","interrupt","ask","exclaim"].includes(cue.action) ||
+          !Number.isFinite(cue.strength) || cue.strength < 0 || cue.strength > 1) throw fail();
+        return cue;
+      },
       async preview(chapter, scenes, signal) {
         guard();
         const result = await (await post(session, "/plan", { chapter, scenes }, signal)).json() as ScenePreview;

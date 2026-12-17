@@ -1,5 +1,8 @@
 {
   "actingScenes": {
+    "suggest": "Suggest an acting action",
+    "noSuggestion": "No supported suggestion for this line.",
+    "copySuggestion": "Copy action to draft fields",
     "transition": "Role transition",
     "action": "Acting action",
     "strength": "Strength",

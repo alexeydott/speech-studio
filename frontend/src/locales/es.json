@@ -1,5 +1,8 @@
 {
   "actingScenes": {
+    "suggest": "Sugerir una acción interpretativa",
+    "noSuggestion": "No hay sugerencia válida para esta réplica.",
+    "copySuggestion": "Copiar acción a los campos del borrador",
     "transition": "Transición del personaje",
     "action": "Acción interpretativa",
     "strength": "Intensidad del cambio",

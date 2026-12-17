@@ -1,7 +1,7 @@
 import type { Comparison } from "../directorReview";
 import { createContext, useContext } from "react";
 import type { CaptureDriver } from "../../components/performance/SampleCapture";
-import type { BlockBinding, Focus, Mode, Pause, PerformancePlan, ScenePlan, Source, StyleRevision } from "./types";
+import type { BlockBinding, Focus, Mode, Pause, PerformancePlan, SceneAction, ScenePlan, Source, StyleRevision } from "./types";
 
 export interface StyleEdit {
   target: "block" | "character";
@@ -57,7 +57,20 @@ export interface ScenePreview {
     state: { style: string | null; fromStyle: string | null; mood: string | null; source: string | null; reset: boolean; fraction: number };
   }[];
 }
+export interface SceneCue {
+  blockId: string;
+  characterId: string;
+  context: string;
+  revision: number;
+  language: string;
+  evidence: Focus;
+  action: SceneAction;
+  addressee: string | null;
+  strength: number;
+}
+
 export interface SceneActions {
+  suggest(chapter: string, block: string, signal: AbortSignal): Promise<SceneCue | null>;
   revision: number;
   preview(chapter: string, scenes: ScenePlan[], signal: AbortSignal): Promise<ScenePreview>;
   apply(planId: string, ids: string[]): Promise<{revision: number; undo_id: string}>;

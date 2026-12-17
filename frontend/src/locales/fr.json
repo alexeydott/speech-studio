@@ -1,5 +1,8 @@
 {
   "actingScenes": {
+    "suggest": "Suggérer une action de jeu",
+    "noSuggestion": "Aucune suggestion étayée pour cette réplique.",
+    "copySuggestion": "Copier l’action dans les champs du brouillon",
     "transition": "Transition du rôle",
     "action": "Action de jeu",
     "strength": "Intensité du changement",

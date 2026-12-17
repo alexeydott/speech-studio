@@ -96,3 +96,18 @@ it("uses a scoped read-only scene preview, sends only selected scene IDs, and un
   expect(body(2)).not.toHaveProperty("plan_id");
   expect(refresh).toHaveBeenCalledTimes(2);
 });
+
+it("requests K8 cues without staging or applying, and rejects a cue from a stale revision", async () => {
+  const request = vi.spyOn(globalThis,"fetch").mockImplementation(async () => json({job_id:"cue-job"}));
+  const cue = {
+    blockId:"b",characterId:"role",context:"scope",revision:4,language:"ru",
+    evidence:{from:0,to:1,expected:"А"},action:"ask",addressee:null,strength:0.7,
+  };
+  vi.mocked(followJob).mockResolvedValueOnce({cue}).mockResolvedValueOnce({cue:{...cue,revision:3}});
+  const refresh = vi.fn(), scene = actingTransport.scenes(initial,vi.fn(),refresh);
+  const signal = new AbortController().signal;
+  await expect(scene.suggest("chapter","b",signal)).resolves.toEqual(cue);
+  await expect(scene.suggest("chapter","b",signal)).rejects.toThrow();
+  expect(refresh).not.toHaveBeenCalled();
+  expect(request.mock.calls.every(([url]) => String(url).endsWith("/performance/suggest"))).toBe(true);
+});

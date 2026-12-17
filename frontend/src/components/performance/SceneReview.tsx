@@ -126,7 +126,8 @@ export default function SceneReview({ project, actions, onJump }: {
           disabled={draft.transitionDetails?.some(detail => detail.blockId === c.blockId)}
           onClick={() => update({ ...draft, changes: draft.changes.filter((_,j) => i !== j) })}>
           {c.blockId} · {c.moodId || t("actingScenes.reset")} ×</button>)}
-        {!!draft.changes.length && <SceneTransitionEditor key={draft.id} scene={draft} lines={lines} profiles={profiles} onEdit={update} />}
+        {(!!draft.changes.length || saved.some(scene => scene.id === draft.id)) && <SceneTransitionEditor key={draft.id + "@" + actions.revision} scene={draft} lines={lines} profiles={profiles} onEdit={update}
+          suggest={saved.some(scene => scene.id === draft.id) ? actions.suggest : undefined} />}
         <label><input type="checkbox" checked={draft.reset} onChange={e => update({ ...draft, reset: e.target.checked })} /> {t("actingScenes.reset")}</label>
         <button type="button" className={reviewButton} disabled={!draft.intent.trim() || !draft.participants.length} onClick={() => void previewDraft()}>{t("styleEditor.preview")}</button>
         <button type="button" className={reviewButton} onClick={() => update()}>{t("common.cancel")}</button>

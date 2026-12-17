@@ -1,5 +1,8 @@
 {
   "actingScenes": {
+    "suggest": "Sugerir uma ação interpretativa",
+    "noSuggestion": "Não há sugestão fundamentada para esta fala.",
+    "copySuggestion": "Copiar ação para os campos do rascunho",
     "transition": "Transição do papel",
     "action": "Ação interpretativa",
     "strength": "Força da mudança",

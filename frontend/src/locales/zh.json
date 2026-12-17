@@ -1,5 +1,8 @@
 {
   "actingScenes": {
+    "suggest": "建议表演动作",
+    "noSuggestion": "此台词没有可用建议。",
+    "copySuggestion": "将动作复制到草稿字段",
     "transition": "角色过渡",
     "action": "表演动作",
     "strength": "过渡强度",
