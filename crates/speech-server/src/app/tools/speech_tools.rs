@@ -38,7 +38,7 @@ fn director_item(args: &Value, collection: &str, key: &str, tail: &str) -> Resul
 }
 
 pub(super) fn tools() -> Vec<Tool> {
-    vec![
+    let mut tools = vec![
         // ---------------------------------------------------------------- Speech projects
         Tool {
             name: "project_director_analyze",
@@ -412,5 +412,14 @@ pub(super) fn tools() -> Vec<Tool> {
             schema: || object(json!({ "pid": listen_pid(), "speaker": { "type": "string" } }), &["pid"]),
             call: |args| post(listen_path(args, "/voices")?, body_without(args, &["pid"])),
         },
-    ]
+    ];
+    if crate::speech::acting_api::available() {
+        tools.push(Tool {
+            name: "project_performance_status",
+            description: "After project_get, inspect saved acting revision counts, assignment states and retained candidate QC. No recording, private samples, transcripts, consent or approval authority.",
+            schema: project_only,
+            call: |args| get(project_path(args, "/performance/status")?),
+        });
+    }
+    tools
 }

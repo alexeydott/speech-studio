@@ -124,8 +124,11 @@ fn sample(e: String) -> Error {
         _ => Error::Sample("sample_failed".into()),
     }
 }
+pub(crate) fn available() -> bool {
+    std::env::var("SPEECH_STUDIO_ACTING").as_deref() == Ok("1")
+}
 pub(crate) fn routes() -> Router<AppState> {
-    if std::env::var("SPEECH_STUDIO_ACTING").as_deref() != Ok("1") {
+    if !available() {
         return Router::new();
     }
     enabled()
@@ -134,6 +137,7 @@ fn enabled() -> Router<AppState> {
     let capture = Capture::new();
     Router::new()
         .route("/projects/{pid}/performance", get(open))
+        .route("/projects/{pid}/performance/status", get(status))
         .route(
             "/projects/{pid}/performance/upload",
             post(upload).layer(DefaultBodyLimit::max(
@@ -142,7 +146,9 @@ fn enabled() -> Router<AppState> {
         )
         .route(
             "/projects/{pid}/performance/{*op}",
-            post(command).layer(DefaultBodyLimit::max(128 * 1024)),
+            post(command)
+                .delete(remove)
+                .layer(DefaultBodyLimit::max(128 * 1024)),
         )
         .layer(Extension(Arc::new(Runtime {
             sessions: Sessions::new(capture.clone()),
@@ -165,6 +171,54 @@ async fn blocking<T: Send + 'static>(
         .await
         .map_err(|_| Error::Busy)?
 }
+// Agent-visible state is a projection, not an editor lease or a new source of grants.
+async fn status(State(st): State<AppState>, Path(pid): Path<String>) -> Result<Json<Value>, Error> {
+    if !project::is_pid(&pid) {
+        return Err(Error::Invalid);
+    }
+    blocking(move||{
+        let (p,revision)=storage::load_with_revision(&st.workspace,&pid).map_err(|_|Error::Missing)?;
+        let per=p.performance.as_ref();
+        let blocks=per.into_iter().flat_map(|x|x.bindings.iter().flatten())
+            .map(|b|json!({"block":b.block_id,"mode":b.mode})).collect::<Vec<_>>();
+        let takes=per.into_iter().flat_map(|x|x.takes.iter().flatten())
+            .map(|t|json!({"block":t.block_id,"take":t.take,"qc":t.qc})).collect::<Vec<_>>();
+        Ok(Json(json!({"revision":revision,"blocks":blocks,"takes":takes,"styles":per.into_iter().flat_map(|x|x.styles.iter().flatten()).count()})))
+    }).await
+}
+
+async fn remove(
+    State(st): State<AppState>,
+    Extension(rt): Extension<Arc<Runtime>>,
+    Path((pid, op)): Path<(String, String)>,
+    h: HeaderMap,
+    Json(v): Json<Value>,
+) -> Result<Json<Value>, Error> {
+    let e = rt.sessions.get(&h, &pid, false)?;
+    let (s, id) = scope(&e, pid, &v)?;
+    let sample_id = op
+        .strip_prefix("samples/")
+        .filter(|x| !x.contains('/') && !x.is_empty() && x.len() <= 128)
+        .ok_or(Error::Missing)?
+        .to_owned();
+    if v["confirmed"] != true {
+        return Err(Error::Forbidden);
+    }
+    let operation = format!("delete:{op}");
+    rt.sessions.claim(&s.pid, &operation, id, &e)?;
+    let hash = blake3::hash(&serde_json::to_vec(&v).map_err(|_| Error::Invalid)?);
+    blocking(move || {
+        let _guard = e.live()?;
+        if let Some(r) = e.replay.begin(&operation, id, hash)? {
+            return Ok(Json(r));
+        }
+        let result = storage::delete_sample(&st.workspace, &s.pid, &sample_id, s.expected_revision)
+            .map_err(plans::failure)
+            .map(|_| json!({"revision":crate::app::revision(&s.pid)}));
+        e.replay.finish(operation, id, result).map(Json)
+    })
+    .await
+}
 async fn open(
     State(st): State<AppState>,
     Extension(rt): Extension<Arc<Runtime>>,
@@ -184,12 +238,13 @@ async fn open(
             takes.entry(t.block_id.as_str()).or_insert_with(Vec::new).push(t);
         }
 
+        let paths=api::paths(&st);
         let ticket=e.ticket.lock().map_err(|_|Error::Busy)?.clone();
         for b in p.blocks(){
             if b.hidden{continue}
             let role=roles.get(b.speaker.as_str()).copied();
             let binding=bindings.get(b.id.as_str()).copied();
-            let source=if b.match_previous{Source::MatchPrevious}else if b.own_ref.is_some(){Source::OwnRef}else{Source::Library};
+            let (source,previous)=super::jobs::acting::source_hint(&paths,&p,b);
             let mut row=json!({"key":format!("{}:{rev}:{}",e.nonce,b.id),"source":source});
             if let Some(r)=binding {row["binding"]=json!(r)}
             if let Some(style)=role.and_then(|c|c.default_style_rev.as_ref()){row["characterStyle"]=json!(style)}
@@ -199,10 +254,8 @@ async fn open(
                 _=>role.and_then(|c|c.default_style_rev.as_ref())
             };
             if let Some(style)=effective{row["effectiveStyle"]=json!(style)}
-            if b.match_previous {
-                if let Some((prev,t))=project::previous_match(&p,b){row["previous"]=json!({"block":prev.id,"take":t.n})}
-                else{row["unavailable"]=json!("missing_source")}
-            }
+            if let Some(v)=previous{row["previous"]=json!(v)}
+            else if b.match_previous{row["unavailable"]=json!("missing_source")}
             let pairs=takes.remove(b.id.as_str()).unwrap_or_default().into_iter().map(|r|render::present(&mut row,b,rev,r,ticket.as_ref())).collect::<Vec<_>>();
             row["pairs"]=json!(pairs);
             rows.insert(b.id.clone(),row);

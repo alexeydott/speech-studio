@@ -45,6 +45,32 @@ async fn project_capture_real_router_replay_consent_and_analysis() {
             .header("x-acting-editor", &editor)
     };
     let view = call(&app, req("GET", &base), Body::empty(), StatusCode::OK).await;
+    let safe = call(
+        &app,
+        req("GET", &format!("{base}/status")).header("x-speech-agent", "1"),
+        Body::empty(),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        safe,
+        json!({"revision":view["revision"],"blocks":[],"takes":[],"styles":0})
+    );
+    call(
+        &app,
+        req("GET", &base).header("x-speech-agent", "1"),
+        Body::empty(),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    if !available() {
+        let off = routes().with_state(st.clone());
+        let response = off
+            .oneshot(req("GET", &base).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
     let rev = view["revision"].as_u64().unwrap();
     let nonce = view["nonce"].as_str().unwrap();
     let request =
