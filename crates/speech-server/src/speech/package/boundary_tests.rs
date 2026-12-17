@@ -261,3 +261,51 @@ fn project_assets_are_transferred_even_without_takes() {
         assert_eq!(std::fs::read(p.workspace.join(&id).join(path)).unwrap(), bytes);
     }
 }
+
+#[test]
+fn portable_archive_checks_distinct_audio_spellings_before_publication() {
+    let root = tempfile::tempdir().unwrap();
+    let p = paths(root.path());
+    let mut project: SpeechProject = serde_json::from_slice(LEGACY).unwrap();
+    let block = &mut project.chapters[0].blocks[0];
+    block.takes[0].file = "Voice.flac".into();
+    let mut second = block.takes[0].clone();
+    second.n = 2;
+    second.file = "voice.flac".into();
+    block.takes.push(second);
+    let wire = serde_json::to_vec(&project).unwrap();
+    let archive = legacy_package(
+        &wire,
+        &[("audio/Voice.flac", b"first take"), ("audio/voice.flac", b"second take")],
+    );
+    assert_eq!(unpack(&p, &archive).unwrap_err(), "speechproj: ambiguous portable asset destination");
+    assert!(!p.workspace.exists());
+    assert!(!p.voices_dir.exists());
+
+    let p = paths(root.path());
+    crate::speech::save(&p.workspace, "control", &project).unwrap();
+    assert_eq!(pack(&p, "control", true).unwrap_err(), "speechproj: ambiguous portable asset destination");
+    assert!(!p.workspace.join("control/exports").exists());
+
+    project.chapters[0].blocks[0].takes[1].file = "Reply.flac".into();
+    let wire = serde_json::to_vec(&project).unwrap();
+    let archive = legacy_package(
+        &wire,
+        &[("audio/Voice.flac", b"first take"), ("audio/Reply.flac", b"second take")],
+    );
+    let (pid, _) = unpack(&p, &archive).unwrap();
+    let take_dir = p.workspace.join(pid).join("takes");
+    assert_eq!(std::fs::read(take_dir.join("Voice.flac")).unwrap(), b"first take");
+    assert_eq!(std::fs::read(take_dir.join("Reply.flac")).unwrap(), b"second take");
+}
+
+#[test]
+fn portable_destinations_include_windows_trailing_equivalence_and_directory_conflicts() {
+    for names in [
+        ["refs/Voice.wav", "refs/voice.wav. "],
+        ["Takes", "takes/voice.flac"],
+    ] {
+        assert!(check_portable_destinations(names.map(str::to_owned)).is_err());
+    }
+    assert!(check_portable_destinations(["refs/Voice.wav", "media/voice.wav"].map(str::to_owned)).is_ok());
+}

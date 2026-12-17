@@ -182,6 +182,39 @@ fn check_project_asset_names(assets: &BTreeMap<String, String>) -> Result<(), St
 }
 
 /// Собрать `.speechproj` проекта в его папку экспорта; ответ — имя файла и размер.
+/// A package must not materialize different bytes at the same destination on
+/// case-insensitive Windows, even when it was made on a case-sensitive host.
+fn check_portable_destinations(paths: impl IntoIterator<Item = String>) -> Result<(), String> {
+    let error = || "speechproj: ambiguous portable asset destination".to_owned();
+    let mut unique = BTreeSet::new();
+    for path in paths {
+        let mut normalized = String::new();
+        for component in path.split('/') {
+            let component = component.trim_end_matches([' ', '.']);
+            if !safe_asset_name(component) {
+                return Err(error());
+            }
+            if !normalized.is_empty() {
+                normalized.push('/');
+            }
+            normalized.push_str(&component.to_uppercase());
+        }
+        if !unique.insert(normalized) {
+            return Err(error());
+        }
+    }
+    for file in &unique {
+        let mut remaining = file.as_str();
+        while let Some((parent, _)) = remaining.rsplit_once('/') {
+            if unique.contains(parent) {
+                return Err(error());
+            }
+            remaining = parent;
+        }
+    }
+    Ok(())
+}
+
 pub fn pack(p: &SpeechPaths, pid: &str, with_audio: bool) -> Result<(String, u64), String> {
     pack_reviewed(p, pid, with_audio, &[], false, None)
 }
@@ -272,6 +305,18 @@ fn pack_inner(
     }
     let assets = project_assets(&project);
     check_project_asset_names(&assets)?;
+    let mut take_files = BTreeSet::new();
+    if with_audio {
+        for take in project.blocks().flat_map(|b| &b.takes) {
+            if !safe_asset_name(&take.file) {
+                return Err(t!("speechproj-bad-path", path = take.file.clone()));
+            }
+            take_files.insert(&take.file);
+        }
+    }
+    check_portable_destinations(
+        assets.values().cloned().chain(take_files.iter().map(|f| format!("takes/{f}"))),
+    )?;
     for (archive_path, project_path) in assets {
         let path = project_dir.join(project_path);
         let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -290,14 +335,11 @@ fn pack_inner(
             if b.takes.iter().any(|t| t.key == *original) && *original != portable[&b.id] {
                 take_keys.insert(b.id.clone(), TakeKey { original: original.clone(), portable: portable[&b.id].clone() });
             }
-            for t in &b.takes {
-                if !safe_asset_name(&t.file) {
-                    return Err(t!("speechproj-bad-path", path = t.file.clone()));
-                }
-                let path = takes.join(&t.file);
-                let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-                files.push((format!("audio/{}", t.file), bytes));
-            }
+        }
+        for file in take_files {
+            let path = takes.join(file);
+            let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            files.push((format!("audio/{file}"), bytes));
         }
     } else {
         for c in &mut project.chapters {
@@ -307,6 +349,9 @@ fn pack_inner(
                 b.approved_take = None;
                 b.approved_take_inferred = false;
                 b.pinned = None;
+                if b.review == "approved" {
+                    b.review.clear();
+                }
                 b.error = None;
             }
         }
@@ -428,6 +473,12 @@ pub fn unpack_reviewed(
     super::validate(&project)?;
     let assets = project_assets(&project);
     check_project_asset_names(&assets)?;
+    check_portable_destinations(assets.values().cloned().chain(
+        entries.keys()
+            .filter_map(|path| path.strip_prefix("audio/"))
+            .filter(|name| safe_asset_name(name))
+            .map(|name| format!("takes/{name}")),
+    ))?;
     if project.performance.is_some() {
         // Old packages could name takes even in a text-only export. Acting exports clear
         // those references, so surviving recipe, approval and pin references need real audio.

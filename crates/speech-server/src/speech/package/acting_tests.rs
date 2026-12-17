@@ -731,3 +731,35 @@ fn a13_shared_style_edit_archive_reopens_without_private_source_or_take_drift() 
         old_hash
     );
 }
+
+#[test]
+fn acting_text_only_copy_clears_audio_approval_but_keeps_the_edit_and_source_history() {
+    let root = tempfile::tempdir().unwrap();
+    let p = paths(root.path());
+    let (mut project, wav) = fixture();
+    let choice = &mut project.chapters[0].blocks[0];
+    choice.note = "Keep this note".into();
+    choice.marker = "blue".into();
+    let mut repair = sp::Block { id: "b18".into(), text: "Review this".into(), ..Default::default() };
+    repair.review = "fix".into();
+    project.chapters[0].blocks.push(repair);
+    let dir = p.workspace.join("textonly");
+    std::fs::create_dir_all(dir.join("takes")).unwrap();
+    std::fs::write(dir.join("takes/take.flac"), b"kept").unwrap();
+    storage::save_samples(&p.workspace, "textonly", &project, &[(sample(&project), &wav)]).unwrap();
+    let (file, _) = pack(&p, "textonly", false).unwrap();
+    let archive = std::fs::read(dir.join("exports").join(file)).unwrap();
+    let (pid, _) = unpack(&p, &archive).unwrap();
+    let copy = storage::load(&p.workspace, &pid).unwrap();
+    let one = &copy.chapters[0].blocks[0];
+    assert!(one.takes.is_empty());
+    assert!(one.review.is_empty());
+    assert_eq!((one.active, one.approved_take, one.pinned), (None, None, None));
+    assert_eq!((&one.note, &one.marker), (&project.chapters[0].blocks[0].note, &project.chapters[0].blocks[0].marker));
+    assert_eq!(copy.chapters[0].blocks[1].review, "fix");
+    assert!(copy.performance.as_ref().unwrap().takes.is_none());
+    assert!(copy.performance.as_ref().unwrap().plans.is_none());
+    assert_eq!(copy.reading_revisions, project.reading_revisions);
+    assert_eq!(storage::load(&p.workspace, "textonly").unwrap(), project);
+    assert_eq!(std::fs::read(dir.join("takes/take.flac")).unwrap(), b"kept");
+}
