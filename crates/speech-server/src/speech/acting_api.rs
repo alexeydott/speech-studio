@@ -23,6 +23,7 @@ use std::sync::{
 };
 use uuid::Uuid;
 mod plans;
+mod render;
 mod session;
 use session::{Replay, Sessions};
 
@@ -41,6 +42,7 @@ struct Editor {
     nonce: Uuid,
     replay: Replay,
     plans: Mutex<plans::Plans>,
+    ticket: Mutex<Option<render::Ticket>>,
     draft: Mutex<Option<Draft>>,
 }
 struct Draft {
@@ -72,6 +74,7 @@ impl Editor {
             closed: Arc::default(),
             replay: Replay::default(),
             plans: Mutex::default(),
+            ticket: Mutex::default(),
             draft: Mutex::new(None),
         }
     }
@@ -173,6 +176,7 @@ async fn open(
             takes.entry(t.block_id.as_str()).or_insert_with(Vec::new).push(t);
         }
         let mut last=None;
+        let ticket=e.ticket.lock().map_err(|_|Error::Busy)?.clone();
         for b in p.blocks(){
             if b.hidden{continue}
             let role=roles.get(b.speaker.as_str()).copied();
@@ -184,7 +188,8 @@ async fn open(
             if let Some(style)=binding.and_then(|r|r.style_rev.as_ref()).or_else(||role.and_then(|c|c.default_style_rev.as_ref())){row["effectiveStyle"]=json!(style)}
             if b.match_previous {if let Some(v)=last.take(){row["previous"]=v}}
             last=b.active.map(|n|json!({"block":b.id,"take":n}));
-            row["pairs"]=json!(takes.remove(b.id.as_str()).unwrap_or_default().into_iter().map(|r|json!({"planId":r.plan_id,"take":r.take,"reason":"acting_conflict"})).collect::<Vec<_>>());
+            let pairs=takes.remove(b.id.as_str()).unwrap_or_default().into_iter().map(|r|render::present(&mut row,b,rev,r,ticket.as_ref())).collect::<Vec<_>>();
+            row["pairs"]=json!(pairs);
             rows.insert(b.id.clone(),row);
         }
         Ok(Json(json!({"nonce":e.nonce.to_string(),"revision":rev,"styles":per.and_then(|x|x.styles.as_deref()).unwrap_or_default(),"blocks":rows})))
@@ -320,7 +325,9 @@ async fn command(
     }
     let editor = e.clone();
     let name = op.clone();
-    let result = if let Some(token) = op
+    let result = if op == "candidate" {
+        render::candidate(st, editor, s, v).await
+    } else if let Some(token) = op
         .strip_prefix("samples/")
         .and_then(|o| o.strip_suffix("/analyze"))
     {
@@ -356,6 +363,7 @@ fn dispatch(
     let p = current(st, s)?;
     Ok(match op {
         "plan" => plans::plan(st, e, s, v)?,
+        "accept" => render::accept(st, e, s, v)?,
         "apply" => plans::apply(st, e, s, v)?,
         "record/start" => {
             let device = v["device"]

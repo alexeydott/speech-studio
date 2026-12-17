@@ -54,7 +54,8 @@ pub(super) fn plan(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<Va
     let pid = &s.pid;
     let ws = &st.workspace;
     let rev = s.expected_revision;
-    let id = Uuid::new_v4().simple().to_string();
+    let mut id = Uuid::new_v4().simple().to_string();
+    let mut prepared = None;
     let (pending, reply) = if let Some(scene) = v.get("scenes") {
         if v.get("edit").is_some() || v.get("block").is_some() {
             return Err(Error::Invalid);
@@ -89,17 +90,48 @@ pub(super) fn plan(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<Va
         if character && sample.is_some() {
             blocked.push("project_sample_requires_block".into())
         }
-        let losses = preview.losses.clone();
+        let mut losses = preview.losses.clone();
         let axes = preview
             .style
             .as_ref()
             .map(|r| r.features.keys().collect::<Vec<_>>())
             .unwrap_or_default();
-        let plan = json!({"manual":true,"id":id,"losses":losses,"blockId":bid,"projectId":pid,"revision":rev});
-        let reply = json!({"plan":plan,"affected":preview.affected,"axes":axes,"blocked":blocked,"canApply":preview.can_apply&&blocked.is_empty(),"canAudition":false});
+        let mut reason = "manual_assignment".to_string();
+        let protected = blocked.len() == 1 && blocked[0] == bid;
+        let can_try = !character
+            && (blocked.is_empty() || protected)
+            && preview.binding.mode != Mode::Off
+            && sample.is_none()
+            && losses.is_empty();
+        if can_try {
+            match render::prepare(st, e, s, &preview) {
+                Ok(ticket) => {
+                    if protected {
+                        blocked.clear()
+                    }
+                    id = ticket.plan.id.clone();
+                    losses = ticket.plan.losses.clone();
+                    prepared = Some(ticket);
+                }
+                Err(Error::Conflict) => return Err(Error::Conflict),
+                Err(Error::Sample(code)) => reason = code,
+                Err(_) => reason = "acting_unavailable".into(),
+            }
+        }
+        let plan = if let Some(ticket) = &prepared {
+            let mut safe = ticket.plan.clone();
+            safe.provenance.remove("params");
+            json!(safe)
+        } else {
+            json!({"manual":true,"id":id,"losses":losses,"blockId":bid,"projectId":pid,"revision":rev,"reason":reason})
+        };
+        let reply = json!({"plan":plan,"affected":preview.affected,"axes":axes,"blocked":blocked,"canApply":preview.can_apply&&blocked.is_empty(),"canAudition":prepared.is_some()});
         (Pending::Style(Box::new(preview), sample, losses), reply)
     };
-    e.plans.lock().map_err(|_| Error::Busy)?.pending = Some((id, pending));
+    let mut plans = e.plans.lock().map_err(|_| Error::Busy)?;
+    e.check()?;
+    *e.ticket.lock().map_err(|_| Error::Busy)? = prepared;
+    plans.pending = Some((id, pending));
     Ok(reply)
 }
 pub(super) fn apply(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<Value, Error> {

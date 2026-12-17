@@ -771,7 +771,12 @@ fn compare_project(
     {
         return Err(t!("director-review-no-candidate"));
     }
-    let can_accept = speech_jobs::alignment::can_accept(p, pid, &project, block, candidate)? && current.is_some_and(|take| {
+    let eligible = if super::acting::managed(&project, bid, candidate) {
+        matches!(request.mode, ComparisonMode::Neighbors) && performance_qc(candidate)
+    } else {
+        speech_jobs::alignment::can_accept(p, pid, &project, block, candidate)?
+    };
+    let can_accept = eligible && current.is_some_and(|take| {
         take.n != candidate.n
             && take.n == reference.n
             && take.file == reference.file
@@ -886,6 +891,34 @@ fn compare_project(
         "approved_inferred":block.approved_take_inferred, "can_accept":can_accept, "baseline_chapter":request.baseline_chapter,
         "identical_audio":identical, "duration_delta":delta,"text_changed":reference.text != candidate.text || candidate.text != block.text, "sides":sides,
     }))
+}
+
+pub(super) fn performance_qc(t: &Take) -> bool {
+    t.source == "acting_candidate" && !t.fit_over && t.cut.is_none() && t.flawed.is_empty()
+        && t.qc.as_ref().is_some_and(|q| q.ok() && (t.alignment.is_none() || q.text_checked))
+}
+
+/// Called inside the exact-revision commit. The receipt is evidence of comparison,
+/// not sufficient by itself: A09 also verifies the live source, recipe and output hash.
+pub(super) fn verify_performance_pair(
+    p: &SpeechPaths, pid: &str, project: &SpeechProject, b: &Block, candidate: &Take,
+    proof: &crate::performance::types::Accept,
+) -> Result<(), String> {
+    let invalid = || "performance: stale comparison".to_string();
+    let (_, reference, saved) = compared(project, &b.id, candidate.n).map_err(|_| invalid())?;
+    if proof.mode != Some(crate::performance::types::ComparisonMode::Neighbors)
+        || proof.approved_take != Some(reference.n) || saved != candidate || !performance_qc(candidate)
+    {
+        return Err(invalid());
+    }
+    let current = fingerprint(p, pid, project, &[reference, candidate]).map_err(|_| invalid())?;
+    let key = comparison_id(&current, &b.id, ComparisonMode::Neighbors, reference.n, candidate.n)?;
+    if proof.fingerprint.as_ref() != Some(&current) || proof.comparison.as_ref() != Some(&key)
+        || !cache(p, pid).join(format!("{key}.json")).is_file()
+    {
+        return Err(invalid());
+    }
+    Ok(())
 }
 
 fn accept_candidate(
