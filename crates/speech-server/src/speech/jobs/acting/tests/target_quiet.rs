@@ -15,6 +15,8 @@ fn target_pcm()->Vec<f32>{
     x
 }
 pub(in crate::speech) fn seed(p:&SpeechPaths,pid:&str,proj:&mut SpeechProject)->String{
+    proj.settings.qc.asr_check=false;proj.settings.qc.similarity=false;
+    proj.settings.qc.heuristics.clear();proj.settings.qc.takes=1;
     let mut b=proj.chapters[0].blocks[0].clone();
     let bid=sp::new_id();b.id=bid.clone();b.text=TEXT.into();b.voice=Some("F5".into());b.engine=Some("supertonic".into());
     let dir=takes_dir(p,pid);fs::create_dir_all(&dir).unwrap();let file=dir.join("rhythm-baseline.wav");
@@ -98,4 +100,27 @@ pub(in crate::speech) fn roundtrip(p:&SpeechPaths,pid:&str,bid:&str,d:&Prepared)
     let (wav,rate)=crate::audio::wavio::read_mono_f32(&exported).unwrap();
     let longest=wav.split(|v|v.abs()>0.0001).map(|x|x.len()).max().unwrap_or_default();
     assert!(longest as f64/f64::from(rate)>=f64::from(want)/1000.-0.002);
+    // This is the normal application recheck; sound-only QC intentionally has
+    // no live transcript/timings. It must not destroy the earlier audio proof,
+    // imply new human approval, or collapse the verified pause during export.
+    let selected=t.n;
+    check_takes(p,pid,&BTreeMap::from([(bid.to_owned(),vec![selected])]),false,false,&|_|{}).unwrap();
+    let after=storage::load(&p.workspace,pid).unwrap();let b=block(&after,bid).unwrap();
+    let t=b.takes.iter().find(|t|t.n==selected).unwrap();let q=t.qc.as_ref().unwrap();
+    assert!(q.passed&&!q.text_checked&&q.timed.is_empty());
+    assert_eq!((b.active,b.approved_take),(Some(selected),Some(selected)));
+    assert!(target_rhythm::verified_output(&after,b,t,&sound,false).unwrap().is_some());
+    let after_clip=voice_clip(&after,b,t,&sound,&dir.path().join("post-check.wav")).unwrap();
+    assert_eq!(clip.words,after_clip.words);assert_eq!(clip.samples,after_clip.samples);
+    let repeated=export_clips(p,pid,&after,&[b],&opts,dir.path(),&|_|{}).unwrap();
+    let after_file=p.workspace.join(pid).join("exports").join(repeated["files"][0].as_str().unwrap());
+    assert_eq!(crate::audio::wavio::read_mono_f32(&after_file).unwrap().0,wav);
+    assert_eq!(source::hash(&sound).unwrap(),retained);
+    // Same filename and length, changed bytes: refuse export before decoding,
+    // rather than falling back to the ordinary trimming policy.
+    let mut changed=fs::read(&sound).unwrap();let last=changed.len()-1;changed[last]^=1;
+    fs::write(&sound,changed).unwrap();
+    assert!(target_rhythm::verified_output(&after,b,t,&sound,false).is_err());
+    assert!(voice_clip(&after,b,t,&sound,&dir.path().join("must-not-decode.wav")).is_err());
+    assert!(!dir.path().join("must-not-decode.wav").exists());
 }

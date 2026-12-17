@@ -1674,11 +1674,13 @@ fn execute(
         register(fresh, &d.binding)?;
         std::fs::create_dir_all(takes_dir(p, pid)).map_err(|e| e.to_string())?;
         let mut receipts = Vec::new();
+        let mut outputs = Vec::new();
         for (plan, meta, take, tmp, output) in staged {
             if source::hash(&tmp)? != output {
                 return Err(stale());
             }
             receipts.push(key(&(&plan, &meta, &take))?);
+            outputs.push(attestation::measured_output(&plan,&meta,&take)?);
             let destination = takes_dir(p, pid).join(&take.file);
             let per = section(fresh);
             per.plans.get_or_insert_with(Vec::new).push(plan);
@@ -1696,7 +1698,7 @@ fn execute(
         }
         // Same rollback list as the kept audio; commit failure leaves no witness.
         if d.plan.route == Route::TtsStyle {
-            moved.push(attestation::store(p, d, &receipts)?);
+            moved.push(attestation::store(p, d, &receipts,&outputs)?);
         }
         Ok(receipts)
     });

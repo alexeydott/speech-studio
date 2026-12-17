@@ -204,6 +204,10 @@ pub(in crate::speech) fn frozen<'a>(
     id: &str,
     n: u32,
 ) -> Option<&'a PerformancePlan> {
+    frozen_with_meta(p,id,n).map(|(plan,_)|plan)
+}
+pub(in crate::speech) fn frozen_with_meta<'a>(p:&'a SpeechProject,id:&str,n:u32)
+    ->Option<(&'a PerformancePlan,&'a crate::performance::types::TakePerformance)> {
     let perf = p.performance.as_ref()?;
     let recipe = perf
         .takes
@@ -214,6 +218,7 @@ pub(in crate::speech) fn frozen<'a>(
         .as_ref()?
         .iter()
         .find(|plan| plan.id == recipe.plan_id && plan.snapshot.block_id == id)
+        .map(|plan|(plan,recipe))
 }
 pub(in crate::speech) fn boundary(
     l: &LanguagePlan,

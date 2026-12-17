@@ -19,6 +19,7 @@ pub(in crate::speech) struct MeasuredQuiet{
 
 pub(in crate::speech) struct VerifiedQuiet {
     pub result:MeasuredQuiet,
+    pub words:Vec<(String,f64,f64)>,
     digest:String,
 }
 impl VerifiedQuiet {
@@ -30,22 +31,23 @@ impl VerifiedQuiet {
 /// No saved request or foreign metadata can change the default trimming policy.
 /// A completed, witnessed take is also heard intact during a blind audition.
 pub(in crate::speech) fn verified_output(project:&SpeechProject,b:&Block,t:&Take,src:&Path,audition:bool)->Result<Option<VerifiedQuiet>,String>{
-    let Some(plan)=ctx::frozen(project,&b.id,t.n) else{return Ok(None)};
-    if plan.route!=Route::TtsStyle || !matches!(t.source.as_str(),"acting_candidate"|"acting")
+    // This is on the hot path for every block of an ordinary book. Do not
+    // even traverse the acting history for synth, own or imported recordings.
+    if !matches!(t.source.as_str(),"acting_candidate"|"acting")
         || (t.source=="acting_candidate" && !audition) {return Ok(None);}
+    let Some((plan,meta))=ctx::frozen_with_meta(project,&b.id,t.n) else{return Ok(None)};
+    if plan.route!=Route::TtsStyle {return Ok(None);}
     let Some(json)=plan.provenance.get("style_quiet_result") else{return Ok(None)};
-    let Some(meta)=project.performance.iter().flat_map(|p|p.takes.iter().flatten())
-        .find(|m|m.block_id==b.id && m.take==t.n && m.plan_id==plan.id) else{return Ok(None)};
-    if !attestation::output_witness(src,plan,meta,t)? {return Ok(None);}
+    let words=attestation::output_witness(src,plan,meta,t)?;
     let r:MeasuredQuiet=serde_json::from_str(json).map_err(|_|stale())?;
     if r.format!=FORMAT || r.status!="applied" || r.sample_rate!=SR || r.inserted_frames==0
         || r.inserted_frames>SR*MAX_INSERT_MS/1000 || !eligible_extension(r.baseline_quiet_ms,r.requested_quiet_ms)
         || r.dry_quiet_ms>=r.final_quiet_ms || r.final_quiet_ms.abs_diff(r.requested_quiet_ms)>20
-        || t.voice!=plan.voice_id || plan.engine!="supertonic" || t.qc.as_ref().is_none_or(|q|!q.ok()||!q.text_checked)
+        || t.voice!=plan.voice_id || plan.engine!="supertonic" || words.is_empty()
         || !t.inserted_silence_inner.is_some_and(|s|(s-f64::from(r.inserted_frames)/f64::from(SR)).abs()<1.0e-6)
         || plan.provenance.get("style_quiet_request").map(String::as_str)!=Some(FORMAT)
     {return Err(stale());}
-    let verified=VerifiedQuiet{result:r,digest:plan.provenance.get("output_sha256").ok_or_else(stale)?.clone()};
+    let verified=VerifiedQuiet{result:r,words,digest:plan.provenance.get("output_sha256").ok_or_else(stale)?.clone()};
     verified.confirm(src)?; Ok(Some(verified))
 }
 

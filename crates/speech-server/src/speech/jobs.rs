@@ -2755,7 +2755,8 @@ fn keeps_line_pauses(project:&SpeechProject,b:&Block,take:&Take)->bool{
 
 /// Share the exact trim policy between A/B, chapter exports, individual clips
 /// and their subtitles. Check a measured file both sides of decoding.
-fn decoded_for_mix(project:&SpeechProject,b:&Block,take:&Take,src:&Path,wav:&Path,audition:bool)->Result<(Vec<f32>,bool),String>{
+struct DecodedForMix { samples:Vec<f32>, keep_pauses:bool, target_words:Option<Vec<(String,f64,f64)>> }
+fn decoded_for_mix(project:&SpeechProject,b:&Block,take:&Take,src:&Path,wav:&Path,audition:bool)->Result<DecodedForMix,String>{
     let verified=acting::target_rhythm::verified_output(project,b,take,src,audition)?;
     crate::audio::media::extract_audio(src,wav,SR,1)?;
     let (samples,rate)=crate::audio::wavio::read_mono_f32(wav)?;
@@ -2763,11 +2764,12 @@ fn decoded_for_mix(project:&SpeechProject,b:&Block,take:&Take,src:&Path,wav:&Pat
         if rate!=SR {return Err("acting_qc_failed".into());}
         proof.confirm(src)?;
     }
-    Ok((samples, verified.is_some() || crate::text::markup::has_explicit_pause(&b.text) || keeps_line_pauses(project,b,take)))
+    let keep_pauses=verified.is_some() || crate::text::markup::has_explicit_pause(&b.text) || keeps_line_pauses(project,b,take);
+    Ok(DecodedForMix{samples,keep_pauses,target_words:verified.map(|v|v.words)})
 }
 
 pub(super) fn voice_clip(project: &SpeechProject, b: &Block, take: &Take, src: &Path, wav: &Path) -> Result<VoiceClip, String> {
-    let (samples,keep_pauses)=decoded_for_mix(project,b,take,src,wav,true)?;
+    let DecodedForMix{samples,keep_pauses,target_words}=decoded_for_mix(project,b,take,src,wav,true)?;
     let samples = match take.cut {
         Some([a, z]) => {
             let a = ((a * SR as f64) as usize).min(samples.len());
@@ -2793,7 +2795,9 @@ pub(super) fn voice_clip(project: &SpeechProject, b: &Block, take: &Take, src: &
     b.mix.apply(&mut samples, SR);
     let [from, to] = take.cut.unwrap_or([0.0, f64::INFINITY]);
     let place = |secs: f64| tidied.as_ref().map_or(secs, |t| t.at(secs));
-    let words = take.qc.as_ref().map(|q| q.timed.iter()
+    let timings=take.qc.as_ref().map(|q|&q.timed).filter(|words|!words.is_empty())
+        .or_else(||target_words.as_ref().filter(|_|b.text==take.text));
+    let words = timings.map(|times| times.iter()
         .filter(|(_, a, z)| *a >= from && *z <= to)
         .map(|(word, a, z)| (word.clone(), place(a - from), place(z - from)))
         .collect()).unwrap_or_default();
@@ -4432,7 +4436,7 @@ fn export_clips(p: &SpeechPaths, pid: &str, project: &SpeechProject, blocks: &[&
         progress(json!({ "type": "progress", "stage": "speech_export", "msg": t!("speech-export-block", n = (i + 1) as i64, total = blocks.len() as i64), "pct": (i * 100 / blocks.len()) as i64 }));
         let take = b.active.and_then(|n| b.takes.iter().find(|t| t.n == n)).ok_or_else(|| t!("speech-export-not-ready", count = 1))?;
         let wav = work.join(format!("{i}.wav"));
-        let (samples,keep_pauses)=decoded_for_mix(project,b,take,&takes_dir(p,pid).join(&take.file),&wav,false)?;
+        let DecodedForMix{samples,keep_pauses,..}=decoded_for_mix(project,b,take,&takes_dir(p,pid).join(&take.file),&wav,false)?;
         let samples = if project.settings.tidy_pauses {
             if keep_pauses {
                 crate::audio::trim::tidy_keeping_pauses(&samples, SR).samples
