@@ -23,7 +23,10 @@ pub(super) struct Reply {
 /// Builds the route's request and calls it inside the process. A page instead of an answer means the route is not
 /// there.
 pub(super) async fn respond(call: Call) -> Result<Response, String> {
-    let api = studio_api()?;
+    dispatch_to(studio_api()?,call).await
+}
+
+pub(super) async fn dispatch_to(api: Router,call: Call)->Result<Response,String>{
     let asked = format!("{} {}", call.method, call.path);
     let mut builder = Request::builder()
         .method(call.method)
@@ -36,7 +39,7 @@ pub(super) async fn respond(call: Call) -> Result<Response, String> {
             builder = builder.header(header::AUTHORIZATION, format!("Bearer {token}"));
         }
     }
-    let request = match call.payload {
+    let mut request = match call.payload {
         Payload::None | Payload::Stream { body: None, .. } => builder.body(Body::empty()),
         Payload::Window { command, .. } => return Err(format!("{command} is a command of the studio's window, not a route")),
         Payload::Json(body) | Payload::Stream { body: Some(body), .. } => builder.header(header::CONTENT_TYPE, "application/json").body(Body::from(body.to_string())),
@@ -59,6 +62,7 @@ pub(super) async fn respond(call: Call) -> Result<Response, String> {
         }
     }
     .map_err(|error| error.to_string())?;
+    request.extensions_mut().insert(McpCall);
     // `Router::oneshot` answers every request: its error type is `Infallible`, so there is no failure to map.
     let response = match api.oneshot(request).await {
         Ok(response) => response,

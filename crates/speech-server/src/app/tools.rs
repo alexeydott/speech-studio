@@ -36,6 +36,10 @@ pub(crate) use assistant::{agent_llm, ask_agent, follow_agent_steps};
 pub(crate) use window::{track, REV_HEADER};
 pub use window::{window_events, window_focus, window_result};
 
+/// In-process tool marker; never derived from HTTP input.
+#[derive(Clone)]
+pub(crate) struct McpCall;
+
 /// The studio's API router, set once the service has built it.
 static API: OnceLock<Router> = OnceLock::new();
 

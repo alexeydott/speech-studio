@@ -191,6 +191,40 @@ pub fn pack_reviewed(
     p: &SpeechPaths, pid: &str, with_audio: bool, include: &[String], legacy: bool,
     expected_revision: Option<u64>,
 ) -> Result<(String, u64), String> {
+    pack_inner(p,pid,with_audio,include,legacy,expected_revision,false)
+}
+
+pub(crate) fn pack_mcp(p:&SpeechPaths,pid:&str,audio:bool)->Result<(String,u64),String>{
+    pack_inner(p,pid,audio,&[],true,None,true)
+}
+
+pub(crate) fn mcp_export_visible(path:&Path)->bool {
+    let Some(name)=path.file_name().and_then(|f|f.to_str()) else {return false};
+    let name=name.trim_end_matches(['.',' ']).to_ascii_lowercase();
+    // Never expose explicit private archive names even if their bytes changed.
+    if name.starts_with("recordings-") && name.ends_with(".speechproj"){return false}
+    let Ok(mut file)=std::fs::File::open(path) else {return false};
+    let mut sig=[0u8;4];
+    let is_zip=file.read_exact(&mut sig).is_ok() && &sig==b"PK\x03\x04";
+    if !name.ends_with(".speechproj") && !is_zip{return true}
+    if std::io::Seek::rewind(&mut file).is_err(){return false}
+    let Ok(mut zip)=zip::ZipArchive::new(file) else{return false};
+    if zip.file_names().any(|n|n.starts_with("performance/")||n.starts_with(".acting-local/")){return false}
+    let Ok(member)=zip.by_name("project.json") else {return !name.ends_with(".speechproj")};
+    // Fail closed on invalid or oversized project metadata; public GET is
+    // projected separately and does not share an archive's namespace.
+    let max=16*1024*1024;
+    if member.size()>max{return false}
+    let mut data=Vec::new();
+    if member.take(max+1).read_to_end(&mut data).is_err()||data.len() as u64>max{return false}
+    serde_json::from_slice::<serde_json::Value>(&data).is_ok_and(|v|
+        ["performance","reading_revisions","readingRevisions"].iter().all(|key|v.get(*key).is_none()))
+}
+
+fn pack_inner(
+    p:&SpeechPaths,pid:&str,with_audio:bool,include:&[String],legacy:bool,
+    expected_revision:Option<u64>,mcp:bool,
+)->Result<(String,u64),String>{
     let (mut project, revision) = crate::speech::load_with_revision(&p.workspace, pid)?;
     if !include.is_empty() && (legacy || expected_revision != Some(revision)) {
         return Err("performance: conflict: export needs current recording consent".into());
@@ -310,7 +344,7 @@ pub fn pack_reviewed(
             Ok((name, bytes.len() as u64))
         });
     }
-    let name = format!("{stem}.speechproj");
+    let name = if mcp {format!("agent-{stem}-{}.speechproj",sp::new_id())} else {format!("{stem}.speechproj")};
     std::fs::write(dir.join(&name), &bytes).map_err(|e| format!("{name}: {e}"))?;
     Ok((name, bytes.len() as u64))
 }
