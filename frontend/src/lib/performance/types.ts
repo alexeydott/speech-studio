@@ -5,6 +5,7 @@ export type Origin = 'measured' | 'user' | 'proposed'
 export type Storage = 'session' | 'project' | 'parameters'
 export type Availability = 'available' | 'deleted' | 'detached' | 'expired'
 export type Route = 'tts_style' | 'tts_line' | 'voice_conversion'
+export type LineReviewStatus = 'confirmed' | 'lexical_mismatch' | 'ambiguous_alignment' | 'pronunciation_required' | 'unavailable' | 'stale'
 export type Requested = 'auto' | 'in_context' | 'x_vector_only'
 export type Effective = 'in_context' | 'x_vector_only'
 export type VoiceKind = 'clone' | 'preset' | 'voice_design'
@@ -231,6 +232,46 @@ export interface RangeMap {
   sn: TextMap
   nu: TextMap
   ue: TextMap
+}
+
+export interface LineReviewContext {
+  projectId: string
+  blockId: string
+  sampleId: string
+  sampleRev: number
+  audio: AudioSlice
+  transcriptRev: number
+  transcriptDigest: string
+  original: TextRevision
+  selected: TextRevision
+  preparedDigest: string
+  languagePlanDigest: string
+  languagePlanRev: number
+}
+
+export interface LineLexicalUnit {
+  source: [number, number]
+  transcript: [number, number]
+  frames: [number, number]
+  speechLang: string
+}
+
+export interface LineAnchor {
+  after: number
+  frame: number
+}
+
+export interface LineReviewReceipt {
+  schema: 1
+  context: LineReviewContext
+  units: LineLexicalUnit[]
+  pronunciationConfirmed: boolean
+  anchors: LineAnchor[]
+}
+
+export interface LineReviewOutcome {
+  schema: 1
+  status: LineReviewStatus
 }
 
 export interface ReferencePolicy {

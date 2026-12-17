@@ -44,6 +44,16 @@
         "voice_conversion"
       ]
     },
+    "LineReviewStatus": {
+      "enum": [
+        "confirmed",
+        "lexical_mismatch",
+        "ambiguous_alignment",
+        "pronunciation_required",
+        "unavailable",
+        "stale"
+      ]
+    },
     "Requested": {
       "enum": [
         "auto",
@@ -1144,6 +1154,194 @@
         },
         "ue": {
           "$ref": "#/$defs/TextMap"
+        }
+      }
+    },
+    "LineReviewContext": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "projectId",
+        "blockId",
+        "sampleId",
+        "sampleRev",
+        "audio",
+        "transcriptRev",
+        "transcriptDigest",
+        "original",
+        "selected",
+        "preparedDigest",
+        "languagePlanDigest",
+        "languagePlanRev"
+      ],
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "blockId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "sampleId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "sampleRev": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "audio": {
+          "$ref": "#/$defs/AudioSlice"
+        },
+        "transcriptRev": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "transcriptDigest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "original": {
+          "$ref": "#/$defs/TextRevision"
+        },
+        "selected": {
+          "$ref": "#/$defs/TextRevision"
+        },
+        "preparedDigest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "languagePlanDigest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "languagePlanRev": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      }
+    },
+    "LineLexicalUnit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "transcript",
+        "frames",
+        "speechLang"
+      ],
+      "properties": {
+        "source": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "transcript": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "frames": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "speechLang": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        }
+      }
+    },
+    "LineAnchor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "after",
+        "frame"
+      ],
+      "properties": {
+        "after": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "frame": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        }
+      }
+    },
+    "LineReviewReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "context",
+        "units",
+        "pronunciationConfirmed",
+        "anchors"
+      ],
+      "properties": {
+        "schema": {
+          "const": 1
+        },
+        "context": {
+          "$ref": "#/$defs/LineReviewContext"
+        },
+        "units": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LineLexicalUnit"
+          }
+        },
+        "pronunciationConfirmed": {
+          "type": "boolean"
+        },
+        "anchors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LineAnchor"
+          }
+        }
+      }
+    },
+    "LineReviewOutcome": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "status"
+      ],
+      "properties": {
+        "schema": {
+          "const": 1
+        },
+        "status": {
+          "$ref": "#/$defs/LineReviewStatus"
         }
       }
     },

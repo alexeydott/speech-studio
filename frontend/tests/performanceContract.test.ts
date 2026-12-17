@@ -76,3 +76,15 @@ it('shares typed scene transition details while old transition IDs remain indepe
   const explicitUnknown: typeof detail = { ...detail, action: 'unknown' }
   expect(JSON.parse(JSON.stringify(explicitUnknown)).action).toBe('unknown')
 })
+
+it('reads the M2 line review observation without treating it as permission', () => {
+  const receipt = read<import('../src/lib/performance/types').LineReviewReceipt>(
+    'contracts/performance-v1/line-review-example.json',
+  )
+  const outcome: import('../src/lib/performance/types').LineReviewOutcome = { schema: 1, status: 'lexical_mismatch' }
+  expect(receipt.context.audio).toMatchObject({ from: 320, to: 20000, sampleRate: 16000 })
+  expect(receipt.anchors).toEqual([{ after: 4, frame: 5000 }])
+  expect(receipt.units[1]).toEqual({ source: [2, 4], transcript: [2, 4], frames: [3000, 4800], speechLang: 'ru' })
+  expect(outcome.status).not.toBe('stale')
+  expect(JSON.parse(JSON.stringify(receipt))).toEqual(receipt)
+})

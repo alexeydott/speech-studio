@@ -634,3 +634,99 @@ impl ScenePlan {
         Ok(())
     }
 }
+
+/// Internal witness created only from a completed server review, not an HTTP DTO or
+/// a project/archive field. A decoded receipt is never a witness on its own.
+pub(crate) struct LineReviewEvidence(LineReviewReceipt);
+
+impl std::fmt::Debug for LineReviewEvidence {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LineReviewEvidence").finish_non_exhaustive()
+    }
+}
+
+impl LineReviewEvidence {
+    /// Trusted caller: verify audio bytes and invoke M2 line preflight against the
+    /// reviewed transcript, exact timing spans, pronunciations and anchors first.
+    pub(crate) fn from_server_review(receipt: LineReviewReceipt) -> Result<Self, Status> {
+        if receipt.units.is_empty() || !receipt.pronunciation_confirmed {
+            return Err(Inapplicable);
+        }
+        let audio = &receipt.context.audio;
+        if audio.from >= audio.to || audio.sample_rate == 0 {
+            return Err(Invalid);
+        }
+        let mut previous: Option<&LineLexicalUnit> = None;
+        for unit in &receipt.units {
+            let [from, to] = unit.frames;
+            if from < audio.from
+                || to > audio.to
+                || from >= to
+                || unit.source[0] >= unit.source[1]
+                || unit.transcript[0] >= unit.transcript[1]
+                || unit.speech_lang.trim().is_empty()
+                || matches!(unit.speech_lang.as_str(), "auto" | "und")
+            {
+                return Err(Invalid);
+            }
+            if let Some(last) = previous {
+                // Units from a numeric expansion can share a source expression, and
+                // several attested Han units can share one confirmed ASR word interval.
+                if (last.source != unit.source && last.source[1] > unit.source[0])
+                    || last.transcript[1] > unit.transcript[0]
+                    || (last.frames != unit.frames && last.frames[1] > from)
+                {
+                    return Err(Invalid);
+                }
+            }
+            previous = Some(unit);
+        }
+        let mut previous = (0, audio.from);
+        let mut unit_ends = receipt.units.iter().map(|unit| unit.source[1]).peekable();
+        for anchor in &receipt.anchors {
+            while unit_ends.peek().is_some_and(|&end| end < anchor.after) {
+                unit_ends.next();
+            }
+            if anchor.after <= previous.0
+                || anchor.frame <= previous.1
+                || anchor.frame > audio.to
+                || unit_ends.peek() != Some(&anchor.after)
+            {
+                return Err(Invalid);
+            }
+            previous = (anchor.after, anchor.frame);
+        }
+        Ok(Self(receipt))
+    }
+
+    /// The caller builds the current context from authoritative state, verifies
+    /// decoded audio and consent again, and calls this inside the checked write.
+    pub(crate) fn revalidate(
+        &self,
+        current: &LineReviewContext,
+    ) -> Result<&LineReviewReceipt, Status> {
+        if self.0.context == *current {
+            Ok(&self.0)
+        } else {
+            Err(Stale)
+        }
+    }
+}
+
+pub(crate) fn line_language_plan_digest(plan: &LanguagePlan) -> Result<String, Status> {
+    let serialized = serde_json::to_string(plan).map_err(|_| Invalid)?;
+    Ok(digest(&serialized))
+}
+
+impl LineReviewStatus {
+    pub fn response_status(self) -> Option<Status> {
+        match self {
+            Self::Confirmed => None,
+            Self::Stale => Some(Stale),
+            Self::LexicalMismatch
+            | Self::AmbiguousAlignment
+            | Self::PronunciationRequired
+            | Self::Unavailable => Some(Inapplicable),
+        }
+    }
+}

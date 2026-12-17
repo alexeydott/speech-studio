@@ -46,6 +46,16 @@ pub enum Route {
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum LineReviewStatus {
+    Confirmed,
+    LexicalMismatch,
+    AmbiguousAlignment,
+    PronunciationRequired,
+    Unavailable,
+    Stale,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Requested {
     Auto,
     InContext,
@@ -611,6 +621,64 @@ pub struct RangeMap {
     pub sn: TextMap,
     pub nu: TextMap,
     pub ue: TextMap,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LineReviewContext {
+    #[serde(deserialize_with = "required::string", rename = "projectId")]
+    pub project_id: String,
+    #[serde(deserialize_with = "required::string", rename = "blockId")]
+    pub block_id: String,
+    #[serde(deserialize_with = "required::string", rename = "sampleId")]
+    pub sample_id: String,
+    #[serde(deserialize_with = "required::positive", rename = "sampleRev")]
+    pub sample_rev: u32,
+    pub audio: AudioSlice,
+    #[serde(deserialize_with = "required::positive", rename = "transcriptRev")]
+    pub transcript_rev: u32,
+    #[serde(deserialize_with = "required::hash", rename = "transcriptDigest")]
+    pub transcript_digest: String,
+    pub original: TextRevision,
+    pub selected: TextRevision,
+    #[serde(deserialize_with = "required::hash", rename = "preparedDigest")]
+    pub prepared_digest: String,
+    #[serde(deserialize_with = "required::hash", rename = "languagePlanDigest")]
+    pub language_plan_digest: String,
+    #[serde(deserialize_with = "required::revision", rename = "languagePlanRev")]
+    pub language_plan_rev: u64,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LineLexicalUnit {
+    pub source: [u32; 2],
+    pub transcript: [u32; 2],
+    pub frames: [u32; 2],
+    #[serde(deserialize_with = "required::string", rename = "speechLang")]
+    pub speech_lang: String,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LineAnchor {
+    #[serde(deserialize_with = "required::positive")]
+    pub after: u32,
+    #[serde(deserialize_with = "required::positive")]
+    pub frame: u32,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LineReviewReceipt {
+    pub schema: Version,
+    pub context: LineReviewContext,
+    pub units: Vec<LineLexicalUnit>,
+    #[serde(rename = "pronunciationConfirmed")]
+    pub pronunciation_confirmed: bool,
+    pub anchors: Vec<LineAnchor>,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LineReviewOutcome {
+    pub schema: Version,
+    pub status: LineReviewStatus,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

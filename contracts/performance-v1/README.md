@@ -104,6 +104,41 @@ the chapter. Invalid intervals or duplicate/undeclared transition IDs return 400
 missing block IDs 409, and an undeclared addressee 422. The planner still checks role,
 state, capabilities and overlap and K8 retains existing tempo-mark IDs.
 
+### M2 reviewed line evidence (§5.3 / §7.2)
+
+A lexical ASR match is not permission to run line mode. The server constructs
+`LineReviewEvidence` only after checking the current decoded recording, consent, A06
+line preflight, and independent pronunciation/language review. A browser can never mint
+evidence by supplying a receipt, a status, a boolean or an ASR score. The detached
+`LineReviewReceipt` describes verified metadata, not a new project field or HTTP request;
+keep it inside the server review store. Frontends may use the versioned
+`LineReviewOutcome`; future apply routes must resolve an opaque, scoped review ID
+against authoritative server state, not round-trip this receipt. Neither goes into
+package manifests or normal logs. Do not archive raw transcript, audio, embeddings or
+human review notes by attaching them to this contract.
+
+The receipt binds the project, block, sample ID/revision and SHA-256 of the recording,
+with the reviewed cut expressed as half-open absolute original-file PCM frames plus
+sample rate/format. It also binds the transcript revision/SHA-256, original and selected
+reading revisions/digests, prepared reading digest and the language plan revision/digest.
+Use `line_language_plan_digest` (SHA-256 of the compact Rust V1 LanguagePlan JSON with
+stable field and segment order) to compute and recheck a plan digest from trusted state.
+Each confirmed lexical unit carries half-open source and transcript Unicode scalar ranges,
+a half-open original frame range and confirmed speech language; no text. A single original
+expression can own several units after expansion. Units in one confirmed ASR word can share
+an interval, but that does not permit boundary interpolation.
+Independent pronunciation confirmation is required; a confirmed anchor has an explicit
+source scalar boundary and absolute original frame. Anchors strictly increase in both
+coordinates. The producer remains responsible for A06 checking the units, source limits,
+normalization groups and unambiguous transcript, and must not replace that with a shape check.
+Apply and publish revalidate exact context and sound/consent again within checked writes.
+
+Stable outcomes: `lexical_mismatch`, `ambiguous_alignment`, `pronunciation_required`,
+and `unavailable` block with 422. `stale` is 409 and requires a fresh review; no retry
+may accept stale line evidence. Invalid payload shape is 400 rather than a review outcome.
+A `confirmed` result is descriptive, not a capability token. See the synthetic
+[line-review example](line-review-example.json). Existing style/M1 JSON is unchanged.
+
 ## Proposed REST boundary, not registered
 
 P = /projects/{pid}, B = P/blocks/{bid}. Keep K7 legacy bodies when performance is absent.

@@ -561,3 +561,89 @@ fn scene_transition_details_roundtrip_without_reinterpreting_legacy_ids() {
     details.push(details[0].clone());
     assert_eq!(repeated.check_transitions(index), Err(Invalid));
 }
+
+#[test]
+fn server_line_review_witness_uses_full_current_context_and_checked_boundaries() {
+    let example = include_str!("../../../contracts/performance-v1/line-review-example.json");
+    let wire: Value = from_str(example).unwrap();
+    let receipt: LineReviewReceipt = from_value(wire.clone()).unwrap();
+    assert_eq!(to_value(&receipt).unwrap(), wire);
+    let evidence = LineReviewEvidence::from_server_review(receipt.clone()).unwrap();
+    assert_eq!(evidence.revalidate(&receipt.context).unwrap(), &receipt);
+    assert!(!format!("{evidence:?}").contains(&receipt.context.sample_id));
+
+    for (field, replacement) in [
+        ("projectId", json!("different-project")),
+        ("blockId", json!("different-block")),
+        ("sampleId", json!("different-sample")),
+        ("sampleRev", json!(2)),
+        ("transcriptRev", json!(3)),
+        ("transcriptDigest", json!(digest("different transcript"))),
+        ("preparedDigest", json!(digest("different reading"))),
+        ("languagePlanRev", json!(4)),
+        (
+            "languagePlanDigest",
+            json!(digest("different language plan")),
+        ),
+    ] {
+        let mut current = wire["context"].clone();
+        current[field] = replacement;
+        assert_eq!(
+            evidence.revalidate(&from_value(current).unwrap()),
+            Err(Stale),
+            "{field}"
+        );
+    }
+    let mut current = receipt.context.clone();
+    current.audio.from -= 1;
+    assert_eq!(evidence.revalidate(&current), Err(Stale));
+    current = receipt.context.clone();
+    current.audio.hash = digest("new PCM");
+    assert_eq!(evidence.revalidate(&current), Err(Stale));
+    current = receipt.context.clone();
+    current.selected.rev += 1;
+    assert_eq!(evidence.revalidate(&current), Err(Stale));
+
+    let mut unsigned = receipt.clone();
+    unsigned.pronunciation_confirmed = false;
+    assert!(matches!(
+        LineReviewEvidence::from_server_review(unsigned),
+        Err(Inapplicable)
+    ));
+    let mut invalid = receipt.clone();
+    invalid.anchors.push(LineAnchor {
+        after: 12,
+        frame: 4900,
+    });
+    assert!(matches!(
+        LineReviewEvidence::from_server_review(invalid),
+        Err(Invalid)
+    ));
+    let mut invalid = receipt;
+    invalid.units[1].frames = [1000, 1500];
+    assert!(matches!(
+        LineReviewEvidence::from_server_review(invalid),
+        Err(Invalid)
+    ));
+
+    for status in [
+        "confirmed",
+        "lexical_mismatch",
+        "ambiguous_alignment",
+        "pronunciation_required",
+        "unavailable",
+        "stale",
+    ] {
+        let value = json!({"schema":1,"status":status});
+        assert_eq!(
+            to_value(from_value::<LineReviewOutcome>(value.clone()).unwrap()).unwrap(),
+            value
+        );
+    }
+    for bad in [
+        json!({"schema":2,"status":"confirmed"}),
+        json!({"schema":1,"status":"unknown"}),
+    ] {
+        assert!(from_value::<LineReviewOutcome>(bad).is_err());
+    }
+}
