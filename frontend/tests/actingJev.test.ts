@@ -196,3 +196,62 @@ it("auto runs once only after a person opts in and obtains an eligible compariso
     expect(stale.generate).not.toHaveBeenCalled();
   } finally { await stale.close(); }
 });
+
+it("preserves a legacy Match Previous candidate and automatic neighbors comparison through the resulting revision reload", async () => {
+  const el = document.createElement("div");
+  document.body.append(el);
+  const root = createRoot(el);
+  vi.spyOn(HTMLMediaElement.prototype,"pause").mockImplementation(() => undefined);
+  const generate = vi.spyOn(directorApi,"candidate").mockResolvedValue({job_id:"generated"});
+  const compare = vi.spyOn(directorApi,"compare").mockResolvedValue({job_id:"compared"});
+  let finishCompare!: (result: Comparison) => void;
+  vi.mocked(followJob).mockImplementation(job => job === "generated"
+    ? Promise.resolve({candidate_take:2,qc_error:"candidate QC detail"})
+    : new Promise(resolve => {finishCompare = resolve;}));
+  const source: ActingScope = {key:"before",revision:4,source:"library",styles:[],analyze:vi.fn(),preview:vi.fn(),apply:vi.fn(),audition:vi.fn()};
+  const input = block("b",{active:1,approved_take:1,takes:[take(1)]});
+  const refreshed = {...input,takes:[take(1),{...take(2),source:"director_candidate"}]};
+  const refresh = vi.fn();
+  const previous = {block:"a",take:9,text:"Previous."};
+  const render = (saved: typeof input, scope?: ActingScope, pid = "p") => act_(() =>
+    root.render(h(ActingContext.Provider, {value:scope ? {pid,blocks:new Map([["b",scope]])} : null},
+      h(DirectorCompare,{pid,block:saved,engine:"higgs",voices:[],language:"en",previous,flush:async () => {},
+        onClose:vi.fn(),onAccepted:vi.fn(),onRefresh:refresh}))));
+  const button = (name: string) => [...el.querySelectorAll("button")].find(e => e.textContent === name);
+  try {
+    await render(input,source);
+    await act_(() => button("directorReview.matchPrevious")!.click());
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(compare).toHaveBeenCalledExactlyOnceWith("p","b",2,"neighbors",undefined);
+    // First the saved revision supersedes the editor context; then a new
+    // lease arrives while the already-started comparison is still pending.
+    await render(refreshed,undefined);
+    await render(refreshed,{...source,key:"after",revision:5});
+    await act_(() => finishCompare(comparison));
+    expect(button("directorReview.reveal")).toBeDefined();
+    expect(el.textContent).toContain("candidate QC detail");
+    expect(el.querySelector<HTMLSelectElement>("select:has(option[value='2'])")?.value).toBe("2");
+    expect(generate).toHaveBeenCalledOnce();
+    expect(compare).toHaveBeenCalledOnce();
+    // Another editor with the same stable block ID cannot inherit its state.
+    await render(refreshed,undefined,"different-project");
+    expect(button("directorReview.reveal")).toBeUndefined();
+    expect(el.textContent).not.toContain("candidate QC detail");
+  } finally { await act_(() => root.unmount()); el.remove(); }
+});
+
+it("discards a late managed compare on lease replacement and never enables legacy acceptance for the take", async () => {
+  const a = fixture();
+  let finish!: (result: Comparison) => void;
+  vi.mocked(followJob).mockImplementationOnce(() => new Promise(resolve => {finish = resolve;}));
+  try {
+    await a.render();
+    await a.click("directorReview.compareCandidates");
+    await a.render({...a.scope,key:"other-lease",revision:5,pairs:undefined});
+    await act_(() => finish(comparison));
+    expect(a.el.querySelector("audio")).toBeNull();
+    expect(a.button("directorReview.reveal")).toBeUndefined();
+    expect(a.button("directorReview.acceptCandidate")).toBeUndefined();
+    expect(a.approve).not.toHaveBeenCalled();
+  } finally { await a.close(); }
+});

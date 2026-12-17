@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { BASE, api, ApiError, JobCancelledError, type VoiceEntry } from "../../lib/api";
 import { comparisonPosition, comparisonStart, directorApi, type AcceptedTake, type CompareMode, type Comparison } from "../../lib/directorReview";
@@ -37,11 +37,14 @@ type CompareProps = {
 };
 
 export default function DirectorCompare(props: CompareProps) {
+  return <CompareDialog key={JSON.stringify([props.pid, props.block.id, props.baselineChapter])} {...props} />;
+}
+
+function CompareDialog(props: CompareProps) {
   const [reviewBook, setReviewBook] = useState(false);
-  const scope = useActing(props.pid, props.block.id);
   if (props.controlPair && !reviewBook) return <ControlPair pid={props.pid} pair={props.controlPair} block={props.block}
     close={props.onClose} compare={() => setReviewBook(true)} />;
-  return <Compare key={scope?.key ?? props.block.id} {...props} />;
+  return <Compare {...props} />;
 }
 
 function Compare({ controlPair, audition, pid, block, previous, voices, language, engine, baselineChapter, flush, onClose, onAccepted, onRefresh }: CompareProps) {
@@ -81,20 +84,28 @@ function Compare({ controlPair, audition, pid, block, previous, voices, language
   const operation = useRef(0);
 
   const acceptRequest = useRef<AbortController | null>(null);
+  const scopeOwner = useRef(acting);
+  // An expected legacy candidate save adds a take but leaves the comparison
+  // inputs unchanged. Keep that result; never carry scoped review authority
+  // across an editor lease, or any comparison across changed source inputs.
+  const sourceKey = JSON.stringify([block.text, block.speaker, block.approved_take ?? block.active, engine, language,
+    previous?.block, previous?.take, previous?.text]);
+  const priorSource = useRef(sourceKey);
+  const scopedReview = useRef(false);
   const clearRestoration = useRef<(() => void) | undefined>(undefined);
-  useEffect(() => () => { acceptRequest.current?.abort(); clearRestoration.current?.(); operation.current++; audio.current?.pause(); }, []);
+  useLayoutEffect(() => () => { acceptRequest.current?.abort(); clearRestoration.current?.(); operation.current++; audio.current?.pause(); }, []);
 
-  const runJob = async <T,>(start: () => Promise<{ job_id: string }>, kind: "synth" | "analyze"): Promise<T | null> => {
+  const runJob = async <T,>(start: (current: () => boolean) => Promise<{ job_id: string } | null>, kind: "synth" | "analyze"): Promise<T | null> => {
     const run = ++operation.current;
     setBusy(true); setError(""); setJob(null);
     try {
-      const started = await start();
-      if (operation.current !== run) return null;
+      const started = await start(() => operation.current === run);
+      if (!started || operation.current !== run) return null;
       setJob(started.job_id);
       const result = await followJob(started.job_id, kind) as T;
       return operation.current === run ? result : null;
     } catch (e) {
-      if (!(e instanceof JobCancelledError)) setError(errorText(e));
+      if (operation.current === run && !(e instanceof JobCancelledError)) setError(errorText(e));
       return null;
     } finally {
       if (operation.current === run) { setBusy(false); setJob(null); }
@@ -102,7 +113,8 @@ function Compare({ controlPair, audition, pid, block, previous, voices, language
   };
   const cancel = () => { if (job) void api.cancelJob(job).catch((e: unknown) => setError(errorText(e))); };
 
-  const resetComparison = () => {
+  const resetComparison = useCallback(() => {
+    scopedReview.current = false;
     audio.current?.pause();
     lastSide.current = null;
     pendingSeek.current = null;
@@ -113,13 +125,27 @@ function Compare({ controlPair, audition, pid, block, previous, voices, language
     setPreferred(null);
     setPlaying(null);
     setPosition(0);
-  };
+  }, []);
+
+  useLayoutEffect(() => {
+    const sameSource = priorSource.current === sourceKey;
+    const sameOwner = scopeOwner.current === acting;
+    priorSource.current = sourceKey;
+    scopeOwner.current = acting;
+    if (sameSource && (sameOwner || (!scopedReview.current && !acceptRequest.current))) return;
+    operation.current++;
+    acceptRequest.current?.abort(); acceptRequest.current = null;
+    resetComparison();
+    setBusy(false); setRestoring(false); setJob(null);
+    setAssist(false); setAutoJev(false);
+  }, [acting, resetComparison, sourceKey]);
 
   const createCandidate = async (match = false) => {
     resetComparison();
     setQcError("");
-    const result = await runJob<CandidateResult>(async () => {
+    const result = await runJob<CandidateResult>(async current => {
       await flush();
+      if (!current()) return null;
       return match && previous
         ? directorApi.candidate(pid, block.id, true, undefined, undefined, { block: previous.block, take: previous.take })
         : directorApi.candidate(pid, block.id, true, voice || undefined, rate === 1 ? undefined : rate);
@@ -138,7 +164,11 @@ function Compare({ controlPair, audition, pid, block, previous, voices, language
     const automatic = assisted && autoJev;
     setAutoJev(false);
     resetComparison();
-    const result = await runJob<Comparison>(async () => { await flush(); return directorApi.compare(pid, block.id, take, context, baselineChapter); }, "analyze");
+    scopedReview.current = managed(take);
+    const result = await runJob<Comparison>(async current => {
+      await flush();
+      return current() ? directorApi.compare(pid, block.id, take, context, baselineChapter) : null;
+    }, "analyze");
     if (!result) return;
     setPosition(comparisonStart(result.sides));
     setComparison(result); setRunAutoJev(automatic); setSides(assisted ? result.sides : blindOrder(result.sides));
@@ -150,6 +180,7 @@ function Compare({ controlPair, audition, pid, block, previous, voices, language
     resetComparison();
     const op = new AbortController();
     acceptRequest.current = op;
+    scopedReview.current = true;
     clearRestoration.current = pair.clearReattestation;
     setBusy(true); setRestoring(true); setError("");
     try {
@@ -182,7 +213,12 @@ function Compare({ controlPair, audition, pid, block, previous, voices, language
   };
   const pair = candidate == null ? undefined : acting?.pairs?.get(candidate);
   const isNeutral = candidate != null && controlPair?.mode !== "reused" && candidate === controlPair?.neutral;
-  const needsPlan = !!pair || isNeutral || (candidate != null && candidate === audition);
+  const managed = (number: number) => {
+    const source = block.takes.find(take => take.n === number)?.source;
+    return acting?.pairs?.has(number) || number === audition || number === controlPair?.neutral ||
+      source === "acting_candidate" || source === "acting";
+  };
+  const needsPlan = candidate != null && !!managed(candidate);
   const canAssist = !!pair?.advisory && !isNeutral && !baselineChapter && (block.approved_take ?? block.active) != null;
   const assisted = assist && canAssist;
   const blind = needsPlan && !!comparison && !revealed && !assisted;
@@ -191,24 +227,24 @@ function Compare({ controlPair, audition, pid, block, previous, voices, language
     (!needsPlan || (!!pair?.approve && (pair.reattestCompare ? comparison === restoredComparison : !pair.reason) && comparison.mode === mode && !comparison.text_changed && preferred === candidate));
   const accept = async () => {
     if (!comparison || !candidate || !revealed || !allowAccept || acceptRequest.current) return;
+    const op = new AbortController();
+    acceptRequest.current = op;
     setBusy(true); setError("");
     try {
       if (needsPlan) {
         if (!pair?.approve) return;
-        const op = new AbortController();
-        acceptRequest.current = op;
         await pair.approve(comparison, op.signal);
         if (!op.signal.aborted) { onRefresh(); onClose(); }
         return;
       }
       const accepted = await directorApi.accept(pid, block.id, comparison);
-      onAccepted(accepted); onRefresh(); onClose();
+      if (!op.signal.aborted) { onAccepted(accepted); onRefresh(); onClose(); }
     } catch (e) {
-      if (acceptRequest.current?.signal.aborted) return;
+      if (op.signal.aborted) return;
       if (e instanceof ApiError && e.code === "director_review_changed") {
         setError(t("directorReview.conflict")); resetComparison(); setCandidate(null); onRefresh();
       } else setError(errorText(e));
-    } finally { acceptRequest.current = null; setBusy(false); }
+    } finally { if (acceptRequest.current === op) { acceptRequest.current = null; setBusy(false); } }
   };
   const number = (value: number) => new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 2 }).format(value);
   const reference = block.approved_take ?? block.active;
@@ -226,8 +262,7 @@ function Compare({ controlPair, audition, pid, block, previous, voices, language
     } catch (e) {
       if (!op.signal.aborted) setError(errorText(e));
     } finally {
-      acceptRequest.current = null;
-      if (!op.signal.aborted) setBusy(false);
+      if (acceptRequest.current === op) { acceptRequest.current = null; setBusy(false); }
     }
   };
   const savedCandidates = block.takes.filter((take) => (baselineChapter || take.n !== reference) && (controlPair?.mode === "reused" || take.n !== controlPair?.neutral));
