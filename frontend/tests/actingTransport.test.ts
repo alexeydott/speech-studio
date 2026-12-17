@@ -365,3 +365,29 @@ it("sends the author's explicit Russian-language confirmation only on the curren
   expect(body(1)).not.toHaveProperty("instruction_language");
   expect(body(2)).not.toHaveProperty("instruction_language");
 });
+
+it("sends prosody only for the indicated comparison and keeps its receipt out of global jobs",async () => {
+  const s=make();
+  const comparison = {
+    fingerprint:"comparison fingerprint",comparison:"a".repeat(64),approved_take:1,candidate_take:2,reference_take:1,
+    mode:"line" as const,approved_inferred:false,duration_delta:0,text_changed:false,can_accept:true,baseline_chapter:null,
+    prosody_ready:true as const,sides:[{take:2,audio_url:"",duration:1,playback_duration:1,anchor:0,qc:null,reference:false}],
+  };
+  const receipt = {schema:1,status:"unavailable",reason:"freshTimingRequired",
+    snapshot:{projectId:"book",blockId:"b",take:2,revision:4}};
+  const request=vi.spyOn(globalThis,"fetch").mockResolvedValueOnce(json(receipt))
+    .mockResolvedValueOnce(json({...receipt,snapshot:{...receipt.snapshot,revision:3}}));
+  const signal=new AbortController().signal;
+  await expect(s.checkProsody!(2,{...comparison,prosody_ready:undefined},signal)).rejects.toThrow();
+  await expect(s.checkProsody!(3,comparison,signal)).rejects.toThrow();
+  expect(request).not.toHaveBeenCalled();
+  const jobs=vi.mocked(followJob).mock.calls.length;
+  await expect(s.checkProsody!(2,comparison,signal)).resolves.toEqual(receipt);
+  await expect(s.checkProsody!(2,comparison,signal)).rejects.toThrow();
+  const [url,init]=request.mock.calls[0];
+  expect(url).toMatch(/\/projects\/book\/performance\/prosody\/check$/);
+  expect(new Headers(init?.headers).get("x-acting-nonce")).toBe(initial.nonce);
+  expect(JSON.parse(String(init?.body))).toEqual({block:"b",take:2,comparison:comparison.comparison,
+    request_id:expect.any(String),expected_revision:4});
+  expect(followJob).toHaveBeenCalledTimes(jobs);
+});

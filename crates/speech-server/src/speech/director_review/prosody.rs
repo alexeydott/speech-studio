@@ -56,58 +56,71 @@ impl ComparisonReceipt {
             candidate_hash: candidate.1.into(),
         }
     }
+}
 
-    fn verify(
+struct VerifiedComparison<'a> {
+    receipt: &'a ComparisonReceipt,
+    id: &'a str,
+}
+impl VerifiedComparison<'_> {
+    fn verify_assets(
         &self,
         p: &SpeechPaths,
         pid: &str,
         bid: &str,
-        revision: u64,
-        comparison: &str,
-        take: u32,
+        request: &ProsodyRequest,
+        project: &SpeechProject,
+        selected_hashed: bool,
     ) -> Result<(), String> {
-        if self.schema != 1
-            || self.pid != pid
-            || self.block != bid
-            || self.revision != revision
-            || (take != self.reference && take != self.candidate)
-            || comparison_id(
-                &self.fingerprint,
-                bid,
-                self.mode,
-                self.reference,
-                self.candidate,
-            )? != comparison
+        let r = self.receipt;
+        if r.schema != 1
+            || r.pid != pid
+            || r.block != bid
+            || r.revision != request.expected_revision
+            || (request.take != r.reference && request.take != r.candidate)
+            || comparison_id(&r.fingerprint, bid, r.mode, r.reference, r.candidate)? != self.id
         {
             return Err(changed());
         }
-        let project = current(p, pid, revision)?;
         let (block, reference, candidate) =
-            compared(&project, bid, self.candidate).map_err(|_| changed())?;
+            compared(project, bid, r.candidate).map_err(|_| changed())?;
         if block.hidden
-            || reference.n != self.reference
+            || reference.n != r.reference
             || block.text != reference.text
             || block.text != candidate.text
         {
             return Err(changed());
         }
         for (saved, expected) in [
-            (reference, &self.reference_hash),
-            (candidate, &self.candidate_hash),
+            (reference, &r.reference_hash),
+            (candidate, &r.candidate_hash),
         ] {
+            // The selected side was just reopened by the core audio check.
+            if selected_hashed && saved.n == request.take {
+                continue;
+            }
             if !raw_take::hash_kept_take_source(p, pid, saved, MAX_BYTES)
                 .is_ok_and(|actual| &actual == expected)
             {
                 return Err(changed());
             }
         }
-        current(p, pid, revision)?;
         Ok(())
+    }
+
+    fn selected_hash(&self, take: u32) -> &str {
+        if take == self.receipt.reference {
+            &self.receipt.reference_hash
+        } else {
+            &self.receipt.candidate_hash
+        }
     }
 }
 
 /// Protected entry from the active Acting lease, not the legacy Director HTTP
-/// or the global job/result list. A boolean from a caller is not reveal proof.
+/// or the global job/result list. Authorization binds a live editor and exact
+/// compared assets. Listening and revealing the sides are enforced by the
+/// user interface; the saved comparison marker is not a record of that act.
 pub(in crate::speech) fn run_checked(
     p: &SpeechPaths,
     pid: &str,
@@ -127,6 +140,8 @@ pub(in crate::speech) fn run_checked(
     {
         return Err(changed());
     }
+    // Bound even preliminary WAV/header verification, not just the F0 pass.
+    let _cpu = BUSY.try_lock().map_err(|_| "prosody_busy".to_owned())?;
     let path = cache(p, pid).join(format!("{comparison}.json"));
     let mut marker = Vec::new();
     fs::File::open(path)
@@ -138,14 +153,7 @@ pub(in crate::speech) fn run_checked(
         return Err(changed());
     }
     let receipt: ComparisonReceipt = serde_json::from_slice(&marker).map_err(|_| changed())?;
-    receipt.verify(p, pid, bid, revision, comparison, take)?;
-    let _cpu = BUSY.try_lock().map_err(|_| "prosody_busy".to_owned())?;
-    let hash = if take == receipt.reference {
-        &receipt.reference_hash
-    } else {
-        &receipt.candidate_hash
-    };
-    let result = run_bound(
+    run_bound(
         p,
         pid,
         bid,
@@ -154,14 +162,12 @@ pub(in crate::speech) fn run_checked(
             expected_revision: revision,
         },
         || {},
-        Some(hash),
+        Some(VerifiedComparison {
+            receipt: &receipt,
+            id: comparison,
+        }),
         &cancelled,
-    )?;
-    if cancelled() {
-        return Err(changed());
-    }
-    receipt.verify(p, pid, bid, revision, comparison, take)?;
-    Ok(result)
+    )
 }
 
 fn source<'a>(
@@ -247,7 +253,7 @@ fn run_bound(
     bid: &str,
     req: ProsodyRequest,
     before_postcheck: impl FnOnce(),
-    expected_hash: Option<&str>,
+    comparison: Option<VerifiedComparison<'_>>,
     cancelled: &impl Fn() -> bool,
 ) -> Result<Value, String> {
     let live = || {
@@ -260,6 +266,9 @@ fn run_bound(
     live()?;
     let project = current(p, pid, req.expected_revision)?;
     let (block, take) = source(&project, bid, req.take)?;
+    if let Some(pair) = &comparison {
+        pair.verify_assets(p, pid, bid, &req, &project, false)?;
+    }
     let snapshot =
         json!({"projectId":pid,"blockId":bid,"revision":req.expected_revision,"take":req.take});
     let unavailable = |reason| -> Result<Value, String> {
@@ -290,7 +299,10 @@ fn run_bound(
         return unavailable("freshTimingRequired");
     };
     live()?;
-    if expected_hash.is_some_and(|expected| expected != digest) {
+    if comparison
+        .as_ref()
+        .is_some_and(|pair| pair.selected_hash(req.take) != digest)
+    {
         return Err(changed());
     }
     let duration = pcm.len() as f64 / f64::from(rate);
@@ -321,9 +333,18 @@ fn run_bound(
     }
     let fresh = current(p, pid, req.expected_revision)?;
     let (fresh_block, fresh_take) = source(&fresh, bid, req.take)?;
+    if let Some(pair) = &comparison {
+        pair.verify_assets(p, pid, bid, &req, &fresh, true)?;
+    }
     if !exact_reading(p, &fresh, fresh_block, fresh_take, &lang)
         .is_some_and(|fresh| fresh.engine == projection.engine)
     {
+        return Err(changed());
+    }
+    live()?;
+    // Detect a cooperating publication during the final bounded file and
+    // reading checks without loading the whole book a third time.
+    if crate::app::revision(pid) != req.expected_revision {
         return Err(changed());
     }
     Ok(
@@ -345,7 +366,7 @@ mod tests {
             models_root: root.path().join("models"),
             repo_root: root.path().into(),
         };
-        let pid = "tiny";
+        let pid = &uuid::Uuid::new_v4().simple().to_string();
         let mut project = project::from_text("Test", "A short line.", "Narrator");
         project.settings.lang = "en".into();
         project.settings.auto_stress = false;
