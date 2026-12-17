@@ -197,7 +197,7 @@ pub(super) async fn candidate(
         return Err(Error::Conflict);
     }
     let (variant, budget) = if ticket.plan.route == Route::TtsLine {
-        if !line::enabled() || v["variant"] != "line" || v["budget"].as_u64() != Some(1) {
+        if !e.line_enabled || v["variant"] != "line" || v["budget"].as_u64() != Some(1) {
             return Err(Error::Invalid);
         }
         ("line", 1)

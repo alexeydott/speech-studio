@@ -38,6 +38,7 @@ impl Drop for Editor {
     }
 }
 struct Editor {
+    line_enabled: bool,
     closed: Arc<AtomicBool>,
     lifecycle: Mutex<()>,
     capture: Capture,
@@ -79,8 +80,9 @@ impl Editor {
             Ok(())
         }
     }
-    fn new(capture: Capture) -> Self {
+    fn new(capture: Capture, line_enabled: bool) -> Self {
         Self {
+            line_enabled,
             capture,
             nonce: Uuid::new_v4(),
             scope_key: Uuid::new_v4(),
@@ -154,6 +156,9 @@ async fn disabled() -> StatusCode {
     StatusCode::NOT_FOUND
 }
 fn enabled() -> Router<AppState> {
+    configured(line::enabled())
+}
+fn configured(line_enabled: bool) -> Router<AppState> {
     let capture = Capture::new();
     Router::new()
         .route("/projects/{pid}/performance", get(open))
@@ -171,7 +176,7 @@ fn enabled() -> Router<AppState> {
                 .layer(DefaultBodyLimit::max(128 * 1024)),
         )
         .layer(Extension(Arc::new(Runtime {
-            sessions: Sessions::new(capture.clone()),
+            sessions: Sessions::new(capture.clone(), line_enabled),
             capture,
         })))
         .layer(axum::middleware::map_response(
@@ -353,7 +358,7 @@ fn editor_view(st: &AppState, pid: &str, e: &Editor) -> Result<Json<Value>, Erro
         "styles":per.and_then(|x|x.styles.as_deref()).unwrap_or_default(),
         "blocks":rows
     });
-    if line::enabled() {
+    if e.line_enabled {
         view["lineEnabled"] = json!(true)
     }
     Ok(Json(view))
@@ -365,9 +370,9 @@ fn field<'a>(v: &'a Value, key: &str) -> Result<&'a str, Error> {
         .filter(|x| !x.is_empty() && x.len() <= 256)
         .ok_or(Error::Invalid)
 }
-fn intent(v: &Value) -> Result<Intent, Error> {
+fn intent(e: &Editor, v: &Value) -> Result<Intent, Error> {
     let i: Intent = serde_json::from_value(v["intent"].clone()).map_err(|_| Error::Invalid)?;
-    if i.purpose != Purpose::Style && !(line::enabled() && i.purpose == Purpose::Line) {
+    if i.purpose != Purpose::Style && !(e.line_enabled && i.purpose == Purpose::Line) {
         return Err(Error::Sample("sample_purpose".into()));
     }
     Ok(i)
@@ -419,11 +424,11 @@ async fn upload(
     }
     drop(meta);
     let v: Value = serde_json::from_slice(&raw).map_err(|_| Error::Invalid)?;
-    if !line::enabled() && v.get("target_block").is_some() {
+    if !e.line_enabled && v.get("target_block").is_some() {
         return Err(Error::Invalid);
     }
     fields(&v, &["intent", "target_block"])?;
-    let i = intent(&v)?;
+    let i = intent(&e, &v)?;
     let (s, id) = scope(&e, pid, &v)?;
     rt.sessions.claim(&s.pid, "upload", id, &e)?;
     let known = e.replay.known("upload", id)?;
@@ -561,10 +566,10 @@ async fn command(
 ) -> Result<Response, Error> {
     let e = rt.sessions.get(&h, &pid, false)?;
     let (s, id) = scope(&e, pid, &v)?;
-    if op.starts_with("line/") && !line::enabled() {
+    if op.starts_with("line/") && !e.line_enabled {
         return Err(Error::Missing);
     }
-    if !line::enabled() && v.get("target_block").is_some() {
+    if !e.line_enabled && v.get("target_block").is_some() {
         return Err(Error::Invalid);
     }
     let analyze = envelope(&op, &v)?;
@@ -688,7 +693,7 @@ fn dispatch(
                 .as_str()
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned);
-            let i = intent(v)?;
+            let i = intent(e, v)?;
             let target = line::target(e, s, v, &i)?;
             let session = c.start(s.clone(), i, device, h).map_err(sample)?;
             line::track(e, &session, target)?;
@@ -702,7 +707,7 @@ fn dispatch(
             json!(preview)
         }
         "stage" => {
-            let i = intent(v)?;
+            let i = intent(e, v)?;
             let target = line::target(e, s, v, &i)?;
             let bid = field(v, "block")?;
             let n = v["take"].as_u64().ok_or(Error::Invalid)?;

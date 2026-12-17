@@ -80,9 +80,9 @@ fn cleanup(pending: Vec<Arc<Editor>>) {
     }
 }
 
-pub(super) struct Sessions(Arc<Table>, Tombstones, Capture);
+pub(super) struct Sessions(Arc<Table>, Tombstones, Capture, bool);
 impl Sessions {
-    pub fn new(capture: Capture) -> Self {
+    pub fn new(capture: Capture, line_enabled: bool) -> Self {
         let leases = Arc::new(Table::default());
         let weak = Arc::downgrade(&leases);
         std::thread::spawn(move || loop {
@@ -93,7 +93,7 @@ impl Sessions {
             };
             cleanup(pending);
         });
-        Self(leases, Tombstones::default(), capture)
+        Self(leases, Tombstones::default(), capture, line_enabled)
     }
     pub fn close(&self, e: &Editor) -> Result<(), Error> {
         e.revoke();
@@ -140,7 +140,10 @@ impl Sessions {
             }
             all.insert(
                 k.clone(),
-                (Instant::now(), Arc::new(Editor::new(self.2.clone()))),
+                (
+                    Instant::now(),
+                    Arc::new(Editor::new(self.2.clone(), self.3)),
+                ),
             );
         }
         let (t, e) = all.get_mut(&k).ok_or(Error::Conflict)?;
@@ -201,7 +204,7 @@ mod tests {
     #[test]
     fn nonce_is_project_and_editor_bound_and_not_an_agent_credential() {
         let mut h = headers();
-        let s = Sessions::new(Capture::new());
+        let s = Sessions::new(Capture::new(), false);
         let pid = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         let e = s.get(&h, pid, true).unwrap();
         assert!(s.get(&h, pid, false).is_err());
@@ -223,7 +226,7 @@ mod tests {
     #[test]
     fn expiry_revokes_immediately_without_holding_other_editors_hostage() {
         let h = headers();
-        let s = Sessions::new(Capture::new());
+        let s = Sessions::new(Capture::new(), false);
         let old = s.get(&h, "project", true).unwrap();
         let admission = old.live().unwrap();
         let pending = expired(&s.0, Instant::now() + TTL).unwrap();
@@ -239,7 +242,7 @@ mod tests {
     #[test]
     fn reopening_cannot_spend_another_lease_receipt() {
         let h = headers();
-        let s = Sessions::new(Capture::new());
+        let s = Sessions::new(Capture::new(), false);
         let a = s.get(&h, "project", true).unwrap();
         let id = Uuid::new_v4();
         s.claim("project", "candidate", id, &a).unwrap();

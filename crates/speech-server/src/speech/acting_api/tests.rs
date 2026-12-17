@@ -280,7 +280,7 @@ async fn project_capture_real_router_replay_consent_and_analysis() {
 
 #[test]
 fn close_between_revision_check_and_device_admission_blocks_start() {
-    let editor = Arc::new(Editor::new(Capture::new()));
+    let editor = Arc::new(Editor::new(Capture::new(), false));
     let (checked, wait) = std::sync::mpsc::channel();
     let (resume, paused) = std::sync::mpsc::channel();
     let task = editor.clone();
@@ -372,4 +372,114 @@ async fn offline_local_suggestion_and_unproven_comparison_cannot_modify_project(
         storage::load_with_revision(&st.workspace, &pid).unwrap(),
         initial
     );
+}
+
+#[tokio::test]
+async fn line_http_requires_explicit_scope_and_installed_asr_without_writing_the_project() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = AppState::new(tmp.path());
+    st.models_root = tmp.path().join("no-engines");
+    let pid = Uuid::new_v4().simple().to_string();
+    let mut p = project::from_text(
+        "Line",
+        "\u{41c}\u{430}\u{43c}\u{430} \u{43c}\u{44b}\u{43b}\u{430} \u{440}\u{430}\u{43c}\u{443}.",
+        "A",
+    );
+    p.settings.lang = "ru".into();
+    p.settings.auto_stress = false;
+    p.settings.engine = "qwen3-tts".into();
+    p.settings.voice = Some("fixture".into());
+    let bid = p.chapters[0].blocks[0].id.clone();
+    storage::save(&st.workspace, &pid, &p).unwrap();
+    let rev = storage::load_with_revision(&st.workspace, &pid).unwrap().1;
+    let win = Uuid::new_v4().to_string();
+    let editor = Uuid::new_v4().to_string();
+    let req = |method: &str, path: &str| {
+        Request::builder()
+            .method(method)
+            .uri(format!("/projects/{pid}/performance{path}"))
+            .header("host", "localhost:8797")
+            .header("origin", "http://localhost:8797")
+            .header("x-speech-window", &win)
+            .header("x-acting-editor", &editor)
+    };
+    for on in [false, true] {
+        let app = configured(on).with_state(st.clone());
+        let view = call(&app, req("GET", ""), Body::empty(), StatusCode::OK).await;
+        assert_eq!(view.get("lineEnabled").is_some(), on);
+        let nonce = view["nonce"].as_str().unwrap();
+        let post = |path: &str| req("POST", path).header("x-acting-nonce", nonce);
+        let json_post = |path: &str| post(path).header("content-type", "application/json");
+        let mut read = json!({"block":bid,"profile":"ru@1","expected_revision":rev,"request_id":Uuid::new_v4().to_string()});
+        let result = call(
+            &app,
+            json_post("/line/reading"),
+            Body::from(read.to_string()),
+            if on {
+                StatusCode::OK
+            } else {
+                StatusCode::NOT_FOUND
+            },
+        )
+        .await;
+        if !on {
+            continue;
+        }
+        assert_eq!(result["reading"]["languages"]["profile"]["id"], "ru");
+        assert!(!result.to_string().contains("fixture"));
+        let meta = json!({"target_block":bid,"expected_revision":rev,"request_id":Uuid::new_v4().to_string(),
+            "intent":{"purpose":"line","reading":result["reading"]["reading"],"storage":"project","sampleLang":"ru","consent":true}});
+        let mut data=format!("--test\r\nContent-Disposition: form-data; name=\"meta\"\r\n\r\n{meta}\r\n--test\r\nContent-Disposition: form-data; name=\"file\"; filename=\"sample.wav\"\r\nContent-Type: audio/wav\r\n\r\n").into_bytes();
+        let signal: Vec<_> = (0..16000).map(|i| (i as f32 * 0.09).sin() * 0.25).collect();
+        data.extend(crate::audio::wavio::encode_wav(&signal, 16000, 1));
+        data.extend_from_slice(b"\r\n--test--\r\n");
+        let preview = call(
+            &app,
+            post("/upload").header("content-type", "multipart/form-data; boundary=test"),
+            Body::from(data),
+            StatusCode::OK,
+        )
+        .await;
+        let mut confirm = json!({"asset":preview["assetId"],"target_block":"other","trim":[200,15000],
+            "consent":true,"expected_revision":rev,"request_id":Uuid::new_v4().to_string()});
+        call(
+            &app,
+            json_post("/samples"),
+            Body::from(confirm.to_string()),
+            StatusCode::CONFLICT,
+        )
+        .await;
+        confirm["target_block"] = json!(bid);
+        confirm["request_id"] = json!(Uuid::new_v4().to_string());
+        let draft = call(
+            &app,
+            json_post("/samples"),
+            Body::from(confirm.to_string()),
+            StatusCode::OK,
+        )
+        .await;
+        read["sample_id"] = draft["sample_id"].clone();
+        read["request_id"] = json!(Uuid::new_v4().to_string());
+        let response = call(
+            &app,
+            json_post("/line/analyze"),
+            Body::from(read.to_string()),
+            StatusCode::SERVICE_UNAVAILABLE,
+        )
+        .await;
+        assert_eq!(response, json!({"error":"acting_asr_unavailable"}));
+        assert!(!st.models_root.exists());
+        let invented = json!({"block":bid,"review":"invented","pronunciation":true,"language":true,
+            "expected_revision":rev,"request_id":Uuid::new_v4().to_string()});
+        call(
+            &app,
+            json_post("/line/plan"),
+            Body::from(invented.to_string()),
+            StatusCode::CONFLICT,
+        )
+        .await;
+        let (after, revision) = storage::load_with_revision(&st.workspace, &pid).unwrap();
+        assert_eq!(revision, rev);
+        assert!(after.performance.is_none());
+    }
 }

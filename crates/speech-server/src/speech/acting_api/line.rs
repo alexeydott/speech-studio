@@ -732,7 +732,7 @@ pub(super) fn target(
 ) -> Result<Option<String>, Error> {
     match i.purpose {
         Purpose::Style if v.get("target_block").is_none() => Ok(None),
-        Purpose::Line if enabled() && i.storage != Storage::Parameters => {
+        Purpose::Line if e.line_enabled && i.storage != Storage::Parameters => {
             let bid = field(v, "target_block")?;
             let w = e.line.lock().map_err(|_| Error::Busy)?;
             if !w.target.as_ref().is_some_and(|(rev, block, reading)| {
@@ -759,7 +759,7 @@ pub(super) fn check_target(e: &Editor, token: &str, v: &Value) -> Result<Option<
     let w = e.line.lock().map_err(|_| Error::Busy)?;
     let expected = w.assets.get(token);
     if let Some(b) = expected {
-        if !enabled() || field(v, "target_block")? != b {
+        if !e.line_enabled || field(v, "target_block")? != b {
             return Err(Error::Conflict);
         }
     } else if v.get("target_block").is_some() {
