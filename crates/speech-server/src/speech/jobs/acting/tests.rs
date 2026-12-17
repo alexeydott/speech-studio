@@ -89,7 +89,7 @@ impl Setup {
     fn run(
         &self,
         d: &Prepared,
-        run: impl FnOnce(&tts_host::Request) -> Result<tts_host::Synth, String>,
+        run: impl FnMut(&tts_host::Request) -> Result<tts_host::Synth, String>,
     ) -> Result<Value, String> {
         execute(
             &self.p,
@@ -121,9 +121,9 @@ fn request(d: &Prepared) -> Candidate {
         performance: CandidatePerformance {
             plan_id: d.plan.id.clone(),
             route: Route::TtsStyle,
-            variant: "style".into(),
+            variant: d.variant.clone(),
             seed: Some("23".into()),
-            budget: 1,
+            budget: if d.variant == "pair" { 2 } else { 1 },
         },
         match_previous: None,
         voice: None,
@@ -245,10 +245,11 @@ fn rating_and_requested_seed_are_separate_keys() {
 #[test]
 fn cancelled_failed_or_mutated_source_cannot_publish() {
     let s = setup("qwen3-tts");
-    let d = s.preview();
     for error in [crate::jobs::CANCELLED, "engine failed"] {
+        let d = s.preview();
         assert_eq!(s.run(&d, |_| Err(error.into())).unwrap_err(), error);
     }
+    let d = s.preview();
     assert!(s
         .run(&d, |r| {
             crate::audio::wavio::write_mono_f32(
@@ -706,5 +707,161 @@ fn ending_editor_lease_stops_qc_publication_and_activation() {
     s.run(&next, backend).unwrap();
     lease.store(true, Ordering::Release);
     assert_eq!(s.use_first(&next).unwrap_err(), crate::jobs::CANCELLED);
+    assert!(block(&s.load(), "b17").unwrap().active.is_none());
+}
+
+fn paired(s: &Setup, axis: Option<&str>) -> Prepared {
+    let mut o = s.options();
+    o.variant = "pair".into();
+    o.binding.axes = axis.map(|a| BTreeMap::from([(a.to_owned(), 1.)]));
+    preview(&s.p, &s.pid, "b17", crate::app::revision(&s.pid), o).unwrap()
+}
+
+#[test]
+fn pair_honors_budget_shared_reference_first_use_and_managed_neutral() {
+    let s = setup("higgs");
+    let d = paired(&s, Some("emotion:anger"));
+    assert_eq!(d.plan.provenance["style_pair_mode"], "matched");
+    let mut invalid = request(&d);
+    for budget in [0, 1, 3, 4] {
+        invalid.performance.budget = budget;
+        assert!(execute(
+            &s.p,
+            &s.pid,
+            "b17",
+            &d,
+            &invalid,
+            &d.plan.losses,
+            |_| panic!("invalid budget"),
+            |_, _, _, _| unreachable!()
+        )
+        .is_err());
+    }
+    let mut calls = Vec::new();
+    let reply = s
+        .run(&d, |req| {
+            calls.push((
+                req.text.to_owned(),
+                req.ref_wav.unwrap().to_owned(),
+                req.ref_text.map(str::to_string),
+                req.params.clone(),
+            ));
+            backend(req)
+        })
+        .unwrap();
+    assert_eq!(reply["renders"], 2);
+    assert_eq!(calls.len(), 2);
+    calls[0].0 = calls[0]
+        .0
+        .strip_prefix("<|emotion:anger|> ")
+        .unwrap()
+        .into();
+    assert_eq!(calls[0], calls[1]);
+    let p = s.load();
+    let b = block(&p, "b17").unwrap();
+    assert_eq!(b.takes.len(), 2);
+    assert!(b.active.is_none() && b.approved_take.is_none());
+    let control = ctx::frozen(&p, "b17", 2).unwrap();
+    assert_eq!(
+        control.provenance["style_pair_control"],
+        d.plan.provenance["style_pair_control"]
+    );
+    assert_eq!(control.provenance["style_pair_arm"], "neutral");
+    assert!(control.commands.is_empty() && control.targets.is_empty());
+    let mut fake = first(&d);
+    fake.candidate_take = 2;
+    for id in [&d.plan.id, &control.id] {
+        fake.plan_id = id.clone();
+        assert!(accept(&s.p, &s.pid, "b17", &d, &fake, |_, _, _, _| panic!()).is_err());
+    }
+    assert_eq!(s.use_first(&d).unwrap()["active"], 1);
+    assert_eq!(
+        block(&s.load(), "b17").unwrap().takes[1].source,
+        "acting_candidate"
+    );
+}
+
+#[test]
+fn reuse_identical_render_rank_only_changes_seed_and_no_other_input() {
+    let s = setup("qwen3-tts");
+    let d = paired(&s, None);
+    assert_eq!(d.plan.provenance["style_pair_mode"], "reused");
+    let mut n = 0;
+    let result = s
+        .run(&d, |r| {
+            n += 1;
+            backend(r)
+        })
+        .unwrap();
+    assert_eq!(n, 1);
+    assert_eq!(result["neutral_take"], result["candidate_take"]);
+    s.use_first(&d).unwrap();
+    let s = setup("qwen3-tts");
+    let d = paired(&s, Some("energy"));
+    assert_eq!(d.plan.provenance["style_pair_mode"], "rank_only");
+    assert!(!d.plan.provenance.contains_key("style_pair_control"));
+    let mut seeds = Vec::new();
+    let result = s
+        .run(&d, |r| {
+            seeds.push(r.params.seed);
+            Ok(tts_host::Synth {
+                samples: wave(0.),
+                sr: SR as i32,
+                seed: r.params.seed,
+                temperature: r.params.temperature,
+                defects: vec![],
+                seconds: 1.,
+                flawed: None,
+            })
+        })
+        .unwrap();
+    assert_eq!(result["renders"], 2);
+    assert_eq!(seeds, [23, 24]);
+}
+
+#[test]
+fn second_arm_fault_revocation_or_source_change_rolls_back_both_and_spends_ticket() {
+    for mode in ["fault", "close", "source"] {
+        let s = setup("higgs");
+        let mut d = paired(&s, Some("emotion:anger"));
+        d.lease = Some(Default::default());
+        let mut count = 0;
+        let res = s.run(&d, |r| {
+            count += 1;
+            if count == 2 {
+                match mode {
+                    "fault" => return Err("control failed".into()),
+                    "close" => d
+                        .lease
+                        .as_ref()
+                        .unwrap()
+                        .store(true, std::sync::atomic::Ordering::Release),
+                    _ => crate::audio::wavio::write_mono_f32(
+                        &s.p.voices_dir.join(format!("{VOICE}.wav")),
+                        &wave(0.4),
+                        SR,
+                    )
+                    .unwrap(),
+                }
+            }
+            backend(r)
+        });
+        assert!(res.is_err());
+        assert_eq!(count, 2);
+        assert!(block(&s.load(), "b17").unwrap().takes.is_empty());
+        assert!(s.run(&d, |_| panic!("ticket reused")).is_err());
+        assert_eq!(crate::app::revision(&s.pid), d.plan.snapshot.revision);
+    }
+}
+
+#[test]
+fn tampered_control_bytes_block_style_use() {
+    let s = setup("higgs");
+    let d = paired(&s, Some("emotion:anger"));
+    s.run(&d, backend).unwrap();
+    let p = s.load();
+    let control = &block(&p, "b17").unwrap().takes[1];
+    fs::write(takes_dir(&s.p, &s.pid).join(&control.file), b"substitute").unwrap();
+    assert!(s.use_first(&d).is_err());
     assert!(block(&s.load(), "b17").unwrap().active.is_none());
 }

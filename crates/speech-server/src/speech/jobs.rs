@@ -81,6 +81,7 @@ pub fn higgs_quant(p: &SpeechPaths) -> String {
     }
 }
 
+#[derive(Clone)]
 struct RenderModels {
     higgs: Option<String>,
     qwen: Option<String>,

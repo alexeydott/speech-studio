@@ -4,6 +4,7 @@ use super::*;
 use crate::performance::{alignment::Projection, compile, types::*};
 use crate::speech::storage;
 use sp::acting as ctx;
+mod pair;
 mod render;
 mod source;
 #[cfg(test)]
@@ -86,6 +87,7 @@ fn recognize(
 
 /// Trusted adapter inputs. Evidence and version must come from the server.
 /// The binding is an overlay; even a protected block is unchanged until accept.
+#[derive(Clone)]
 pub(in crate::speech) struct Draft {
     pub character: Option<CharacterProfile>,
     pub style: Option<StyleRevision>,
@@ -197,7 +199,11 @@ pub(in crate::speech) struct Options {
     pub seed: Option<u64>,
     pub variant: String,
 }
+#[derive(Clone)]
 pub(in crate::speech) struct Prepared {
+    neutral: Option<Box<Prepared>>,
+    consumed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    receipts: std::sync::Arc<std::sync::OnceLock<Vec<String>>>,
     pub lease: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub plan: PerformancePlan,
     pub input_key: String,
@@ -206,7 +212,7 @@ pub(in crate::speech) struct Prepared {
     text: String,
     spoken: String,
     instruction: Option<String>,
-    clip: Option<source::Pinned>,
+    clip: Option<std::sync::Arc<source::Pinned>>,
     params: tts_host::Params,
     models: RenderModels,
     number: u32,
@@ -480,6 +486,7 @@ pub(in crate::speech) fn preview(
         .sample
         .as_ref()
         .and_then(|r| perf.samples.iter().flatten().find(|s| s.id == r.id));
+    let clip = clip.map(std::sync::Arc::new);
     let c = clip.as_ref();
     let previous = c.and_then(|x| {
         x.previous.as_ref().map(|take| compile::Previous {
@@ -537,6 +544,7 @@ pub(in crate::speech) fn preview(
     {
         return Err(stale());
     }
+    let base_params = params.clone();
     if let Some(speed) = output.speed {
         params.speed = speed;
     }
@@ -574,28 +582,31 @@ pub(in crate::speech) fn preview(
         .previous
         .as_ref()
         .map(|x| (&x.block, x.take, &x.audio));
-    let input_key = key(&(
-        (
-            &engine,
-            &tag,
-            &o.version,
-            &artifact,
-            &voice,
-            &params,
-            &output.text,
-            &output.instruction,
-            code,
-            &lang.speech_lang.effective,
-            actual_segments,
-        ),
-        (
-            c.map(|x| (&x.audio, x.text.as_deref().map(digest))),
-            plan.reference_policy.as_ref().map(|x| x.effective),
-            previous,
-            &plan.snapshot.selected.cue_hash,
-            "fade-fit-v1",
-        ),
-    ))?;
+    let input = |params: &tts_host::Params, text: &str, instruction: &Option<String>| {
+        key(&(
+            (
+                &engine,
+                &tag,
+                &o.version,
+                &artifact,
+                &voice,
+                &params,
+                text,
+                instruction,
+                code,
+                &lang.speech_lang.effective,
+                &actual_segments,
+            ),
+            (
+                c.map(|x| (&x.audio, x.text.as_deref().map(digest))),
+                plan.reference_policy.as_ref().map(|x| x.effective),
+                previous,
+                &plan.snapshot.selected.cue_hash,
+                "fade-fit-v1",
+            ),
+        ))
+    };
+    let input_key = input(&params, &output.text, &output.instruction)?;
     let target_key = key(&(
         &plan.targets,
         &context.state,
@@ -611,16 +622,19 @@ pub(in crate::speech) fn preview(
         .insert("input_key".into(), input_key.clone());
     plan.provenance
         .insert("target_key".into(), target_key.clone());
-    let frozen = Prepared {
+    let mut frozen = Prepared {
+        neutral: None,
+        consumed: Default::default(),
+        receipts: Default::default(),
         lease: None,
-        plan,
+        plan: plan.clone(),
         input_key,
         target_key,
         binding: o.binding,
         text: output.text,
         spoken: stx::visible(&prepared.engine_text),
         instruction: output.instruction,
-        clip,
+        clip: clip.clone(),
         params,
         models,
         number,
@@ -629,6 +643,7 @@ pub(in crate::speech) fn preview(
         draft: o.draft,
         added,
     };
+    pair::attach(&mut frozen, &projection, base_params, input)?;
     let (current, now) = storage::load_with_revision(&p.workspace, pid)?;
     frozen.verify(p, pid, bid, &current, now)?;
     Ok(frozen)
@@ -706,7 +721,7 @@ impl Prepared {
     }
 }
 
-/// One request = exactly one fixed-seed call. A12 owns aggregate budget and
+/// One ticket = one fixed-seed call per distinct arm. A12 owns aggregate budget and
 /// idempotency across variants, including concurrent/replayed requests.
 pub(in crate::speech) fn candidate(
     p: &SpeechPaths,
@@ -737,14 +752,19 @@ fn execute(
     d: &Prepared,
     request: &Candidate,
     accepted_losses: &[String],
-    run: impl FnOnce(&tts_host::Request) -> Result<tts_host::Synth, String>,
-    check: impl FnOnce(&SpeechProject, &Block, &Take, &Path) -> Result<crate::audio::qc::Check, String>,
+    mut run: impl FnMut(&tts_host::Request) -> Result<tts_host::Synth, String>,
+    mut check: impl FnMut(
+        &SpeechProject,
+        &Block,
+        &Take,
+        &Path,
+    ) -> Result<crate::audio::qc::Check, String>,
 ) -> Result<Value, String> {
     request
         .check(&d.plan)
         .map_err(|s| fail(s, Reason::IncompatibleRecipe))?;
     let c = &request.performance;
-    if !(1..=3).contains(&c.budget)
+    if c.budget != (if d.variant == "pair" { 2 } else { 1 })
         || c.variant != d.variant
         || request.rate.is_some()
         || c.seed
@@ -757,87 +777,122 @@ fn execute(
     let (current, revision) = storage::load_with_revision(&p.workspace, pid)?;
     let project = d.verify(p, pid, bid, &current, revision)?;
     let b = block(&project, bid)?;
-    let (mut take, samples, fit) = render::synth(d, &project, b, run)?;
+
+    // A ticket grants exactly one render group. The host receives fixed
+    // seeds, so its internal guard gets one try per arm. No silent retries.
+    if d.consumed.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        return Err(stale());
+    }
     let work = tempfile::tempdir_in(p.workspace.join(pid)).map_err(|e| e.to_string())?;
-    let tmp = work.path().join("candidate.flac");
-    write_flac(&samples, &tmp)?;
-    let output = source::hash(&tmp)?;
-    take.bytes = std::fs::metadata(&tmp).map_err(|e| e.to_string())?.len();
-    let (now, rev) = storage::load_with_revision(&p.workspace, pid)?;
-    d.verify(p, pid, bid, &now, rev)?;
-    let checked = check(&project, b, &take, &tmp)?;
-    take.qc = marked(Some(checked), &take.flawed);
-    let qc = match &take.qc {
-        Some(q) if !q.ok() || take.fit_over || !take.flawed.is_empty() => Qc::Failed,
-        Some(q) if q.text_checked => Qc::Passed,
-        _ => Qc::Unavailable,
-    };
-    let mut plan = d.plan.clone();
-    plan.provenance
-        .insert("output_sha256".into(), output.clone());
-    plan.provenance.insert("take".into(), key(&take)?);
-    let matched_rate = take.alignment.as_ref().map(|a| a.rate);
-    let render_key = key(&(
-        &d.input_key,
-        take.seed,
-        take.temperature,
-        matched_rate,
-        take.fit_stretch,
-        take.fit_lead,
-        take.fit_over,
-        take.native_speed,
-    ))?;
-    let meta = TakePerformance {
-        block_id: bid.into(),
-        take: take.n,
-        plan_id: plan.id.clone(),
-        recipe_hash: key(&(&render_key, &output))?,
-        seed: Some(take.seed.to_string()),
-        render_key: render_key.clone(),
-        target_key: d.target_key.clone(),
-        alignment_id: take.alignment.as_ref().map(|x| x.fingerprint.clone()),
-        evaluator_version: "k7-v1".into(),
-        before: BTreeMap::new(),
-        after: BTreeMap::new(),
-        fit: Some(fit),
-        reasons: plan.losses.clone(),
-        qc,
-        reproducible: true,
-    };
-    let number = take.n;
-    let destination = takes_dir(p, pid).join(&take.file);
-    let mut moved = false;
+    let mut staged = Vec::new();
+    for arm in std::iter::once(d).chain(d.neutral.as_deref()) {
+        d.live()?;
+        let (mut take, samples, fit) = render::synth(arm, &project, b, &mut run)?;
+        let tmp = work.path().join(format!("candidate-{}.flac", arm.number));
+        write_flac(&samples, &tmp)?;
+        let output = source::hash(&tmp)?;
+        take.bytes = std::fs::metadata(&tmp).map_err(|e| e.to_string())?.len();
+        let (now, rev) = storage::load_with_revision(&p.workspace, pid)?;
+        d.verify(p, pid, bid, &now, rev)?;
+        let checked = check(&project, b, &take, &tmp)?;
+        take.qc = marked(Some(checked), &take.flawed);
+        let qc = match &take.qc {
+            Some(q) if !q.ok() || take.fit_over || !take.flawed.is_empty() => Qc::Failed,
+            Some(q) if q.text_checked => Qc::Passed,
+            _ => Qc::Unavailable,
+        };
+        let mut plan = arm.plan.clone();
+        plan.provenance
+            .insert("output_sha256".into(), output.clone());
+        plan.provenance.insert("take".into(), key(&take)?);
+        let matched_rate = take.alignment.as_ref().map(|a| a.rate);
+        let render_key = key(&(
+            &arm.input_key,
+            take.seed,
+            take.temperature,
+            matched_rate,
+            take.fit_stretch,
+            take.fit_lead,
+            take.fit_over,
+            take.native_speed,
+        ))?;
+        let meta = TakePerformance {
+            block_id: bid.into(),
+            take: take.n,
+            plan_id: plan.id.clone(),
+            recipe_hash: key(&(&render_key, &output))?,
+            seed: Some(take.seed.to_string()),
+            render_key: render_key.clone(),
+            target_key: arm.target_key.clone(),
+            alignment_id: take.alignment.as_ref().map(|x| x.fingerprint.clone()),
+            evaluator_version: "k7-v1".into(),
+            before: BTreeMap::new(),
+            after: BTreeMap::new(),
+            fit: Some(fit),
+            reasons: plan.losses.clone(),
+            qc,
+            reproducible: true,
+        };
+
+        let (now, rev) = storage::load_with_revision(&p.workspace, pid)?;
+        d.verify(p, pid, bid, &now, rev)?;
+        staged.push((plan, meta, take, tmp, output));
+    }
+    let (plan, meta, take, _, _) = &staged[0];
+    let mut response = json!({"plan_id":plan.id,"candidate_take":take.n,"reference_take":b.approved_take.or(b.active),"approved_take":b.approved_take,
+        "first":b.approved_take.or(b.active).is_none(),"revision":revision+1,"render_key":meta.render_key,"target_key":meta.target_key,"matched_rate":take.alignment.as_ref().map(|a|a.rate),"qc":meta.qc});
+    if d.variant == "pair" {
+        response["renders"] = json!(staged.len());
+        response["style_pair_mode"] = json!(plan.provenance["style_pair_mode"]);
+        let (neutral, _, take, _, _) = staged.last().ok_or_else(stale)?;
+        response["neutral_plan_id"] = json!(neutral.id);
+        response["neutral_take"] = json!(take.n);
+    }
+    let mut moved = Vec::new();
     let result = commit(d, p, pid, revision, |fresh| {
         d.verify(p, pid, bid, fresh, crate::app::revision(pid))?;
-        if next_take_number(block(fresh, bid)?)? != number || source::hash(&tmp)? != output {
+        if next_take_number(block(fresh, bid)?)? != d.number {
             return Err(stale());
         }
         register(fresh, &d.binding)?;
-        let per = section(fresh);
-        per.plans.get_or_insert_with(Vec::new).push(plan);
-        per.takes.get_or_insert_with(Vec::new).push(meta);
-        fresh.block_mut(bid).ok_or_else(stale)?.takes.push(take);
         std::fs::create_dir_all(takes_dir(p, pid)).map_err(|e| e.to_string())?;
-        d.live()?;
-        if let Some(job) = crate::jobs::current() {
-            job.begin_commit()?
+        let mut receipts = Vec::new();
+        for (plan, meta, take, tmp, output) in staged {
+            if source::hash(&tmp)? != output {
+                return Err(stale());
+            }
+            receipts.push(key(&(&plan, &meta, &take))?);
+            let destination = takes_dir(p, pid).join(&take.file);
+            let per = section(fresh);
+            per.plans.get_or_insert_with(Vec::new).push(plan);
+            per.takes.get_or_insert_with(Vec::new).push(meta);
+            fresh.block_mut(bid).ok_or_else(stale)?.takes.push(take);
+            d.live()?;
+            if moved.is_empty() {
+                if let Some(job) = crate::jobs::current() {
+                    job.begin_commit()?
+                }
+            }
+            std::fs::hard_link(&tmp, &destination).map_err(|e| e.to_string())?;
+            moved.push(destination);
         }
-        // Never overwrite an existing recording or leak a partial FLAC.
-        std::fs::hard_link(&tmp, &destination).map_err(|e| e.to_string())?;
-        moved = true;
-        Ok(())
+        Ok(receipts)
     });
-    if let Err(error) = result {
-        if moved {
-            std::fs::remove_file(&destination).map_err(|e| format!("{error}; rollback: {e}"))?
+    match result {
+        Ok(receipts) => {
+            d.receipts.set(receipts).map_err(|_| stale())?;
+            Ok(response)
         }
-        return Err(error);
+        Err(error) => {
+            let mut msg = error;
+            for path in moved {
+                if let Err(e) = std::fs::remove_file(path) {
+                    msg.push_str(&format!("; rollback: {e}"))
+                }
+            }
+            Err(msg)
+        }
     }
-    let reference = b.approved_take.or(b.active);
-    Ok(
-        json!({"plan_id":d.plan.id,"candidate_take":number,"reference_take":reference,"approved_take":b.approved_take,
-        "first":reference.is_none(),"revision":revision+1,"render_key":render_key,"target_key":d.target_key,"matched_rate":matched_rate,"qc":qc}),
-    )
 }
 
 /// verify_pair must recheck the K7 fingerprint, comparison token, mode and
@@ -865,33 +920,48 @@ pub(in crate::speech) fn accept(
             .iter()
             .find(|t| t.n == d.number && t.source == "acting_candidate")
             .ok_or_else(stale)?;
-        let path = crate::speech::review_montage::take_path(p, pid, take)?;
         let saved = ctx::frozen(project, bid, take.n).ok_or_else(stale)?;
-        let mut original = saved.clone();
-        if original.provenance.remove("output_sha256") != Some(source::hash(&path)?)
-            || original.provenance.remove("take") != Some(key(take)?)
-            || original != d.plan
-        {
-            return Err(stale());
-        }
+        let receipts = d.receipts.get().ok_or_else(stale)?;
         let mut prior = project.clone();
         if let Some(id) = &d.added {
             prior.reading_revisions.remove(id);
         }
-        prior
-            .block_mut(bid)
-            .ok_or_else(stale)?
-            .takes
-            .retain(|t| t.n != d.number);
-        let per = prior.performance.as_mut().ok_or_else(stale)?;
-        per.plans
-            .as_mut()
-            .ok_or_else(stale)?
-            .retain(|x| x.id != d.plan.id);
-        per.takes
-            .as_mut()
-            .ok_or_else(stale)?
-            .retain(|x| x.plan_id != d.plan.id);
+        let per = project.performance.as_ref().ok_or_else(stale)?;
+        for (i, arm) in std::iter::once(d).chain(d.neutral.as_deref()).enumerate() {
+            let t = b
+                .takes
+                .iter()
+                .find(|t| t.n == arm.number && t.source == "acting_candidate")
+                .ok_or_else(stale)?;
+            let plan = ctx::frozen(project, bid, t.n).ok_or_else(stale)?;
+            let meta = per
+                .takes
+                .iter()
+                .flatten()
+                .find(|m| m.block_id == bid && m.take == t.n)
+                .ok_or_else(stale)?;
+            let path = crate::speech::review_montage::take_path(p, pid, t)?;
+            if plan.id != arm.plan.id
+                || plan.provenance.get("output_sha256") != Some(&source::hash(&path)?)
+                || receipts.get(i) != Some(&key(&(plan, meta, t))?)
+            {
+                return Err(stale());
+            }
+            prior
+                .block_mut(bid)
+                .ok_or_else(stale)?
+                .takes
+                .retain(|t| t.n != arm.number);
+            let per = prior.performance.as_mut().ok_or_else(stale)?;
+            per.plans
+                .as_mut()
+                .ok_or_else(stale)?
+                .retain(|x| x.id != arm.plan.id);
+            per.takes
+                .as_mut()
+                .ok_or_else(stale)?
+                .retain(|x| x.plan_id != arm.plan.id);
+        }
         let proposed = d.verify(p, pid, bid, &prior, rev - 1)?;
         let first = b.active.is_none() && b.approved_take.is_none();
         let safe = !take.fit_over
