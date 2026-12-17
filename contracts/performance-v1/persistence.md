@@ -27,9 +27,17 @@ JSON alone. An empty section is omitted. Reject invalid or newer data instead of
 - Capture: inside `with_writer` re-read and check the revision and authorization, then call
   `storage::save_samples(workspace,pid,&updated,&[(&sample,wav)])`. The project must already
   contain each supplied record. Only consented project recordings are accepted. Session data
-  never belongs in this document. For parameters only, use detached metadata. Use
+  never belongs in this document, including an `Available` sample with a session ID.
+  A12 must resolve session samples from A04's authorized in-memory capture for an immediate
+  plan or analysis, and must not write that reference as a persistent project sample. To
+  persist the result without the recording, save detached parameters instead. Use
   `storage::delete_sample(workspace,pid,id,expected_revision)` outside the writer; it takes
   the lock itself. Preserve the resulting tombstone, accepted WAV, plan and nonreproducibility.
+  A committed deletion with pending file cleanup is not a rejected edit. Re-read the new
+  revision and retry deletion of the same ID after closing the file holder. Open and export
+  also retry cleanup, but may read/export tombstoned metadata if the file is still locked.
+  A private receipt in the performance directory records only this operation's asset IDs,
+  and is never included in a package or sent to clients.
 - A09: snapshot the live adjacent block separately from recorded alignment. The historical
   project id and selection in imported plans remain provenance, not a current authority
   to accept a candidate. Always re-resolve on import or after changing the project.

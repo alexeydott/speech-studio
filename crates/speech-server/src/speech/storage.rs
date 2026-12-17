@@ -238,6 +238,8 @@ pub fn load_with_revision(workspace: &Path, pid: &str) -> Result<(SpeechProject,
     let dir = workspace.join(pid);
     recover_publication(&dir)?;
     let mut project = load_unlocked(workspace, pid)?;
+    // A locked WAV does not prevent reopening/export of the committed tombstone.
+    let _ = acting::cleanup::recover(&dir, Some(&project));
     if project.dictionary.is_empty() {
         if let Some(entries) = read_dictionary_locked(&dir)? {
             project.dictionary = entries;
@@ -275,7 +277,7 @@ pub fn save(workspace: &Path, pid: &str, project: &SpeechProject) -> Result<(), 
     save_recordings(workspace, pid, project, &[], None)
 }
 
-fn save_recordings(workspace: &Path, pid: &str, project: &SpeechProject, staged: &[(&crate::performance::types::PerformanceSample, &[u8])], deleted: Option<&str>) -> Result<(), String> {
+fn save_recordings(workspace: &Path, pid: &str, project: &SpeechProject, staged: &[(&crate::performance::types::PerformanceSample, &[u8])], deleted: Option<(&str, &str, u64)>) -> Result<(), String> {
     super::validation::validate(project)?;
     if !is_pid(pid) {
         return Err(format!("bad project id {pid}"));
@@ -285,12 +287,25 @@ fn save_recordings(workspace: &Path, pid: &str, project: &SpeechProject, staged:
     let dir = workspace.join(pid);
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     recover_publication(&dir)?;
-    prepare_upgrade(workspace, pid, project, staged, deleted)?;
+    if let Some((_,_,expected))=deleted {
+        if crate::app::observe_revision(pid,&dir)? != expected {
+            return Err("performance: stale project".into());
+        }
+    }
+    prepare_upgrade(workspace, pid, project, staged, deleted.map(|(id, asset, _)| (id, asset)))?;
+    let recording_operation = !staged.is_empty() || deleted.is_some();
     // в проект.json словарь не пишется: он уже в отдельном файле, а пустой массив оставляет поле для старых версий
     let mut thin = project.clone();
     thin.dictionary = Vec::new();
     let text = serde_json::to_string_pretty(&thin).map_err(|e| e.to_string())?;
-    crate::app::save_with_revision(&dir, || {
+    if recording_operation {
+        let committed = acting::cleanup::committed(workspace,pid)?;
+        acting::cleanup::recover(&dir,committed.as_ref())?;
+    }
+    let result = crate::app::save_with_revision(&dir, || {
+        if recording_operation {
+            acting::cleanup::stage(&dir,project,staged,deleted.map(|(_, asset, _)| asset))?;
+        }
         // Both files are written under their temp names first: a project that cannot be written must not leave the new
         // rules behind. The dictionary then waits for the project to take its name and is put back if it does not, so a
         // rejected save cannot change the rules under the revision it did not advance.
@@ -349,7 +364,18 @@ fn save_recordings(workspace: &Path, pid: &str, project: &SpeechProject, staged:
                 Err(format!("{}: {error}{restore}", dir.display()))
             }
         }
-    })
+    });
+    if !recording_operation { return result; }
+    let cleanup = acting::cleanup::committed(workspace,pid)
+        .and_then(|committed| acting::cleanup::recover(&dir,committed.as_ref()));
+    match (result,cleanup) {
+        (value,Ok(()))=>value,
+        (Err(error),Err(cleanup))=>Err(format!("{error}; {cleanup}")),
+        (Ok(()),Err(cleanup)) if deleted.is_some()=>Err(format!("performance: deletion committed; {cleanup}")),
+        // Files referenced by the committed project were kept. A leftover receipt is
+        // retryable; do not report a failed upload and invite resubmission.
+        (Ok(()),Err(_))=>Ok(()),
+    }
 }
 
 /// Only callers of `edit` share this read-modify-write lock; direct saves do not take it.

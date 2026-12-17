@@ -3,13 +3,14 @@ use crate::performance::types::{Availability, PerformanceSample};
 use crate::speech::acting as graph;
 use sha2::{Digest, Sha256};
 use std::fs;
+pub(super) mod cleanup;
 
 pub(super) fn prepare_upgrade(
     workspace: &Path,
     pid: &str,
     project: &SpeechProject,
     staged: &[(&PerformanceSample, &[u8])],
-    deleted: Option<&str>,
+    deleted: Option<(&str, &str)>,
 ) -> Result<(), String> {
     let dir = workspace.join(pid);
     let current = path(workspace, pid);
@@ -31,7 +32,10 @@ pub(super) fn prepare_upgrade(
                 return Err("performance: recording requires explicit capture or import".into());
             }
             if previous.is_some_and(|s| s.availability == Availability::Available)
-                && deleted != Some(sample.id.as_str())
+                && previous
+                    .and_then(|s| s.asset_id.as_deref())
+                    .map(|asset| (sample.id.as_str(), asset))
+                    != deleted
             {
                 return Err("performance: deletion requires explicit confirmation".into());
             }
@@ -117,72 +121,48 @@ pub(crate) fn asset_path(dir: &Path, sample: &PerformanceSample) -> Result<PathB
         .as_ref()
         .filter(|s| graph::valid_asset(s))
         .ok_or("performance: invalid asset")?;
-    let folder = dir.join("performance");
-    let file = folder.join(format!("sample-{asset}.wav"));
-    for path in [&folder, &file] {
-        match fs::symlink_metadata(path) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-            Err(e) => return Err(e.to_string()),
-            Ok(m) => {
-                #[cfg(windows)]
-                {
-                    use std::os::windows::fs::MetadataExt;
-                    if m.file_attributes() & 0x400 != 0 {
-                        return Err("performance: asset reparse point".into());
-                    }
-                }
-                if m.is_symlink() {
-                    return Err("performance: asset link".into());
+    sample_path(dir, asset)
+}
+
+fn refuse_link(path: &Path) -> Result<(), String> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.to_string()),
+        Ok(m) => {
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                if m.file_attributes() & 0x400 != 0 {
+                    return Err("performance: asset reparse point".into());
                 }
             }
+            if m.is_symlink() {
+                return Err("performance: asset link".into());
+            }
+            Ok(())
         }
     }
+}
+
+fn sample_path(dir: &Path, asset: &str) -> Result<PathBuf, String> {
+    if !graph::valid_asset(asset) {
+        return Err("performance: invalid asset".into());
+    }
+    let folder = dir.join("performance");
+    refuse_link(&folder)?;
+    let file = folder.join(format!("sample-{asset}.wav"));
+    refuse_link(&file)?;
     Ok(file)
 }
 
-/// Caller holds the project writer, rechecks the revision and supplies the full updated project.
-/// Publish new files exclusively, never overwriting an existing take or another capture.
+/// Caller holds the project writer and has rechecked authorization and the revision.
 pub(crate) fn save_samples(
     workspace: &Path,
     pid: &str,
     project: &SpeechProject,
     files: &[(&PerformanceSample, &[u8])],
 ) -> Result<(), String> {
-    use std::io::Write;
-    if !is_pid(pid) {
-        return Err("invalid project id".into());
-    }
-    super::super::validation::validate(project)?;
-    let dir = workspace.join(pid);
-    let mut created = Vec::new();
-    let result = (|| {
-        for (s, wav) in files {
-            if !project
-                .performance
-                .iter()
-                .flat_map(|p| p.samples.iter().flatten())
-                .any(|x| x == *s)
-            {
-                return Err("performance: unbound sample".into());
-            }
-            check_wav(s, wav)?;
-            let dest = asset_path(&dir, s)?;
-            fs::create_dir_all(dir.join("performance")).map_err(|e| e.to_string())?;
-            let mut file = fs::File::create_new(&dest).map_err(|e| e.to_string())?;
-            created.push(dest);
-            file.write_all(wav)
-                .and_then(|_| file.sync_all())
-                .map_err(|e| e.to_string())?;
-        }
-        save_recordings(workspace, pid, project, files, None)
-    })();
-    if result.is_err() {
-        for file in created {
-            fs::remove_file(file)
-                .map_err(|e| format!("performance: failed sample cleanup: {e}"))?;
-        }
-    }
-    result
+    save_recordings(workspace, pid, project, files, None)
 }
 
 /// The recording is not undoable. Delete only its own file after the tombstone commits.
@@ -206,20 +186,20 @@ pub(crate) fn delete_sample(
             .iter()
             .find(|s| s.id == id)
             .ok_or("performance: missing sample")?;
-        let file = asset_path(&workspace.join(pid), s)?;
+        if s.availability == Availability::Deleted {
+            let _publishing = PUBLISH.lock().unwrap_or_else(|p| p.into_inner());
+            return cleanup::recover(&workspace.join(pid), Some(&project));
+        }
+        let asset = s
+            .asset_id
+            .clone()
+            .ok_or("performance: no recording to delete")?;
         let keep: Vec<_> = samples
             .iter()
             .filter(|s| s.id != id)
             .map(|s| s.id.clone())
             .collect();
         graph::detach(p, &keep, Availability::Deleted);
-        save_recordings(workspace, pid, &project, &[], Some(id))?;
-        match fs::remove_file(file) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(format!(
-                "performance: deletion committed, file cleanup failed: {e}"
-            )),
-        }
+        save_recordings(workspace, pid, &project, &[], Some((id, &asset, expected)))
     })
 }

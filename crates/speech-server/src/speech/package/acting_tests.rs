@@ -457,3 +457,78 @@ fn acting_failed_upgrade_and_retry_keep_both_rollback_snapshots() {
         old
     );
 }
+
+#[cfg(windows)]
+#[test]
+fn acting_locked_recording_deletion_reopens_and_retries_without_leaking() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let root = tempfile::tempdir().unwrap();
+    let p = paths(root.path());
+    let pid = "actinglocked";
+    let dir = p.workspace.join(pid);
+    let (project, wav) = fixture();
+    std::fs::create_dir_all(dir.join("takes")).unwrap();
+    std::fs::write(dir.join("takes/take.flac"), b"approved sound").unwrap();
+    storage::save_samples(&p.workspace, pid, &project, &[(sample(&project), &wav)]).unwrap();
+    let file = storage::asset_path(&dir, sample(&project)).unwrap();
+    let unrelated = file.with_file_name("unrelated.wav");
+    std::fs::write(&unrelated, b"unrelated").unwrap();
+    // FILE_SHARE_READ | FILE_SHARE_WRITE, deliberately no FILE_SHARE_DELETE.
+    let handle = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(3)
+        .open(&file)
+        .unwrap();
+    let before = storage::load_with_revision(&p.workspace, pid).unwrap().1;
+    let error = storage::delete_sample(&p.workspace, pid, "demo-17", before).unwrap_err();
+    assert!(error.contains("deletion committed"));
+    assert!(file.exists());
+    assert!(dir.join("performance/sample-cleanup.json").exists());
+    let (deleted, rev) = storage::load_with_revision(&p.workspace, pid).unwrap();
+    assert!(rev > before);
+    assert_eq!(sample(&deleted).availability, Availability::Deleted);
+    assert_eq!(deleted.chapters, project.chapters);
+    let (name, _) = pack(&p, pid, true).unwrap();
+    let zip = std::fs::read(dir.join("exports").join(name)).unwrap();
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(zip)).unwrap();
+    assert!(!zip
+        .file_names()
+        .any(|n| n.unwrap().starts_with("performance/")));
+    let mut archived = String::new();
+    zip.by_name("project.json")
+        .unwrap()
+        .read_to_string(&mut archived)
+        .unwrap();
+    assert!(!archived.contains("PRIVATE_SAMPLE_TEXT"));
+    assert!(storage::delete_sample(&p.workspace, pid, "demo-17", rev).is_err());
+    drop(handle);
+    storage::delete_sample(&p.workspace, pid, "demo-17", rev).unwrap();
+    assert!(!file.exists());
+    assert!(!dir.join("performance/sample-cleanup.json").exists());
+    assert_eq!(std::fs::read(unrelated).unwrap(), b"unrelated");
+    assert_eq!(
+        std::fs::read(dir.join("takes/take.flac")).unwrap(),
+        b"approved sound"
+    );
+    assert_eq!(
+        storage::load_with_revision(&p.workspace, pid).unwrap(),
+        (deleted, rev)
+    );
+}
+
+#[test]
+fn acting_rejected_deletion_keeps_the_referenced_recording() {
+    let root = tempfile::tempdir().unwrap();
+    let ws = root.path();
+    let pid = "actingundeleted";
+    let (project, wav) = fixture();
+    storage::save_samples(ws, pid, &project, &[(sample(&project), &wav)]).unwrap();
+    let dir = ws.join(pid);
+    let file = storage::asset_path(&dir, sample(&project)).unwrap();
+    let before = storage::load_with_revision(ws, pid).unwrap();
+    std::fs::create_dir(dir.join("project.json.tmp")).unwrap();
+    assert!(storage::delete_sample(ws, pid, "demo-17", before.1).is_err());
+    assert_eq!(storage::load_with_revision(ws, pid).unwrap(), before);
+    assert_eq!(std::fs::read(file).unwrap(), wav);
+    assert!(!dir.join("performance/sample-cleanup.json").exists());
+}
