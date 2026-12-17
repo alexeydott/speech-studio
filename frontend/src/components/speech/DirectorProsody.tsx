@@ -49,8 +49,9 @@ export default function DirectorProsody({pid,bid,take,revision,flush,inspect}: P
   }
 
   const showCompound = current?.status === "ready" && current.compound?.schema === 1 ? current.compound : undefined;
-  const acoustic = current?.status === "ready" && current.acoustic?.time_basis === "kept_pcm" &&
-    current.acoustic.sample_rate === 16000 && current.acoustic.version === "prosody-qc-relative-v1" ? current.acoustic : undefined;
+  const observation = current?.status === "ready" ? current.acoustic : null;
+  const acoustic = observation?.time_basis === "kept_pcm" && observation.sample_rate === 16000 &&
+    (observation.version === "prosody-qc-relative-v1" || observation.version === "prosody-qc-relative-v2") ? observation : undefined;
   function span(value: ProsodySpan) {
     const {start_sample: from,end_sample: to} = value;
     if (!acoustic || !Number.isSafeInteger(from) || !Number.isSafeInteger(to) ||

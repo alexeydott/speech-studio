@@ -33,7 +33,7 @@ export type CompoundCheck = {
 };
 export type ProsodySpan = {start_sample: number; end_sample: number};
 export type ProsodyAcoustic = {
-  version: "prosody-qc-relative-v1"; sample_rate: 16000; sample_count: number; time_basis: "kept_pcm";
+  version: "prosody-qc-relative-v1" | "prosody-qc-relative-v2"; sample_rate: 16000; sample_count: number; time_basis: "kept_pcm";
   pitch: {voiced_coverage: number | null} & (
     | {status: "unknown"; reason: string}
     | {status: "measured"; metrics: {span_p10_p90_st: number; local_movement: {

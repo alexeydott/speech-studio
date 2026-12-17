@@ -69,6 +69,19 @@ it("runs only after a click and keeps compound, punctuation, rhythm and pitch ob
   expect(m.div.querySelector("audio")).toBeNull();
 });
 
+it("displays version 2 observations without inventing an uncertain active span",async () => {
+  const previous = measured.acoustic!;
+  if (previous.rhythm.status !== "measured") throw new Error("invalid fixture");
+  const m = await mount({...measured,acoustic:{...previous,version:"prosody-qc-relative-v2",
+    rhythm:{status:"measured",metrics:{...previous.rhythm.metrics,active_span:null,thresholds_disagree:true}}}});
+  await m.click();
+  expect(m.div.textContent).toContain("directorProsody.thresholdSensitive");
+  expect(m.div.textContent).toContain("directorProsody.stableQuiet:1");
+  expect(m.div.textContent).toContain("directorProsody.pitchSpan:2.55");
+  expect(m.div.textContent).not.toContain("directorProsody.activeSpan");
+  expect(m.div.textContent).not.toContain("directorProsody.acousticLimit");
+});
+
 it("does not invent pitch metrics or a positive pass when evidence is missing",async () => {
   const m = await mount({...measured,acoustic:null,compound:{schema:1,seams:[],punctuation:[]}});
   await m.click();
