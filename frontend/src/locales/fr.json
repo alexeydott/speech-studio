@@ -240,6 +240,7 @@
     "undo": "Annuler les changements de scène"
   },
   "actingReference": {
+    "open": "Ouvrir la référence vérifiée",
     "mode": "Référence vocale Qwen",
     "auto": "Automatique",
     "context": "Audio et texte exact de référence",

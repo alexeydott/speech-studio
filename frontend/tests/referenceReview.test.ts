@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import DeliveryDialog from "../src/components/speech/DeliveryDialog";
 import { ActingContext, type ActingScope } from "../src/lib/performance/editor";
 import { actingTransport } from "../src/lib/performance/transport";
-import { makeReferenceReview, reviewedReferenceCard } from "../src/lib/performance/referenceReview";
+import { makeReferenceReview, reviewedReferenceCard, type ReferenceWitness } from "../src/lib/performance/referenceReview";
 import type { VoiceEntry } from "../src/lib/api";
 import type { EngineCaps } from "../src/lib/speech";
 import { act_ } from "./support/mount";
@@ -31,11 +31,15 @@ const voice: VoiceEntry = {
   card:{ gender:"",age:"",lang:"en",tags:[],source:"test",consent:"permitted",favorite:false,kind:"clone",
     transcript_auto:false,cleaned:false,variant_of:"",variant:"",license:"test",rotate:false },
 };
+const proof = "a".repeat(64);
+const witness: ReferenceWitness = {
+  proof,audioRevision:"a1",voice:voice.name,language:"en",transcript:"Exact text.",audio:new Blob(["synthetic"],{type:"audio/wav"}),
+};
 const line=block("b","Target.");
 const noop=()=>{};
 function setup(enabled: boolean) {
   const box=document.createElement("div"), root=createRoot(box);
-  const scope: ActingScope={key:"b",revision:4,referenceReviewEnabled:enabled,styles:[],source:"library",
+  const scope: ActingScope={key:"b",revision:4,referenceReviewEnabled:enabled,styles:[],source:"library",reviewReference:vi.fn(async () => witness),
     analyze:vi.fn(),preview:vi.fn(async () => {throw Error("stale verified reference");}),apply:vi.fn(),audition:vi.fn()};
   const draw=(v=voice,continuation=false,s=scope)=>act_(() => root.render(h(ActingContext.Provider,{value:{pid:"p",blocks:new Map([["b",s]])}},
     h(DeliveryDialog,{pid:"p",initialActingPane:"style",block:line,voice:v.name,voiceEntry:v,continuation,
@@ -67,6 +71,8 @@ it("keeps old backends, incompatible engines, unknown cards and continuation on 
 
 it("requires the displayed whole clip and text confirmation and resets on changed committed revision", async () => {
   const m=setup(true);
+  vi.spyOn(URL,"createObjectURL").mockReturnValue("blob:verified-reference");
+  vi.spyOn(URL,"revokeObjectURL").mockImplementation(() => {});
   try {
     await m.draw();
     const choose=()=>act_(() => {m.picker()!.value="in_context";m.picker()!.dispatchEvent(new Event("change",{bubbles:true}));});
@@ -74,14 +80,30 @@ it("requires the displayed whole clip and text confirmation and resets on change
     expect(m.picker()?.value).toBe("auto");
     expect(m.box.querySelector("audio")).toBeNull();
     await choose();
+    expect(m.box.querySelector("audio")).toBeNull();
+    expect(m.scope.reviewReference).not.toHaveBeenCalled();
+    const open = [...m.box.querySelectorAll("button")].find(b => b.textContent === "actingReference.open")!;
+    trusted=false; await act_(() => open.click());
+    expect(m.scope.reviewReference).not.toHaveBeenCalled();
+    trusted=true; await act_(() => open.click());
+    expect(m.scope.reviewReference).toHaveBeenCalledExactlyOnceWith("in_context",expect.objectContaining({voice:"trusted",audioRevision:"a1",transcript:"Exact text."}),expect.any(AbortSignal));
     expect(m.box.querySelector("blockquote")?.textContent).toBe("Exact text.");
     const audio=m.box.querySelector("audio")!;
-    expect(audio.getAttribute("src")).toContain("rev=a1");
+    expect(audio.getAttribute("src")).toBe("blob:verified-reference");
+    expect(m.box.innerHTML).not.toContain(proof);
     expect(audio.autoplay).toBe(false);
     expect(preview().disabled).toBe(true);
     const consent=m.box.querySelector<HTMLInputElement>("[data-person-only][type=checkbox]")!;
     expect(consent.disabled).toBe(true);
-    await act_(() => audio.dispatchEvent(new Event("ended",{bubbles:true})));
+    const fire = (name:string) => audio.dispatchEvent(new Event(name,{bubbles:true}));
+    Object.defineProperties(audio,{
+      duration:{value:5}, currentTime:{value:0,writable:true},
+      played:{value:{length:1,start:()=>0,end:()=>5}},
+    });
+    await act_(() => {fire("play");audio.currentTime=5;fire("seeking");fire("ended");});
+    expect(consent.disabled).toBe(true);
+    await act_(() => {audio.currentTime=0;fire("seeking");fire("play");audio.currentTime=5;fire("ended");});
+    expect(consent.disabled).toBe(false);
     expect(preview().disabled).toBe(true);
     trusted=false;
     await act_(() => consent.click());
@@ -90,7 +112,7 @@ it("requires the displayed whole clip and text confirmation and resets on change
     await act_(() => consent.click());
     await act_(() => preview().click());
     const ref={reference_mode:"in_context",reference_review:{
-      audioRevision:"a1",transcriptDigest:createHash("sha256").update("Exact text.").digest("hex"),consent:true,
+      audioRevision:"a1",proof,transcriptDigest:createHash("sha256").update("Exact text.").digest("hex"),consent:true,
     }};
     expect(m.scope.preview).toHaveBeenCalledExactlyOnceWith(expect.anything(),expect.any(AbortSignal),undefined,undefined,ref);
     expect(m.box.textContent).toContain("stale verified reference");
@@ -100,14 +122,14 @@ it("requires the displayed whole clip and text confirmation and resets on change
     await m.draw({...voice,audio_revision:"a2"});
     expect(m.picker()?.value).toBe("auto");
     await choose();
-    expect(m.box.querySelector("audio")?.getAttribute("src")).toContain("rev=a2");
+    expect(m.box.querySelector("audio")).toBeNull();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:verified-reference");
     expect(preview().disabled).toBe(true);
   } finally {await m.close();}
 });
 
 it("sends a vector review without transcript or language, and prevents saving an explicit audition plan", async () => {
-  const m=reviewedReferenceCard(voice,engine)!;
-  const ref=await makeReferenceReview("x_vector_only",m);
+  const ref=await makeReferenceReview("x_vector_only",{...witness,transcript:undefined});
   const send=vi.spyOn(globalThis,"fetch").mockResolvedValue(Response.json({
     plan:{id:"p1",snapshot:{referenceMode:"x_vector_only"}},affected:["b"],axes:[],blocked:[],canApply:true,canAudition:true,
   }));
@@ -120,7 +142,7 @@ it("sends a vector review without transcript or language, and prevents saving an
   const result=await enabled.preview(edit,signal,undefined,undefined,ref);
   expect(JSON.parse(String(send.mock.calls[0][1]?.body))).toEqual({
     request_id:expect.any(String),expected_revision:1,block:"b",edit,
-    reference_mode:"x_vector_only",reference_review:{audioRevision:"a1",consent:true},
+    reference_mode:"x_vector_only",reference_review:{audioRevision:"a1",proof,consent:true},
   });
   expect(result.canApply).toBe(false);
   await expect(enabled.apply("p1",[],signal)).rejects.toThrow();
@@ -128,9 +150,33 @@ it("sends a vector review without transcript or language, and prevents saving an
 });
 
 it("fails closed with the localized reference-text error when an in-context transcript is missing", async () => {
-  const card = reviewedReferenceCard({...voice,transcript:null},engine)!;
+  const card = {...witness,transcript:undefined};
   await expect(makeReferenceReview("in_context",card)).rejects.toThrow(i18n.t("voices.transcriptNone"));
   await expect(makeReferenceReview("x_vector_only",card)).resolves.toEqual({
-    reference_mode:"x_vector_only",reference_review:{audioRevision:"a1",consent:true},
+    reference_mode:"x_vector_only",reference_review:{audioRevision:"a1",proof,consent:true},
   });
+});
+
+it("requests the verified WAV with the same editor capability, block, mode and proof", async () => {
+  const {audio: _audio,...meta}=witness;
+  void _audio;
+  const send=vi.spyOn(globalThis,"fetch").mockResolvedValueOnce(Response.json(meta))
+    .mockResolvedValueOnce(new Response(witness.audio,{headers:{"Content-Type":"audio/wav"}}));
+  const scope=actingTransport.bind({pid:"p",nonce:"owned",editor:"e",revision:4},
+    "b",{key:"b",source:"library",referenceReviewEnabled:true},[],noop,noop,false);
+  const loaded=await scope.reviewReference!("in_context",meta,new AbortController().signal);
+  expect(loaded).toMatchObject(meta);
+  expect(loaded.audio.type).toBe("audio/wav");
+  expect(send).toHaveBeenCalledTimes(2);
+  const [first,second]=send.mock.calls;
+  expect(String(first[0])).toMatch(/\/performance\/reference\/review$/);
+  expect(String(second[0])).toMatch(/\/performance\/reference\/audio$/);
+  const body=(call:typeof first) => JSON.parse(String(call[1]?.body));
+  expect(body(first)).toMatchObject({block:"b",expected_revision:4,reference_mode:"in_context"});
+  expect(body(second)).toMatchObject({block:"b",expected_revision:4,reference_mode:"in_context",proof});
+  expect(new Headers(second[1]?.headers).get("x-acting-nonce")).toBe("owned");
+  send.mockResolvedValueOnce(Response.json({...meta,audioRevision:"changed"}));
+  await expect(scope.reviewReference!("in_context",meta,new AbortController().signal)).rejects.toThrow();
+  expect(send).toHaveBeenCalledTimes(3);
+  expect(String(send.mock.calls[2][0]).endsWith("/performance/reference/review")).toBe(true);
 });

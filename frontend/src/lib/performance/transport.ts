@@ -1,3 +1,4 @@
+import { MAX_REFERENCE_BYTES, type ReferenceWitness } from "./referenceReview";
 import { jevComparison, projectJev, type JevMode } from "./jev";
 import type { Comparison } from "../directorReview";
 import { api, apiFetch, BASE } from "../api";
@@ -302,6 +303,28 @@ export const actingTransport: ActingTransport = {
         use: dto.first.reason ? undefined : signal => mutation("/accept", { block, plan_id: dto.first!.planId,
           candidate_take: dto.first!.take, selection: "use_first", confirmed: true }, signal),
       } : undefined,
+      reviewReference: dto.referenceReviewEnabled === true ? async (mode, expected, signal) => {
+        if (mode !== "in_context" && mode !== "x_vector_only") throw fail();
+        const reference = { block, reference_mode:mode };
+        const witness = await send<Omit<ReferenceWitness,"audio">>("/reference/review",reference,signal);
+        if (!witness || !/^[0-9a-f]{64}$/u.test(witness.proof) ||
+          typeof witness.audioRevision !== "string" || !witness.audioRevision || witness.audioRevision.length > 128 ||
+          typeof witness.voice !== "string" || !witness.voice || typeof witness.language !== "string" || !witness.language ||
+          (mode === "in_context" ? typeof witness.transcript !== "string" || !witness.transcript : witness.transcript !== undefined)) throw fail();
+        guard();
+        signal.throwIfAborted();
+        if (witness.audioRevision !== expected.audioRevision || witness.voice !== expected.voice ||
+          witness.language !== expected.language || witness.transcript !== expected.transcript) throw fail();
+        const response = await post(s,"/reference/audio",{...reference,proof:witness.proof},signal);
+        if (response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "audio/wav") throw fail();
+        const length = Number(response.headers.get("content-length"));
+        if (length > MAX_REFERENCE_BYTES) throw fail();
+        const audio = await response.blob();
+        guard();
+        signal.throwIfAborted();
+        if (!audio.size || audio.size > MAX_REFERENCE_BYTES) throw fail();
+        return {...witness,audio};
+      } : undefined,
       capture: driver(id => { sample = id; }),
       openLine: lineEnabled ? async (profile, signal): Promise<LineScope> => {
         if (profile !== "ru@1" && profile !== "zh@1") throw fail();
@@ -356,7 +379,9 @@ export const actingTransport: ActingTransport = {
               if (!audition_id || listen_only !== true) throw fail();
               const response = await post(s,"/line/audition/listen",{block,audition_id},signal);
               if (response.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() !== "audio/flac") throw fail();
-              const audio = await response.blob();
+              const length = Number(response.headers.get("content-length"));
+        if (length > MAX_REFERENCE_BYTES) throw fail();
+        const audio = await response.blob();
               signal.throwIfAborted(); guard();
               if (!audio.size || audio.size > 8 * 1024 * 1024) throw fail();
               return audio;

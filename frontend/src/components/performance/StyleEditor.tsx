@@ -1,9 +1,9 @@
-import { api } from "../../lib/api";
+import ReviewedReferencePlayer from "./ReviewedReferencePlayer";
 import Hint from "../Hint";
-import { makeReferenceReview, type ReferenceCard, type ReferenceMode } from "../../lib/performance/referenceReview";
+import { makeReferenceReview, type ReferenceCard, type ReferenceMode, type ReferenceWitness } from "../../lib/performance/referenceReview";
 import { useActingHelp } from "../../lib/performance/actingHelp";
 import { ActingHelpNotes } from "./ActingHelp";
-import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import type { ActingScope, AuditionPair, StyleEdit, StylePreview } from "../../lib/performance/editor";
 import type { Source, StyleRevision } from "../../lib/performance/types";
@@ -61,6 +61,8 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
   const [referenceMode, setReferenceMode] = useState<ReferenceMode>("auto");
   const [referenceHeard, setReferenceHeard] = useState(false);
   const [referenceConfirmed, confirmReference] = useState(false);
+  const [proofAudio, setProofAudio] = useState<{key:string;mode:ReferenceMode;voice:ReferenceWitness;url:string}>();
+  const proofURL = useRef<string | undefined>(undefined);
   const [preview, setPreview] = useState<StylePreview>();
   const [accepted, setAccepted] = useState(false);
   const [confirmedRussianIntent, confirmRussianIntent] = useState(false);
@@ -69,7 +71,11 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
   const [ms, setMs] = useState(300);
   const active = useRef<AbortController | null>(null);
   const activeReference = useRef<string | undefined>(undefined);
-  useLayoutEffect(() => () => { active.current?.abort(); active.current = null; }, []);
+  useLayoutEffect(() => () => {
+    active.current?.abort(); active.current = null;
+    if (proofURL.current) URL.revokeObjectURL(proofURL.current);
+    proofURL.current = undefined;
+  }, []);
   const styles = scope.styles.filter(s => s.purpose === "style" && (!measured || revision(s) !== revision(measured)));
   if (measured) styles.push(measured);
   const selected = styles.find(s => revision(s) === edit.styleRev);
@@ -79,7 +85,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
   const rendered = plan && !("manual" in plan) ? plan : undefined;
   const languages = rendered?.snapshot.languagePlan;
   const showInstructionConfirmation = !character && edit.mode !== "off" && !!edit.intent?.trim() && (edit.intensity ?? 1) > 0;
-  const eligibleReference = referenceCard && !paired && !character && edit.mode !== "off" &&
+  const eligibleReference = referenceCard && scope.reviewReference && !paired && !character && edit.mode !== "off" &&
     !capture && !(confirmedRussianIntent && showInstructionConfirmation) ? referenceCard : undefined;
   const referenceKey = eligibleReference && JSON.stringify([eligibleReference.voice.name, eligibleReference.revision,
     eligibleReference.voice.card.lang, eligibleReference.voice.card.consent, eligibleReference.transcript]);
@@ -88,7 +94,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
     setPriorReference(referenceKey);
     if (referenceMode !== "auto") {
       setBusy(false); setPreview(undefined); setAccepted(false);
-      setReferenceMode("auto"); setReferenceHeard(false); confirmReference(false);
+      setReferenceMode("auto"); setReferenceHeard(false); confirmReference(false); setProofAudio(undefined);
     }
   }
   useLayoutEffect(() => {
@@ -96,8 +102,16 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
       active.current?.abort(); active.current = null; activeReference.current = undefined;
     }
   }, [referenceKey]);
+  useEffect(() => {
+    const url = proofAudio?.url;
+    return () => {
+      if (url) URL.revokeObjectURL(url);
+      if (proofURL.current === url) proofURL.current = undefined;
+    };
+  }, [proofAudio?.url]);
   const explicitReference = referenceMode !== "auto";
-  const canPreviewReference = !explicitReference || (!!eligibleReference && referenceHeard && referenceConfirmed &&
+  const witness = proofAudio && proofAudio.key === referenceKey && proofAudio.mode === referenceMode ? proofAudio : undefined;
+  const canPreviewReference = !explicitReference || (!!eligibleReference && !!witness && referenceHeard && referenceConfirmed &&
     (referenceMode !== "in_context" || !!eligibleReference.transcript));
   const personAudition = explicitReference || (scope.personOnly && paired) || (confirmedRussianIntent && !!languages?.directionLang);
   const canProceed = (!plan?.losses.length || accepted) && !rendered?.snapshot.transition.unavailable;
@@ -118,6 +132,31 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
       else change({ focus: [...edit.focus ?? [], f] });
     } catch { setError(t("styleEditor.selection")); }
   };
+  async function loadReference() {
+    if (!scope.reviewReference || !eligibleReference || !referenceKey || referenceMode === "auto" || active.current) return;
+    const op = new AbortController();
+    active.current = op;
+    activeReference.current = referenceKey;
+    setBusy(true); setError(""); setProofAudio(undefined);
+    setReferenceHeard(false); confirmReference(false); setPreview(undefined); setAccepted(false);
+    try {
+      const current = await scope.reviewReference(referenceMode,{
+        voice:eligibleReference.voice.name,audioRevision:eligibleReference.revision,
+        language:eligibleReference.voice.card.lang,transcript:referenceMode === "in_context" ? eligibleReference.transcript : undefined,
+      },op.signal);
+      op.signal.throwIfAborted();
+      if (current.voice !== eligibleReference.voice.name || current.audioRevision !== eligibleReference.revision ||
+        current.language !== eligibleReference.voice.card.lang ||
+        (referenceMode === "in_context" && current.transcript !== eligibleReference.transcript)) throw new Error(t("speech.deliveryChanged"));
+      const url = URL.createObjectURL(current.audio);
+      proofURL.current = url;
+      setProofAudio({key:referenceKey,mode:referenceMode,voice:current,url});
+    } catch (e) {
+      if (!op.signal.aborted) setError(errorText(e));
+    } finally {
+      if (active.current === op) { active.current = null; activeReference.current = undefined; setBusy(false); }
+    }
+  }
   async function run(action: "analyze" | "preview" | "apply" | "audition") {
     if (active.current || (action === "preview" && !canPreviewReference)) return;
     const op = new AbortController();
@@ -138,8 +177,8 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
       } else if (action === "preview") {
         setPreview(undefined);
         setAccepted(false);
-        const reference = explicitReference && eligibleReference
-          ? await makeReferenceReview(referenceMode,eligibleReference) : undefined;
+        const reference = explicitReference && witness
+          ? await makeReferenceReview(referenceMode,witness.voice) : undefined;
         op.signal.throwIfAborted();
         const result = reference ? await scope.preview(edit,op.signal,undefined,undefined,reference)
           : confirmedRussianIntent && showInstructionConfirmation
@@ -175,7 +214,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
       }
     } catch (e) {
       if (!op.signal.aborted) {
-        if (action === "preview" && explicitReference) { setReferenceHeard(false); confirmReference(false); }
+        if (action === "preview" && explicitReference) { setReferenceHeard(false); confirmReference(false); setProofAudio(undefined); }
         setPreview(undefined); setError(errorText(e));
       }
     } finally {
@@ -246,7 +285,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
           <select {...help.control("style")} className={control} value={referenceMode} onChange={e => {
             const next = e.target.value;
             if (next !== "auto" && next !== "in_context" && next !== "x_vector_only") return;
-            setReferenceMode(next); setReferenceHeard(false); confirmReference(false); setPreview(undefined); setAccepted(false);
+            setReferenceMode(next); setReferenceHeard(false); confirmReference(false); setPreview(undefined); setAccepted(false); setProofAudio(undefined);
           }}>
             <option value="auto">{t("actingReference.auto")}</option>
             {!!eligibleReference.transcript && <option value="in_context">{t("actingReference.context")}</option>}
@@ -254,16 +293,19 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
           </select>
         </label>
         {explicitReference && <>
-          <p>{eligibleReference.voice.card.display || eligibleReference.voice.name} · {eligibleReference.voice.card.lang}</p>
-          <audio key={JSON.stringify([referenceKey,referenceMode])} controls preload="none" aria-label={t("actingReference.whole")}
-            src={api.voiceSampleUrl(eligibleReference.voice.name,false,eligibleReference.revision)}
-            onSeeking={() => {setReferenceHeard(false);confirmReference(false);setPreview(undefined);setAccepted(false);}}
-            onEnded={() => setReferenceHeard(true)} />
-          {referenceMode === "in_context" && <blockquote className="max-h-40 overflow-auto whitespace-pre-wrap">{eligibleReference.transcript}</blockquote>}
-          <label><input {...PERSON_ONLY} type="checkbox" checked={referenceConfirmed} disabled={!referenceHeard}
-            onChange={e => { if (!byPerson(e)) return; confirmReference(e.target.checked);setPreview(undefined);setAccepted(false); }} />
-            {t(referenceMode === "in_context" ? "actingReference.confirmContext" : "actingReference.confirmVector")}
-          </label>
+          {!witness && <button {...PERSON_ONLY} {...help.control("style")} type="button" className={control}
+            onClick={e => { if (byPerson(e)) void loadReference(); }}>{t("actingReference.open")}</button>}
+          {witness && <>
+            <p>{eligibleReference.voice.card.display || witness.voice.voice} · {witness.voice.language}</p>
+            <ReviewedReferencePlayer key={witness.url} url={witness.url} label={t("actingReference.whole")} onProgress={complete => {
+              setReferenceHeard(complete); confirmReference(false); setPreview(undefined); setAccepted(false);
+            }} />
+            {referenceMode === "in_context" && <blockquote className="max-h-40 overflow-auto whitespace-pre-wrap">{witness.voice.transcript}</blockquote>}
+            <label><input {...PERSON_ONLY} type="checkbox" checked={referenceConfirmed} disabled={!referenceHeard}
+              onChange={e => { if (!byPerson(e)) return; confirmReference(e.target.checked);setPreview(undefined);setAccepted(false); }} />
+              {t(referenceMode === "in_context" ? "actingReference.confirmContext" : "actingReference.confirmVector")}
+            </label>
+          </>}
         </>}
       </section>}
       <button {...help.control("style")} type="button" className={control} disabled={!canPreviewReference || (edit.mode === "explicit" && (!selected || (!!edit.axesOff?.length && edit.axesOff.length === Object.keys(selected.features).length)))} {...(explicitReference ? PERSON_ONLY : {})} onClick={e => { if (!explicitReference || byPerson(e)) void run("preview"); }}>{t("styleEditor.preview")}</button>

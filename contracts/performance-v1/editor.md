@@ -120,7 +120,11 @@ Only the editor capability `referenceReviewEnabled: true` exposes the explicit
 selector for eligible committed whole-library references. Automatic mode sends
 neither review field. A human can request a single style audition preview with
 top-level `reference_mode` (`in_context` or `x_vector_only`) and
-`reference_review: {audioRevision, consent:true, transcriptDigest?}`. The
+`reference_review: {audioRevision, proof, consent:true, transcriptDigest?}`.
+The local editor obtains matching metadata/proof from `reference/review`
+and plays only the checked WAV returned by `reference/audio` in the same
+editor lease. Replacing the project or changing reference data invalidates
+the confirmation. Skipping to the end does not count as playback. The
 digest is lowercase SHA-256 of exact UTF-8 shown after trimming Unicode
 whitespace, required for `in_context` and omitted for `x_vector_only`.
 The server validates the current permitted audio revision, metadata language

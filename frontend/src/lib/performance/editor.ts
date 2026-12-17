@@ -1,4 +1,4 @@
-import type { ReferenceReview } from "./referenceReview";
+import type { ReferenceMode, ReferenceReview, ReferenceWitness } from "./referenceReview";
 import type { LineProfile, LineScope } from "./lineEditor";
 import type { ProposalActions } from "./proposals";
 import type { BatchActions } from "./batch";
@@ -47,6 +47,7 @@ export interface ActingScope {
   protectedBlock?: boolean;
   personOnly?: boolean;
   referenceReviewEnabled?: boolean;
+  reviewReference?(mode: Exclude<ReferenceMode,"auto">, expected: Pick<ReferenceWitness,"audioRevision"|"voice"|"language"|"transcript">, signal: AbortSignal): Promise<ReferenceWitness>;
   revision: number;
   binding?: BlockBinding;
   effectiveStyle?: string;

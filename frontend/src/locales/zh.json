@@ -240,6 +240,7 @@
     "undo": "撤销场景更改"
   },
   "actingReference": {
+    "open": "打开已校验的参考录音",
     "mode": "Qwen 声音参考",
     "auto": "自动",
     "context": "音频和准确的参考文本",

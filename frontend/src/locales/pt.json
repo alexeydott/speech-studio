@@ -240,6 +240,7 @@
     "undo": "Desfazer alterações nas cenas"
   },
   "actingReference": {
+    "open": "Abrir referência verificada",
     "mode": "Referência de voz do Qwen",
     "auto": "Automático",
     "context": "Áudio e texto exato da referência",

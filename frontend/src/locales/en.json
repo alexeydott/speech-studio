@@ -240,6 +240,7 @@
     "undo": "Undo scene changes"
   },
   "actingReference": {
+    "open": "Open checked reference",
     "mode": "Qwen voice reference",
     "auto": "Automatic",
     "context": "Audio and exact reference text",
