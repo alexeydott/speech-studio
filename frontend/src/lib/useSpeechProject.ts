@@ -123,11 +123,14 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
   /** The last state the server answered with: the base a read after a job of this window is merged against. */
   const lastSaved = useRef<T | null>(null);
   const lastSavedPid = useRef<string | null>(null);
+  /** A failed refresh must withhold saved evidence before the editor has rendered its error state. */
+  const snapshotUnverified = useRef(false);
   // The quality diagnostics subscribe on demand. Starting a background read does not rerender the editor itself.
   const snapshotActivity = useMemo(() => snapshotTracker(pid), [pid]);
   const rememberSaved = useCallback((snapshot: T) => {
     lastSaved.current = snapshot;
     lastSavedPid.current = pid;
+    snapshotUnverified.current = false;
   }, [pid]);
   /** A job of this window saved while saves were queued: the queued snapshots are older than the job and must not be
    * written over it; the answer is merged into the edited state and saved instead. */
@@ -249,7 +252,12 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
         rememberSaved(p);
         return p;
       },
-      (e: unknown) => { if (at === epoch.current && started === read.current) setError(errorText(e)); },
+      (e: unknown) => {
+        if (!disposed.current && at === epoch.current && started === read.current) {
+          snapshotUnverified.current = true;
+          setError(errorText(e));
+        }
+      },
     ));
   }, [pid, doc, forgetConflict, rememberSaved, snapshotActivity]);
   useEffect(() => { past.current = []; future.current = []; load(); }, [load]);
@@ -760,7 +768,7 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
     return load();
   }, [load]);
   const isAcknowledged = (snapshot: T) => lastSavedPid.current === snapshotActivity.projectId && lastSaved.current === snapshot && latest.current === snapshot &&
-    !snapshotActivity.isBusy() && !writeBlocked.current && !failed.current && !unknown.current && !externalMissed.current &&
+    !snapshotActivity.isBusy() && !snapshotUnverified.current && !writeBlocked.current && !failed.current && !unknown.current && !externalMissed.current &&
     !rebase.current && !rebaseWanted.current && !mergeMissed.current && timer.current === null && busy.current === 0;
   return { project, revision: baseRev.current, error, saving, conflict, resolveConflict, edit, undo, redo, canUndo: history.undo > 0,
     canRedo: history.redo > 0, reload, refresh, pending: () => timer.current !== null || busy.current > 0, clearHistory,

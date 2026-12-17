@@ -93,6 +93,32 @@ function deferred<T>() {
 }
 
 describe("saves of the window", () => {
+  it("withholds the old saved snapshot from synchronous subscribers when a current refresh fails", async () => {
+    const prior = project([block("b1", "before")]);
+    const next = project([block("b2", "after")]);
+    speech.get.mockResolvedValueOnce(prior);
+    await render();
+    expect(api!.isAcknowledged(prior)).toBe(true);
+
+    const { isAcknowledged, snapshotActivity } = api!;
+    const observed: boolean[][] = [];
+    const unsubscribe = snapshotActivity.subscribe(() => { observed.push([snapshotActivity.isBusy(), isAcknowledged(prior)]); });
+    try {
+      let fail!: (error: Error) => void;
+      speech.get.mockReturnValueOnce(new Promise<SpeechProject>((_resolve, reject) => { fail = reject; }));
+      let refreshing!: ReturnType<Api["reload"]>;
+      await act(async () => { refreshing = api!.reload(); });
+      await act(async () => { fail(Error("connection lost")); await refreshing; });
+      expect(observed).toEqual([[true, false], [false, false]]);
+      expect(api!.project).toBe(prior);
+      expect(api!.isAcknowledged(prior)).toBe(false);
+
+      speech.get.mockResolvedValueOnce(next);
+      await act(async () => { await api!.reload(); });
+      expect(api!.isAcknowledged(next)).toBe(true);
+    } finally { unsubscribe(); }
+  });
+
   it("withholds the acknowledged snapshot during a whole-project replacement", async () => {
     const prior = project([block("b1", "before")]);
     const next = project([block("b2", "after")]);
