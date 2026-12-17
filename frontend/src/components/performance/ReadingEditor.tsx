@@ -9,6 +9,7 @@ import { reviewButton } from "../speech/directorReviewUi";
 const field = "w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-2 text-sm";
 const muted = "text-[var(--color-muted)]";
 const warning = "text-[var(--color-warn)]";
+const noticeKind = {undone:"undone",stale:"stale",unconfirmed:"unconfirmed"} as const;
 const provenanceKeys = {explicit:"readingEditor.origin.explicit",inherited:"readingEditor.origin.inherited",unresolved:"readingEditor.origin.unresolved"} as const;
 const profileKey = (profile: ReadingProfileId) => profile === "ru@1" ? "readingEditor.russian" : "readingEditor.chinese";
 
@@ -24,8 +25,8 @@ export default function ReadingEditor({action}: {action?: ReadingActions}) {
     setUndoing(true);
     try {
       await action.undo(receipt);
-      setNotice("undone");
-    } catch { setNotice("stale"); }
+      setNotice(noticeKind.undone);
+    } catch { setNotice(noticeKind.stale); }
     finally { setReceipt(undefined); setUndoing(false); undoActive.current = false; }
   }
   if (!action && !receipt && !notice) return null;
@@ -40,7 +41,7 @@ export default function ReadingEditor({action}: {action?: ReadingActions}) {
     {notice && <p role={notice === "unconfirmed" ? "alert" : "status"}>{t(notice === "undone"
       ? "readingEditor.undone" : notice === "stale" ? "readingEditor.undoStale" : "readingEditor.unconfirmed")}</p>}
     {action && <ReadingForm key={action.viewKey} action={action} onSaved={next => {setNotice(undefined);setReceipt(next);}}
-      onUnconfirmed={() => setNotice("unconfirmed")} />}
+      onUnconfirmed={() => setNotice(noticeKind.unconfirmed)} />}
   </section>;
 }
 
