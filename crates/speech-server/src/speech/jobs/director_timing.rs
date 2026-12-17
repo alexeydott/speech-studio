@@ -85,7 +85,7 @@ pub(super) fn observe(
     })
 }
 
-fn observe_with(
+pub(in crate::speech) fn observe_with(
     p: &SpeechPaths,
     pid: &str,
     bid: &str,

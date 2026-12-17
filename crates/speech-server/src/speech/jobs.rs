@@ -7,6 +7,8 @@ pub(super) mod alignment;
 pub(super) mod acting;
 mod director_timing;
 pub(super) use director_timing::director_candidate_timing;
+#[cfg(test)]
+pub(super) use director_timing::observe_with;
 mod qc_shared;
 
 use super::naming::{name_keys, sequence_width, EXPORT_NAME_KEYS};

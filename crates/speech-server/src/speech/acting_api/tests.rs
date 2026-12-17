@@ -1751,6 +1751,15 @@ async fn prosody_guessed_ids_and_frontend_flags_cannot_unlock_a_scoped_receipt()
 
 #[tokio::test]
 async fn prosody_http_checks_revealed_take_from_real_comparison_without_publishing_a_result() {
+    routed_prosody_trajectory(false).await;
+}
+
+#[tokio::test]
+async fn prosody_http_observes_the_exact_plain_director_candidate_before_adoption() {
+    routed_prosody_trajectory(true).await;
+}
+
+async fn routed_prosody_trajectory(director: bool) {
     let temp = tempfile::tempdir().unwrap();
     let mut st = AppState::new(temp.path());
     st.workspace = temp.path().join("prosody-workspace");
@@ -1761,18 +1770,27 @@ async fn prosody_http_checks_revealed_take_from_real_comparison_without_publishi
         line: false,
     };
 
-    // Tiny local WAVs and test-only timing evidence. The HTTP test exercises
-    // comparison and the scoped response, not a real TTS/ASR engine.
+    // Two paths on the real router: a saved synth with regular QC timings, or
+    // an unadopted Director candidate whose observation producer checks exact
+    // staged bytes before receiving synthetic local recognition timings.
     let pid = Uuid::new_v4().simple().to_string();
-    let mut project = project::from_text("Prosody route fixture", "A short line.", "Narrator");
-    project.settings.lang = "en".into();
+    let (source, lang, words) = if director {
+        ("Мама мыла раму.", "ru", ["Мама", "мыла", "раму"])
+    } else {
+        ("A short line.", "en", ["a", "short", "line"])
+    };
+    let mut project = project::from_text("Prosody route fixture", source, "Narrator");
+    project.settings.lang = lang.into();
+    if director {
+        project.settings.engine = "qwen3-tts".into();
+    }
     project.settings.auto_stress = false;
     project.settings.normalize = false;
     let block = &project.chapters[0].blocks[0];
     let bid = block.id.clone();
     let p = api::paths(&st);
     let spoken = crate::speech::text::visible(
-        &crate::speech::jobs::acting::author_projection(&p, &project, block, &block.text, "en")
+        &crate::speech::jobs::acting::author_projection(&p, &project, block, &block.text, lang)
             .unwrap()
             .engine,
     );
@@ -1789,9 +1807,9 @@ async fn prosody_http_checks_revealed_take_from_real_comparison_without_publishi
     sample(names[0], 200.);
     sample(names[1], 240.);
     let synthetic_timing = vec![
-        ("a".to_owned(), 0.05, 0.20),
-        ("short".to_owned(), 0.25, 0.45),
-        ("line".to_owned(), 0.52, 0.89),
+        (words[0].to_owned(), 0.05, 0.20),
+        (words[1].to_owned(), 0.25, 0.45),
+        (words[2].to_owned(), 0.52, 0.89),
     ];
     let mut dubs = Vec::new();
     for (offset, name) in names.into_iter().enumerate() {
@@ -1801,19 +1819,20 @@ async fn prosody_http_checks_revealed_take_from_real_comparison_without_publishi
         dubs.push(project::Take {
             n: (offset + 1) as u32,
             file: name.into(),
-            source: "synth".into(),
+            source: (if director && offset == 1 { "director_candidate" } else { "synth" }).into(),
             duration: 1.,
+            bytes: std::fs::metadata(takes.join(name)).unwrap().len(),
             fit_stretch: 1.,
             native_speed: 1.,
             text: block.text.clone(),
             spoken: spoken.clone(),
             key: key.clone(),
-            qc: Some(crate::audio::qc::Check {
+            qc: (!director).then(|| crate::audio::qc::Check {
                 text_checked: true,
                 passed: true,
-                heard: "A short line.".into(),
+                heard: source.into(),
                 timed: synthetic_timing.clone(),
-                timing_proof: crate::audio::qc::timing_proof(&sha, "en", &synthetic_timing),
+                timing_proof: crate::audio::qc::timing_proof(&sha, lang, &synthetic_timing),
                 ..Default::default()
             }),
             ..Default::default()
@@ -1843,29 +1862,33 @@ async fn prosody_http_checks_revealed_take_from_real_comparison_without_publishi
     let lease = format!("/projects/{pid}/performance");
     let opened = call(&app, request("GET", &lease), Body::empty(), StatusCode::OK).await;
     let nonce = opened["nonce"].as_str().unwrap();
+    let selected = if director { 2 } else { 1 };
     assert_eq!(opened["revision"], rev);
 
     let compare = format!("/projects/{pid}/blocks/{bid}/director-review/compare");
-    let admitted = call(
-        &app,
-        request("POST", &compare),
-        Body::from(json!({"candidate_take":2,"mode":"line"}).to_string()),
-        StatusCode::OK,
-    )
-    .await;
-    let job = admitted["job_id"].as_str().unwrap();
-    let done = call(
-        &app,
-        request("GET", &format!("/jobs/{job}?wait=20")),
-        Body::empty(),
-        StatusCode::OK,
-    )
-    .await;
-    assert_eq!(
-        done["status"], "done",
-        "comparison did not complete: {done}"
-    );
-    let pair = &done["result"];
+    let compare_pair = || async {
+        let admitted = call(
+            &app,
+            request("POST", &compare),
+            Body::from(json!({"candidate_take":2,"mode":"line"}).to_string()),
+            StatusCode::OK,
+        )
+        .await;
+        let job = admitted["job_id"].as_str().unwrap();
+        let done = call(
+            &app,
+            request("GET", &format!("/jobs/{job}?wait=20")),
+            Body::empty(),
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(
+            done["status"], "done",
+            "comparison did not complete: {done}"
+        );
+        done["result"].clone()
+    };
+    let pair = compare_pair().await;
     assert_eq!(pair["prosody_ready"], true, "{pair}");
     assert_eq!(pair["reference_take"], 1);
     assert_eq!(pair["candidate_take"], 2);
@@ -1882,12 +1905,12 @@ async fn prosody_http_checks_revealed_take_from_real_comparison_without_publishi
     .await;
     let comparison = pair["comparison"].as_str().unwrap();
     let check_path = format!("{lease}/prosody/check");
-    let post = || request("POST", &check_path).header("x-acting-nonce", nonce);
-    let payload = |revision: u64| {
+    let post = |nonce: &str| request("POST", &check_path).header("x-acting-nonce", nonce);
+    let payload = |revision: u64, comparison: &str| {
         Body::from(
             json!({
                 "request_id":Uuid::new_v4().to_string(), "expected_revision":revision,
-                "block":bid, "take":1, "comparison":comparison,
+                "block":bid, "take":selected, "comparison":comparison,
             })
             .to_string(),
         )
@@ -1907,21 +1930,38 @@ async fn prosody_http_checks_revealed_take_from_real_comparison_without_publishi
     assert_eq!(call(&app, request("POST", &cancel_path).header("x-acting-nonce",nonce), cancellation(), StatusCode::OK).await, json!({}));
     let early = Body::from(json!({
         "request_id":cancelled_id, "expected_revision":rev,
-        "block":bid, "take":1, "comparison":comparison,
+        "block":bid, "take":selected, "comparison":comparison,
     }).to_string());
-    assert_eq!(call(&app,post(),early,StatusCode::CONFLICT).await["error"],"acting_conflict");
+    assert_eq!(call(&app,post(nonce),early,StatusCode::CONFLICT).await["error"],"acting_conflict");
 
     let unscoped = call(
         &app,
         request("POST", &check_path),
-        payload(rev),
+        payload(rev, comparison),
         StatusCode::FORBIDDEN,
     )
     .await;
     assert_eq!(unscoped["error"], "acting_forbidden");
+    if director {
+        let no_timing = call(&app, post(nonce), payload(rev, comparison), StatusCode::OK).await;
+        assert_eq!(no_timing["status"], "unavailable", "{no_timing}");
+        assert_eq!(no_timing["reason"], "freshTimingRequired");
+
+        let wav = takes.join(names[1]);
+        let digest = crate::setup::sha256_file(&wav, &|| false).unwrap().unwrap();
+        let admitted_timing = std::cell::Cell::new(false);
+        crate::speech::jobs::observe_with(&p, &pid, &bid, selected, names[1], &key, &digest, |staged, actual_lang| {
+            assert_eq!(actual_lang, lang);
+            assert_ne!(staged, wav.as_path());
+            assert_eq!(std::fs::read(staged).unwrap(), std::fs::read(&wav).unwrap());
+            admitted_timing.set(true);
+            Some(synthetic_timing.clone())
+        });
+        assert!(admitted_timing.get(), "Director producer must reach recognition on the staged file");
+    }
     let response = app
         .clone()
-        .oneshot(post().body(payload(rev)).unwrap())
+        .oneshot(post(nonce).body(payload(rev, comparison)).unwrap())
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
@@ -1930,14 +1970,16 @@ async fn prosody_http_checks_revealed_take_from_real_comparison_without_publishi
     let observation: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(
         observation["snapshot"],
-        json!({"projectId":pid,"blockId":bid,"take":1,"revision":rev})
+        json!({"projectId":pid,"blockId":bid,"take":selected,"revision":rev})
     );
     assert_eq!(observation["status"], "ready", "{observation}");
     assert_eq!(observation["checkedWords"], 3);
     assert_eq!(observation["acoustic"]["time_basis"], "kept_pcm");
     assert_eq!(observation["acoustic"]["sample_rate"], 16_000);
-    assert!(!observation.to_string().contains("A short line."));
-    assert!(!observation.to_string().contains("one.wav"));
+    assert!(!observation.to_string().contains(source));
+    for file in names {
+        assert!(!observation.to_string().contains(file));
+    }
     assert!(observation.get("job_id").is_none());
 
     let after = call(
@@ -1960,18 +2002,19 @@ async fn prosody_http_checks_revealed_take_from_real_comparison_without_publishi
 
     // Replacing the other side with same-length synthetic audio invalidates
     // the pair even though the observed take and project revision are intact.
-    let original_other = std::fs::read(takes.join(names[1])).unwrap();
-    sample(names[1], 260.);
+    let other = names[if director { 0 } else { 1 }];
+    let original_other = std::fs::read(takes.join(other)).unwrap();
+    sample(other, 260.);
     assert_eq!(
-        std::fs::metadata(takes.join(names[1])).unwrap().len(),
+        std::fs::metadata(takes.join(other)).unwrap().len(),
         original_other.len() as u64
     );
     assert_eq!(
-        call(&app, post(), payload(rev), StatusCode::CONFLICT).await["error"],
+        call(&app, post(nonce), payload(rev, comparison), StatusCode::CONFLICT).await["error"],
         "acting_conflict"
     );
     assert_eq!(snapshot(), (saved.clone(), rev));
-    std::fs::write(takes.join(names[1]), original_other).unwrap();
+    std::fs::write(takes.join(other), original_other).unwrap();
 
     let mut edited = saved;
     edited.name = "Fixture edited after comparison".into();
@@ -1980,8 +2023,25 @@ async fn prosody_http_checks_revealed_take_from_real_comparison_without_publishi
     assert!(newer > rev);
     for stale in [rev, newer] {
         assert_eq!(
-            call(&app, post(), payload(stale), StatusCode::CONFLICT).await["error"],
+            call(&app, post(nonce), payload(stale, comparison), StatusCode::CONFLICT).await["error"],
             "acting_conflict"
         );
+    }
+    if director {
+        // A brand-new authorized comparison does not refresh the old
+        // recognition receipt, even though both WAV files are unchanged.
+        let refreshed = call(&app, request("GET", &lease), Body::empty(), StatusCode::OK).await;
+        assert_eq!(refreshed["revision"], newer);
+        let pair = compare_pair().await;
+        assert_eq!(pair["prosody_ready"], true, "{pair}");
+        let result = call(
+            &app,
+            post(refreshed["nonce"].as_str().unwrap()),
+            payload(newer, pair["comparison"].as_str().unwrap()),
+            StatusCode::OK,
+        ).await;
+        assert_eq!(result["status"], "unavailable", "{result}");
+        assert_eq!(result["reason"], "freshTimingRequired");
+        assert_eq!(snapshot(), (edited, newer));
     }
 }
