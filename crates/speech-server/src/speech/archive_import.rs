@@ -328,14 +328,7 @@ fn read_scope<T>(
         }
         return Ok(value);
     }
-    let lock = root.join(LOCK);
-    let Some(meta) = safe_metadata(&lock)? else {
-        return Err(interrupted());
-    };
-    if !meta.is_file() {
-        return Err(invalid("invalid archive namespace lock"));
-    }
-    let file = OpenOptions::new().read(true).write(true).open(lock)?;
+    let file = open_namespace_lock(&root)?;
     file.lock_shared()?;
     read(&ReadScope {
         workspace,
@@ -422,6 +415,35 @@ pub(crate) fn with_project_read_scope_unbound<T>(
     Ok(value)
 }
 
+/// Initial directory creation can survive a crash before its first lock is
+/// opened. Atomically create only an absent lock; never truncate or replace a
+/// real lock. A missing lock next to archive state is not a new namespace.
+fn open_namespace_lock(root: &Path) -> io::Result<File> {
+    let lock = root.join(LOCK);
+    loop {
+        if let Some(meta) = safe_metadata(&lock)? {
+            if !meta.is_file() {
+                return Err(invalid("invalid archive namespace lock"));
+            }
+            return OpenOptions::new().read(true).write(true).open(&lock);
+        }
+        let mut contents = fs::read_dir(root)?;
+        if contents.next().transpose()?.is_some() {
+            // Another process can create and open the stable inode between the
+            // metadata check above and this directory read.
+            if safe_metadata(&lock)?.is_some() {
+                continue;
+            }
+            return Err(invalid("archive state exists without its namespace lock"));
+        }
+        match OpenOptions::new().read(true).write(true).create_new(true).open(&lock) {
+            Ok(file) => return Ok(file),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
 pub(crate) fn lock_voice_namespace(library: &Path) -> io::Result<NamespaceGuard> {
     fs::create_dir_all(library)?;
     let root = library.join(PRIVATE);
@@ -433,16 +455,7 @@ pub(crate) fn lock_voice_namespace(library: &Path) -> io::Result<NamespaceGuard>
     if !existing_directory(&root)? {
         return Err(invalid("invalid archive authority location"));
     }
-    let lock = root.join(LOCK);
-    if safe_metadata(&lock)?.is_some_and(|meta| !meta.is_file()) {
-        return Err(invalid("invalid archive namespace lock"));
-    }
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(lock)?;
+    let file = open_namespace_lock(&root)?;
     file.lock()?;
     Ok(NamespaceGuard { root, _lock: file })
 }
@@ -467,6 +480,32 @@ fn ensure_private(parent: &Path, name: &str) -> io::Result<PathBuf> {
         return Err(invalid("invalid private archive directory"));
     }
     Ok(dir)
+}
+
+pub(crate) const PROJECT_IMPORT_PENDING: &str = "project archive import is pending";
+
+fn open_project_mutation_slot(workspace: &Path, pid: &str) -> io::Result<File> {
+    validate_pid(pid)?;
+    fs::create_dir_all(workspace)?;
+    let private = ensure_private(workspace, PRIVATE)?;
+    let writers = ensure_private(&private, "project-writers")?;
+    // Use the same case-insensitive slot as the archive project claim.
+    let path = writers.join(format!("pid-{}.lock", pid.to_ascii_lowercase()));
+    if safe_metadata(&path)?.is_some_and(|meta| !meta.is_file()) {
+        return Err(invalid("invalid project mutation lock"));
+    }
+    OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path)
+}
+
+/// Protect one project's workspace-local publication or directory mutation.
+/// Callers must not acquire the voice namespace or run models while this is held.
+pub(crate) fn lock_project_mutation(workspace: &Path, pid: &str) -> io::Result<File> {
+    let slot = open_project_mutation_slot(workspace, pid)?;
+    slot.lock()?;
+    if read_project_claim(workspace, pid)?.is_some() {
+        return Err(io::Error::new(io::ErrorKind::WouldBlock, PROJECT_IMPORT_PENDING));
+    }
+    Ok(slot)
 }
 
 fn persist_document<T: Serialize>(
@@ -560,6 +599,17 @@ impl NamespaceGuard {
             returned_voices,
         };
         validate_placement(&placement)?;
+        // Do not hold the global namespace while waiting behind a writer.
+        // Keep this nonblocking slot through the durable local claim, closing
+        // the otherwise unchecked gap between raw occupancy and reservation.
+        let project_slot = open_project_mutation_slot(workspace, pid)?;
+        match project_slot.try_lock() {
+            Ok(()) => {}
+            Err(std::fs::TryLockError::WouldBlock) => {
+                return Err(io::Error::new(io::ErrorKind::AlreadyExists, "project is currently being modified"));
+            }
+            Err(std::fs::TryLockError::Error(error)) => return Err(error),
+        }
         if self.project_claimed(workspace, pid)? || safe_metadata(&workspace.join(pid))?.is_some() {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
@@ -802,5 +852,87 @@ impl NamespaceGuard {
             .pending
             .iter()
             .any(|p| !slots.is_disjoint(&placement_aliases(p))))
+    }
+}
+
+#[cfg(test)]
+mod mutation_gate_tests {
+    use super::*;
+
+    #[test]
+    fn empty_authority_bootstraps_one_namespace_lock_for_reads_and_recovery() {
+        let root = tempfile::tempdir().unwrap();
+        let workspace = root.path().join("workspace");
+        let voices = root.path().join("voices");
+        fs::create_dir_all(voices.join(PRIVATE)).unwrap();
+        fs::write(voices.join("Ordinary.wav"), b"synthetic legacy bytes").unwrap();
+        assert!(!voices.join(PRIVATE).join(LOCK).exists());
+        let app = crate::AppState::new(root.path());
+        assert_eq!(app.voices_dir, voices, "use fixture-local voices only");
+        assert!(voices.join(PRIVATE).join(LOCK).is_file(), "startup recovery must bootstrap the lock");
+        let stores = ArchiveStores::open(&workspace, &voices).unwrap();
+        let first_read = root.path().join("read-before-writer");
+        fs::create_dir_all(first_read.join(PRIVATE)).unwrap();
+        assert_eq!(voice_visibility_at(&first_read, "Legacy").unwrap(), ImportVisibility::Legacy);
+        assert!(first_read.join(PRIVATE).join(LOCK).is_file());
+        let race_voices = root.path().join("read-write-bootstrap");
+        fs::create_dir_all(race_voices.join(PRIVATE)).unwrap();
+        let race = ArchiveStores::open(&workspace, &race_voices).unwrap();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(6));
+        let probes: Vec<_> = (0..6).map(|i| {
+            let stores = race.clone();
+            let barrier = barrier.clone();
+            std::thread::spawn(move || {
+                barrier.wait();
+                if i % 2 == 0 {
+                    assert_eq!(stores.voice_visibility("Ordinary").unwrap(), ImportVisibility::Legacy);
+                } else {
+                    drop(stores.lock_namespace().unwrap());
+                }
+            })
+        }).collect();
+        for probe in probes { probe.join().unwrap(); }
+        assert_eq!(fs::read_dir(race_voices.join(PRIVATE)).unwrap().count(), 1);
+        assert!(stores.pending().unwrap().is_empty());
+        let paths = super::super::SpeechPaths {
+            repo_root: app.repo_root.clone(), workspace, voices_dir: voices.clone(), models_root: app.models_root.clone(),
+        };
+        super::super::recover_archive_imports(&paths).unwrap();
+        assert_eq!(crate::voices::audio_path(&voices, "Ordinary"), Some(voices.join("Ordinary.wav")));
+        let lock = voices.join(PRIVATE).join(LOCK);
+        assert!(lock.is_file());
+        assert_eq!(lock.metadata().unwrap().len(), 0);
+        assert_eq!(fs::read(voices.join("Ordinary.wav")).unwrap(), b"synthetic legacy bytes");
+    }
+
+    #[test]
+    fn absent_lock_with_existing_authority_is_not_recreated() {
+        let root = tempfile::tempdir().unwrap();
+        let voices = root.path().join("voices");
+        fs::create_dir_all(voices.join(PRIVATE)).unwrap();
+        let index = voices.join(PRIVATE).join(INDEX);
+        fs::write(&index, b"existing authoritative bytes").unwrap();
+        assert!(voice_visibility_at(&voices, "Any").is_err());
+        assert!(lock_voice_namespace(&voices).is_err());
+        assert!(!voices.join(PRIVATE).join(LOCK).exists());
+        assert_eq!(fs::read(index).unwrap(), b"existing authoritative bytes");
+    }
+
+    #[test]
+    fn raw_project_writers_and_archive_reservation_share_a_case_insensitive_slot() {
+        let root = tempfile::tempdir().unwrap();
+        let workspace = root.path().join("workspace");
+        let voices = root.path().join("voices");
+        let stores = ArchiveStores::open(&workspace, &voices).unwrap();
+        let slot = lock_project_mutation(&workspace, "MixedCase").unwrap();
+        let competing = reserve_fixture_pending(&stores, "mixedcase", &[]);
+        assert_eq!(competing.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        drop(slot);
+        reserve_fixture_pending(&stores, "mixedcase", &[]).unwrap();
+        let blocked = lock_project_mutation(&workspace, "MixedCase").unwrap_err();
+        assert_eq!(blocked.kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(blocked.to_string(), PROJECT_IMPORT_PENDING);
+        assert!(lock_project_mutation(&workspace, "Unrelated").is_ok());
+        assert!(!workspace.join("MixedCase").exists());
     }
 }

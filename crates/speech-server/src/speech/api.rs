@@ -155,8 +155,8 @@ fn index_card(dir: &Path, view: &str) -> Option<Value> {
     }))
 }
 
-/// The same gate covers REST media paths, shallow project opening and the routes reused by MCP.
-pub(crate) async fn archive_read_guard(
+/// Guard both project kinds, including REST media and the routes reused by MCP.
+pub(crate) async fn archive_project_guard(
     State(st): State<AppState>,
     request: axum::extract::Request,
     next: axum::middleware::Next,
@@ -164,10 +164,12 @@ pub(crate) async fn archive_read_guard(
     use axum::extract::{FromRequestParts, MatchedPath, RawPathParams};
     use crate::speech::archive_import::{project_visibility_unbound, ArchiveStores, ImportVisibility};
 
-    let is_reader = request.method() == axum::http::Method::GET || request.method() == axum::http::Method::HEAD;
+    use axum::http::Method;
+    let is_reader = matches!(*request.method(), Method::GET | Method::HEAD);
+    let is_writer = matches!(*request.method(), Method::POST | Method::PUT | Method::PATCH | Method::DELETE);
     let is_project = request.extensions().get::<MatchedPath>()
         .is_some_and(|p| p.as_str().starts_with("/projects/{pid}") || p.as_str().starts_with("/listen/{pid}"));
-    if !is_reader || !is_project {
+    if (!is_reader && !is_writer) || !is_project {
         return next.run(request).await;
     }
     let (mut parts, body) = request.into_parts();
@@ -182,7 +184,7 @@ pub(crate) async fn archive_read_guard(
             // A local claim is durable before raw files can appear; unreserved legacy projects
             // remain visible even if the configured voice-library authority is unavailable.
             let local = project_visibility_unbound(&workspace, &pid)?;
-            if local != ImportVisibility::Pending {
+            if is_writer || local != ImportVisibility::Pending {
                 return Ok(local);
             }
             match ArchiveStores::open(&workspace, &library) {
@@ -200,6 +202,11 @@ pub(crate) async fn archive_read_guard(
         return response;
     }
     let response = next.run(request).await;
+    if is_writer {
+        // A postcheck cannot undo a write. The raw storage/relocation paths
+        // take their short workspace writer slot before changing a name.
+        return response;
+    }
     // Do not hand a handle opened during partial finalization to a client. No authority lock
     // spans the handler, audio stream or PUBLISH. A complete immutable projection may now be read.
     blocked(visibility().await).unwrap_or(response)
@@ -609,6 +616,7 @@ pub async fn put(State(st): State<AppState>, AxPath(pid): AxPath<String>, agent:
     .await);
     match res {
         Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Err(e)) if e == crate::speech::archive_import::PROJECT_IMPORT_PENDING => refuse(StatusCode::CONFLICT, "archive_import_pending", e),
         Ok(Err(e)) if e.starts_with("performance:") => refuse(StatusCode::CONFLICT, "performance_conflict", e),
         Ok(Err(e)) if e.starts_with(crate::app::PROJECT_CHANGED) => refuse(StatusCode::CONFLICT, crate::app::PROJECT_CHANGED, e),
         Ok(Err(e)) => refuse(StatusCode::BAD_REQUEST, "bad_project", e),
@@ -658,23 +666,44 @@ pub async fn replace_text(State(st): State<AppState>, AxPath(pid): AxPath<String
     }
 }
 
+type DirectoryChangeError = (StatusCode, &'static str, String);
+
+fn edit_project_directory(
+    workspace: &Path, pid: &str, change: impl FnOnce(&Path) -> Result<(), DirectoryChangeError>,
+) -> Result<(), DirectoryChangeError> {
+    use crate::speech::archive_import::{lock_project_mutation, PROJECT_IMPORT_PENDING};
+
+    crate::speech::with_writer(workspace, pid, || {
+        let _slot = lock_project_mutation(workspace, pid).map_err(|error| {
+            if error.to_string() == PROJECT_IMPORT_PENDING {
+                (StatusCode::CONFLICT, "archive_import_pending", PROJECT_IMPORT_PENDING.into())
+            } else {
+                (StatusCode::SERVICE_UNAVAILABLE, "archive_import_unavailable", error.to_string())
+            }
+        })?;
+        change(&workspace.join(pid))
+    })
+}
+
 /// DELETE /projects/{pid} — проект в корзину системы (восстанавливается оттуда).
 pub async fn delete(State(st): State<AppState>, AxPath(pid): AxPath<String>) -> Response {
     if !sp::is_pid(&pid) {
         return refuse(StatusCode::BAD_REQUEST, "bad_request", format!("bad project id {pid}"));
     }
-    let dir = st.workspace.join(&pid);
-    if !dir.join("project.json").is_file() {
-        return refuse(StatusCode::NOT_FOUND, "no_project", t!("speech-no-project", pid = pid));
-    }
-    let (pid2, dir2) = (pid.clone(), dir.clone());
-    match joined(tokio::task::spawn_blocking(move || crate::speech::with_writer(dir2.parent().expect("workspace contains the project"), &pid2, || trash::delete(&dir2).map_err(|e| e.to_string()))).await) {
+    let (workspace, target) = (st.workspace.clone(), pid.clone());
+    let res = joined(tokio::task::spawn_blocking(move || edit_project_directory(&workspace, &target, |dir| {
+        if !dir.join("project.json").is_file() {
+            return Err((StatusCode::NOT_FOUND, "no_project", t!("speech-no-project", pid = target.clone())));
+        }
+        trash::delete(dir).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, "delete_failed", e.to_string()))
+    })).await);
+    match res {
         Ok(Ok(())) => {
             let by = crate::app::current_actor();
             crate::app::publish(json!({ "changed": "project", "pid": pid, "deleted": true, "by": by }));
             Json(json!({ "deleted": pid })).into_response()
         }
-        Ok(Err(e)) => refuse(StatusCode::INTERNAL_SERVER_ERROR, "delete_failed", e),
+        Ok(Err((status, code, detail))) => refuse(status, code, detail),
         Err(r) => r,
     }
 }
@@ -684,19 +713,20 @@ pub async fn restore(State(st): State<AppState>, AxPath(pid): AxPath<String>) ->
     if !sp::is_pid(&pid) {
         return refuse(StatusCode::BAD_REQUEST, "bad_request", format!("bad project id {pid}"));
     }
-    let dir = st.workspace.join(&pid);
-    if dir.join("project.json").is_file() {
-        return refuse(StatusCode::CONFLICT, "project_exists", t!("speech-restore-exists"));
-    }
-    let (pid2, dir2) = (pid.clone(), dir.clone());
-    let res = joined(tokio::task::spawn_blocking(move || crate::speech::with_writer(dir2.parent().expect("workspace contains the project"), &pid2, || restore_from_bin(&dir2))).await);
+    let (workspace, target) = (st.workspace.clone(), pid.clone());
+    let res = joined(tokio::task::spawn_blocking(move || edit_project_directory(&workspace, &target, |dir| {
+        if dir.join("project.json").is_file() {
+            return Err((StatusCode::CONFLICT, "project_exists", t!("speech-restore-exists")));
+        }
+        restore_from_bin(dir).map_err(|e| (StatusCode::NOT_FOUND, "restore_failed", e))
+    })).await);
     match res {
         Ok(Ok(())) => {
             let by = crate::app::current_actor();
             crate::app::publish(json!({ "changed": "project", "pid": pid, "restored": true, "by": by }));
             Json(json!({ "restored": pid })).into_response()
         }
-        Ok(Err(e)) => refuse(StatusCode::NOT_FOUND, "restore_failed", e),
+        Ok(Err((status, code, detail))) => refuse(status, code, detail),
         Err(r) => r,
     }
 }
@@ -3205,6 +3235,75 @@ mod route_tests {
         assert_eq!(status, StatusCode::OK);
         let (status, data) = send(&app, request("GET", "/voices/sample?name=NeverReserved", Value::Null)).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{data}");
+    }
+
+    #[tokio::test]
+    async fn late_archive_fault_blocks_project_writes_delete_and_restore_until_recovery() {
+        use crate::speech::archive_import::ArchiveStores;
+        let source_root = tempfile::tempdir().unwrap();
+        let source = paths(&crate::AppState::new(source_root.path()));
+        let mut project = sp::from_text("Synthetic book", "A synthetic line.", "Narrator");
+        std::fs::create_dir_all(&source.voices_dir).unwrap();
+        std::fs::write(source.voices_dir.join("Fixture voice.wav"), b"synthetic voice bytes").unwrap();
+        project.settings.voice = Some("Fixture voice".into());
+        crate::speech::save(&source.workspace, "fixture", &project).unwrap();
+        let (file, _) = super::super::package::pack(&source, "fixture", false).unwrap();
+        let bytes = std::fs::read(source.workspace.join("fixture/exports").join(file)).unwrap();
+
+        let root = tempfile::tempdir().unwrap();
+        let st = crate::AppState::new(root.path());
+        let target = paths(&st);
+        let result = crate::speech::import_archive_fixture_with_hook(&target, &bytes, || {
+            let have_public_project = std::fs::read_dir(&target.workspace)?.flatten().any(|entry| {
+                entry.path().join("project.json").is_file()
+            });
+            if have_public_project {
+                Err(std::io::Error::other("after the raw project file, before complete"))
+            } else {
+                Ok(())
+            }
+        });
+        assert!(result.unwrap_err().contains("finalization pending"));
+        let stores = ArchiveStores::open(&target.workspace, &target.voices_dir).unwrap();
+        let pending = stores.pending().unwrap();
+        assert_eq!(pending.len(), 1);
+        let pid = &pending[0].pid;
+        let raw = target.workspace.join(pid).join("project.json");
+        let snapshot = std::fs::read(&raw).unwrap();
+        let uri = format!("/projects/{pid}");
+        let restore_uri = format!("{uri}/restore");
+        let listen_uri = format!("/listen/{pid}");
+
+        // Verify the handler-side guard without invoking any system trash operation.
+        let called = std::cell::Cell::new(false);
+        let error = edit_project_directory(&target.workspace, pid, |_| {
+            called.set(true);
+            Ok(())
+        }).unwrap_err();
+        assert_eq!(error.0, StatusCode::CONFLICT);
+        assert!(!called.get());
+        assert!(crate::speech::save(&target.workspace, pid, &project).unwrap_err().contains("pending"));
+        let listening = crate::listening::ListenProject::new("Edited", "in.wav", "file");
+        assert!(crate::listening::save(&target.workspace, pid, &listening).unwrap_err().contains("pending"));
+
+        let app = crate::build_router(st);
+        for (method, route) in [("DELETE", &uri), ("POST", &restore_uri), ("PUT", &uri), ("PUT", &listen_uri)] {
+            let (status, data) = send(&app, request(method, route, Value::Null)).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{method} {route}: {data}");
+            assert_eq!(data["error"], "archive_import_pending", "{method} {route}");
+        }
+        assert_eq!(std::fs::read(&raw).unwrap(), snapshot);
+        assert_eq!(stores.pending().unwrap(), pending);
+
+        crate::speech::recover_archive_imports(&target).unwrap();
+        assert!(stores.pending().unwrap().is_empty());
+        assert_eq!(std::fs::read(&raw).unwrap(), snapshot);
+        let (status, data) = send(&app, request("GET", &uri, Value::Null)).await;
+        assert_eq!(status, StatusCode::OK, "{data}");
+        assert_eq!(data["name"], "Synthetic book");
+        let (status, data) = send(&app, request("POST", &restore_uri, Value::Null)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{data}");
+        assert_eq!(data["error"], "project_exists", "ordinary restore semantics return after retirement");
     }
 
     #[tokio::test]

@@ -242,6 +242,7 @@ pub async fn put(State(st): State<AppState>, AxPath(pid): AxPath<String>, Json(b
     .await);
     match res {
         Ok(Ok(body)) => Json(body).into_response(),
+        Ok(Err(e)) if e == crate::speech::archive_import::PROJECT_IMPORT_PENDING => refuse(StatusCode::CONFLICT, "archive_import_pending", e),
         Ok(Err(e)) if e.starts_with(crate::app::PROJECT_CHANGED) => refuse(StatusCode::CONFLICT, crate::app::PROJECT_CHANGED, e),
         Ok(Err(e)) => refuse(StatusCode::BAD_REQUEST, "bad_request", e),
         Err(r) => r,

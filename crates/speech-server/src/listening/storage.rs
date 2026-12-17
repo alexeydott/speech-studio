@@ -15,6 +15,7 @@ pub fn load(workspace: &Path, pid: &str) -> Result<ListenProject, String> {
     if !crate::platform::workspace::is_pid(pid) {
         return Err(format!("bad project id {pid}"));
     }
+    crate::speech::storage::require_visible_project(workspace, pid)?;
     let p = crate::platform::workspace::project_file(workspace, pid);
     let text = std::fs::read_to_string(&p).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
@@ -27,6 +28,7 @@ pub fn load(workspace: &Path, pid: &str) -> Result<ListenProject, String> {
     if v.get("kind").and_then(Value::as_str) != Some(KIND) {
         return Err(format!("project {pid} is not a listening project"));
     }
+    crate::speech::storage::require_visible_project(workspace, pid)?;
     serde_json::from_value(v).map_err(|e| format!("{}: {e}", p.display()))
 }
 
@@ -37,6 +39,7 @@ pub fn load_value_with_revision(workspace: &Path, pid: &str) -> Result<(Value, u
         return Err(format!("bad project id {pid}"));
     }
     let _publishing = PUBLISH.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    crate::speech::storage::require_visible_project(workspace, pid)?;
     let p = crate::platform::workspace::project_file(workspace, pid);
     let text = std::fs::read_to_string(&p).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
@@ -49,10 +52,13 @@ pub fn load_value_with_revision(workspace: &Path, pid: &str) -> Result<(Value, u
     if v.get("kind").and_then(Value::as_str) != Some(KIND) {
         return Err(format!("project {pid} is not a listening project"));
     }
+    crate::speech::storage::require_visible_project(workspace, pid)?;
     Ok((v, crate::app::revision(pid)))
 }
 
 pub fn save(workspace: &Path, pid: &str, project: &ListenProject) -> Result<(), String> {
+    let _archive_slot = crate::speech::archive_import::lock_project_mutation(workspace, pid)
+        .map_err(|e| e.to_string())?;
     let _publishing = PUBLISH.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     save_published(workspace, pid, project)
 }
@@ -65,6 +71,8 @@ pub fn save_if_recognition(
     project: &mut ListenProject,
     expected_recognition: u64,
 ) -> Result<(), String> {
+    let _archive_slot = crate::speech::archive_import::lock_project_mutation(workspace, pid)
+        .map_err(|e| e.to_string())?;
     let _publishing = PUBLISH.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let was = load(workspace, pid)?;
     if was.recognition != expected_recognition {
@@ -93,6 +101,7 @@ fn save_published(workspace: &Path, pid: &str, project: &ListenProject) -> Resul
 
 /// Файл записи проекта.
 pub fn source_path(workspace: &Path, pid: &str, project: &ListenProject) -> Result<PathBuf, String> {
+    crate::speech::storage::require_visible_project(workspace, pid)?;
     let p = project_dir(workspace, pid).join(&project.source);
     if project.source.is_empty() || !p.is_file() {
         return Err(t!("listen-no-source"));
