@@ -4,6 +4,8 @@
 
 ## English
 
+**Try a different pause with the same character.** In builds that offer this experiment, open the block’s delivery settings, choose the measured delivery profile and ask for relative pause suggestions. For a Russian Supertonic preset, a clean pause between two words can also offer **Try a longer pause in a new take**. This uses that character’s recording of the target sentence, not the speaker or timestamps of the example. Preview the plan and generate the new take, then compare it before choosing. Breaths and shorter pauses stay suggestions. There is no equivalent control for Mandarin or cloned voices on this route.
+
 With experimental Acting enabled, open a current A/B comparison of two saved takes
 for the same wording and block. Listen before revealing the sides. After reveal,
 choose **Check prosody** beside the take. This version can use verified word
@@ -44,6 +46,8 @@ polling the proposal.
 
 ## Русский
 
+**Попробовать другую паузу, сохранив голос персонажа.** В сборках с этой функцией откройте подачу блока, выберите манеру, измеренную по записи, и нажмите «Предложить паузы». Для русского текста и встроенного голоса Supertonic у чистой паузы между словами может появиться кнопка «Попробовать более длинную паузу в новом дубле». За основу берётся сама реплика персонажа, а не голос или таймкоды из примера. Посмотрите план, создайте новый дубль и сравните его перед выбором. Паузы с дыханием и сокращения остаются подсказками. Для китайского текста и клонированных голосов такой пробы здесь нет.
+
 Включите экспериментальный актёрский режим. Откройте актуальное сравнение двух
 сохранённых дублей одного блока с одинаковым текстом. Сначала прослушайте стороны,
 затем раскройте их и нажмите **Проверить паузы и интонацию** у нужного дубля. Эта версия
@@ -83,6 +87,8 @@ polling the proposal.
 Статус запроса не передаёт наблюдения, аудио или право утверждать дубль.
 
 ## Español
+
+**Probar otra pausa sin cambiar la voz del personaje.** En las versiones que ofrecen esta prueba, abre los ajustes de interpretación del bloque, elige el perfil medido y solicita sugerencias de pausas. Con texto ruso y una voz predefinida de Supertonic, un silencio limpio entre palabras puede ofrecer **Probar una pausa más larga en una toma nueva**. Se usa la frase del personaje, no la voz ni los tiempos del ejemplo. Revisa el plan, genera la toma y compárala antes de elegir. Las respiraciones y las pausas más cortas siguen siendo sugerencias. Esta prueba no se ofrece para mandarín ni para voces clonadas.
 
 Con la interpretación experimental activada, compara dos tomas guardadas del
 mismo bloque con el mismo texto. Escucha antes de revelar los lados. Luego,
@@ -128,6 +134,8 @@ permisos de aprobación.
 
 ## Français
 
+**Essayer une autre pause avec la même voix.** Si cette option est disponible, ouvrez les réglages d’interprétation du bloc, sélectionnez le profil mesuré et demandez des suggestions de pauses. Pour un texte russe et une voix prédéfinie de Supertonic, un silence net entre deux mots peut proposer **Essayer une pause plus longue dans une nouvelle prise**. Le point de départ est la phrase du personnage, ni la voix ni les repères temporels de l’exemple. Vérifiez le plan, générez la prise puis comparez-la avant de choisir. Les respirations et les pauses plus courtes restent des suggestions. Cet essai n’est pas proposé pour le mandarin ni pour les voix clonées.
+
 Après avoir activé le jeu d’acteur expérimental, ouvrez la comparaison de deux
 prises enregistrées du même bloc et du même texte. Écoutez avant de révéler les
 côtés. Ensuite, choisissez **Vérifier la prosodie** près de la prise voulue. La
@@ -171,6 +179,8 @@ aucune autorisation d’approbation.
 
 ## Português
 
+**Experimentar outra pausa com a mesma voz.** Nas versões que oferecem esse teste, abra os ajustes de interpretação do bloco, escolha o perfil medido e peça sugestões de pausas. Para texto em russo com uma voz predefinida do Supertonic, um silêncio limpo entre duas palavras pode oferecer **Experimentar uma pausa maior em uma nova tomada**. A referência é a frase do próprio personagem, não a voz nem os tempos da gravação de exemplo. Confira o plano, gere a tomada e compare antes de escolher. Respirações e pausas mais curtas continuam apenas como sugestões. Este teste não está disponível para mandarim nem para vozes clonadas.
+
 Com a interpretação experimental ativada, abra uma comparação de duas tomadas
 salvas do mesmo bloco e texto. Escute antes de revelar os lados. Depois, escolha
 **Verificar a prosódia** junto à tomada desejada. A verificação usa tempos de
@@ -213,6 +223,8 @@ lados. O estado da proposta não devolve observações, áudio nem autorização
 aprovação.
 
 ## 简体中文
+
+**用同一角色的声音尝试不同的停顿。** 在提供此试用功能的版本中，打开文本块的演绎设置，选择从录音测得的演绎配置，再请求停顿建议。使用 Supertonic 预置声音朗读俄语时，如果两个词之间有干净的静音，界面可能会显示“在新试录中试用更长的停顿”。它以角色朗读目标句子的录音为依据，不会沿用示例说话人的音色或时间点。先预览方案、生成试录并对比试听，再决定是否选用。含有呼吸声的片段和缩短停顿仍仅供参考。此试用方式不支持普通话或克隆声音。
 
 启用实验性表演模式后，打开同一文本块、相同读法的两个已保存版本的对比。
 先盲听再揭示两侧，然后在要检查的版本旁选择 **检查韵律**。此版本只使用未经修改或

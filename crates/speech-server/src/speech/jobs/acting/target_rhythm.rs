@@ -94,6 +94,12 @@ pub(in crate::speech) fn attach(d: &mut Prepared, goal: Goal) -> Result<(), Stri
         || d.binding.mode != Mode::Explicit
         || d.binding.style_rev.as_ref() != Some(&goal.style)
         || d.binding.intensity.unwrap_or(1.) != 1.
+        || d.binding
+            .intent
+            .as_ref()
+            .is_some_and(|s| !s.trim().is_empty())
+        || d.binding.focus.as_ref().is_some_and(|s| !s.is_empty())
+        || d.binding.axes.as_ref().is_some_and(|a| !a.is_empty())
         || !d.binding.pauses.as_deref().is_some_and(|ps| {
             ps.len() == 1 && ps[0].after == goal.after && ps[0].ms == goal.target_ms
         })

@@ -291,7 +291,11 @@ pub(super) fn dispatch(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Resul
         return Ok(unavailable("no_verified_boundary"));
     }
     let mut trials = Vec::new();
-    if project.engine_of(block)=="supertonic" && style.sample_lang.split('-').next()==Some("ru")
+    let proof=style_measure::fingerprint(&style)?;
+    let target_words=style_measure::wording(&src.projection.pronounced);
+    let fresh_profile=e.line.lock().map_err(|_|Error::Busy)?.measured_styles.iter()
+        .any(|(measured,source_words)| *measured==proof && *source_words!=target_words);
+    if fresh_profile && project.engine_of(block)=="supertonic" && style.sample_lang.split('-').next()==Some("ru")
         && src.seed.language_plan.speech_lang.engine_code.as_deref()==Some("ru")
     {
         let projection = Arc::new(src.projection);

@@ -809,6 +809,8 @@ another project revision, style choice, or target block.
 
 For Russian Supertonic presets only, a row can also carry an opaque editor-local
 `trial` token. A person may select **one** such row to audition a longer pause.
+Only a profile measured in this local editor on different words can authorize
+the trial. Reopening or importing a profile alone does not restore that authority.
 Submit the selected pause in the normal block edit and pass
 `rhythm_trial: {format: "target-quiet-v1", token: "<row token>"}` on `/plan`.
 This authorizes trying a new take, not changing the current take or saving

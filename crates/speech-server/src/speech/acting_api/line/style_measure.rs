@@ -24,6 +24,18 @@ pub(super) struct Neutral {
     rhythm: ReviewedRhythm,
 }
 
+/// Only this editor can attest where a profile came from. Identical-looking
+/// fields in an imported project do not attest the capture or its consent.
+pub(super) fn fingerprint(style: &StyleRevision) -> Result<blake3::Hash, Error> {
+    serde_json::to_vec(style).map(|v| blake3::hash(&v)).map_err(|_| unavailable())
+}
+
+pub(super) fn wording(prepared: &str) -> blake3::Hash {
+    let lexical: String = prepared.chars().filter(|c|c.is_alphanumeric()).flat_map(char::to_lowercase)
+        .map(|c|if c=='ё' {'е'} else {c}).collect();
+    blake3::hash(lexical.as_bytes())
+}
+
 fn unavailable() -> Error {
     Error::Sample("style_rhythm_unverified".into())
 }
@@ -255,6 +267,10 @@ pub(super) fn dispatch(
         features: axes,
         analyzer_version: "acting-relative-rhythm-v1".into(),
     };
+    let origin = (fingerprint(&style)?, wording(&r.src.projection.pronounced));
+    if state.measured_styles.len()>=8 { state.measured_styles.pop_front(); }
+    state.measured_styles.push_back(origin);
+    state.rhythm_trials.clear();
     d.style = Some(style.clone());
     state.neutral_rhythm = None;
     Ok(json!({"status":"measured","style":style,"analysis":analysis}))
@@ -487,6 +503,17 @@ mod tests {
         );
         assert!(result["analysis"]["pauseRatios"]["sentence"].is_null());
         assert_eq!(result["style"]["purpose"], "style");
+        {
+            let saved:StyleRevision=serde_json::from_value(result["style"].clone()).unwrap();
+            let proof=fingerprint(&saved).unwrap();
+            let state=editor.line.lock().unwrap();
+            let donor=wording(&state.review.as_ref().unwrap().src.projection.pronounced);
+            assert!(state.measured_styles.contains(&(proof,donor)));
+            assert_ne!(donor,wording("Сегодня, потом."));
+            assert_eq!(wording("За мной!"),wording("ЗА  МНОЙ."));
+            let mut altered=saved; altered.features.get_mut("pace_ratio").unwrap().high+=0.01;
+            assert_ne!(fingerprint(&altered).unwrap(),proof);
+        }
         assert!(!result.to_string().contains("Привет"));
         assert!(!result.to_string().contains("Character voice"));
         assert!(!result.to_string().contains("pitch"));
