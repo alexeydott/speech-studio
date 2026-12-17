@@ -5,6 +5,87 @@ use axum::{
 };
 use tower::ServiceExt;
 
+#[tokio::test]
+async fn ordinary_preview_ready_replay_requires_fresh_id_without_discarding_apply_receipt() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = AppState::new(tmp.path());
+    st.models_root = tmp.path().join("empty-models");
+    st.acting_at_startup = crate::app::acting_settings::Activation { acting: true, line: true };
+    let pid = Uuid::new_v4().simple().to_string();
+    let mut project = project::from_text("Readback test", "У окна стоит замок.", "Narrator");
+    let bid = project.chapters[0].blocks[0].id.clone();
+    project.settings.engine = "qwen3-tts".into();
+    project.settings.voice = Some(crate::engines::get("qwen3-tts").unwrap().presets[0].id.into());
+    project.settings.lang = "ru".into();
+    project.settings.one_voice = true;
+    project.settings.auto_stress = false;
+    project.settings.qc.similarity = false;
+    storage::save(&st.workspace, &pid, &project).unwrap();
+    let app = crate::build_router(st.clone());
+    let path = format!("/projects/{pid}/performance");
+    let window = Uuid::new_v4().to_string();
+    let editor = Uuid::new_v4().to_string();
+    let request = |method: &str, path: &str| {
+        Request::builder().method(method).uri(path)
+            .header("host", "localhost:8797").header("origin", "http://localhost:8797")
+            .header("x-speech-window", &window).header("x-acting-editor", &editor)
+    };
+    let opened = call(&app, request("GET", &path), Body::empty(), StatusCode::OK).await;
+    let nonce = opened["nonce"].as_str().unwrap();
+    let rev = opened["revision"].as_u64().unwrap();
+    let send = |op: &str, body: &Value, status| {
+        let builder = request("POST", &format!("{path}/{op}"))
+            .header("x-acting-nonce", nonce).header("content-type", "application/json");
+        call(&app, builder, Body::from(body.to_string()), status)
+    };
+    let draft = |mode, rev| json!({
+        "request_id": Uuid::new_v4().to_string(), "expected_revision": rev, "block": bid,
+        "edit": {"mode": mode, "target": "block", "unlink": false}
+    });
+    let start = storage::load_with_revision(&st.workspace, &pid).unwrap();
+    let old_request = draft("inherit", rev);
+    let old = send("plan", &old_request, StatusCode::OK).await;
+    assert_eq!(old["canAudition"], true, "{old}");
+    let again = json!({"error":"acting_plan_refresh_required"});
+    // An exact retry has not acquired any new audition authority, even if
+    // nothing has changed and the original ticket is still current.
+    assert_eq!(send("plan", &old_request, StatusCode::CONFLICT).await, again);
+
+    // Change a real input without advancing this project's revision.
+    let rule = crate::text::pron_dict::Entry {
+        id: "replay-fixture".into(), find: "замок".into(), say: "зам+ок".into(), ..Default::default()
+    };
+    crate::text::pron_dict::save_global(&st.repo_root, &[rule]).unwrap();
+    assert_eq!(storage::load_with_revision(&st.workspace, &pid).unwrap(), start);
+    assert_eq!(send("plan", &old_request, StatusCode::CONFLICT).await, again);
+    let fresh = send("plan", &draft("inherit", rev), StatusCode::OK).await;
+    assert_eq!(fresh["canAudition"], true, "{fresh}");
+    assert_ne!(fresh["plan"]["id"], old["plan"]["id"]);
+    let digest = |v: &Value| v["plan"]["snapshot"]["dictionaryHash"].as_str().unwrap().to_owned();
+    assert_ne!(digest(&fresh), digest(&old));
+    assert_eq!(fresh["plan"]["snapshot"]["revision"], rev);
+    assert_eq!(send("plan", &old_request, StatusCode::CONFLICT).await, again);
+    assert_eq!(storage::load_with_revision(&st.workspace, &pid).unwrap(), start);
+
+    // The denied old request did not clear the new pending plan. The actual
+    // Apply mutation is still exactly-once by its own request ID.
+    let apply = json!({
+        "request_id": Uuid::new_v4().to_string(), "expected_revision": rev,
+        "plan_id": fresh["plan"]["id"], "accepted_losses": fresh["plan"]["losses"],
+        "selected_ids": fresh["affected"]
+    });
+    let receipt = send("apply", &apply, StatusCode::OK).await;
+    let saved = storage::load_with_revision(&st.workspace, &pid).unwrap();
+    assert_eq!(saved.1, rev + 1);
+    assert_eq!(send("apply", &apply, StatusCode::OK).await, receipt);
+    let manual_request = draft("off", saved.1);
+    let manual = send("plan", &manual_request, StatusCode::OK).await;
+    assert_eq!(manual["canAudition"], false, "{manual}");
+    assert_eq!(send("plan", &manual_request, StatusCode::OK).await, manual);
+    assert_eq!(storage::load_with_revision(&st.workspace, &pid).unwrap(), saved);
+    assert!(st.jobs.list(Some(&pid)).await.is_empty());
+}
+
 async fn call(
     app: &Router,
     builder: axum::http::request::Builder,

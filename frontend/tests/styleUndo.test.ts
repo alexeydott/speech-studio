@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import StyleUndoNotice from "../src/components/performance/StyleUndoNotice";
 import DeliveryDialog from "../src/components/speech/DeliveryDialog";
+import i18n from "../src/lib/i18n";
 import { ActingContext } from "../src/lib/performance/editor";
 import { useActingSession } from "../src/lib/performance/session";
 import { actingTransport, type ActingTransport } from "../src/lib/performance/transport";
@@ -30,6 +31,7 @@ async function mounted(characterStyle?: string, affectedSceneIds?: string[]) {
   let nonce = "owned";
   let revision = 4;
   let undoStatus = 200;
+  let stalePreview = false;
   let pending = false;
   const refresh = vi.fn();
   const previews: Record<string, unknown>[] = [];
@@ -40,6 +42,7 @@ async function mounted(characterStyle?: string, affectedSceneIds?: string[]) {
     const data = JSON.parse(String(init?.body)) as Record<string,unknown>;
     if (String(path).endsWith("/plan")) {
       previews.push(data);
+      if (stalePreview) return response({error:"acting_plan_refresh_required"},409);
       return response({
         plan:{manual:true,id:"p1",losses:[],projectId:"book",blockId:"b",revision},
         affected:["b"],axes:[],blocked:affectedSceneIds ? ["role_mood_used_by_scene"] : [],
@@ -74,10 +77,27 @@ async function mounted(characterStyle?: string, affectedSceneIds?: string[]) {
   await render(4);
   return {box,calls,refresh,render,click,button,previews,
     failUndo:() => {undoStatus=409;},
+    stalePreview:(value:boolean) => {stalePreview=value;},
     pending:(value:boolean) => {pending=value;},
     close:async () => {await act_(() => root.unmount());box.remove();},
     apply:async () => {await click("styleEditor.preview");await click("styleEditor.apply");}};
 }
+
+it("asks for a fresh preview without retrying or applying the rejected plan", async () => {
+  const page = await mounted();
+  try {
+    page.stalePreview(true);
+    await page.click("styleEditor.preview");
+    expect(page.box.textContent).toContain(i18n.t("styleEditor.freshPreview"));
+    expect(page.previews).toHaveLength(1);
+    expect(page.calls).toHaveLength(0);
+    page.stalePreview(false);
+    await page.click("styleEditor.preview");
+    expect(page.previews).toHaveLength(2);
+    expect(page.previews[1].request_id).not.toBe(page.previews[0].request_id);
+    expect(page.button("styleEditor.apply")?.disabled).toBe(false);
+  } finally {await page.close();}
+});
 
 it("retains the checked style receipt after Delivery closes, unlocks at exactly the saved revision and consumes it once", async () => {
   const page = await mounted();

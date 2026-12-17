@@ -451,6 +451,7 @@
     "pause": "停顿（毫秒）",
     "after": "选区后停顿",
     "preview": "预览方案和限制",
+    "freshPreview": "请重新预览方案，再试听新生成的片段。",
     "languages": "原文 → 文本 → 语音",
     "affected": "受影响的段落",
     "losses": "我接受上述限制",

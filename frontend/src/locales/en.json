@@ -451,6 +451,7 @@
     "pause": "Pause (ms)",
     "after": "Pause after selection",
     "preview": "Preview plan and limitations",
+    "freshPreview": "Preview the plan again before auditioning.",
     "languages": "Original → text → speech",
     "affected": "Affected blocks",
     "losses": "I accept the listed limitations",

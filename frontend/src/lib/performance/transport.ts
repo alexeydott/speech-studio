@@ -38,6 +38,9 @@ async function check(response: Response, onExpired?: () => void, reading = false
     onExpired?.();
     throw new ActingLeaseExpired();
   }
+  if (response.status === 409 && error === "acting_plan_refresh_required") {
+    throw new Error(i18n.t("styleEditor.freshPreview"));
+  }
   if (reading && response.status !== 409) throw new Error(i18n.t(readingErrorKey(error)));
   if ((response.status === 422 || response.status === 503) && error === "prosody_preview_unavailable") throw new Error(i18n.t("directorProsody.gapUnavailable"));
   const lineError = error === "transcription_requires_recheck" ? i18n.t("actingLine.recheckRequired") :

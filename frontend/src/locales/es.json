@@ -451,6 +451,7 @@
     "pause": "Pausa (ms)",
     "after": "Pausa tras la selección",
     "preview": "Ver plan y límites",
+    "freshPreview": "Vuelve a ver el plan antes de escuchar una toma de prueba.",
     "languages": "Original → texto → voz",
     "affected": "Bloques afectados",
     "losses": "Acepto las limitaciones indicadas",

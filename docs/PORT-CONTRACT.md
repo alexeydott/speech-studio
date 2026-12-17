@@ -662,8 +662,13 @@ retry, keepalive or model download.
   Session and parameter-only analysis never put raw audio into project JSON. DELETE /samples/{id} requires
   confirmed:true and the same request fields. Deleted audio is not restored by assignment undo.
 * /plan accepts block and edit (StyleEdit), or chapter and scenes (ScenePlan array). A manual plan has manual:true,
-  scope, opaque id and losses, no authority to render. Trial render eligibility is returned separately. Review
-  affected and blocked IDs. /apply takes plan_id, selected_ids and accepted_losses (including empty lists).
+  scope, opaque id and losses, no authority to render. Trial render eligibility is returned separately.
+  An exact duplicate of a successful ordinary /plan with `canAudition:true` returns
+  `409 acting_plan_refresh_required`, even if the project has not changed. Do not retry
+  that ID or start a render automatically. Preview again with a new request ID and the
+  current revision. This response does not change a ticket, project or job. Previews without
+  audition permission and completed /apply receipts retain their existing replay behavior.
+  Review affected and blocked IDs. /apply takes plan_id, selected_ids and accepted_losses (including empty lists).
   For scenes, selected_ids are scene IDs. To undo that assignment, send undo_id instead, with the current
   revision and a new request ID. No whole-project rollback or implicit audio deletion.
   For a block's new written Drama 3 intent, an optional local editor

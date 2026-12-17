@@ -897,6 +897,12 @@ async fn command(
     rt.sessions.claim(&s.pid, &op, id, &e)?;
     let digest = blake3::hash(&serde_json::to_vec(&v).map_err(|_| Error::Invalid)?);
     if let Some(r) = e.replay.begin(&op, id, digest)? {
+        // A ready preview describes live, replaceable audition authority, not
+        // a completed edit. A retry must not advertise it or rebuild a plan
+        // implicitly. A new request ID prepares a fresh preview as usual.
+        if op == "plan" && r["canAudition"] == true {
+            return Ok((StatusCode::CONFLICT, Json(json!({"error":"acting_plan_refresh_required"}))).into_response());
+        }
         if matches!(op.as_str(), "line/audition/plan" | "line/audition/start") {
             let plan = r
                 .get("plan")
