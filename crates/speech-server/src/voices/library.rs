@@ -421,7 +421,7 @@ impl ReferenceSnapshot {
         }
         let mut output = ShaWriter(sha2::Sha256::new());
         self.read_audio(&mut output)?;
-        Ok(format!("{:x}", output.0.finalize()))
+        Ok(output.0.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
     }
 
     fn read_audio(&mut self, output: &mut impl io::Write) -> Result<(), String> {
