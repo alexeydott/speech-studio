@@ -93,7 +93,7 @@ pub(super) fn prepare(
     prepared.lease = Some(e.closed.clone());
     Ok(Arc::new(prepared))
 }
-fn checked(e: &Editor, bid: &str, v: &Value) -> Result<Ticket, Error> {
+pub(super) fn checked(e: &Editor, bid: &str, v: &Value) -> Result<Ticket, Error> {
     let id = field(v, "plan_id")?;
     e.check()?;
     let ticket = e.ticket.lock().map_err(|_| Error::Busy)?;
@@ -213,6 +213,9 @@ pub(super) async fn candidate(
 ) -> Result<Value, Error> {
     let bid = field(&v, "block")?.to_owned();
     let ticket = checked(&e, &bid, &v)?;
+    if ticket.is_reattested() {
+        return Err(Error::Conflict);
+    }
     let losses: Vec<String> =
         serde_json::from_value(v["accepted_losses"].clone()).map_err(|_| Error::Invalid)?;
     if ticket.plan.snapshot.revision != s.expected_revision || losses != ticket.plan.losses {
@@ -317,7 +320,11 @@ pub(super) fn accept(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<
     let ticket = checked(e, bid, v)?;
     let mut body = v.clone();
     body.as_object_mut().ok_or(Error::Invalid)?.remove("block");
+    body.as_object_mut()
+        .ok_or(Error::Invalid)?
+        .remove("restored_proof");
     let req: Accept = serde_json::from_value(body).map_err(|_| Error::Invalid)?;
+    super::reattest::check(e, &ticket, &req, v.get("restored_proof"))?;
     if !req.confirmed {
         return Err(Error::Forbidden);
     }
@@ -380,7 +387,11 @@ pub(super) fn evidence(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Resul
     let ticket = checked(e, bid, v)?;
     let mut body = v.clone();
     body.as_object_mut().ok_or(Error::Invalid)?.remove("block");
+    body.as_object_mut()
+        .ok_or(Error::Invalid)?
+        .remove("restored_proof");
     let proof: Accept = serde_json::from_value(body).map_err(|_| Error::Invalid)?;
+    super::reattest::check(e, &ticket, &proof, v.get("restored_proof"))?;
     if !proof.confirmed || proof.selection != Selection::Approve {
         return Err(Error::Forbidden);
     }
@@ -389,6 +400,7 @@ pub(super) fn evidence(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Resul
     }
     let paths = api::paths(st);
     let verify = |p: &project::SpeechProject, measure: bool| -> Result<Value, Error> {
+        super::reattest::check(e, &ticket, &proof, v.get("restored_proof"))?;
         let b = p.blocks().find(|b| b.id == bid).ok_or(Error::Conflict)?;
         let candidate = b
             .takes

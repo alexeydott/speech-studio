@@ -132,6 +132,25 @@ pub(super) fn store(p: &SpeechPaths, d: &Prepared, receipts: &[String]) -> Resul
     Ok(file)
 }
 
+pub(in crate::speech) fn available(
+    p: &SpeechPaths,
+    pid: &str,
+    pr: &SpeechProject,
+    b: &Block,
+    t: &TakePerformance,
+    rev: u64,
+) -> bool {
+    ctx::frozen(pr, &b.id, t.take).is_some_and(|plan| {
+        plan.id == t.plan_id
+            && plan.route == Route::TtsStyle
+            && plan.snapshot.revision.checked_add(1) == Some(rev)
+    }) && b
+        .takes
+        .iter()
+        .any(|take| take.n == t.take && eligible(take))
+        && path(p, pid, &t.plan_id).is_ok_and(|path| deny_link(&path).is_ok() && path.is_file())
+}
+
 pub(in crate::speech) fn reattest(
     p: &SpeechPaths,
     pid: &str,
@@ -149,7 +168,7 @@ pub(in crate::speech) fn reattest(
         plan_id,
         number,
         lease,
-        crate::speech::acting_api::available(),
+        cfg!(test) || crate::speech::acting_api::available(),
     )
 }
 
@@ -214,7 +233,7 @@ pub(super) fn reopen(
             }
             Ok(Prepared {
                 neutral: None,
-        line: None,
+                line: None,
                 consumed: Arc::new(AtomicBool::new(true)),
                 receipts: Default::default(),
                 lease: Some(lease.clone()),

@@ -26,6 +26,7 @@ mod batch;
 mod batch_route;
 mod line;
 mod plans;
+mod reattest;
 mod render;
 mod session;
 use session::{Replay, Sessions};
@@ -50,6 +51,7 @@ struct Editor {
     plans: Mutex<plans::Plans>,
     batch: Mutex<batch_route::Slot>,
     ticket: Mutex<Option<render::Ticket>>,
+    restored_proof: Mutex<Option<reattest::Proof>>,
     budget: Mutex<render::Budget>,
     draft: Mutex<Option<Draft>>,
     line: Mutex<line::Workspace>,
@@ -75,6 +77,9 @@ impl Editor {
         }
         let _guard = self.lifecycle.lock().unwrap_or_else(|p| p.into_inner());
         self.capture.close_owner(self.nonce);
+        if let Ok(mut proof) = self.restored_proof.lock() {
+            *proof = None;
+        }
         if let Ok(mut line) = self.line.lock() {
             *line = line::Workspace::default()
         }
@@ -101,6 +106,7 @@ impl Editor {
             plans: Mutex::default(),
             batch: Mutex::default(),
             ticket: Mutex::default(),
+            restored_proof: Mutex::default(),
             budget: Mutex::default(),
             draft: Mutex::new(None),
             line: Mutex::default(),
@@ -348,14 +354,28 @@ fn editor_view(st: &AppState, pid: &str, e: &Editor) -> Result<Json<Value>, Erro
             .unwrap_or_default()
             .into_iter()
             .map(|r| {
-                render::present(
+                let mut pair = render::present(
                     &mut row,
                     b,
                     rev,
                     r,
                     ticket.as_ref(),
                     neutral.contains(r.plan_id.as_str()),
-                )
+                );
+                if ticket.as_ref().is_some_and(|t| {
+                    t.is_reattested()
+                        && t.plan.id == r.plan_id
+                        && t.plan.snapshot.block_id == b.id
+                        && t.take_number() == r.take
+                }) {
+                    pair["reattested"] = json!(true);
+                } else if !neutral.contains(r.plan_id.as_str())
+                    && (b.active.or(b.approved_take)).is_some_and(|n| n != r.take)
+                    && super::jobs::acting::reattest_available(&paths, pid, &p, b, r, rev)
+                {
+                    pair["canReattest"] = json!(true);
+                }
+                pair
             })
             .collect::<Vec<_>>();
         row["pairs"] = json!(pairs);
@@ -547,6 +567,7 @@ fn envelope<'a>(op: &'a str, v: &Value) -> Result<Option<&'a str>, Error> {
         "candidate" => &["block", "plan_id", "accepted_losses", "variant", "budget"],
         "apply" if v.get("undo_id").is_some() => &["undo_id"],
         "apply" => &["plan_id", "selected_ids", "accepted_losses"],
+        "reattest" | "reattest/compare" => &["block", "plan_id", "candidate_take"],
         "accept" | "evidence" => &[
             "block",
             "plan_id",
@@ -557,6 +578,7 @@ fn envelope<'a>(op: &'a str, v: &Value) -> Result<Option<&'a str>, Error> {
             "mode",
             "fingerprint",
             "comparison",
+            "restored_proof",
         ],
         _ => {
             let token = op
@@ -634,6 +656,8 @@ async fn command(
     let name = op.clone();
     let result = if op == "candidate" {
         render::candidate(st, editor, s, v).await
+    } else if op == "reattest/compare" {
+        reattest::compare(st, editor, s, v).await
     } else if matches!(op.as_str(), "line/analyze" | "line/reopen") {
         line::analyze(st, editor, s, v, op == "line/reopen").await
     } else if op == "batch/start" {
@@ -708,6 +732,7 @@ fn dispatch(
         o if o.starts_with("line/") => line::dispatch(st, e, s, o, v)?,
         "plan" => plans::plan(st, e, s, v)?,
         "batch/preview" => batch_route::preview(st, e, s, v)?,
+        "reattest" => reattest::attach(st, e, s, v)?,
         "accept" => render::accept(st, e, s, v)?,
         "apply" => plans::apply(st, e, s, v)?,
         "record/start" => {

@@ -735,6 +735,9 @@ fn comparison_id(
     digest(&(fingerprint, bid, mode, approved, candidate))
 }
 
+pub(super) fn acting_neighbors(p:&SpeechPaths,pid:&str,bid:&str,candidate_take:u32)->Result<Value,String>{
+    compare_project(p,pid,bid,Compare{candidate_take,mode:ComparisonMode::Neighbors,baseline_chapter:None})
+}
 fn compare_project(
     p: &SpeechPaths,
     pid: &str,

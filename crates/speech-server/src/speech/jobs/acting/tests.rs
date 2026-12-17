@@ -1097,6 +1097,16 @@ fn history_setup() -> (Setup, u32, String, u64) {
     (s, n, id, rev)
 }
 
+pub(in crate::speech) fn history_router_fixture(
+) -> (tempfile::TempDir, crate::AppState, String, u32, String, u64) {
+    let (s, n, id, rev) = history_setup();
+    let mut st = crate::AppState::new(&s.p.repo_root);
+    st.workspace = s.p.workspace;
+    st.voices_dir = s.p.voices_dir;
+    st.models_root = s.p.models_root;
+    (s._dir, st, s.pid, n, id, rev)
+}
+
 #[test]
 fn history_explicit_reattest_is_read_only_cannot_render_and_needs_fresh_neighbors() {
     let (s, n, id, rev) = history_setup();

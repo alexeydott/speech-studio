@@ -8,11 +8,11 @@ mod line;
 pub(in crate::speech) use line::LineProof;
 mod attestation;
 mod pair;
-pub(in crate::speech) use attestation::reattest;
+pub(in crate::speech) use attestation::{reattest, available as reattest_available};
 mod render;
 mod source;
 #[cfg(test)]
-mod tests;
+pub(in crate::speech) mod tests;
 
 fn voice_kind(engine: &str, voice: &str) -> VoiceKind {
     if preset_of(engine, Some(voice)).is_some() {
@@ -808,6 +808,7 @@ fn preview_impl(
 }
 
 impl Prepared {
+    pub(in crate::speech) fn take_number(&self)->u32 {self.number}
     pub(in crate::speech) fn is_reattested(&self) -> bool {
         self.restored
     }
