@@ -10,6 +10,19 @@
     "pitch": "Étendue de hauteur : {{value}} demi-tons",
     "noApproval": "Les mesures ne valident pas la prise."
   },
+  "actingPair": {
+    "request": "Générer les prises neutre et dirigée",
+    "maxRenders": "Jusqu’à deux générations avec la même voix et le même texte.",
+    "title": "Écoute à l’aveugle des prises neutre et dirigée",
+    "matched": "Même voix, même texte et même graine.",
+    "rank_only": "Sélection seule : les graines diffèrent, sans isoler l’effet de la direction.",
+    "reused": "Les contrôles identiques ont donné un seul résultat, pas une paire indépendante.",
+    "wait": "En attente de l’audio enregistré pour l’essai.",
+    "neutral": "Témoin neutre",
+    "managed": "Prise dirigée",
+    "listenOnly": "Écoute seule. La prise active ne change pas.",
+    "reviewBook": "Comparer la prise dirigée au livre"
+  },
   "actingScenes": {
     "suggest": "Suggérer une action de jeu",
     "noSuggestion": "Aucune suggestion étayée pour cette réplique.",

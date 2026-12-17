@@ -10,6 +10,19 @@
     "pitch": "Rango tonal de {{value}} semitonos",
     "noApproval": "Las mediciones no aprueban la toma."
   },
+  "actingPair": {
+    "request": "Generar tomas neutra y dirigida",
+    "maxRenders": "Hasta dos generaciones con la misma voz y el mismo texto.",
+    "title": "Escucha ciega de las tomas neutra y dirigida",
+    "matched": "Misma voz, texto y semilla.",
+    "rank_only": "Solo selección: las semillas difieren y no aíslan el efecto de la dirección.",
+    "reused": "Los controles idénticos dieron un resultado, no una pareja independiente.",
+    "wait": "Esperando el audio guardado de la prueba.",
+    "neutral": "Control neutro",
+    "managed": "Toma dirigida",
+    "listenOnly": "Escucha solamente. No cambia la toma activa.",
+    "reviewBook": "Comparar la toma dirigida con el libro"
+  },
   "actingScenes": {
     "suggest": "Sugerir una acción interpretativa",
     "noSuggestion": "No hay sugerencia válida para esta réplica.",

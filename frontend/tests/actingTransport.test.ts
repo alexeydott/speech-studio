@@ -126,3 +126,14 @@ it("submits evidence as a read-only action with fresh neighboring proof, never a
   expect(JSON.parse(String(request.mock.calls[0][1]!.body))).toMatchObject({plan_id:"p",comparison:"proof",fingerprint:"fp",approved_take:1});
   expect(refresh).not.toHaveBeenCalled();
 });
+
+it("asks for two renders only with explicit pair mode and returns typed listening metadata", async () => {
+  const request = vi.spyOn(globalThis,"fetch").mockResolvedValueOnce(json({plan:{id:"p"},blocked:[],canAudition:true}))
+    .mockResolvedValueOnce(json({job_id:"p"}));
+  vi.mocked(followJob).mockResolvedValueOnce({candidate_take:2,neutral_take:3,style_pair_mode:"matched",renders:2});
+  const signal = new AbortController().signal;
+  const s = make();
+  await s.preview({target:"block",mode:"inherit",unlink:false},signal,true);
+  await expect(s.audition("p",[],signal)).resolves.toEqual({candidate:2,neutral:3,mode:"matched",renders:2});
+  for (const [,init] of request.mock.calls) expect(JSON.parse(String(init!.body))).toMatchObject({variant:"pair",budget:2});
+});

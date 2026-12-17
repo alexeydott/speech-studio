@@ -1,7 +1,7 @@
 import { api, apiFetch, BASE } from "../api";
 import { followJob } from "../followJob";
 import i18n from "../i18n";
-import type { ActingScope, SceneActions, SceneCue, ScenePreview, StyleEdit, StylePreview, TakeEvidence } from "./editor";
+import type { ActingScope, AuditionPair, SceneActions, SceneCue, ScenePreview, StyleEdit, StylePreview, TakeEvidence } from "./editor";
 import type { StyleRevision } from "./types";
 
 export type Session = { pid: string; editor: string; nonce: string; revision: number };
@@ -103,7 +103,7 @@ export const actingTransport: ActingTransport = {
     };
   },
   bind(s, block, dto, styles, guard, refresh, protectedBlock) {
-    const previewed = new Map<string, StylePreview>();
+    const previewed = new Map<string, {view: StylePreview; pair?: true}>();
     let sample: string | undefined;
     async function send<T>(path: string, data: object, signal?: AbortSignal, file?: File): Promise<T> {
       if (path !== "/record/cancel") guard();
@@ -157,16 +157,16 @@ export const actingTransport: ActingTransport = {
         const result = await job<{ style: StyleRevision }>(post(s, "/samples/" + encodeURIComponent(sample) + "/analyze", {}), signal, "analyze");
         return result.style;
       },
-      async preview(edit: StyleEdit, signal) {
-        const result = await send<StylePreview>("/plan", { block, edit }, signal);
+      async preview(edit: StyleEdit, signal, pair) {
+        const result = await send<StylePreview>("/plan", { block, edit, ...(pair ? { variant: "pair", budget: 2 } : {}) }, signal);
         if (protectedBlock) result.canApply = false;
         if ("manual" in result.plan) result.canAudition = false;
         previewed.clear();
-        previewed.set(result.plan.id, result);
+        previewed.set(result.plan.id, {view: result,pair});
         return result;
       },
       async apply(plan_id, accepted_losses, signal) {
-        const p = previewed.get(plan_id);
+        const p = previewed.get(plan_id)?.view;
         if (!p?.canApply || p.blocked.length || protectedBlock) throw fail();
         await mutation("/apply", { plan_id, accepted_losses, selected_ids: p.affected }, signal);
       },
@@ -174,10 +174,16 @@ export const actingTransport: ActingTransport = {
         const p = previewed.get(plan_id);
         guard();
         signal.throwIfAborted();
-        if (!p?.canAudition || p.blocked.length) throw fail();
+        if (!p?.view.canAudition || p.view.blocked.length) throw fail();
         try {
-          const result = await job<{candidate_take: number}>(post(s, "/candidate", { block, plan_id, accepted_losses }), signal, "synth");
-          return result.candidate_take;
+          const result = await job<{candidate_take: number; neutral_take?: number; style_pair_mode?: AuditionPair["mode"]; renders?: number}>(
+            post(s, "/candidate", { block, plan_id, accepted_losses, ...(p.pair ? {variant: "pair", budget: 2} : {}) }), signal, "synth");
+          if (!p.pair) return result.candidate_take;
+          const { candidate_take: candidate, neutral_take: neutral, style_pair_mode: mode, renders } = result;
+          if (!Number.isSafeInteger(candidate) || candidate < 1 || typeof neutral !== "number" || !Number.isSafeInteger(neutral) || neutral < 1 ||
+            (mode !== "matched" && mode !== "rank_only" && mode !== "reused") || (mode === "reused") !== (candidate === neutral) ||
+            (renders !== 1 && renders !== 2)) throw fail();
+          return { candidate, neutral, mode, renders };
         } finally { refresh(); }
       },
     };

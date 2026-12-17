@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
-import type { ActingScope, StyleEdit, StylePreview } from "../../lib/performance/editor";
+import type { ActingScope, AuditionPair, StyleEdit, StylePreview } from "../../lib/performance/editor";
 import type { Source, StyleRevision } from "../../lib/performance/types";
 import { fromSelection } from "../../lib/performance/ranges";
 import { errorText } from "../../lib/voices";
@@ -24,7 +24,7 @@ export function ActingSource({ source, previous, masked, reason }: {
 
 type Props = {
   pid: string; block: Block; scope: ActingScope; input: RefObject<HTMLTextAreaElement | null>;
-  onSaved: () => void; onCompare: (take: number) => void;
+  onSaved: () => void; onCompare: (take: number, pair?: AuditionPair) => void;
 };
 
 export default function StyleEditor(props: Props) {
@@ -44,6 +44,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare }: Props) {
   const [capture, setCapture] = useState(false);
   const [sample, setSample] = useState(false);
   const [measured, setMeasured] = useState<StyleRevision>();
+  const [paired, setPaired] = useState(false);
   const [preview, setPreview] = useState<StylePreview>();
   const [accepted, setAccepted] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -94,7 +95,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare }: Props) {
       } else if (action === "preview") {
         setPreview(undefined);
         setAccepted(false);
-        const result = await scope.preview(edit, op.signal);
+        const result = paired ? await scope.preview(edit, op.signal, true) : await scope.preview(edit, op.signal);
         if (op.signal.aborted) return;
         if ("manual" in result.plan) {
           const p = result.plan;
@@ -114,10 +115,13 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare }: Props) {
           await scope.apply(plan.id, plan.losses, op.signal);
           if (!op.signal.aborted) onSaved();
         } else if (action === "audition" && preview?.canAudition) {
-          const n = await scope.audition(plan.id, plan.losses, op.signal);
+          const result = await scope.audition(plan.id, plan.losses, op.signal);
+          const n = typeof result === "number" ? result : result.candidate;
           if (op.signal.aborted) return;
           if (!Number.isSafeInteger(n) || n < 1 || n === block.active || n === block.approved_take) throw new Error(t("speech.deliveryChanged"));
-          onCompare(n);
+          if (paired && typeof result === "number") throw new Error(t("speech.deliveryChanged"));
+          if (typeof result === "number") onCompare(n);
+          else onCompare(n, result);
         }
       }
     } catch (e) {
@@ -174,10 +178,17 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare }: Props) {
         {edit.pauses?.map((p,i) => <button type="button" key={i} className={control} onClick={() => change({ pauses: edit.pauses?.filter((_,j) => i !== j) })}>{p.after}: {p.ms} ×</button>)}
         {block.match_previous && <label><input type="checkbox" checked={edit.unlink} onChange={e => change({ unlink: e.target.checked })} /> {t("styleEditor.unlink")}</label>}
       </>}
+      <label><input type="checkbox" checked={paired} onChange={e => { setPaired(e.target.checked); change({}); }} /> {t("actingPair.request")}</label>
       <button type="button" className={control} disabled={edit.mode === "explicit" && (!selected || (!!edit.axesOff?.length && edit.axesOff.length === Object.keys(selected.features).length))} onClick={() => void run("preview")}>{t("styleEditor.preview")}</button>
       {preview && plan && <>
         {manual && <p role="status">{t("styleEditor.manualPlan")} {manual.reason}</p>}
         {rendered && languages && <>
+        {paired && <>
+          <p>{t("actingPair.maxRenders")}</p>
+          {rendered.provenance?.style_pair_mode === "rank_only" && <p>{t("actingPair.rank_only")}</p>}
+          {rendered.provenance?.style_pair_mode === "reused" && <p>{t("actingPair.reused")}</p>}
+          {rendered.provenance?.style_pair_mode === "matched" && <p>{t("actingPair.matched")}</p>}
+        </>}
         <p>{rendered.engine} · {rendered.voiceId} · {rendered.id}</p>
         <p>{t("styleEditor.languages")}: {languages.sourceLang.effective} → {languages.textLang.effective} → {languages.speechLang.effective}</p>
         {languages.sampleLang && <p>{t("actingCapture.language")}: {languages.sampleLang.effective}</p>}
@@ -190,7 +201,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare }: Props) {
         {[...preview.axes, ...rendered?.commands ?? [], ...rendered?.constraints ?? [], ...plan.losses, ...preview.blocked].map((item,i) => <p key={i}>{item}</p>)}
         {plan.losses.length > 0 && <label><input type="checkbox" checked={accepted} onChange={e => setAccepted(e.target.checked)} /> {t("styleEditor.losses")}</label>}
         <button type="button" className={control} {...(scope.personOnly ? PERSON_ONLY : {})} disabled={scope.protectedBlock || !canProceed || !preview.canApply || !!preview.blocked.length} onClick={e => { if (!scope.personOnly || byPerson(e)) void run("apply"); }}>{t("styleEditor.apply")}</button>
-        <button type="button" className={control} disabled={!canProceed || !preview.canAudition || !!manual || !!preview.blocked.length} onClick={() => void run("audition")}>{t("directorReview.newCandidate")}</button>
+        <button type="button" className={control} disabled={!canProceed || !preview.canAudition || !!manual || !!preview.blocked.length} {...(scope.personOnly && paired ? PERSON_ONLY : {})} onClick={e => { if (!paired || !scope.personOnly || byPerson(e)) void run("audition"); }}>{t("directorReview.newCandidate")}</button>
       </>}
     </fieldset>
     {busy && <button type="button" className={control} onClick={() => { active.current?.abort(); active.current = null; setBusy(false); setPreview(undefined); }}>{t("audioTools.cancel")}</button>}

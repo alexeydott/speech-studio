@@ -7,9 +7,10 @@ import { errorText, groupReferences, referenceLanguage, referenceLanguageName, v
 import { useEngines } from "../../lib/engines";
 import { speechApi, type Block } from "../../lib/speech";
 import Hint from "../Hint";
-import { useActing } from "../../lib/performance/editor";
+import { useActing, type AuditionPair } from "../../lib/performance/editor";
 import { ActingSource } from "../performance/StyleEditor";
 import { byPerson, PERSON_ONLY } from "../../lib/person";
+import ControlPair from "../performance/ControlPair";
 import TakeEvidence from "../performance/TakeEvidence";
 import DirectorPronunciation from "./DirectorPronunciation";
 import { reviewButton } from "./directorReviewUi";
@@ -27,16 +28,19 @@ function blindOrder(sides: Side[]): Side[] {
 }
 
 type CompareProps = {
-  audition?: number; pid: string; block: Block; previous?: { block: string; take: number; text: string }; voices: VoiceEntry[]; language: string; engine: string; baselineChapter?: string; onClose: () => void;
+  controlPair?: AuditionPair; audition?: number; pid: string; block: Block; previous?: { block: string; take: number; text: string }; voices: VoiceEntry[]; language: string; engine: string; baselineChapter?: string; onClose: () => void;
   flush: () => Promise<void>; onAccepted: (take: AcceptedTake) => void; onRefresh: () => void;
 };
 
 export default function DirectorCompare(props: CompareProps) {
+  const [reviewBook, setReviewBook] = useState(false);
   const scope = useActing(props.pid, props.block.id);
+  if (props.controlPair && !reviewBook) return <ControlPair pid={props.pid} pair={props.controlPair} block={props.block}
+    close={props.onClose} compare={() => setReviewBook(true)} />;
   return <Compare key={scope?.key ?? props.block.id} {...props} />;
 }
 
-function Compare({ audition, pid, block, previous, voices, language, engine, baselineChapter, flush, onClose, onAccepted, onRefresh }: CompareProps) {
+function Compare({ controlPair, audition, pid, block, previous, voices, language, engine, baselineChapter, flush, onClose, onAccepted, onRefresh }: CompareProps) {
   const { t, i18n } = useTranslation();
   const acting = useActing(pid, block.id);
   const caps = useEngines()?.find(item => item.id === engine);
@@ -139,9 +143,10 @@ function Compare({ audition, pid, block, previous, voices, language, engine, bas
     void player.play().catch((e: unknown) => { setPlaying(null); setError(errorText(e)); });
   };
   const pair = candidate == null ? undefined : acting?.pairs?.get(candidate);
-  const needsPlan = !!pair || (candidate != null && candidate === audition);
+  const isNeutral = candidate != null && controlPair?.mode !== "reused" && candidate === controlPair?.neutral;
+  const needsPlan = !!pair || isNeutral || (candidate != null && candidate === audition);
   const blind = needsPlan && !!comparison && !revealed;
-  const allowAccept = comparison?.can_accept === true && candidate === comparison.candidate_take &&
+  const allowAccept = !isNeutral && comparison?.can_accept === true && candidate === comparison.candidate_take &&
     (!needsPlan || (!!pair?.approve && !pair.reason && comparison.mode === mode && !comparison.text_changed && preferred === candidate));
   const accept = async () => {
     if (!comparison || !candidate || !revealed || !allowAccept || acceptRequest.current) return;
@@ -184,7 +189,7 @@ function Compare({ audition, pid, block, previous, voices, language, engine, bas
       if (!op.signal.aborted) setBusy(false);
     }
   };
-  const savedCandidates = block.takes.filter((take) => baselineChapter || take.n !== reference);
+  const savedCandidates = block.takes.filter((take) => (baselineChapter || take.n !== reference) && (controlPair?.mode === "reused" || take.n !== controlPair?.neutral));
   const seekStart = comparisonStart(sides);
   const alignment = block.takes.find(take => take.n === candidate)?.alignment;
   const seekEnd = Math.min(...sides.map(side => side.playback_duration - side.anchor));

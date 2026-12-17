@@ -34,13 +34,14 @@ function scope(): ActingScope {
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0)) await close(); vi.restoreAllMocks(); });
 
-async function mount(s?: ActingScope, mode?: "first" | "pair") {
+async function mount(s?: ActingScope, mode?: "first" | "pair" | "control") {
   const div = document.createElement("div");
   const root = createRoot(div);
   const onClose = vi.fn(), onApply = vi.fn(), onCompare = vi.fn();
   const dialog = mode ? h(DirectorCompare, {
     pid: "book", engine: "drama3", voices: [], language: "ru", audition: 2,
-    block: mode === "first" ? { ...source, active: null } : source, flush: async () => {}, onClose, onAccepted: onApply, onRefresh: vi.fn(),
+    controlPair: mode === "control" ? { candidate:2,neutral:3,mode:"matched",renders:2 } : undefined,
+    block: mode === "first" ? { ...source, active: null } : mode === "control" ? {...source,takes:[...source.takes,take(3)]} : source, flush: async () => {}, onClose, onAccepted: onApply, onRefresh: vi.fn(),
   }) : h(DeliveryDialog, { pid: "book", block: source, voice: "Anna", number: 2, engine: "drama3", onClose, onCompare, onApply });
   const render = (next?: ActingScope) => act_(() => root.render(h(ActingContext.Provider, {
     value: next ? { pid: "book", blocks: new Map([["b",next]]) } : null,
@@ -254,4 +255,30 @@ it("permits manual plans without pretending to offer a synthesis preview", async
   expect(m.button("directorReview.newCandidate").disabled).toBe(true);
   await m.click("styleEditor.apply");
   expect(s.apply).toHaveBeenCalledWith("manual",[],expect.anything());
+});
+
+it("paired neutral control is blind and cannot be adopted through K7", async () => {
+  const accept = vi.spyOn(directorApi,"accept");
+  vi.spyOn(Math,"random").mockReturnValue(0.1);
+  vi.spyOn(HTMLMediaElement.prototype,"pause").mockImplementation(() => undefined);
+  const m = await mount(scope(),"control");
+  expect(m.div.querySelectorAll("audio")).toHaveLength(2);
+  expect(m.div.textContent).not.toContain("actingPair.neutral");
+  expect(m.button("directorReview.compareCandidates")).toBeUndefined();
+  await m.click("styleEditor.prefer:directorReview.sideA");
+  expect(m.div.textContent).toContain("actingPair.neutral");
+  expect(m.button("actingPair.reviewBook").disabled).toBe(true);
+  expect(m.button("directorReview.acceptCandidate")).toBeUndefined();
+  expect(accept).not.toHaveBeenCalled();
+});
+
+it("preferring the directed control lets the operator enter separate book comparison", async () => {
+  vi.spyOn(Math,"random").mockReturnValue(0.1);
+  vi.spyOn(HTMLMediaElement.prototype,"pause").mockImplementation(() => undefined);
+  const m = await mount(scope(),"control");
+  await m.click("styleEditor.prefer:directorReview.sideB");
+  await m.click("actingPair.reviewBook");
+  expect(m.button("directorReview.compareCandidates")).toBeDefined();
+  expect(m.div.querySelector<HTMLSelectElement>('select[title="hint.directorCompareTakes"] option[value="3"]')).toBeNull();
+  expect(m.button("directorReview.acceptCandidate")).toBeUndefined();
 });

@@ -10,6 +10,19 @@
     "pitch": "Pitch span {{value}} semitones",
     "noApproval": "Evidence does not approve a take."
   },
+  "actingPair": {
+    "request": "Generate neutral and directed controls",
+    "maxRenders": "Up to two renders with the same voice and text.",
+    "title": "Blind neutral-versus-directed audition",
+    "matched": "Matched voice, text and seed.",
+    "rank_only": "Selection only: seeds differ, so this cannot isolate a direction effect.",
+    "reused": "Identical controls produced one result, not an independent pair.",
+    "wait": "Waiting for the saved audition audio.",
+    "neutral": "Neutral control",
+    "managed": "Directed take",
+    "listenOnly": "This audition is listening only. It does not change the active take.",
+    "reviewBook": "Review directed take against the book"
+  },
   "actingScenes": {
     "suggest": "Suggest an acting action",
     "noSuggestion": "No supported suggestion for this line.",

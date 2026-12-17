@@ -5,7 +5,7 @@ import { named } from "../../lib/a11y";
 import { useEscapeLayer } from "../../lib/escape";
 import { useEngines } from "../../lib/engines";
 import type { Block } from "../../lib/speech";
-import { useActing } from "../../lib/performance/editor";
+import { useActing, type AuditionPair } from "../../lib/performance/editor";
 import StyleEditor from "../performance/StyleEditor";
 import BlockVoiceFx from "./BlockVoiceFx";
 import TagPalette from "./TagPalette";
@@ -14,7 +14,7 @@ const field = "w-full rounded-lg border border-[var(--color-border)] bg-[var(--c
 const suggestions = ["calm", "tense", "warm", "low", "bright", "rough"] as const;
 
 export default function DeliveryDialog({ pid, onCompare, block, engine, voice, number, onApply, onClose }: {
-  pid: string; onCompare: (take: number) => void;
+  pid: string; onCompare: (take: number, pair?: AuditionPair) => void;
   block?: Block; engine: string; voice: string | null; number: number;
   onApply: (change: Partial<Pick<Block, "text" | "direction" | "fx">>) => void; onClose: () => void;
 }) {

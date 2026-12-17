@@ -33,6 +33,8 @@ export interface TakeEvidence {
   authorizesAdoption: false;
 }
 
+export type AuditionPair = { candidate: number; neutral: number; mode: "matched" | "rank_only" | "reused"; renders: number };
+
 export interface ActingScope {
   key: string;
   protectedBlock?: boolean;
@@ -49,9 +51,9 @@ export interface ActingScope {
   first?: { take: number; reason?: string; use?: (signal: AbortSignal) => Promise<void> };
   capture?: CaptureDriver;
   analyze(signal: AbortSignal): Promise<StyleRevision>;
-  preview(edit: StyleEdit, signal: AbortSignal): Promise<StylePreview>;
+  preview(edit: StyleEdit, signal: AbortSignal, pair?: true): Promise<StylePreview>;
   apply(planId: string, acceptedLosses: string[], signal: AbortSignal): Promise<void>;
-  audition(planId: string, acceptedLosses: string[], signal: AbortSignal): Promise<number>;
+  audition(planId: string, acceptedLosses: string[], signal: AbortSignal): Promise<number | AuditionPair>;
 }
 
 export interface ScenePreview {

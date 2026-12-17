@@ -10,6 +10,19 @@
     "pitch": "音高跨度 {{value}} 半音",
     "noApproval": "测量结果不会批准录音。"
   },
+  "actingPair": {
+    "request": "生成中性和定向对照",
+    "maxRenders": "使用相同声音和文本，最多生成两次。",
+    "title": "中性与定向录音盲听",
+    "matched": "声音、文本和种子均一致。",
+    "rank_only": "仅供选择：种子不同，无法单独衡量定向效果。",
+    "reused": "相同控制只产生一个结果，不是独立的一对。",
+    "wait": "正在等待保存的试听音频。",
+    "neutral": "中性对照",
+    "managed": "定向录音",
+    "listenOnly": "仅供试听，不会改变当前录音。",
+    "reviewBook": "将定向录音与作品比较"
+  },
   "actingScenes": {
     "suggest": "建议表演动作",
     "noSuggestion": "此台词没有可用建议。",

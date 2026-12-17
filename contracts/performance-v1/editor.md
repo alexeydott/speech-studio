@@ -69,3 +69,14 @@ in this editor and valid only at its returned revision; do not use editor-wide
 undo for these writes. Preserve server-protected/manual rows and unchanged
 scene details. Closing or leaving the project revokes only its exact editor
 nonce; refreshing the project revision does not revoke that lease.
+
+K8 suggestions are requested from a saved scene by a trusted click. Review the source
+quote, language and proposed action. Copying a suggestion populates draft controls
+only; stage the transition and review the full scene plan before applying anything.
+
+Paired auditions are opt-in and send the same variant=pair, budget=2 on plan and render.
+Matched, rank-only and reused cases are distinct; reused has one take, not an independent
+control. The neutral/directed screen is listen-only. To adopt a directed take, compare it
+against the current book take via the normal K7 path. Do not treat neutral preference,
+tie or both bad as acceptance. Any post-choice acoustic evidence from K7 is diagnostic
+only, and cannot authorize adoption.
