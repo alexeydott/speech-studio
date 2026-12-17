@@ -135,8 +135,8 @@ pub(in crate::speech) fn roundtrip(p:&SpeechPaths,pid:&str,bid:&str,d:&Prepared)
     // regenerate/reattest is transported.
     let (name,_)=crate::speech::package::pack(p,pid,true).unwrap();
     let bytes=fs::read(p.workspace.join(pid).join("exports").join(name)).unwrap();
-    let mut zip=zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
-    assert!(zip.file_names().all(|name|!name.contains(".acting-local")));drop(zip);
+    let zip=zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+    assert!(zip.file_names().all(|name|name.is_ok_and(|name|!name.contains(".acting-local"))));drop(zip);
     let (imported,_)=crate::speech::package::unpack(p,&bytes).unwrap();assert_ne!(imported,pid);
     let (copy,copy_rev)=crate::speech::load_with_revision(&p.workspace,&imported).unwrap();
     let cb=block(&copy,bid).unwrap();let ct=cb.takes.iter().find(|x|x.n==selected).unwrap();
