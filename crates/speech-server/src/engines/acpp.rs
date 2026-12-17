@@ -582,13 +582,32 @@ pub struct Higgs {
 /// project, a neighbour's file). The key carries the level, so a reference cached at another level is made anew.
 pub(crate) fn prepared_reference(cache: &Path, src: &Path) -> Result<PathBuf, String> {
     let meta = std::fs::metadata(src).map_err(|e| format!("{}: {e}", src.display()))?;
+    prepared_reference_inner(cache, src, &meta, |shaped| crate::audio::media::ref_for_higgs(src, shaped))
+}
+
+pub(crate) fn prepared_library_reference(cache: &Path, snapshot: &mut crate::voices::ReferenceSnapshot) -> Result<PathBuf, String> {
+    let path = snapshot.path().to_path_buf();
+    let meta = snapshot.metadata().map_err(|e| format!("{}: {e}", path.display()))?;
+    // Keep the existing identity/key but use the opened file, not its name, on a cache miss.
+    prepared_reference_inner(cache, &path, &meta, |shaped| {
+        let source = snapshot.stage_audio(cache)?;
+        crate::audio::media::ref_for_higgs(source.path(), shaped)
+    })
+}
+
+fn prepared_reference_inner(
+    cache: &Path,
+    src: &Path,
+    meta: &std::fs::Metadata,
+    shape: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<PathBuf, String> {
     let stamp = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
     let key = blake3::hash(format!("{}|{}|{stamp}|{REF_LEVEL_RMS}", src.display(), meta.len()).as_bytes()).to_hex()[..16].to_string();
     std::fs::create_dir_all(cache).map_err(|e| format!("{}: {e}", cache.display()))?;
     let dst = cache.join(format!("{key}.wav"));
     if !dst.is_file() {
         let shaped = cache.join(format!("{key}.shaped.wav"));
-        crate::audio::media::ref_for_higgs(src, &shaped)?;
+        shape(&shaped)?;
         let (mut x, sr) = crate::audio::wavio::read_mono_f32(&shaped)?;
         raise_quiet_reference(&mut x);
         dub_core::atomic::write(&dst, &crate::audio::wavio::encode_wav(&x, sr as i32, 1)).map_err(|e| format!("{}: {e}", dst.display()))?;

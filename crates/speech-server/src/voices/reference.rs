@@ -6,25 +6,28 @@ use super::{library, ref_pick};
 /// текстом (у голоса с `rotate` — кусок по очереди для дубля `take`), а без таймингов — первые `limit` секунд без
 /// текста (клон по одному звуку). Готовые куски кэшируются по размеру и времени файла.
 pub(crate) fn prepare_reference(voices: &Path, name: &str, limit: f64, take: u32) -> Result<(PathBuf, Option<String>), String> {
-    let snapshot = library::reference_snapshot(voices, name)?;
-    let (lib, audio, words) = (snapshot.voice, snapshot.audio, snapshot.words);
+    let mut snapshot = library::reference_snapshot(voices, name)?;
+    let lib = &snapshot.voice;
     let cache = voices.join(".work").join("refs");
     std::fs::create_dir_all(&cache).map_err(|e| format!("{}: {e}", cache.display()))?;
     let turn = if lib.card.rotate { take.saturating_sub(1) as usize } else { 0 };
     // the text and the word timings are in the key: a piece cut before they were edited or recognised again is stale
-    let timed = words.as_ref().map(|w| serde_json::to_string(w).unwrap_or_default()).unwrap_or_default();
+    let timed = snapshot.words.as_ref().map(|w| serde_json::to_string(w).unwrap_or_default()).unwrap_or_default();
     let tag = blake3::hash(format!("{name}|{}|{limit:.1}|{turn}|{}|{timed}", lib.audio_revision, lib.transcript.as_deref().unwrap_or("")).as_bytes()).to_hex()[..16].to_string();
     let wav = cache.join(format!("{tag}.wav"));
     let txt = cache.join(format!("{tag}.txt"));
     if wav.is_file() {
         return Ok((wav, std::fs::read_to_string(&txt).ok().filter(|t| !t.trim().is_empty())));
     }
-    let duration = crate::audio::media::duration(&audio)?;
+    let staged = snapshot.stage_audio(&cache)?;
+    let audio = staged.path();
+    let (lib, words) = (snapshot.voice, snapshot.words);
+    let duration = crate::audio::media::duration(audio)?;
     let (start, end, text) = if duration <= limit + 0.5 {
         (0.0, duration, lib.transcript.clone())
     } else if let Some(words) = words {
         let tmp = cache.join(format!("{tag}-16k.wav"));
-        crate::audio::media::to_16k_mono(&audio, &tmp)?;
+        crate::audio::media::to_16k_mono(audio, &tmp)?;
         let (samples, sr) = crate::audio::wavio::read_mono_f32(&tmp)?;
         let _ = std::fs::remove_file(&tmp);
         let pieces = ref_pick::candidates(
@@ -42,7 +45,7 @@ pub(crate) fn prepare_reference(voices: &Path, name: &str, limit: f64, take: u32
     } else {
         (0.0, limit, None)
     };
-    crate::audio::media::trim_ref(&audio, &wav, start, end)?;
+    crate::audio::media::trim_ref(audio, &wav, start, end)?;
     std::fs::write(&txt, text.as_deref().unwrap_or("")).map_err(|e| format!("{}: {e}", txt.display()))?;
     Ok((wav, text.filter(|t| !t.trim().is_empty())))
 }
