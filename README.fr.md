@@ -29,7 +29,7 @@ C’est une **application entièrement native** : ni Python embarqué, ni torch,
 
 ### Outils de jeu expérimentaux
 
-Dans un projet Parole, cliquez avec le bouton droit sur un espace vide du bloc ou le nom du locuteur, puis choisissez **Comment lire…**. Les curseurs ouvrent les paramètres du bloc. Dans la fenêtre de jeu, le style règle l’interprétation générale ; la réplique exacte vérifie la même réplique (`ru@1` ou `zh@1`). La conversion de voix est distincte et indisponible.
+Dans un projet Parole, cliquez avec le bouton droit sur un espace vide du bloc ou le nom du locuteur, puis choisissez **Comment lire…**. Les curseurs ouvrent les paramètres du bloc. Dans la fenêtre de jeu, le style règle l’interprétation générale ; la réplique exacte vérifie la même réplique (russe ou chinois mandarin). La conversion de voix est distincte et indisponible.
 
 Dans les versions dotées du nouveau réglage, activez **Paramètres → Langue et sons → Mode de jeu expérimental**, puis redémarrez. L’option est désactivée par défaut. La preview.8 publiée utilise encore les [options de démarrage](docs/USER-GUIDE.md#experimental-acting-tools).
 

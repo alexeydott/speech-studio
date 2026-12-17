@@ -10,8 +10,8 @@
     "selected": "Texto que se leerá en voz alta",
     "profile": "Perfil de lectura de la línea",
     "chooseProfile": "Elige un perfil de lectura",
-    "russian": "Ruso (ru@1)",
-    "chinese": "Chino mandarín (zh@1)",
+    "russian": "Ruso",
+    "chinese": "Chino mandarín",
     "confirmTranslation": "Confirmo este texto alternativo o traducción. La aplicación no lo traduce.",
     "useOriginal": "Usar el texto original",
     "rangeHint": "Selecciona una palabra o frase completa del texto de lectura y asígnale un perfil. Si cambias el texto, se borran las selecciones.",
@@ -59,7 +59,7 @@
     "title": "Herramientas de interpretación experimentales",
     "enable": "Activa «{{setting}}» en Ajustes → {{interface}} y reinicia Speech Studio. Está desactivado de forma predeterminada.",
     "route": "En un proyecto de Voz, pulsa con el botón derecho en una zona libre del bloque o en el nombre del hablante y elige «{{menu}}». Los controles deslizantes abren los parámetros del bloque, no el editor de interpretación.",
-    "modes": "«{{style}}» prepara la interpretación de otro texto. «{{line}}» revisa la misma frase (ru@1 o zh@1). Cambiar la voz de una interpretación ya grabada es otra función y no está disponible en esta versión."
+    "modes": "«{{style}}» prepara la interpretación de otro texto. «{{line}}» revisa la misma frase (ruso o chino mandarín). Cambiar la voz de una interpretación ya grabada es otra función y no está disponible en esta versión."
   },
   "actingLineLabels": {
     "russian": "Ruso",
@@ -71,7 +71,7 @@
   "actingModeSetting": {
     "desktopOnly": "Abre la aplicación de escritorio para cambiar este ajuste.",
     "title": "Modo de interpretación experimental",
-    "hint": "Muestra los perfiles de interpretación y las herramientas de frase exacta en Voz → Interpretación de la frase. Esta versión no permite cambiar la voz de una grabación.",
+    "hint": "Tras reiniciar, abre un proyecto de Voz, pulsa con el botón derecho en una parte libre de la fila o en el nombre del hablante y elige «Cómo leer…». Esta versión no permite cambiar la voz de una grabación.",
     "restart": "Reinicia Speech Studio para aplicar el cambio.",
     "unavailable": "No se pudo leer el ajuste del modo de interpretación.",
     "saveFailed": "No se pudo guardar el ajuste del modo de interpretación."

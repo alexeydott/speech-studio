@@ -18,5 +18,8 @@ For releases that include acting components, verify the exact staged build again
 the [acting guide](USER-GUIDE.md#experimental-acting-tools) with flags off and on.
 Confirm local editor boundaries, storage paths, batch cancellation and separate
 take approval. Document the line pilot only if that build contains it, and keep
-unsupported capabilities and unverified engines out of release claims. Source
+unsupported capabilities and unverified engines out of release claims. In each
+language, use the names readers see in the app and give the actual click path.
+Keep internal milestone labels and language identifiers in developer or API
+documentation, not in user guides, tooltips or release notes. Source
 code, mock HTTP tests and an installer version are not listening-quality evidence.

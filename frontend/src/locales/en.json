@@ -10,8 +10,8 @@
     "selected": "Text to be read aloud",
     "profile": "Reading profile for the line",
     "chooseProfile": "Choose a reading profile",
-    "russian": "Russian (ru@1)",
-    "chinese": "Mandarin Chinese (zh@1)",
+    "russian": "Russian",
+    "chinese": "Mandarin Chinese",
     "confirmTranslation": "I confirm this alternate text or translation. The app does not translate it.",
     "useOriginal": "Use original wording",
     "rangeHint": "Select a whole word or phrase in the reading text, then add a profile for it. Changing the text clears the selections.",
@@ -59,7 +59,7 @@
     "title": "Experimental acting tools",
     "enable": "Enable {{setting}} under Settings → {{interface}} and restart Speech Studio. It is off by default.",
     "route": "Open a Speech project. Right-click a blank part of a block row or its speaker name, then choose {{menu}}. The three sliders open block settings; the book menu is not the acting editor.",
-    "modes": "{{style}} handles delivery for different text; {{line}} reviews the same played line (ru@1 or zh@1). Changing the voice of an already recorded performance is a separate operation and is not available in this build."
+    "modes": "{{style}} handles delivery for different text; {{line}} reviews the same played line (Russian or Mandarin Chinese). Changing the voice of an already recorded performance is a separate operation and is not available in this build."
   },
   "actingLineLabels": {
     "russian": "Russian",
@@ -71,7 +71,7 @@
   "actingModeSetting": {
     "desktopOnly": "Open in the desktop app to change this setting.",
     "title": "Experimental acting mode",
-    "hint": "Show delivery profiles and exact-line tools under Speech → Line delivery. Changing the voice in a recording is not available from this screen.",
+    "hint": "After restarting, open a Speech project, right-click an empty part of a block row or the speaker name, and choose “How to speak…”. Changing the voice in a recording is not available in this build.",
     "restart": "Restart Speech Studio to apply this change.",
     "unavailable": "Could not read the acting-mode setting.",
     "saveFailed": "Could not save the acting-mode setting."

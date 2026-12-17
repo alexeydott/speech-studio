@@ -29,7 +29,7 @@ It's a **fully native app**: no embeddable Python, no torch, no CUDA wheels. The
 
 ### Experimental acting tools
 
-In a Speech project, right-click an empty part of a block row or the speaker name and choose **How to speak…**. The sliders open block settings; the book menu is not the acting editor. In **Delivery for block**, **Acting style** is for general delivery; **Perform this line** reviews the same line (`ru@1` or `zh@1`). Voice conversion is separate and not available.
+In a Speech project, right-click an empty part of a block row or the speaker name and choose **How to speak…**. The sliders open block settings; the book menu is not the acting editor. In **Delivery for block**, **Acting style** is for general delivery; **Perform this line** reviews the same line (Russian or Mandarin Chinese). Voice conversion is separate and not available.
 
 In builds with the new setting, enable **Settings → Language & sounds → Experimental acting mode** and restart; it is off by default. The published preview.8 still uses the [startup flags](docs/USER-GUIDE.md#experimental-acting-tools).
 

@@ -29,7 +29,7 @@ Tudo roda **na sua máquina**: sem nuvem e sem assinatura; seus textos, gravaç�
 
 ### Ferramentas de interpretação experimentais
 
-Num projeto de Fala, clique com o botão direito numa área livre da linha do bloco ou no nome do falante e escolha **Como ler…**. Os controlos deslizantes abrem os parâmetros do bloco. Na janela de interpretação, o estilo define a maneira geral de falar; a fala exata revê a mesma frase (`ru@1` ou `zh@1`). A conversão de voz é uma função separada e continua indisponível.
+Num projeto de Fala, clique com o botão direito numa área livre da linha do bloco ou no nome do falante e escolha **Como ler…**. Os controlos deslizantes abrem os parâmetros do bloco. Na janela de interpretação, o estilo define a maneira geral de falar; a fala exata revê a mesma frase (russo ou chinês mandarim). A conversão de voz é uma função separada e continua indisponível.
 
 Nas compilações com a nova opção, ative **Configurações → Idioma e sons → Modo de interpretação experimental** e reinicie. Está desativada por padrão. A preview.8 publicada ainda usa [opções de inicialização](docs/USER-GUIDE.md#experimental-acting-tools).
 

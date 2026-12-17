@@ -29,7 +29,7 @@ Es una **aplicación totalmente nativa**: sin Python embebido, sin torch, sin wh
 
 ### Herramientas de interpretación experimentales
 
-En un proyecto de Voz, pulsa con el botón derecho en una parte libre de la fila del bloque o en el nombre del hablante y elige **Cómo leer…**. Los deslizadores abren los parámetros del bloque. En la ventana de interpretación, el estilo sirve para la manera general de hablar y la prueba de frase exacta revisa esa misma frase (`ru@1` o `zh@1`). La conversión de voz es una función aparte y no está disponible.
+En un proyecto de Voz, pulsa con el botón derecho en una parte libre de la fila del bloque o en el nombre del hablante y elige **Cómo leer…**. Los deslizadores abren los parámetros del bloque. En la ventana de interpretación, el estilo sirve para la manera general de hablar y la prueba de frase exacta revisa esa misma frase (ruso o chino mandarín). La conversión de voz es una función aparte y no está disponible.
 
 En las compilaciones con el nuevo ajuste, activa **Ajustes → Idioma y sonidos → Modo de interpretación experimental** y reinicia. Está desactivado por defecto. La preview.8 publicada aún usa [opciones de arranque](docs/USER-GUIDE.md#experimental-acting-tools).
 

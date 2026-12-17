@@ -10,8 +10,8 @@
     "selected": "Texto a ser lido em voz alta",
     "profile": "Perfil de leitura da fala",
     "chooseProfile": "Escolha um perfil de leitura",
-    "russian": "Russo (ru@1)",
-    "chinese": "Chinês mandarim (zh@1)",
+    "russian": "Russo",
+    "chinese": "Chinês mandarim",
     "confirmTranslation": "Confirmo este texto alternativo ou tradução. O aplicativo não traduz o texto.",
     "useOriginal": "Usar o texto original",
     "rangeHint": "Selecione uma palavra ou frase inteira no texto de leitura e atribua um perfil. Alterar o texto limpa as seleções.",
@@ -59,7 +59,7 @@
     "title": "Ferramentas de interpretação experimentais",
     "enable": "Ative «{{setting}}» em Configurações → {{interface}} e reinicie o Speech Studio. A opção está desativada por padrão.",
     "route": "Num projeto de Fala, clique com o botão direito numa área livre do bloco ou no nome do falante e escolha «{{menu}}». Os controlos deslizantes abrem os parâmetros do bloco, não o editor de interpretação.",
-    "modes": "«{{style}}» ajusta a interpretação de outro texto. «{{line}}» revê a mesma fala (ru@1 ou zh@1). Mudar a voz de uma fala já gravada é outra função, indisponível nesta versão."
+    "modes": "«{{style}}» ajusta a interpretação de outro texto. «{{line}}» revê a mesma fala (russo ou chinês mandarim). Mudar a voz de uma fala já gravada é outra função, indisponível nesta versão."
   },
   "actingLineLabels": {
     "russian": "Russo",
@@ -71,7 +71,7 @@
   "actingModeSetting": {
     "desktopOnly": "Abra a aplicação de desktop para alterar esta configuração.",
     "title": "Modo de interpretação experimental",
-    "hint": "Mostra perfis de interpretação e ferramentas de fala exata em Fala → Interpretação da fala. Esta versão ainda não permite mudar a voz de uma gravação.",
+    "hint": "Depois de reiniciar, abra um projeto de Fala, clique com o botão direito numa área livre da linha ou no nome do falante e escolha «Como ler…». Esta versão não permite mudar a voz de uma gravação.",
     "restart": "Reinicie o Speech Studio para aplicar a alteração.",
     "unavailable": "Não foi possível ler a configuração do modo de interpretação.",
     "saveFailed": "Não foi possível guardar a configuração do modo de interpretação."

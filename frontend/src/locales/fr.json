@@ -10,8 +10,8 @@
     "selected": "Texte à lire à voix haute",
     "profile": "Profil de lecture de la réplique",
     "chooseProfile": "Choisissez un profil de lecture",
-    "russian": "Russe (ru@1)",
-    "chinese": "Chinois mandarin (zh@1)",
+    "russian": "Russe",
+    "chinese": "Chinois mandarin",
     "confirmTranslation": "Je confirme ce texte alternatif ou cette traduction. L’application ne traduit pas le texte.",
     "useOriginal": "Rétablir le texte original",
     "rangeHint": "Sélectionnez un mot ou groupe de mots entier dans le texte à lire et attribuez-lui un profil. Toute modification du texte efface les sélections.",
@@ -59,7 +59,7 @@
     "title": "Outils de jeu expérimentaux",
     "enable": "Activez « {{setting}} » dans Réglages → {{interface}} puis redémarrez Speech Studio. L’option est désactivée par défaut.",
     "route": "Dans un projet Parole, cliquez avec le bouton droit sur un espace vide du bloc ou sur le nom du locuteur, puis choisissez « {{menu}} ». Les curseurs ouvrent les paramètres du bloc, pas l’éditeur de jeu.",
-    "modes": "« {{style}} » règle le jeu pour un autre texte. « {{line}} » vérifie la même réplique (ru@1 ou zh@1). Changer la voix d’une réplique déjà enregistrée est une autre fonction, indisponible dans cette version."
+    "modes": "« {{style}} » règle le jeu pour un autre texte. « {{line}} » vérifie la même réplique (russe ou chinois mandarin). Changer la voix d’une réplique déjà enregistrée est une autre fonction, indisponible dans cette version."
   },
   "actingLineLabels": {
     "russian": "Russe",
@@ -71,7 +71,7 @@
   "actingModeSetting": {
     "desktopOnly": "Ouvrez l’application de bureau pour modifier ce réglage.",
     "title": "Mode de jeu expérimental",
-    "hint": "Affiche les profils de jeu et les outils de réplique exacte dans Parole → Jeu de la réplique. Cette version ne permet pas de remplacer la voix d’un enregistrement.",
+    "hint": "Après le redémarrage, ouvrez un projet Parole, cliquez avec le bouton droit sur un espace vide de la ligne ou sur le nom du locuteur, puis choisissez « Comment lire… ». Cette version ne permet pas de changer la voix d’un enregistrement.",
     "restart": "Redémarrez Speech Studio pour appliquer la modification.",
     "unavailable": "Impossible de lire le réglage du mode de jeu.",
     "saveFailed": "Impossible d’enregistrer le réglage du mode de jeu."

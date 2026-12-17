@@ -146,6 +146,8 @@ text field; those open the usual editing menu. The three sliders open **Block
 settings**, not the acting editor. Builds with the new shortcut also show
 **How to speak…** near the top of Block settings. In **Delivery for block**,
 open **Acting style** or **Perform this line** below the text and voice controls.
+In preview.8, you can also find a smaller **Acting style** link below **Word
+notes** in Block settings when the block supports these tools.
 
 **Using the published preview.8?** That build does not have the switch. Close the
 app normally after any jobs finish, then launch it from the same PowerShell
@@ -342,7 +344,7 @@ action, but they do not change a scene or generate sound.
 
 ### Experimental line review
 
-Open **Perform this line**, choose **Russian (`ru@1`)** or **Chinese (`zh@1`)**,
+Open **Perform this line**, choose **Russian** or **Mandarin Chinese**,
 then open the reading. In preview.8, this section also needs the second startup
 command above. It is for timing the same spoken words, not for replacing the
 voice in the recording.
