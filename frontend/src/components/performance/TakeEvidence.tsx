@@ -1,3 +1,5 @@
+import { useActingHelp } from "../../lib/performance/actingHelp";
+import { ActingHelpNotes } from "./ActingHelp";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Comparison } from "../../lib/directorReview";
@@ -10,6 +12,7 @@ export default function TakeEvidence({ comparison, inspect }: {
   comparison: Comparison;
   inspect(comparison: Comparison, signal: AbortSignal): Promise<Evidence>;
 }) {
+  const help = useActingHelp("evidence");
   const { t, i18n } = useTranslation();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -34,7 +37,8 @@ export default function TakeEvidence({ comparison, inspect }: {
     }
   }
   return <section className="space-y-1 border rounded p-2">
-    <button type="button" {...PERSON_ONLY} className={reviewButton} disabled={busy}
+    <ActingHelpNotes help={help} visible="evidence" />
+    <button {...help.control("evidence")} type="button" {...PERSON_ONLY} className={reviewButton} disabled={busy}
       onClick={e => { if (byPerson(e)) void run(); }}>{t("actingEvidence.inspect")}</button>
     {error && <p role="alert">{error}</p>}
     {value && <div role="status">

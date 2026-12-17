@@ -48,6 +48,7 @@ it("requires consent and a user gesture even with an explicitly chosen sample la
   const mic=button("voices.recordStart");
   expect(mic.disabled).toBe(true);
   expect(mic.hasAttribute("data-person-only")).toBe(true);
+  expect(mic.getAttribute("aria-describedby")).toContain("-recording");
   await authorize();
   expect(mic.disabled).toBe(false);
   await act_(()=>mic.click());

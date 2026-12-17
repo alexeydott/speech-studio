@@ -40,6 +40,7 @@ it("requires opt-in capability, explicit rows and a trusted audition start", asy
     expect(button("actingBatch.start").disabled).toBe(true);
     await act_(() => selected("actingBatch.acceptRow").click());
     expect(button("actingBatch.start").hasAttribute("data-person-only")).toBe(true);
+    expect(button("actingBatch.start").getAttribute("aria-describedby")).toContain("-batch");
     await act_(() => button("actingBatch.start").click());
     expect(actions.start).not.toHaveBeenCalled();
     await draw({...actions,revision:8});

@@ -83,6 +83,7 @@ it("reports different speech even with zero WER and permits listening without au
   await m.click("actingLine.align");
   expect(m.el.textContent).toContain("actingLine.differentLine");
   expect(m.button("styleEditor.preview")).toBeUndefined();
+  expect(m.button("actingLine.word").getAttribute("aria-describedby")).toContain("-anchors");
   await m.click("actingLine.word");
   expect(s.line.listen).toHaveBeenCalledWith("draft",0,4900,expect.anything());
   expect(m.el.querySelector("audio")?.hasAttribute("autoplay")).toBe(false);

@@ -1,3 +1,5 @@
+import { useActingHelp } from "../../lib/performance/actingHelp";
+import { ActingHelpNotes } from "./ActingHelp";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { byPerson, PERSON_ONLY } from "../../lib/person";
@@ -11,6 +13,7 @@ import { reviewButton } from "../speech/directorReviewUi";
 export default function SceneReview({ project, actions, onJump }: {
   project: SpeechProject; actions?: SceneActions; onJump: (block: string) => void;
 }) {
+  const help = useActingHelp("scene", "cue");
   const { t } = useTranslation();
   const [chapterId, setChapter] = useState(project.chapters[0]?.id ?? "");
   const [draftState, setDraft] = useState<{ value: ScenePlan; revision: number }>();
@@ -84,61 +87,62 @@ export default function SceneReview({ project, actions, onJump }: {
 
   if (!actions) return null;
   return <details className="space-y-2 rounded-md border border-[var(--color-border)] p-2">
-    <summary>{t("actingScenes.title")}</summary>
+    <summary {...help.control("scene")}>{t("actingScenes.title")}</summary>
+    <ActingHelpNotes help={help} visible="scene" />
     <fieldset disabled={busy || !actions} className="space-y-2">
-      <label>{t("actingScenes.chapter")} <select className={reviewButton} value={chapterId} onChange={e => { setChapter(e.target.value); update(); }}>
+      <label>{t("actingScenes.chapter")} <select {...help.control("scene")} className={reviewButton} value={chapterId} onChange={e => { setChapter(e.target.value); update(); }}>
         {project.chapters.map((c, i) => <option key={c.id} value={c.id}>{c.title || i + 1}</option>)}
       </select></label>
-      <button type="button" className={reviewButton} disabled={!lines.length || !profiles.length} onClick={newDraft}>{t("actingScenes.newScene")}</button>
-      {saved.map((s, i) => <button type="button" className={reviewButton} key={s.id} onClick={() => update(s)}>{i + 1}. {s.intent}</button>)}
+      <button {...help.control("scene")} type="button" className={reviewButton} disabled={!lines.length || !profiles.length} onClick={newDraft}>{t("actingScenes.newScene")}</button>
+      {saved.map((s, i) => <button {...help.control("scene")} type="button" className={reviewButton} key={s.id} onClick={() => update(s)}>{i + 1}. {s.intent}</button>)}
       {!profiles.length && <p>{t("actingScenes.noRoles")}</p>}
       {draft && <section className="grid gap-2">
-        <label>{t("actingScenes.first")} <select value={draft.firstBlock} onChange={e => update({ ...draft, firstBlock: e.target.value })}>{blockOptions()}</select></label>
-        <label>{t("actingScenes.last")} <select value={draft.lastBlock} onChange={e => update({ ...draft, lastBlock: e.target.value })}>{blockOptions()}</select></label>
-        <label>{t("styleEditor.intent")} <input className={reviewButton} value={draft.intent} onChange={e => update({ ...draft, intent: e.target.value })} /></label>
+        <label>{t("actingScenes.first")} <select {...help.control("scene")} value={draft.firstBlock} onChange={e => update({ ...draft, firstBlock: e.target.value })}>{blockOptions()}</select></label>
+        <label>{t("actingScenes.last")} <select {...help.control("scene")} value={draft.lastBlock} onChange={e => update({ ...draft, lastBlock: e.target.value })}>{blockOptions()}</select></label>
+        <label>{t("styleEditor.intent")} <input {...help.control("scene")} className={reviewButton} value={draft.intent} onChange={e => update({ ...draft, intent: e.target.value })} /></label>
         <div>{profiles.map(profile => <label key={profile.id} className="mr-2">
-          <input type="checkbox" checked={draft.participants.includes(profile.id)} onChange={e => update({
+          <input {...help.control("scene")} type="checkbox" checked={draft.participants.includes(profile.id)} onChange={e => update({
             ...draft, participants: e.target.checked ? [...draft.participants, profile.id] : draft.participants.filter(id => id !== profile.id),
           })} /> {profile.speaker}</label>)}</div>
         <div>{t("styleEditor.addressee")}: {profiles.filter(p => draft.participants.includes(p.id)).map(profile => <label key={profile.id} className="mr-2">
-          <input type="checkbox" checked={draft.addressees.includes(profile.id)} onChange={e => update({
+          <input {...help.control("scene")} type="checkbox" checked={draft.addressees.includes(profile.id)} onChange={e => update({
             ...draft, addressees: e.target.checked ? [...draft.addressees, profile.id] : draft.addressees.filter(id => id !== profile.id),
           })} /> {profile.speaker}</label>)}</div>
         <div className="flex flex-wrap gap-2">
-          <label>{t("actingScenes.cue")} <select value={cueBlock} onChange={e => { setCueBlock(e.target.value); setCueRole(""); setCueMood(""); }}>
+          <label>{t("actingScenes.cue")} <select {...help.control("cue")} value={cueBlock} onChange={e => { setCueBlock(e.target.value); setCueRole(""); setCueMood(""); }}>
             <option value="">—</option>{blockOptions()}
           </select></label>
-          <select aria-label={t("actingScenes.role")} value={cueRole} onChange={e => { setCueRole(e.target.value); setCueMood(""); }}>
+          <select {...help.control("cue")} aria-label={t("actingScenes.role")} value={cueRole} onChange={e => { setCueRole(e.target.value); setCueMood(""); }}>
             <option value="">—</option>
             {profiles.filter(p => draft.participants.includes(p.id) && lines.find(l => l.id === cueBlock)?.speaker === p.speaker)
               .map(p => <option key={p.id} value={p.id}>{p.speaker}</option>)}
           </select>
-          <select aria-label={t("styleEditor.mood")} value={cueMood} onChange={e => setCueMood(e.target.value)}>
+          <select {...help.control("cue")} aria-label={t("styleEditor.mood")} value={cueMood} onChange={e => setCueMood(e.target.value)}>
             <option value="">{t("actingScenes.reset")}</option>
             {Object.keys(profiles.find(p => p.id === cueRole)?.moods ?? {}).map(m => <option key={m} value={m}>{m}</option>)}
           </select>
-          <button type="button" className={reviewButton} disabled={!cueBlock || !cueRole || !draft.participants.includes(cueRole)} onClick={() => update({
+          <button {...help.control("scene")} type="button" className={reviewButton} disabled={!cueBlock || !cueRole || !draft.participants.includes(cueRole)} onClick={() => update({
             ...draft, changes: [...draft.changes.filter(c => c.blockId !== cueBlock || c.characterId !== cueRole),
               { blockId: cueBlock, characterId: cueRole, moodId: cueMood || undefined, reset: !cueMood, origin: "user" }],
           })}>{t("actingScenes.cue")}</button>
         </div>
-        {draft.changes.map((c,i) => <button type="button" className={reviewButton} key={i}
+        {draft.changes.map((c,i) => <button {...help.control("scene")} type="button" className={reviewButton} key={i}
           disabled={draft.transitionDetails?.some(detail => detail.blockId === c.blockId)}
           onClick={() => update({ ...draft, changes: draft.changes.filter((_,j) => i !== j) })}>
           {c.blockId} · {c.moodId || t("actingScenes.reset")} ×</button>)}
         {(!!draft.changes.length || saved.some(scene => scene.id === draft.id)) && <SceneTransitionEditor key={draft.id + "@" + actions.revision} scene={draft} lines={lines} profiles={profiles} onEdit={update}
           suggest={saved.some(scene => scene.id === draft.id) ? actions.suggest : undefined} />}
-        <label><input type="checkbox" checked={draft.reset} onChange={e => update({ ...draft, reset: e.target.checked })} /> {t("actingScenes.reset")}</label>
-        <button type="button" className={reviewButton} disabled={!draft.intent.trim() || !draft.participants.length} onClick={() => void previewDraft()}>{t("styleEditor.preview")}</button>
-        <button type="button" className={reviewButton} onClick={() => update()}>{t("common.cancel")}</button>
+        <label><input {...help.control("scene")} type="checkbox" checked={draft.reset} onChange={e => update({ ...draft, reset: e.target.checked })} /> {t("actingScenes.reset")}</label>
+        <button {...help.control("scene")} type="button" className={reviewButton} disabled={!draft.intent.trim() || !draft.participants.length} onClick={() => void previewDraft()}>{t("styleEditor.preview")}</button>
+        <button {...help.control("scene")} type="button" className={reviewButton} onClick={() => update()}>{t("common.cancel")}</button>
       </section>}
       {view && <section className="space-y-2">
         <p>{t("actingScenes.noRender")}</p>
         {wanted.map(id => <fieldset key={id} className="space-y-1 border rounded p-2">
           <legend>{view.rows.find(row => row.sceneId === id)?.intent}</legend>
-          <label><input type="checkbox" checked={selected.includes(id)} onChange={e => setSelected(e.target.checked ? [...selected, id] : selected.filter(x => x !== id))} /> {t("actingScenes.select")}</label>
+          <label><input {...help.control("scene")} type="checkbox" checked={selected.includes(id)} onChange={e => setSelected(e.target.checked ? [...selected, id] : selected.filter(x => x !== id))} /> {t("actingScenes.select")}</label>
           <ul>{view.rows.filter(row => row.sceneId === id).map(row => <li key={row.blockId}>
-            <button type="button" className="underline" onClick={() => onJump(row.blockId)}>{row.blockId}</button>
+            <button {...help.control("scene")} type="button" className="underline" onClick={() => onJump(row.blockId)}>{row.blockId}</button>
             {" · "}{profiles.find(p => p.id === row.characterId)?.speaker ?? row.characterId}
             {" · "}{row.state.fromStyle ?? "—"} → {row.state.style ?? "—"}
             {row.state.mood && ` · ${row.state.mood}`}
@@ -148,11 +152,11 @@ export default function SceneReview({ project, actions, onJump }: {
             {row.manual && ` · ${t("actingScenes.manual")}`}
           </li>)}</ul>
         </fieldset>)}
-        <button type="button" className={reviewButton} {...PERSON_ONLY} disabled={!selected.length} onClick={e => { if (byPerson(e)) void mutate(false); }}>
+        <button {...help.control("scene")} type="button" className={reviewButton} {...PERSON_ONLY} disabled={!selected.length} onClick={e => { if (byPerson(e)) void mutate(false); }}>
           {t("styleEditor.apply")}
         </button>
       </section>}
-      {undo && <button type="button" className={reviewButton} {...PERSON_ONLY} onClick={e => { if (byPerson(e)) void mutate(true); }}>{t("actingScenes.undo")}</button>}
+      {undo && <button {...help.control("scene")} type="button" className={reviewButton} {...PERSON_ONLY} onClick={e => { if (byPerson(e)) void mutate(true); }}>{t("actingScenes.undo")}</button>}
     </fieldset>
     {error && <p role="alert">{error}</p>}
   </details>;

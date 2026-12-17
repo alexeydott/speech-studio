@@ -123,6 +123,28 @@
     "audio": "Son de l’essai privé",
     "session": "Une prise de session peut être vérifiée et, si possible, écoutée en privé. Elle ne peut pas devenir une prise enregistrée."
   },
+  "actingHelp": {
+    "style": "Choisissez ou mesurez un style. L’aperçu ne modifie ni texte, ni voix, ni réglages.",
+    "source": "Vérifiez la source avant de délier. L’enregistrement du bloc peut revenir et n’est pas effacé.",
+    "storage": "Les paramètres n’incluent pas le son brut. La session est temporaire. Le projet exige une confirmation distincte.",
+    "recording": "Choisissez la langue, la conservation et confirmez l’accord. Le micro se lance seulement en appuyant sur Enregistrer.",
+    "trim": "Écoutez la plage avant de confirmer. Annulation et expiration enlèvent le clip temporaire, pas la prise d’origine.",
+    "scene": "Choisissez chapitre, plage et rôles. L’aperçu ne modifie rien ; enregistrer change le jeu, pas le son ni les validations. Annuler exige la bonne révision.",
+    "cue": "Une suggestion exige une scène enregistrée et une analyse locale. Copier ne remplit que le brouillon. Comptez les répliques du rôle.",
+    "batch": "Prévisualisez jusqu’à 32 blocs. Les blocs masqués, protégés ou non pris en charge ne démarrent pas. Autorisez séparément chaque ligne éligible, pour écoute seule.",
+    "resume": "L’arrêt empêche les générations suivantes et conserve les essais. Pour reprendre, revérifiez et sélectionnez à nouveau.",
+    "losses": "Lisez les limites. Les accepter ne vaut que pour ce plan, pas un remplacement ni une validation.",
+    "pair": "Choisissez à l’écoute avant la révélation. Égalité, deux mauvaises prises ou préférence neutre ne changent pas le livre.",
+    "first": "Sans prise de référence, vous pouvez activer l’essai sans le valider ni l’épingler.",
+    "history": "Enregistrer ne vaut pas validation. Seul un essai local éligible peut être comparé à nouveau, pas un import, un témoin neutre ou une ancienne comparaison.",
+    "approve": "Valider est une action distincte après une comparaison récente et un choix explicite. Conserver, égalité ou mesures ne valident rien.",
+    "evidence": "Les mesures après le choix sont en lecture seule : elles ne prouvent pas des conditions identiques et ne valident rien.",
+    "line": "Choisissez le profil et comparez original, texte choisi et texte préparé. La reconnaissance seule ne confirme ni langue, ni accent, ni ton, ni mots.",
+    "anchors": "Écoutez le passage avec son contexte. Les repères suivent le texte choisi ; les limites ambiguës doivent être revérifiées.",
+    "retain": "Enregistrer le son et la transcription est distinct et crée une révision. Rouvrez et revérifiez avant la synthèse.",
+    "privateAudio": "Le lecteur temporaire ne démarre pas seul, ne sauvegarde ni n’active de prise, ne compare au livre et ne valide rien.",
+    "conversion": "La conversion de voix est indisponible. Un essai de réplique ou de style ne la remplace pas."
+  },
   "actingScenes": {
     "suggest": "Suggérer une action de jeu",
     "noSuggestion": "Aucune suggestion étayée pour cette réplique.",

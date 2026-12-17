@@ -1,3 +1,5 @@
+import { useActingHelp } from "../../lib/performance/actingHelp";
+import { ActingHelpNotes } from "./ActingHelp";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { byPerson, PERSON_ONLY } from "../../lib/person";
@@ -47,6 +49,7 @@ export default function SampleCapture(props: Props) {
 }
 
 function Editor({ driver, reading, take, personOnly, onConfirmed, fixedSampleLang, allowProject }: Props) {
+  const help = useActingHelp("storage", "recording", "trim");
   const { t } = useTranslation();
   const [devices, setDevices] = useState<string[]>([]);
   const [device, setDevice] = useState("");
@@ -178,29 +181,30 @@ function Editor({ driver, reading, take, personOnly, onConfirmed, fixedSampleLan
   }
 
   return <section className="space-y-3 text-sm">
+    <ActingHelpNotes help={help} visible="storage" />
     <h3 className="font-semibold">{t(line ? "actingCapture.line" : "actingCapture.style")}</h3>
     <p>{t("actingCapture.limits")}</p>
     <fieldset className="grid gap-2" disabled={busy || !!mic || !!preview}>
-      <label>{t("actingCapture.language")} <input readOnly={!!fixedSampleLang} maxLength={63} value={sampleLang} onChange={(e) => setSampleLang(e.target.value)} /></label>
-      <label>{t("actingCapture.storage")} <select value={storage} onChange={(e) => { setStorage(e.target.value as Storage); setConsent(false); }}>
+      <label>{t("actingCapture.language")} <input {...help.control("recording")} readOnly={!!fixedSampleLang} maxLength={63} value={sampleLang} onChange={(e) => setSampleLang(e.target.value)} /></label>
+      <label>{t("actingCapture.storage")} <select {...help.control("storage")} value={storage} onChange={(e) => { setStorage(e.target.value as Storage); setConsent(false); }}>
         {!line && <option value="parameters">{t("actingCapture.parameters")}</option>}
         <option value="session">{t("actingCapture.session")}</option>
         {allowProject !== false && <option value="project">{t("actingCapture.project")}</option>}
       </select></label>
-      <label><input type="checkbox" {...(personOnly ? PERSON_ONLY : {})} checked={consent} onChange={e => { if (!personOnly || byPerson(e)) setConsent(e.target.checked); }} /> {t("actingCapture.consent")}</label>
-      <label>{t("voices.device")} <select value={device} onChange={(e) => setDevice(e.target.value)}>
+      <label><input {...help.control("storage")} type="checkbox" {...(personOnly ? PERSON_ONLY : {})} checked={consent} onChange={e => { if (!personOnly || byPerson(e)) setConsent(e.target.checked); }} /> {t("actingCapture.consent")}</label>
+      <label>{t("voices.device")} <select {...help.control("recording")} value={device} onChange={(e) => setDevice(e.target.value)}>
         {devices.length === 0 && <option value="">{t("voices.noDevices")}</option>}
         {devices.map((name) => <option key={name} value={name}>{name}</option>)}
       </select></label>
-      <button type="button" {...PERSON_ONLY} disabled={!allowed || !device}
+      <button {...help.control("recording")} type="button" {...PERSON_ONLY} disabled={!allowed || !device}
         onClick={(e) => { if (byPerson(e)) void run("mic"); }}>{t("voices.recordStart")}</button>
-      <label>{t("actingCapture.upload")} <input type="file" accept=".wav,audio/wav" disabled={!allowed}
+      <label>{t("actingCapture.upload")} <input {...help.control("recording")} type="file" accept=".wav,audio/wav" disabled={!allowed}
         onChange={(e) => { const file = e.target.files?.[0]; if (file) void run(file); e.target.value = ""; }} /></label>
-      {take && <button type="button" disabled={!allowed} onClick={() => void run(take)}>{t("actingCapture.take")}</button>}
+      {take && <button {...help.control("recording")} type="button" disabled={!allowed} onClick={() => void run(take)}>{t("actingCapture.take")}</button>}
     </fieldset>
     {mic && <div>
       <meter aria-label={t("voices.level")} value={level} min={0} max={1} />
-      <button type="button" disabled={busy} onClick={() => void run("stop")}>{t("voices.recordStop")}</button>
+      <button {...help.control("recording")} type="button" disabled={busy} onClick={() => void run("stop")}>{t("voices.recordStop")}</button>
     </div>}
     {preview && <fieldset disabled={saving} className="grid gap-2">
       <div aria-hidden className="flex h-14 items-center gap-px">
@@ -208,22 +212,22 @@ function Editor({ driver, reading, take, personOnly, onConfirmed, fixedSampleLan
           style={{ height: Math.max(1, peak * 100) + "%", opacity: i * preview.audio.to / preview.peaks.length < trim[0] || i * preview.audio.to / preview.peaks.length >= trim[1] ? 0.2 : 1 }} />)}
       </div>
       {preview.quality.map((q) => <p key={q}>{t(`actingCapture.${q}` as const)}</p>)}
-      <audio ref={audio} controls src={url} onTimeUpdate={(e) => {
+      <audio {...help.control("trim")} ref={audio} controls src={url} onTimeUpdate={(e) => {
         if (e.currentTarget.currentTime * preview.audio.sampleRate >= trim[1]) e.currentTarget.pause();
       }} />
-      <label>{t("actingCapture.from")} <input type="range" min={0} max={trim[1] - 1} value={trim[0]}
+      <label>{t("actingCapture.from")} <input {...help.control("trim")} type="range" min={0} max={trim[1] - 1} value={trim[0]}
         onChange={(e) => setTrim([e.target.valueAsNumber, trim[1]])} /></label>
-      <label>{t("actingCapture.to")} <input type="range" min={trim[0] + 1} max={preview.audio.to} value={trim[1]}
+      <label>{t("actingCapture.to")} <input {...help.control("trim")} type="range" min={trim[0] + 1} max={preview.audio.to} value={trim[1]}
         onChange={(e) => setTrim([trim[0], e.target.valueAsNumber])} /></label>
-      <button type="button" onClick={() => {
+      <button {...help.control("trim")} type="button" onClick={() => {
         if (audio.current) {
           audio.current.currentTime = trim[0] / preview.audio.sampleRate;
           void audio.current.play().catch((e: unknown) => setError(errorText(e)));
         }
       }}>{t("actingCapture.listen")}</button>
-      <button type="button" disabled={preview.quality.includes("silence")} {...(personOnly ? PERSON_ONLY : {})} onClick={e => { if (!personOnly || byPerson(e)) void commitSample(); }}>{t("actingCapture.confirm")}</button>
+      <button {...help.control("trim")} type="button" disabled={preview.quality.includes("silence")} {...(personOnly ? PERSON_ONLY : {})} onClick={e => { if (!personOnly || byPerson(e)) void commitSample(); }}>{t("actingCapture.confirm")}</button>
     </fieldset>}
-    {(preview || busy || mic) && <button type="button" disabled={saving} onClick={discard}>{t("actingCapture.discard")}</button>}
+    {(preview || busy || mic) && <button {...help.control("trim")} type="button" disabled={saving} onClick={discard}>{t("actingCapture.discard")}</button>}
     {error && <p role="alert">{error}</p>}
   </section>;
 }

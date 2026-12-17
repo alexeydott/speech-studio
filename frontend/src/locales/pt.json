@@ -123,6 +123,28 @@
     "audio": "Áudio do teste privado",
     "session": "A gravação de sessão pode ser verificada e, se houver suporte, ouvida em privado. Não pode virar uma tomada salva."
   },
+  "actingHelp": {
+    "style": "Escolha ou meça um estilo. A prévia não salva ajustes nem muda palavras ou voz.",
+    "source": "Confira a origem antes de desvincular. A gravação do bloco pode voltar e não é apagada.",
+    "storage": "Os parâmetros não guardam o áudio bruto. A sessão é temporária. Gravar no projeto exige confirmação separada.",
+    "recording": "Escolha o idioma, a guarda e confirme a permissão. O microfone só liga ao pressionar Gravar.",
+    "trim": "Ouça o recorte antes de confirmar. Cancelar ou expirar descarta o trecho temporário, não a tomada original.",
+    "scene": "Escolha capítulo, intervalo e papéis. A prévia não salva; gravar cenas altera a direção, não áudio ou aprovações. Desfazer exige a revisão certa.",
+    "cue": "Uma sugestão exige cena salva e análise local. Copiar só preenche o rascunho. Conte as falas do próprio papel.",
+    "batch": "Confira até 32 blocos. Ocultos, protegidos ou não suportados não iniciam. Autorize linhas elegíveis separadamente, só para escuta.",
+    "resume": "Parar impede novas gerações e mantém os testes salvos. Para retomar, confira e selecione novamente.",
+    "losses": "Leia os limites. Aceitar só autoriza este plano, não alternativas nem aprovação do resultado.",
+    "pair": "Escolha pela escuta antes de revelar. Empate, duas tomadas ruins ou preferência neutra não mudam o livro.",
+    "first": "Sem tomada de referência, o teste pode virar ativo sem aprovação ou fixação.",
+    "history": "Salvar não significa aprovar. Só histórico local elegível permite nova comparação, não importações, neutros ou provas antigas.",
+    "approve": "Aprovar é separado e exige comparação atual e preferência explícita. Manter, empatar ou medir não aprova.",
+    "evidence": "As medições após a escolha são só leitura: não provam condições iguais nem aprovam tomadas.",
+    "line": "Escolha o perfil e compare original, selecionado e preparado. O reconhecimento sozinho não confirma idioma, acento, tom ou palavras.",
+    "anchors": "Ouça o trecho com contexto. Pausa e ênfase referem-se ao texto escolhido; limites ambíguos exigem nova revisão.",
+    "retain": "Salvar áudio e transcrição é separado e cria uma revisão. Reabra e confira antes da síntese.",
+    "privateAudio": "O reprodutor temporário não inicia sozinho nem salva, ativa, compara com o livro ou aprova uma tomada.",
+    "conversion": "A conversão de voz está indisponível. Um teste de fala ou estilo não a substitui."
+  },
   "actingScenes": {
     "suggest": "Sugerir uma ação interpretativa",
     "noSuggestion": "Não há sugestão fundamentada para esta fala.",

@@ -11,6 +11,8 @@ import { useActing, type AuditionPair } from "../../lib/performance/editor";
 import { ActingSource } from "../performance/StyleEditor";
 import { byPerson, PERSON_ONLY } from "../../lib/person";
 import ControlPair from "../performance/ControlPair";
+import { useActingHelp } from "../../lib/performance/actingHelp";
+import { ActingHelpNotes } from "../performance/ActingHelp";
 import TakeEvidence from "../performance/TakeEvidence";
 import DirectorPronunciation from "./DirectorPronunciation";
 import { reviewButton } from "./directorReviewUi";
@@ -42,6 +44,7 @@ export default function DirectorCompare(props: CompareProps) {
 
 function Compare({ controlPair, audition, pid, block, previous, voices, language, engine, baselineChapter, flush, onClose, onAccepted, onRefresh }: CompareProps) {
   const { t, i18n } = useTranslation();
+  const help = useActingHelp("history","first","pair","approve","source");
   const acting = useActing(pid, block.id);
   const caps = useEngines()?.find(item => item.id === engine);
   const references = caps?.clone === "none" ? [] : voices.filter(item => item.card.kind !== "preset" &&
@@ -226,17 +229,18 @@ function Compare({ controlPair, audition, pid, block, previous, voices, language
         <div className="min-w-0 flex-1"><h2 id="director-compare-title" className="font-semibold">{t("directorReview.compareTitle")}</h2><p className="text-xs text-[var(--color-muted)] truncate">{block.speaker} · {block.text}</p></div>
         <button title={t("a11y.close")} className={reviewButton} onClick={onClose} disabled={busy}>{t("a11y.close")}</button>
       </header>
+      {acting && <ActingHelpNotes help={help} visible={first ? "first" : pair?.reattestCompare ? "history" : "approve"} />}
       {acting && !blind && <ActingSource source={acting.source} previous={acting.previous} masked={!!block.match_previous && !!block.own_ref?.file} reason={acting.unavailable} />}
       {previous && !blind && !baselineChapter && <section className="space-y-1 rounded border border-[var(--color-border)] p-2 text-xs">
         <p className="truncate" title={previous.text}>{previous.text}</p>
-        <button title={t("directorReview.matchHint")} className={reviewButton} disabled={busy || !block.text.trim() || !!acting?.unavailable} onClick={() => void createCandidate(true)}>{t("directorReview.matchPrevious")}</button>
+        <button title={t("directorReview.matchHint")} {...(acting ? help.control("source") : {})} className={reviewButton} disabled={busy || !block.text.trim() || !!acting?.unavailable} onClick={() => void createCandidate(true)}>{t("directorReview.matchPrevious")}</button>
         <p className="text-[var(--color-muted)]">{t("directorReview.matchHint")}</p>
       </section>}
       {first && firstTake && <section className="space-y-2">
         <p>{t("directorReview.candidate")} #{firstTake.n}</p>
         <audio controls preload="none" src={speechApi.takeUrl(pid, firstTake.file)} />
         {first.reason && <p role="status">{first.reason}</p>}
-        <button type="button" disabled={busy || !first.use || !!first.reason} className={reviewButton} {...(acting?.personOnly ? PERSON_ONLY : {})} onClick={e => { if (!acting?.personOnly || byPerson(e)) void activateFirst(); }}>{t("styleEditor.useFirst")}</button>
+        <button type="button" {...help.control("first")} disabled={busy || !first.use || !!first.reason} className={reviewButton} {...(acting?.personOnly ? PERSON_ONLY : {})} onClick={e => { if (!acting?.personOnly || byPerson(e)) void activateFirst(); }}>{t("styleEditor.useFirst")}</button>
       </section>}
       {!block.approved_take && <p role="status" className="text-xs text-[var(--color-muted)]">{t(hasReference ? "directorReview.currentReference" : "directorReview.noApprovedTake")}</p>}
       {!blind && <div className="flex flex-wrap items-center gap-2">
@@ -251,7 +255,7 @@ function Compare({ controlPair, audition, pid, block, previous, voices, language
         <button title={t("hint.directorNewTake")} className={reviewButton} onClick={() => void createCandidate()}
           disabled={busy || !block.text.trim() || !hasReference || (!!voice && !references.some(item => item.name === voice))}>{t("directorReview.newCandidate")}</button>
         {savedCandidates.length > 0 && <label className="text-xs">{t("speech.takes")}
-          <select title={t("hint.directorCompareTakes")} className={`${reviewButton} ml-1`} value={candidate ?? ""} onChange={(e) => { const n = e.target.value ? Number(e.target.value) : null; setQcError(""); setCandidate(n); if (n != null && acting?.pairs?.has(n)) setMode("neighbors"); resetComparison(); }} disabled={busy || !hasReference}>
+          <select {...(acting ? help.control("history") : {})} title={t("hint.directorCompareTakes")} className={`${reviewButton} ml-1`} value={candidate ?? ""} onChange={(e) => { const n = e.target.value ? Number(e.target.value) : null; setQcError(""); setCandidate(n); if (n != null && acting?.pairs?.has(n)) setMode("neighbors"); resetComparison(); }} disabled={busy || !hasReference}>
             <option value="">—</option>{savedCandidates.map((take) => <option key={take.n} value={take.n}>#{take.n} · {number(take.duration)}{t("settings.sec")}</option>)}
           </select>
         </label>}
@@ -261,8 +265,8 @@ function Compare({ controlPair, audition, pid, block, previous, voices, language
           </select>
         </label>}
         {candidate != null && (hasReference || baselineChapter) && (!pair?.reattestCompare || baselineChapter
-          ? <button title={t("hint.directorCompareTakes")} className={reviewButton} onClick={() => void compare()} disabled={busy}>{t("directorReview.compareCandidates")}</button>
-          : <button type="button" {...PERSON_ONLY} className={reviewButton} disabled={busy}
+          ? <button title={t("hint.directorCompareTakes")} {...(acting ? help.control("approve") : {})} className={reviewButton} onClick={() => void compare()} disabled={busy}>{t("directorReview.compareCandidates")}</button>
+          : <button type="button" {...help.control("history")} {...PERSON_ONLY} className={reviewButton} disabled={busy}
             onClick={e => { if (byPerson(e)) void compareRestored(); }}>{t("actingReattest.compare")}</button>)}
         {restoring && <button type="button" className={reviewButton} onClick={() => {
           acceptRequest.current?.abort(); acceptRequest.current = null; resetComparison(); setBusy(false); setRestoring(false);
@@ -315,16 +319,16 @@ function Compare({ controlPair, audition, pid, block, previous, voices, language
           <TakeEvidence key={comparison.comparison} comparison={comparison} inspect={pair.evidence} />}
         <div className="flex flex-wrap items-center gap-2">
           {blind && <>
-            {sides.map((side,index) => <button key={index} className={reviewButton} onClick={() => {
+            {sides.map((side,index) => <button key={index} {...help.control("pair")} className={reviewButton} onClick={() => {
               setPreferred(side.take); setRevealed(true); audio.current?.pause(); setPlaying(null);
             }}>{t("styleEditor.prefer", { side: t(index === 0 ? "directorReview.sideA" : "directorReview.sideB") })}</button>)}
-            <button className={reviewButton} onClick={() => { setRevealed(true); audio.current?.pause(); setPlaying(null); }}>{t("directorReview.equivalent")}</button>
-            <button className={reviewButton} onClick={() => { setRevealed(true); audio.current?.pause(); setPlaying(null); }}>{t("styleEditor.bothBad")}</button>
+            <button {...(acting ? help.control("pair") : {})} className={reviewButton} onClick={() => { setRevealed(true); audio.current?.pause(); setPlaying(null); }}>{t("directorReview.equivalent")}</button>
+            <button {...(acting ? help.control("pair") : {})} className={reviewButton} onClick={() => { setRevealed(true); audio.current?.pause(); setPlaying(null); }}>{t("styleEditor.bothBad")}</button>
           </>}
           {!blind && (!revealed ? <button title={t("hint.directorReveal")} className={reviewButton} onClick={() => { setRevealed(true); audio.current?.pause(); setPlaying(null); }}>{t("directorReview.reveal")}</button> : <>
-            <button title={t("hint.directorKeep")} className={reviewButton} onClick={() => { audio.current?.pause(); setPlaying(null); onClose(); }}>{t(comparison.approved_take ? "directorReview.keepApproved" : "directorReview.keepCurrent")}</button>
+            <button title={t("hint.directorKeep")} {...(acting ? help.control("pair") : {})} className={reviewButton} onClick={() => { audio.current?.pause(); setPlaying(null); onClose(); }}>{t(comparison.approved_take ? "directorReview.keepApproved" : "directorReview.keepCurrent")}</button>
             <button title={t("hint.directorTie")} className={reviewButton} onClick={() => { audio.current?.pause(); setPlaying(null); onClose(); }}>{t("directorReview.equivalent")}</button>
-            <button title={t("hint.directorAcceptTake")} className={`${reviewButton} border-[var(--color-accent)]`} {...(needsPlan && (acting?.personOnly || pair?.reattestCompare) ? PERSON_ONLY : {})} onClick={e => { if (!needsPlan || (!pair?.reattestCompare && !acting?.personOnly) || byPerson(e)) void accept(); }} disabled={busy || !allowAccept}>{t("directorReview.acceptCandidate")}</button>
+            <button title={t("hint.directorAcceptTake")} {...(acting ? help.control("approve") : {})} className={`${reviewButton} border-[var(--color-accent)]`} {...(needsPlan && (acting?.personOnly || pair?.reattestCompare) ? PERSON_ONLY : {})} onClick={e => { if (!needsPlan || (!pair?.reattestCompare && !acting?.personOnly) || byPerson(e)) void accept(); }} disabled={busy || !allowAccept}>{t("directorReview.acceptCandidate")}</button>
           </>)}
         </div>
       </>}

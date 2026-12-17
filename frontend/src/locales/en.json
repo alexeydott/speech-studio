@@ -123,6 +123,28 @@
     "audio": "Private audition audio",
     "session": "A session recording can be checked and, when supported, auditioned privately. It cannot become a saved take."
   },
+  "actingHelp": {
+    "style": "Choose or measure a way of speaking. A preview does not save settings, replace words, or change the voice.",
+    "source": "Preview the source before changing a link. Unlinking can restore the block recording; it does not delete it.",
+    "storage": "Parameters exclude the raw recording. Session audio is temporary. Project storage needs a separate confirmed save or assignment.",
+    "recording": "Choose a language and retention policy, then confirm permission. The microphone starts only when you press Record; import and kept takes do not start it.",
+    "trim": "Listen to the marked range before confirming. Cancel or expiry discards the temporary clip, not the source take.",
+    "scene": "Select the chapter, range and roles. Preview is read-only; saving selected scenes changes directions, not recordings or approvals. Undo needs the matching revision.",
+    "cue": "A suggestion needs a saved scene and local analysis. Copying it edits draft fields only. Count the chosen role’s own lines, not the whole scene.",
+    "batch": "Preview up to 32 selected blocks. Hidden, protected or unsupported blocks cannot start. Check eligible rows individually; their audio is for listening, not approval.",
+    "resume": "Stopping prevents later generations and keeps saved previews. Resuming requires a fresh preview and selection; old permission is not reused.",
+    "losses": "Read the listed limits. Acknowledging them permits only this plan, not a fallback or approval of the result.",
+    "pair": "Choose by listening before the identities are revealed. A tie, two bad takes or a neutral preference leaves the book unchanged.",
+    "first": "With no reference take, this can make the candidate active without approving or pinning it.",
+    "history": "A saved trial is not approval. Only eligible local history can start a fresh comparison; old comparisons, imported and neutral takes do not qualify.",
+    "approve": "Approval is a separate action after a fresh neighbors comparison and an explicit preference. Keep, tie and evidence do not approve.",
+    "evidence": "Read-only measurements after your choice do not establish equivalent controls or approve a take.",
+    "line": "Choose a reading profile explicitly. Compare original, selected and prepared text. Recognition alone cannot confirm language, stress, tone or spoken words.",
+    "anchors": "Review the marked audio with its context. Pause and focus anchors refer to the selected text; ambiguous boundaries require another check, never a forced match.",
+    "retain": "Saving project audio and transcript is separate from capture and creates a new revision. Reopen it for a fresh review before synthesis.",
+    "privateAudio": "This temporary player never starts automatically. It does not save, keep, compare against the book, or approve a take.",
+    "conversion": "Voice conversion is unavailable. A line or style trial is a different operation and never substitutes for conversion."
+  },
   "actingScenes": {
     "suggest": "Suggest an acting action",
     "noSuggestion": "No supported suggestion for this line.",

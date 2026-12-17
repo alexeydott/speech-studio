@@ -123,6 +123,28 @@
     "audio": "Audio de la prueba privada",
     "session": "La grabación de sesión se puede revisar y, si es compatible, escuchar en privado. No puede guardarse como toma."
   },
+  "actingHelp": {
+    "style": "Elige o mide un estilo. La vista previa no guarda cambios, ni cambia palabras o voz.",
+    "source": "Comprueba el origen antes de desvincular. La grabación del bloque puede volver y no se borra.",
+    "storage": "Los parámetros no guardan el audio original. La sesión es temporal. Guardar en el proyecto requiere otra confirmación.",
+    "recording": "Elige idioma y conservación y confirma el permiso. El micrófono solo se inicia al pulsar Grabar.",
+    "trim": "Escucha el recorte antes de confirmar. Cancelar o caducar lo elimina sin borrar la toma original.",
+    "scene": "Elige capítulo, rango y personajes. La vista previa no escribe; guardar escenas no modifica audio ni aprobaciones. Deshacer exige la revisión correspondiente.",
+    "cue": "Una sugerencia necesita una escena guardada y análisis local. Copiar solo rellena el borrador. Cuenta las intervenciones del personaje.",
+    "batch": "Previsualiza hasta 32 bloques. Los ocultos, protegidos o no compatibles no se inician. Autoriza las filas elegibles por separado, solo para escuchar.",
+    "resume": "Detener cancela las generaciones siguientes y conserva lo guardado. Para continuar, vuelve a revisar y seleccionar.",
+    "losses": "Lee los límites. Aceptarlos solo permite este plan, no alternativas ni la aprobación del resultado.",
+    "pair": "Elige de oído antes de revelar las tomas. Un empate, dos malas tomas o preferir la neutra no cambia el libro.",
+    "first": "Sin una toma de referencia, puedes activar la candidata sin aprobarla ni fijarla.",
+    "history": "Guardar no significa aprobar. Solo el historial local elegible admite una comparación nueva; no sirven los controles neutros, importaciones ni comparaciones antiguas.",
+    "approve": "Aprobar es una acción separada tras una comparación vigente y una preferencia explícita. Conservar, empatar o medir no aprueba.",
+    "evidence": "Las mediciones posteriores son de solo lectura: no prueban controles iguales ni aprueban tomas.",
+    "line": "Elige el perfil y compara texto original, seleccionado y preparado. El reconocimiento no confirma por sí solo idioma, acento, tono o palabras.",
+    "anchors": "Escucha el fragmento con contexto. Pausa y énfasis se asocian al texto elegido; los límites dudosos requieren otra revisión.",
+    "retain": "Guardar el audio y la transcripción es aparte y crea otra revisión. Reabre y verifica antes de sintetizar.",
+    "privateAudio": "El reproductor temporal no arranca solo ni guarda, activa, compara con el libro o aprueba una toma.",
+    "conversion": "La conversión de voz no está disponible. Una prueba de réplica o estilo no la sustituye."
+  },
   "actingScenes": {
     "suggest": "Sugerir una acción interpretativa",
     "noSuggestion": "No hay sugerencia válida para esta réplica.",

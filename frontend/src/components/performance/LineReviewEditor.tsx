@@ -1,3 +1,5 @@
+import { useActingHelp } from "../../lib/performance/actingHelp";
+import { ActingHelpNotes } from "./ActingHelp";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { Block } from "../../lib/speech";
@@ -17,10 +19,12 @@ const profiles: LineProfile[] = ["ru@1","zh@1"];
 const inputStyle = "rounded border border-[var(--color-border)] p-1 bg-[var(--color-surface)]";
 
 export default function LineReviewEditor({ pid, block, scope, onCompare }: Props) {
+  const help = useActingHelp("line");
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   return <section className="space-y-2 rounded border border-[var(--color-border)] p-2">
-    <button type="button" className={reviewButton} aria-expanded={open} onClick={() => setOpen(!open)}>{t("actingLine.title")}</button>
+    <ActingHelpNotes help={help} visible={open ? undefined : "line"} />
+    <button {...help.control("line")} type="button" className={reviewButton} aria-expanded={open} onClick={() => setOpen(!open)}>{t("actingLine.title")}</button>
     {open && <>
       <VoiceConversionUnavailable />
       <LineSetup key={scope.key} pid={pid} block={block} scope={scope} onCompare={onCompare} />
@@ -29,6 +33,7 @@ export default function LineReviewEditor({ pid, block, scope, onCompare }: Props
 }
 
 function LineSetup({ pid, block, scope, onCompare }: Props) {
+  const help = useActingHelp("line");
   const { t } = useTranslation();
   const [profile, setProfile] = useState<LineProfile | "">("");
   const [opened, setOpened] = useState<LineScope>();
@@ -50,16 +55,18 @@ function LineSetup({ pid, block, scope, onCompare }: Props) {
   const line = opened ?? scope.line;
   if (line) return <LineWorkspace pid={pid} block={block} scope={{ ...scope,line }} onCompare={onCompare} />;
   return <section className="grid gap-2">
-    <label>{t("actingLine.profile")} <select value={profile} disabled={busy} onChange={e => setProfile(e.target.value as typeof profile)}>
+    <ActingHelpNotes help={help} visible="line" />
+    <label>{t("actingLine.profile")} <select {...help.control("line")} value={profile} disabled={busy} onChange={e => setProfile(e.target.value as typeof profile)}>
       <option value="">—</option>{profiles.map(profile => <option key={profile} value={profile}>{profile}</option>)}
     </select></label>
-    <button type="button" className={reviewButton} disabled={!profile || busy} onClick={() => void load()}>{t("actingLine.openReading")}</button>
+    <button {...help.control("line")} type="button" className={reviewButton} disabled={!profile || busy} onClick={() => void load()}>{t("actingLine.openReading")}</button>
     {error && <p role="alert">{error}</p>}
   </section>;
 }
 
 function LineWorkspace({ pid, block, scope, onCompare }: Props & {scope: ActingScope & {line: LineScope}}) {
   const line = scope.line;
+  const help = useActingHelp("line", "anchors", "retain", "losses");
   const { t } = useTranslation();
   const [capture, setCapture] = useState(false);
   const [ready, setReady] = useState(!!line.live?.retained);
@@ -183,24 +190,25 @@ function LineWorkspace({ pid, block, scope, onCompare }: Props & {scope: ActingS
   const controls = (content: ReactNode) => <fieldset className="grid gap-2" disabled={busy || capture}>{content}</fieldset>;
   const trusted = scope.personOnly ? PERSON_ONLY : {};
   return <div className="space-y-2 text-xs">
+    <ActingHelpNotes help={help} visible="line" />
     <p>{t("actingLine.noReplacement")}</p>
     <div className="grid gap-2">
-      <label>{t("actingLine.original")}<textarea readOnly rows={2} className={inputStyle + " w-full"} value={line.reading.original} /></label>
-      <label>{t("actingLine.selected")}<textarea readOnly rows={2} className={inputStyle + " w-full"} ref={selectedText} value={line.reading.selected} /></label>
-      <label>{t("actingLine.prepared")}<textarea readOnly rows={2} className={inputStyle + " w-full"} value={line.reading.prepared} /></label>
+      <label>{t("actingLine.original")}<textarea {...help.control("line")} readOnly rows={2} className={inputStyle + " w-full"} value={line.reading.original} /></label>
+      <label>{t("actingLine.selected")}<textarea {...help.control("line")} readOnly rows={2} className={inputStyle + " w-full"} ref={selectedText} value={line.reading.selected} /></label>
+      <label>{t("actingLine.prepared")}<textarea {...help.control("line")} readOnly rows={2} className={inputStyle + " w-full"} value={line.reading.prepared} /></label>
     </div>
     <p>{t("styleEditor.languages")}: {line.reading.languages.sourceLang.effective} → {line.reading.languages.textLang.effective} → {line.reading.languages.speechLang.effective}</p>
     {line.reading.languages.segments.map(segment => <p key={segment.from}>{segment.expected}: {segment.speechLang.effective}</p>)}
-    {!line.live?.retained && <button type="button" className={reviewButton} disabled={busy} onClick={() => {
+    {!line.live?.retained && <button {...help.control("line")} type="button" className={reviewButton} disabled={busy} onClick={() => {
       invalidate(); setProjectConsent(false); setSessionRecording(false); setReady(false); setReview(undefined); setCapture(!capture);
     }}>{capture ? t("common.cancel") : t("actingCapture.line")}</button>}
     {capture && <SampleCapture driver={line.capture} scopeKey={scope.key + ":line"} personOnly={scope.personOnly} reading={line.reading.reading}
       fixedSampleLang={line.live?.sampleLang} allowProject={line.live?.canRetain}
       take={block.active ? { block: block.id, take: block.active } : undefined} onConfirmed={storage => { setCapture(false); setReady(true); setProjectConsent(storage === "project"); setSessionRecording(storage === "session"); }} />}
     {controls(<>
-      {ready && !review && <button type="button" className={reviewButton} onClick={() => void run(analyze)}>{t("actingLine.align")}</button>}
+      {ready && !review && <button {...help.control("line")} type="button" className={reviewButton} onClick={() => void run(analyze)}>{t("actingLine.align")}</button>}
       {review && <>
-        <label>{t(line.live && !canCorrectTranscript ? "actingLine.asrTranscript" : "actingLine.transcript")}<textarea readOnly={!!line.live && !canCorrectTranscript} value={transcript} rows={2} className={inputStyle + " w-full"}
+        <label>{t(line.live && !canCorrectTranscript ? "actingLine.asrTranscript" : "actingLine.transcript")}<textarea {...help.control("line")} readOnly={!!line.live && !canCorrectTranscript} value={transcript} rows={2} className={inputStyle + " w-full"}
           onChange={e => { setTranscript(e.target.value); invalidate(); }} /></label>
         {canCorrectTranscript && <p>{t("actingLine.lexicalCorrection")}</p>}
         <ul className="space-y-1">{review.timings.map(unit => {
@@ -212,43 +220,43 @@ function LineWorkspace({ pid, block, scope, onCompare }: Props & {scope: ActingS
           return <li key={unit.id} className="grid gap-1 border rounded p-2">
             <p>{unit.expected.expected} · {t(`actingLine.${unit.status}`)}</p>
             <div className="flex flex-wrap gap-2">
-              <label>{t("actingCapture.from")} <input type="number" readOnly={!!line.live} className={inputStyle} value={Number.isNaN(timing.from) ? "" : timing.from}
+              <label>{t("actingCapture.from")} <input {...help.control("anchors")} type="number" readOnly={!!line.live} className={inputStyle} value={Number.isNaN(timing.from) ? "" : timing.from}
                 onChange={e => adjust("from",e.target.valueAsNumber)} /></label>
-              <label>{t("actingCapture.to")} <input type="number" readOnly={!!line.live} className={inputStyle} value={Number.isNaN(timing.to) ? "" : timing.to}
+              <label>{t("actingCapture.to")} <input {...help.control("anchors")} type="number" readOnly={!!line.live} className={inputStyle} value={Number.isNaN(timing.to) ? "" : timing.to}
                 onChange={e => adjust("to",e.target.valueAsNumber)} /></label>
-              <button type="button" className={reviewButton} disabled={dirty || !verifyAudioRange(review.audio,timing.from,timing.to)} onClick={() =>
+              <button {...help.control("anchors")} type="button" className={reviewButton} disabled={dirty || !verifyAudioRange(review.audio,timing.from,timing.to)} onClick={() =>
                 void run(signal => listen(Math.max(review.audio.from,timing.from - Math.floor(review.audio.sampleRate / 4)),
                   Math.min(review.audio.to,timing.to + Math.floor(review.audio.sampleRate / 4)),signal))}>{t("actingLine.word")}</button>
             </div>
           </li>;
         })}</ul>
-        {url && <audio key={url} ref={playerRef} controls preload="none" src={url} />}
+        {url && <audio {...help.control("line")} key={url} ref={playerRef} controls preload="none" src={url} />}
         <div className="flex flex-wrap gap-2">
-          <label>{t("actingLine.anchorFrame")} <input className={inputStyle} type="number" min={review.audio.from} max={review.audio.to} value={Number.isNaN(frame) ? "" : frame}
+          <label>{t("actingLine.anchorFrame")} <input {...help.control("anchors")} className={inputStyle} type="number" min={review.audio.from} max={review.audio.to} value={Number.isNaN(frame) ? "" : frame}
             onChange={e => setFrame(e.target.valueAsNumber)} /></label>
-          <button type="button" className={reviewButton} onClick={() => addAnchor("focus")}>{t("styleEditor.focus")}</button>
-          <button type="button" className={reviewButton} onClick={() => addAnchor("pause")}>{t("styleEditor.after")}</button>
+          <button {...help.control("anchors")} type="button" className={reviewButton} onClick={() => addAnchor("focus")}>{t("styleEditor.focus")}</button>
+          <button {...help.control("anchors")} type="button" className={reviewButton} onClick={() => addAnchor("pause")}>{t("styleEditor.after")}</button>
         </div>
-        {anchors.map((a,i) => <button type="button" key={i} className={reviewButton} onClick={() => {
+        {anchors.map((a,i) => <button {...help.control("anchors")} type="button" key={i} className={reviewButton} onClick={() => {
           invalidate(); setAnchors(anchors.filter((_,j) => j !== i));
         }}>{a.selection.expected} · {t(a.kind === "focus" ? "styleEditor.focus" : "styleEditor.pause")} {a.audioFrame} ×</button>)}
         {review.issues.map((reason,i) => <p key={i} role="status">{t(`actingLine.${reason}`)}</p>)}
         {review.wer !== undefined && <p>{t("actingLine.wer", { percent: Math.round(review.wer * 100) })}</p>}
         {review.cer !== undefined && <p>{t("actingLine.cer", { percent: Math.round(review.cer * 100) })}</p>}
-        <button type="button" className={reviewButton} disabled={!dirty || !transcript.trim()} {...trusted}
+        <button {...help.control("line")} type="button" className={reviewButton} disabled={!dirty || !transcript.trim()} {...trusted}
           onClick={e => { if (!scope.personOnly || byPerson(e)) void run(recheck); }}>{t(correction ? "actingLine.correctAndClear" : "actingLine.recheck")}</button>
         {!dirty && canPlanLine(review) && (!line.live || line.live.retained || (line.retain && projectConsent) || (line.privateAudition && sessionRecording)) && <>
-          <label><input type="checkbox" {...trusted} checked={language}
+          <label><input {...help.control("line")} type="checkbox" {...trusted} checked={language}
             onChange={e => { if (!scope.personOnly || byPerson(e)) { setLanguage(e.target.checked); setPreview(undefined); } }} /> {t("actingLine.confirmLanguages")}</label>
-          <label><input type="checkbox" {...trusted} checked={pronunciation}
+          <label><input {...help.control("line")} type="checkbox" {...trusted} checked={pronunciation}
             onChange={e => { if (!scope.personOnly || byPerson(e)) { setPronunciation(e.target.checked); setPreview(undefined); } }} /> {t("actingLine.confirmPronunciation")}</label>
-          {(!line.live || line.live.retained) && <button type="button" className={reviewButton} disabled={!language || !pronunciation}
+          {(!line.live || line.live.retained) && <button {...help.control("line")} type="button" className={reviewButton} disabled={!language || !pronunciation}
             onClick={() => void run(plan)}>{t("styleEditor.preview")}</button>}
-          {line.retain && projectConsent && !line.live?.retained && <button type="button" className={reviewButton} {...PERSON_ONLY}
+          {line.retain && projectConsent && !line.live?.retained && <button {...help.control("retain")} type="button" className={reviewButton} {...PERSON_ONLY}
             disabled={!language || !pronunciation} onClick={e => { if (byPerson(e)) void run(signal => line.retain!(review.id,signal)); }}>
             {t("actingLine.retain")}</button>}
         </>}
-        {!dirty && review.issues.length > 0 && line.previewStyle && <button type="button" className={reviewButton} {...trusted}
+        {!dirty && review.issues.length > 0 && line.previewStyle && <button {...help.control("line")} type="button" className={reviewButton} {...trusted}
           onClick={e => { if (!scope.personOnly || byPerson(e)) void run(async signal => {
             const result = await line.previewStyle!(review.id,signal);
             if (!signal.aborted) setStyle(result.limitations);
@@ -262,9 +270,9 @@ function LineWorkspace({ pid, block, scope, onCompare }: Props & {scope: ActingS
           <p>{preview.plan.engine} · {preview.plan.voiceId}</p>
           {[...preview.plan.commands,...preview.plan.losses,...preview.limitations].map((item,i) => <p key={i}>{item}</p>)}
           <p>{t("actingLine.previewOnly")}</p>
-          {preview.plan.losses.length > 0 && <label><input type="checkbox" {...trusted} checked={accepted}
+          {preview.plan.losses.length > 0 && <label><input {...help.control("losses")} type="checkbox" {...trusted} checked={accepted}
             onChange={e => { if (!scope.personOnly || byPerson(e)) setAccepted(e.target.checked); }} /> {t("styleEditor.losses")}</label>}
-          {preview.canAudition && line.audition && onCompare && <button type="button" className={reviewButton} {...PERSON_ONLY}
+          {preview.canAudition && line.audition && onCompare && <button {...help.control("line")} type="button" className={reviewButton} {...PERSON_ONLY}
             disabled={preview.plan.losses.length > 0 && !accepted} onClick={e => { if (byPerson(e)) void run(async signal => {
               const take = await line.audition!(preview.plan.id,preview.plan.losses,signal);
               if (!signal.aborted) onCompare(take);
@@ -272,7 +280,7 @@ function LineWorkspace({ pid, block, scope, onCompare }: Props & {scope: ActingS
         </div>}
       </>}
     </>)}
-    {busy && <button type="button" className={reviewButton} onClick={() => {
+    {busy && <button {...help.control("line")} type="button" className={reviewButton} onClick={() => {
       op.current?.abort(); op.current = null; setBusy(false);
     }}>{t("audioTools.cancel")}</button>}
     {issue && <p role="alert">{t(`actingLine.${issue}`)}</p>}

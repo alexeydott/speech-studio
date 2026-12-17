@@ -35,6 +35,7 @@ it.each([true,false])("requires explicit preview and render, revokes or rejects 
     expect(button("actingPrivate.render").disabled).toBe(true);
     await act_(() => el.querySelector("input")!.click());
     expect(button("actingPrivate.render").hasAttribute("data-person-only")).toBe(true);
+    expect(button("actingPrivate.render").getAttribute("aria-describedby")).toContain("-privateAudio");
     await act_(() => button("actingPrivate.render").click());
     expect(driver.audition).toHaveBeenCalledWith(plan,["limited"],expect.anything());
     if (finished) {

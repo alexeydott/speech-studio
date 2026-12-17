@@ -65,6 +65,7 @@ it("P06 previews unlink without changing the recording and requires explicit los
   const s = scope(), original = structuredClone(source);
   const m = await mount(s);
   expect(m.div.textContent).toContain("styleEditor.masked");
+  expect(m.button("styleEditor.preview").getAttribute("aria-describedby")).toContain("-style");
   expect(m.div.textContent).not.toContain("secret");
   await m.check("styleEditor.unlink");
   await m.click("styleEditor.preview");
@@ -127,6 +128,7 @@ it("first audition can only become active through the explicit first-use action"
   s.first = { take: 2, use };
   const m = await mount(s, "first");
   expect(use).not.toHaveBeenCalled();
+  expect(m.button("styleEditor.useFirst").getAttribute("aria-describedby")).toContain("-first");
   expect(m.button("directorReview.compareCandidates")).toBeUndefined();
   expect(m.button("directorReview.acceptCandidate")).toBeUndefined();
   await m.click("styleEditor.useFirst");

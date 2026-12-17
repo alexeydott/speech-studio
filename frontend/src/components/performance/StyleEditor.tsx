@@ -1,3 +1,5 @@
+import { useActingHelp } from "../../lib/performance/actingHelp";
+import { ActingHelpNotes } from "./ActingHelp";
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import type { ActingScope, AuditionPair, StyleEdit, StylePreview } from "../../lib/performance/editor";
@@ -28,15 +30,18 @@ type Props = {
 };
 
 export default function StyleEditor(props: Props) {
+  const help = useActingHelp("style");
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   return <section className="space-y-2 rounded-lg bg-[var(--color-surface-2)] p-3">
-    <button type="button" aria-expanded={open} className={control} onClick={() => setOpen(!open)}>{t("styleEditor.title")}</button>
+    <ActingHelpNotes help={help} visible={open ? undefined : "style"} />
+    <button {...help.control("style")} type="button" aria-expanded={open} className={control} onClick={() => setOpen(!open)}>{t("styleEditor.title")}</button>
     {open && <Workspace {...props} />}
   </section>;
 }
 
 function Workspace({ pid, block, scope, input, onSaved, onCompare }: Props) {
+  const help = useActingHelp("style", "source", "losses");
   const { t } = useTranslation();
   const b = scope.binding;
   const [edit, setEdit] = useState<StyleEdit>({ target: "block", mode: b?.mode ?? "inherit",
@@ -132,54 +137,55 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare }: Props) {
   }
 
   return <>
+    <ActingHelpNotes help={help} visible="style" />
     <p>{block.speaker} · {scope.effectiveStyle ?? t("styleEditor.off")}</p>
     <ActingSource source={scope.source} previous={scope.previous} masked={!!block.match_previous && !!block.own_ref?.file} reason={scope.unavailable} />
-    {scope.capture && <button type="button" className={control} disabled={busy} onClick={() => {
+    {scope.capture && <button {...help.control("style")} type="button" className={control} disabled={busy} onClick={() => {
       change({}); setCapture(!capture);
     }}>{capture ? t("common.cancel") : t("actingCapture.style")}</button>}
     {capture && scope.capture && <SampleCapture personOnly={scope.personOnly} driver={scope.capture} scopeKey={scope.key}
       take={block.active ? { block: block.id, take: block.active } : undefined}
       onConfirmed={() => { setSample(true); setCapture(false); }} />}
     <fieldset disabled={busy || capture} className="grid gap-2">
-      {sample && <button type="button" className={control} onClick={() => void run("analyze")}>{t("styleEditor.analyze")}</button>}
-      <label><input type="checkbox" checked={character} onChange={e => {
+      {sample && <button {...help.control("style")} type="button" className={control} onClick={() => void run("analyze")}>{t("styleEditor.analyze")}</button>}
+      <label><input {...help.control("style")} type="checkbox" checked={character} onChange={e => {
         if (e.target.checked) change({ target: "character", mode: "explicit", styleRev: selected ? edit.styleRev : scope.characterStyle ?? scope.effectiveStyle,
           intensity: undefined, intent: undefined, focus: undefined, pauses: undefined, addressee: undefined, unlink: false });
         else change({ target: "block", mood: undefined, intensity: b?.intensity ?? 1, intent: b?.intent, focus: b?.focus, pauses: b?.pauses });
       }} /> {t("styleEditor.character")} · {block.speaker} ({scope.characterStyle ?? t("styleEditor.off")})</label>
-      {character ? <label>{t("styleEditor.mood")} <input className={control} value={edit.mood ?? ""} onChange={e => change({ mood: e.target.value || undefined })} /></label>
-        : <select aria-label={t("styleEditor.title")} className={control} value={edit.mode} onChange={e => {
+      {character ? <label>{t("styleEditor.mood")} <input {...help.control("style")} className={control} value={edit.mood ?? ""} onChange={e => change({ mood: e.target.value || undefined })} /></label>
+        : <select {...help.control("style")} aria-label={t("styleEditor.title")} className={control} value={edit.mode} onChange={e => {
           const mode = e.target.value as StyleEdit["mode"];
           change({ mode, styleRev: mode === "explicit" ? scope.effectiveStyle : undefined });
         }}>
           {(["inherit", "explicit", "off"] as const).map(m => <option key={m} value={m}>{t(`styleEditor.${m}`)}</option>)}
         </select>}
-      {edit.mode === "explicit" && <select className={control} aria-label={t("styleEditor.explicit")} value={edit.styleRev ?? ""}
+      {edit.mode === "explicit" && <select {...help.control("style")} className={control} aria-label={t("styleEditor.explicit")} value={edit.styleRev ?? ""}
         onChange={e => change({ styleRev: e.target.value || undefined })}>
         <option value="">—</option>
         {styles.map(s => <option key={revision(s)} value={revision(s)}>{s.name} · {revision(s)} · {s.sampleLang}</option>)}
       </select>}
       {selected && Object.entries(selected.features).map(([axis,f]) =>
-        <label key={axis}><input type="checkbox" checked={!edit.axesOff?.includes(axis)} onChange={e => change({
+        <label key={axis}><input {...help.control("style")} type="checkbox" checked={!edit.axesOff?.includes(axis)} onChange={e => change({
           axesOff: e.target.checked ? edit.axesOff?.filter(other => other !== axis) : [...edit.axesOff ?? [], axis],
         })} /> {axis}: {f.low}…{f.high} · {t("styleEditor.confidence")} {Math.round(f.confidence * 100)}%
           {!!f.observations.length && ` · ${f.observations.join(", ")}`}</label>)}
       {!character && <>
         {edit.mode !== "off" && <label>{t("styleEditor.intensity")} {edit.intensity}
-          <input type="range" min="0" max="1" step="0.05" value={edit.intensity} onChange={e => change({ intensity: e.target.valueAsNumber })} /></label>}
-        <label>{t("styleEditor.intent")} <input className={control} value={edit.intent ?? ""} onChange={e => change({ intent: e.target.value || undefined })} /></label>
-        <label>{t("styleEditor.addressee")} <input className={control} value={edit.addressee ?? ""} onChange={e => change({ addressee: e.target.value || undefined })} /></label>
+          <input {...help.control("style")} type="range" min="0" max="1" step="0.05" value={edit.intensity} onChange={e => change({ intensity: e.target.valueAsNumber })} /></label>}
+        <label>{t("styleEditor.intent")} <input {...help.control("style")} className={control} value={edit.intent ?? ""} onChange={e => change({ intent: e.target.value || undefined })} /></label>
+        <label>{t("styleEditor.addressee")} <input {...help.control("style")} className={control} value={edit.addressee ?? ""} onChange={e => change({ addressee: e.target.value || undefined })} /></label>
         <div className="flex gap-2 flex-wrap">
-          <button type="button" className={control} onClick={() => mark(false)}>{t("styleEditor.focus")}</button>
-          <label>{t("styleEditor.pause")} <input type="number" className={control} min={1} max={10000} value={ms} onChange={e => setMs(Number(e.target.value))} /></label>
-          <button type="button" className={control} disabled={!Number.isInteger(ms) || ms < 1 || ms > 10000} onClick={() => mark(true)}>{t("styleEditor.after")}</button>
+          <button {...help.control("style")} type="button" className={control} onClick={() => mark(false)}>{t("styleEditor.focus")}</button>
+          <label>{t("styleEditor.pause")} <input {...help.control("style")} type="number" className={control} min={1} max={10000} value={ms} onChange={e => setMs(Number(e.target.value))} /></label>
+          <button {...help.control("style")} type="button" className={control} disabled={!Number.isInteger(ms) || ms < 1 || ms > 10000} onClick={() => mark(true)}>{t("styleEditor.after")}</button>
         </div>
-        {edit.focus?.map((f,i) => <button type="button" key={i} className={control} onClick={() => change({ focus: edit.focus?.filter((_,j) => i !== j) })}>{f.expected} [{f.from}, {f.to}) ×</button>)}
-        {edit.pauses?.map((p,i) => <button type="button" key={i} className={control} onClick={() => change({ pauses: edit.pauses?.filter((_,j) => i !== j) })}>{p.after}: {p.ms} ×</button>)}
-        {block.match_previous && <label><input type="checkbox" checked={edit.unlink} onChange={e => change({ unlink: e.target.checked })} /> {t("styleEditor.unlink")}</label>}
+        {edit.focus?.map((f,i) => <button {...help.control("style")} type="button" key={i} className={control} onClick={() => change({ focus: edit.focus?.filter((_,j) => i !== j) })}>{f.expected} [{f.from}, {f.to}) ×</button>)}
+        {edit.pauses?.map((p,i) => <button {...help.control("style")} type="button" key={i} className={control} onClick={() => change({ pauses: edit.pauses?.filter((_,j) => i !== j) })}>{p.after}: {p.ms} ×</button>)}
+        {block.match_previous && <label><input {...help.control("source")} type="checkbox" checked={edit.unlink} onChange={e => change({ unlink: e.target.checked })} /> {t("styleEditor.unlink")}</label>}
       </>}
-      <label><input type="checkbox" checked={paired} onChange={e => { setPaired(e.target.checked); change({}); }} /> {t("actingPair.request")}</label>
-      <button type="button" className={control} disabled={edit.mode === "explicit" && (!selected || (!!edit.axesOff?.length && edit.axesOff.length === Object.keys(selected.features).length))} onClick={() => void run("preview")}>{t("styleEditor.preview")}</button>
+      <label><input {...help.control("style")} type="checkbox" checked={paired} onChange={e => { setPaired(e.target.checked); change({}); }} /> {t("actingPair.request")}</label>
+      <button {...help.control("style")} type="button" className={control} disabled={edit.mode === "explicit" && (!selected || (!!edit.axesOff?.length && edit.axesOff.length === Object.keys(selected.features).length))} onClick={() => void run("preview")}>{t("styleEditor.preview")}</button>
       {preview && plan && <>
         {manual && <p role="status">{t("styleEditor.manualPlan")} {manual.reason}</p>}
         {rendered && languages && <>
@@ -199,12 +205,12 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare }: Props) {
         </>}
         <p>{t("styleEditor.affected")}: {preview.affected.join(", ")}</p>
         {[...preview.axes, ...rendered?.commands ?? [], ...rendered?.constraints ?? [], ...plan.losses, ...preview.blocked].map((item,i) => <p key={i}>{item}</p>)}
-        {plan.losses.length > 0 && <label><input type="checkbox" checked={accepted} onChange={e => setAccepted(e.target.checked)} /> {t("styleEditor.losses")}</label>}
-        <button type="button" className={control} {...(scope.personOnly ? PERSON_ONLY : {})} disabled={scope.protectedBlock || !canProceed || !preview.canApply || !!preview.blocked.length} onClick={e => { if (!scope.personOnly || byPerson(e)) void run("apply"); }}>{t("styleEditor.apply")}</button>
-        <button type="button" className={control} disabled={!canProceed || !preview.canAudition || !!manual || !!preview.blocked.length} {...(scope.personOnly && paired ? PERSON_ONLY : {})} onClick={e => { if (!paired || !scope.personOnly || byPerson(e)) void run("audition"); }}>{t("directorReview.newCandidate")}</button>
+        {plan.losses.length > 0 && <label><input {...help.control("losses")} type="checkbox" checked={accepted} onChange={e => setAccepted(e.target.checked)} /> {t("styleEditor.losses")}</label>}
+        <button {...help.control("style")} type="button" className={control} {...(scope.personOnly ? PERSON_ONLY : {})} disabled={scope.protectedBlock || !canProceed || !preview.canApply || !!preview.blocked.length} onClick={e => { if (!scope.personOnly || byPerson(e)) void run("apply"); }}>{t("styleEditor.apply")}</button>
+        <button {...help.control("style")} type="button" className={control} disabled={!canProceed || !preview.canAudition || !!manual || !!preview.blocked.length} {...(scope.personOnly && paired ? PERSON_ONLY : {})} onClick={e => { if (!paired || !scope.personOnly || byPerson(e)) void run("audition"); }}>{t("directorReview.newCandidate")}</button>
       </>}
     </fieldset>
-    {busy && <button type="button" className={control} onClick={() => { active.current?.abort(); active.current = null; setBusy(false); setPreview(undefined); }}>{t("audioTools.cancel")}</button>}
+    {busy && <button {...help.control("style")} type="button" className={control} onClick={() => { active.current?.abort(); active.current = null; setBusy(false); setPreview(undefined); }}>{t("audioTools.cancel")}</button>}
     {error && <p role="alert">{error}</p>}
   </>;
 }

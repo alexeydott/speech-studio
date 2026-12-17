@@ -39,6 +39,7 @@ it("offers explicit fresh restored review but never auto-approves; changes of sc
     await render(scope);
     expect(button("directorReview.compareCandidates")).toBeUndefined();
     expect(button("actingReattest.compare")?.hasAttribute("data-person-only")).toBe(true);
+    expect(button("actingReattest.compare")?.getAttribute("aria-describedby")).toContain("-history");
     expect(reattestCompare).not.toHaveBeenCalled();
     await act_(() => button("actingReattest.compare")!.click());
     expect(legacy).not.toHaveBeenCalled();

@@ -1,3 +1,5 @@
+import { useActingHelp } from "../../lib/performance/actingHelp";
+import { ActingHelpNotes } from "./ActingHelp";
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { SceneActions, SceneCue } from "../../lib/performance/editor";
@@ -13,6 +15,7 @@ const actions = ["hide", "persuade", "interrupt", "ask", "exclaim", "unknown"] a
 export default function SceneTransitionEditor({ scene, lines, profiles, onEdit, suggest }: {
   scene: ScenePlan; lines: Block[]; profiles: CharacterProfile[]; onEdit: (scene: ScenePlan) => void; suggest?: SceneActions["suggest"];
 }) {
+  const help = useActingHelp("cue");
   const { t } = useTranslation();
   const group = useId();
   const [blockId, setBlock] = useState("");
@@ -79,20 +82,21 @@ export default function SceneTransitionEditor({ scene, lines, profiles, onEdit, 
 
   return <fieldset className="grid gap-2 rounded border p-2">
     <legend>{t("actingScenes.transition")}</legend>
-    <label>{t("actingScenes.cue")} <select value={blockId} onChange={e => pick(e.target.value)}>
+    <ActingHelpNotes help={help} visible="cue" />
+    <label>{t("actingScenes.cue")} <select {...help.control("cue")} value={blockId} onChange={e => pick(e.target.value)}>
       <option value="">—</option>
       {inScene.filter(line => suggest || scene.changes.some(c => c.blockId === line.id))
         .map(line => <option key={line.id} value={line.id}>{line.text.slice(0,64)}</option>)}
     </select></label>
     {!!role && <>
-      {suggest && <button type="button" {...PERSON_ONLY} className={reviewButton} disabled={waiting}
+      {suggest && <button {...help.control("cue")} type="button" {...PERSON_ONLY} className={reviewButton} disabled={waiting}
         onClick={e => { if (byPerson(e)) void reviewSuggestion(); }}>{t("actingScenes.suggest")}</button>}
       {suggestionError && <p role="alert">{suggestionError}</p>}
       {suggestion === null && <p role="status">{t("actingScenes.noSuggestion")}</p>}
       {suggestion && <div className="rounded border p-2">
         <p>{suggestion.language} · {t(`actingScenes.${suggestion.action}`)} · {Math.round(suggestion.strength * 100)}%</p>
         <q>{suggestion.evidence.expected}</q>
-        <button type="button" {...PERSON_ONLY} className={reviewButton} onClick={e => {
+        <button {...help.control("cue")} type="button" {...PERSON_ONLY} className={reviewButton} onClick={e => {
           if (!byPerson(e)) return;
           setAction(suggestion.action);
           setStrength(suggestion.strength);
@@ -101,31 +105,31 @@ export default function SceneTransitionEditor({ scene, lines, profiles, onEdit, 
         }}>{t("actingScenes.copySuggestion")}</button>
       </div>}
       {selected && <p>{t("styleEditor.mood")}: {selected.moodId ?? t("actingScenes.reset")}</p>}
-      <label>{t("actingScenes.action")} <select value={action} onChange={e => setAction(e.target.value as SceneAction)}>
+      <label>{t("actingScenes.action")} <select {...help.control("cue")} value={action} onChange={e => setAction(e.target.value as SceneAction)}>
         {actions.map(a => <option key={a} value={a}>{t(`actingScenes.${a}`)}</option>)}
       </select></label>
-      <label>{t("actingScenes.strength")} {Math.round(strength * 100)}% <input type="range" min={0} max={1} step={0.05}
+      <label>{t("actingScenes.strength")} {Math.round(strength * 100)}% <input {...help.control("cue")} type="range" min={0} max={1} step={0.05}
         value={strength} onChange={e => setStrength(e.target.valueAsNumber)} /></label>
-      <label>{t("styleEditor.addressee")} <select value={addressee} onChange={e => setAddressee(e.target.value)}>
+      <label>{t("styleEditor.addressee")} <select {...help.control("cue")} value={addressee} onChange={e => setAddressee(e.target.value)}>
         <option value="">—</option>{recipients.map(p => <option key={p.id} value={p.id}>{p.speaker}</option>)}
       </select></label>
-      <label>{t("actingScenes.until")} <select value={until} onChange={e => setUntil(e.target.value)}>
+      <label>{t("actingScenes.until")} <select {...help.control("cue")} value={until} onChange={e => setUntil(e.target.value)}>
         <option value="">{t("actingScenes.noEnd")}</option>
         {allowedEnds.map(l => <option key={l.id} value={l.id}>{l.text.slice(0,64)}</option>)}
       </select></label>
-      <label><input type="radio" name={group} checked={immediate} onChange={() => setImmediate(true)} /> {t("actingScenes.now")}</label>
-      <label><input type="radio" name={group} checked={!immediate} onChange={() => {setImmediate(false);setSteps(Math.min(window.own, Math.max(2, steps)));}} /> {t("actingScenes.gradual")}</label>
-      {!immediate && <label>{t("actingScenes.ownLines")} <input type="number" min={1} max={window.own} value={Number.isNaN(steps) ? "" : steps}
+      <label><input {...help.control("cue")} type="radio" name={group} checked={immediate} onChange={() => setImmediate(true)} /> {t("actingScenes.now")}</label>
+      <label><input {...help.control("cue")} type="radio" name={group} checked={!immediate} onChange={() => {setImmediate(false);setSteps(Math.min(window.own, Math.max(2, steps)));}} /> {t("actingScenes.gradual")}</label>
+      {!immediate && <label>{t("actingScenes.ownLines")} <input {...help.control("cue")} type="number" min={1} max={window.own} value={Number.isNaN(steps) ? "" : steps}
         onChange={e => setSteps(e.target.valueAsNumber)} /></label>}
       <p role="status">{t("actingScenes.ownLines")}: {window.own}</p>
-      <button type="button" className={reviewButton} disabled={!valid} onClick={() => onEdit(setTransition(scene, {
+      <button {...help.control("cue")} type="button" className={reviewButton} disabled={!valid} onClick={() => onEdit(setTransition(scene, {
         id: scene.transitionDetails?.find(d => d.blockId === blockId)?.id ?? crypto.randomUUID(),
         blockId, action, strength, steps: count, addressee: addressee || undefined, untilBlock: until || undefined,
       }))}>{t("actingScenes.stageTransition")}</button>
     </>}
     {scene.transitionDetails?.map(detail => <p key={detail.id}>
       {detail.blockId} · {t(`actingScenes.${detail.action}`)} · {detail.steps} · {Math.round(detail.strength * 100)}%
-      {" "}<button type="button" className={reviewButton} onClick={() => onEdit(removeTransition(scene,detail.id))}>{t("actingScenes.removeTransition")}</button>
+      {" "}<button {...help.control("cue")} type="button" className={reviewButton} onClick={() => onEdit(removeTransition(scene,detail.id))}>{t("actingScenes.removeTransition")}</button>
     </p>)}
   </fieldset>;
 }

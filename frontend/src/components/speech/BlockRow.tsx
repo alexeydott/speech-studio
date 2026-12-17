@@ -12,6 +12,8 @@ import VoicePicker from "./VoicePicker";
 import VoiceVariants, { type BlockVoiceVariants } from "./VoiceVariants";
 import { targetReferenceLanguage } from "../../lib/voices";
 import { useActing } from "../../lib/performance/editor";
+import { useActingHelp } from "../../lib/performance/actingHelp";
+import { ActingHelpNotes } from "../performance/ActingHelp";
 import { ActingSource } from "../performance/StyleEditor";
 import OwnParams from "./OwnParams";
 import { LANG_CHOICES } from "./langs";
@@ -259,6 +261,7 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
   const { t } = useTranslation();
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: block.id });
   const acting = useActing(pid, block.id);
+  const actingHelp = useActingHelp("source", "style");
   const [howRead, setHowRead] = useState(false);
   const text = useRef<HTMLTextAreaElement>(null);
   // The panel is portaled to `side` on a wide screen: its controls are still this row's, and its focus boundary is the
@@ -366,7 +369,8 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
       </div>
       <WordNoteField block={block} a={a} text={text} />
       {acting && <>
-        <button type="button" className="text-xs underline" onClick={a.delivery} disabled={!a.delivery}>
+        <ActingHelpNotes help={actingHelp} visible={block.match_previous ? "source" : undefined} />
+        <button type="button" {...actingHelp.control("style")} className="text-xs underline" onClick={a.delivery} disabled={!a.delivery}>
           {t("styleEditor.title")} · {acting.effectiveStyle ?? t("styleEditor.off")}
         </button>
         <ActingSource source={acting.source} previous={acting.previous} masked={!!block.match_previous && !!block.own_ref?.file} reason={acting.unavailable} />
@@ -374,7 +378,7 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
       </>}
       {(engine === "drama3" || block.match_previous) && (
         <label className="flex items-center gap-1.5 text-xs">
-          <input type="checkbox" className="accent-[var(--color-accent)]" disabled={!!acting} checked={!!block.match_previous}
+          <input type="checkbox" {...(acting ? actingHelp.control("source") : {})} className="accent-[var(--color-accent)]" disabled={!!acting} checked={!!block.match_previous}
             onChange={(e) => a.patch({ match_previous: e.target.checked })} />
           {t("directorReview.followPrevious")} <Hint text={t("directorReview.followPreviousHint")} />
         </label>
