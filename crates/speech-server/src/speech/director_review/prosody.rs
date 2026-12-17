@@ -240,19 +240,21 @@ fn exact_reading(
     block: &Block,
     take: &Take,
     lang: &str,
-) -> Option<Projection> {
+) -> Result<Projection, &'static str> {
     if take.text != block.text
         || take.spoken.trim().is_empty()
         || !speech_jobs::block_key(p, project, block).is_ok_and(|key| key == take.key)
     {
-        return None;
+        return Err("freshTimingRequired");
     }
     let projection =
-        speech_jobs::acting::author_projection_bounded(p, project, block, &block.text, lang, MAX_TEXT_BYTES).ok()?;
+        speech_jobs::acting::author_projection_bounded(p, project, block, &block.text, lang, MAX_TEXT_BYTES)
+            .map_err(|e| if e == "prosody_preparation_budget" { "ineligibleTake" } else { "freshTimingRequired" })?;
     // Ignore only the combining stress annotation. Case, spelling, compound
     // spelling and punctuation remain exact; no transcript text leaves the job.
     same_frozen_reading(&crate::speech::text::visible(&projection.engine), &take.spoken, lang)
         .then_some(projection)
+        .ok_or("freshTimingRequired")
 }
 
 fn same_frozen_reading(a: &str, b: &str, lang: &str) -> bool {
@@ -315,8 +317,9 @@ fn run_bound(
     let Some(lang) = checked_language(&project, block) else {
         return unavailable("freshTimingRequired");
     };
-    let Some(projection) = exact_reading(p, &project, block, take, &lang) else {
-        return unavailable("freshTimingRequired");
+    let projection = match exact_reading(p, &project, block, take, &lang) {
+        Ok(value) => value,
+        Err(reason) => return unavailable(reason),
     };
     let Ok((pcm, rate, digest)) = raw_take::decode_kept_take_hashed(p, pid, take, MAX_BYTES) else {
         return unavailable("freshTimingRequired");
@@ -378,7 +381,7 @@ fn run_bound(
         pair.verify_assets(p, pid, bid, &req, &fresh, true)?;
     }
     if !exact_reading(p, &fresh, fresh_block, fresh_take, &lang)
-        .is_some_and(|fresh| fresh.engine == projection.engine)
+        .is_ok_and(|fresh| fresh.engine == projection.engine)
     {
         return Err(changed());
     }
