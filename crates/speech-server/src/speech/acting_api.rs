@@ -427,6 +427,8 @@ async fn command(
     let name = op.clone();
     let result = if op == "candidate" {
         render::candidate(st, editor, s, v).await
+    } else if op == "suggest" {
+        suggest(st, editor, s, v).await
     } else if let Some(token) = op
         .strip_prefix("samples/")
         .and_then(|o| o.strip_suffix("/analyze"))
@@ -444,6 +446,35 @@ async fn command(
         blocking(move || dispatch(&st, &rt, &editor, &s, &name, &v, &h)).await
     };
     Ok(Json(e.replay.finish(op, id, result)?).into_response())
+}
+async fn suggest(st: AppState, e: Arc<Editor>, s: Scope, v: Value) -> Result<Value, Error> {
+    use super::scene_director::{suggest, CueError};
+    let chapter = field(&v, "chapter")?.to_owned();
+    let bid = field(&v, "block")?.to_owned();
+    let pid = s.pid;
+    let state = st.clone();
+    let meta = jobs::JobMeta::new(jobs::JobKind::Analyze, Some(&pid));
+    let job: jobs::JobFn = Box::new(move |_| {
+        e.check().map_err(|_| "acting_conflict")?;
+        jobs::check_cancelled()?;
+        let cue =
+            suggest(&state, &pid, &chapter, s.expected_revision, &bid).map_err(
+                |err| match err {
+                    CueError::Invalid => "acting_invalid",
+                    CueError::Stale => "acting_conflict",
+                    CueError::Inapplicable => "scene_inapplicable",
+                    CueError::Unavailable => "missing_model",
+                },
+            )?;
+        e.check().map_err(|_| "acting_conflict")?;
+        jobs::check_cancelled()?;
+        Ok(json!({"cue":cue}))
+    });
+    st.jobs
+        .enqueue(meta, job)
+        .await
+        .map(|j| json!({"job_id":j}))
+        .map_err(|_| Error::Busy)
 }
 fn dispatch(
     st: &AppState,
