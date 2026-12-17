@@ -2,7 +2,7 @@
 use super::features::{self, Analysis, GapKind, Missing, RATE};
 use std::ops::Range;
 
-pub const VERSION: &str = "prosody-qc-relative-v1";
+pub const VERSION: &str = "prosody-qc-relative-v2";
 pub const MAX_SECONDS: usize = 24;
 const HOP: usize = RATE / 100;
 const CENTER: usize = 2 * HOP;
@@ -108,19 +108,21 @@ pub struct PitchJump {
 }
 #[derive(Debug, serde::Serialize)]
 pub struct RhythmMetrics {
-    /// None if the activity edges differ by more than 20 ms across the three masks.
+    /// The -35 dB estimate, absent unless each pair of masks agrees within 20 ms at both edges.
     pub active_span: Option<Span>,
     pub active_samples_range: [usize; 2],
     pub stable_quiet_count: usize,
     pub stable_quiet: Vec<QuietWindow>,
     /// Quiet counts (>=60 ms) in the -32, -35 and -38 dB masks, respectively.
     pub quiet_counts: [usize; 3],
-    /// A threshold-sensitive interval is not a verified pause or evidence for editing.
+    /// One or more spans failed to match within tolerance. Even a matched span is not a pause/edit approval.
     pub thresholds_disagree: bool,
 }
 #[derive(Debug, serde::Serialize)]
 pub struct QuietWindow {
+    /// Half-open quiet core present in all three masks, never the union or base-mask run alone.
     pub span: Span,
+    /// Shortest and longest matched mask-run lengths, not edit boundaries.
     pub duration_samples_range: [usize; 2],
 }
 
@@ -484,6 +486,24 @@ fn agreeing_gap(base: Span, other: &[Span]) -> Option<Span> {
     (overlaps.next().is_none() && near(base, candidate)).then_some(candidate)
 }
 
+fn common_quiet(base: Span, first: &[Span], second: &[Span]) -> Option<QuietWindow> {
+    let (a, b) = (agreeing_gap(base, first)?, agreeing_gap(base, second)?);
+    if !near(a, b) {
+        return None;
+    }
+    let start = base.start_sample.max(a.start_sample).max(b.start_sample);
+    let end = base.end_sample.min(a.end_sample).min(b.end_sample);
+    let lengths = [base.len(), a.len(), b.len()];
+    let [min, max] = [*lengths.iter().min()?, *lengths.iter().max()?];
+    if end.saturating_sub(start) < MIN_QUIET || max - min > EDGE_TOLERANCE {
+        return None;
+    }
+    Some(QuietWindow {
+        span: Span::from(start..end),
+        duration_samples_range: [min, max],
+    })
+}
+
 fn rhythm_report(pcm: &[f32], analysis: &Analysis) -> Result<Evidence<RhythmMetrics>, Missing> {
     if analysis
         .frames
@@ -530,9 +550,9 @@ fn rhythm_report(pcm: &[f32], analysis: &Analysis) -> Result<Evidence<RhythmMetr
     };
     // Report quiet only if the stock -35 dB mask agrees with stricter/looser guards.
     let [m32, m38] = [mask(32.), mask(38.)];
-    let bounds_agree = [active_span(&m32), active_span(&m38)]
-        .iter()
-        .all(|s| s.is_some_and(|span| near(edges, span)));
+    let bounds_agree = active_span(&m32)
+        .zip(active_span(&m38))
+        .is_some_and(|(a, b)| near(edges, a) && near(edges, b) && near(a, b));
     let base = analysis
         .gaps(&[], &[])?
         .into_iter()
@@ -547,15 +567,7 @@ fn rhythm_report(pcm: &[f32], analysis: &Analysis) -> Result<Evidence<RhythmMetr
     let [q32, q38] = [inner_quiet(&m32), inner_quiet(&m38)];
     let mut stable = base
         .iter()
-        .filter_map(|&span| {
-            let (a, b) = (agreeing_gap(span, &q32)?, agreeing_gap(span, &q38)?);
-            let lengths = [span.len(), a.len(), b.len()];
-            let [min, max] = [*lengths.iter().min()?, *lengths.iter().max()?];
-            (max - min <= EDGE_TOLERANCE).then_some(QuietWindow {
-                span,
-                duration_samples_range: [min, max],
-            })
-        })
+        .filter_map(|&span| common_quiet(span, &q32, &q38))
         .collect::<Vec<_>>();
     let stable_quiet_count = stable.len();
     let quiet_counts = [q32.len(), base.len(), q38.len()];
@@ -733,6 +745,50 @@ mod tests {
                 reason: Unknown::OctaveAmbiguity
             }
         ));
+    }
+
+    #[test]
+    fn stable_quiet_contains_only_silence_shared_by_all_masks() {
+        let build = |weak_first, core_hops| {
+            let mut x = tone(185., 0.50, 25 * HOP);
+            let weak = tone(185., 0.00706, HOP); // ~ -37 dB relative to the phrase peak.
+            let core = vec![0.; core_hops * HOP];
+            if weak_first {
+                x.extend(weak);
+                x.extend(core);
+            } else {
+                x.extend(core);
+                x.extend(weak);
+            }
+            x.extend(tone(185., 0.50, 25 * HOP));
+            x
+        };
+        for weak_first in [true, false] {
+            let p = check(&build(weak_first, 6));
+            let q = rhythm(&p);
+            assert_eq!(q.quiet_counts, [1, 1, 1]);
+            assert_eq!(q.stable_quiet_count, 1);
+            let start = 25 * HOP + if weak_first { HOP } else { 0 };
+            assert_eq!(q.stable_quiet[0].span, Span::from(start..start + 6 * HOP));
+            assert_eq!(q.stable_quiet[0].duration_samples_range, [6 * HOP, 7 * HOP]);
+        }
+        let p = check(&build(true, 5));
+        let q = rhythm(&p);
+        assert_eq!(q.quiet_counts, [1, 1, 0]);
+        assert!(q.stable_quiet.is_empty() && q.thresholds_disagree);
+    }
+
+    #[test]
+    fn quiet_core_rejects_ambiguous_matches_and_pairwise_drift() {
+        let span = |a, b| Span::from(a * HOP..b * HOP);
+        // Each alternate is within tolerance of the base, but disagree with each other.
+        assert!(common_quiet(span(25, 35), &[span(23, 33)], &[span(27, 37)]).is_none());
+        // Pairwise edge tolerances pass but the shared core would be only 40 ms.
+        assert!(common_quiet(span(25, 31), &[span(24, 30)], &[span(26, 32)]).is_none());
+        // Never choose one of two split matches based solely on overlap size.
+        assert!(
+            common_quiet(span(25, 37), &[span(24, 32), span(33, 40)], &[span(25, 37)]).is_none()
+        );
     }
 
     #[test]
