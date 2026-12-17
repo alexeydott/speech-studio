@@ -7,7 +7,7 @@ struct Setup {
     pid: String,
     opts: BlockBinding,
 }
-const TEXT: &str = "╨п ╨╢╨╡ ╤Б╨║╨░╨╖╨░╨╗, ╤З╤В╨╛ ╨▓╨╡╤А╨╜╤Г╤Б╤М";
+const TEXT: &str = "Я же сказал, что вернусь";
 const VOICE: &str = "Acting-test";
 fn wave(shift: f32) -> Vec<f32> {
     (0..SR * 2)

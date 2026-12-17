@@ -305,7 +305,7 @@ async fn offline_local_suggestion_and_unproven_comparison_cannot_modify_project(
     let mut st = AppState::new(tmp.path());
     st.models_root = tmp.path().join("no-models");
     let pid = Uuid::new_v4().simple().to_string();
-    let mut p = project::from_text("Book", "╨У╨┤╨╡?", "A");
+    let mut p = project::from_text("Book", "Где?", "A");
     let ch = p.chapters[0].id.clone();
     let b = p.chapters[0].blocks[0].id.clone();
     let text = &p.chapters[0].blocks[0].text;
@@ -879,9 +879,9 @@ async fn editor_confirms_russian_author_intent_without_a_sample_and_rejects_stal
         .map(|i| (i as f32 * 0.03).sin() * 0.2)
         .collect::<Vec<_>>();
     crate::audio::wavio::write_mono_f32(&st.voices_dir.join("Test.wav"), &pcm, 24_000).unwrap();
-    crate::voices::write_transcript(&st.voices_dir, "Test", "╨Я╤А╨╛╨▓╨╡╤А╨║╨░ ╨│╨╛╨╗╨╛╤Б╨░.").unwrap();
+    crate::voices::write_transcript(&st.voices_dir, "Test", "Проверка голоса.").unwrap();
     let pid = Uuid::new_v4().simple().to_string();
-    let mut p = project::from_text("Test", "╨Т╨╛╤В ╨┐╨╡╤А╨▓╤Л╨╣ ╨┐╤А╨╕╨╝╨╡╤А.", "N");
+    let mut p = project::from_text("Test", "Вот первый пример.", "N");
     p.settings.engine = "drama3".into();
     p.settings.one_voice = true;
     p.settings.voice = Some("Test".into());
@@ -917,7 +917,7 @@ async fn editor_confirms_russian_author_intent_without_a_sample_and_rejects_stal
         json!({"block":bid,"edit":{"target":"block","mode":"inherit","intent":intent,"unlink":false},
        "request_id": Uuid::new_v4().to_string(),"expected_revision":rev})
     };
-    let cue = "╨б╨┐╨╛╨║╨╛╨╣╨╜╨╛ ╨╕ ╤В╨▓╤С╤А╨┤╨╛";
+    let cue = "Спокойно и твёрдо";
     let bare = call(
         &app,
         post(),
@@ -931,7 +931,7 @@ async fn editor_confirms_russian_author_intent_without_a_sample_and_rejects_stal
     for (lang, word, reason) in [
         ("en", cue, "instruction_language_mismatch"),
         ("ru", "fast", "instruction_text_invalid"),
-        ("ru", "╨в╨╕╤И╨╡ [╤И╤Г╨╝]", "instruction_text_invalid"),
+        ("ru", "Тише [шум]", "instruction_text_invalid"),
     ] {
         let mut request = data(word);
         request["instruction_language"] = json!(lang);
@@ -1204,9 +1204,9 @@ async fn applied_inherit_retains_checked_original_for_batch_preview_but_not_afte
         .map(|i| (i as f32 * 0.03).sin() * 0.2)
         .collect::<Vec<_>>();
     crate::audio::wavio::write_mono_f32(&st.voices_dir.join("Test.wav"), &pcm, 24_000).unwrap();
-    crate::voices::write_transcript(&st.voices_dir, "Test", "╨Я╤А╨╛╨▒╨░ ╨│╨╛╨╗╨╛╤Б╨░.").unwrap();
+    crate::voices::write_transcript(&st.voices_dir, "Test", "Проба голоса.").unwrap();
     let pid = Uuid::new_v4().simple().to_string();
-    let mut p = project::from_text("Work", "╨Я╨╡╤А╨▓╨░╤П ╤А╨╡╨┐╨╗╨╕╨║╨░.", "A");
+    let mut p = project::from_text("Work", "Первая реплика.", "A");
     p.settings.engine = "drama3".into();
     p.settings.lang = "ru".into();
     p.settings.voice = Some("Test".into());
@@ -1325,7 +1325,7 @@ async fn applied_inherit_retains_checked_original_for_batch_preview_but_not_afte
     }
     let frozen = storage::load(&st.workspace, &pid).unwrap();
     let mut changed = frozen.clone();
-    changed.block_mut(&bid).unwrap().text = "╨Ш╨╖╨╝╨╡╨╜╤С╨╜╨╜╨░╤П ╤А╨╡╨┐╨╗╨╕╨║╨░.".into();
+    changed.block_mut(&bid).unwrap().text = "Изменённая реплика.".into();
     assert!(
         storage::save_checked_revision(&st.workspace, &pid, &changed, live)
             .is_err_and(|e| e.contains("update reading and anchors"))
@@ -1345,7 +1345,7 @@ async fn applied_inherit_retains_checked_original_for_batch_preview_but_not_afte
     .await;
     live = unbound["revision"].as_u64().unwrap();
     let mut changed = storage::load(&st.workspace, &pid).unwrap();
-    changed.block_mut(&bid).unwrap().text = "╨Ш╨╖╨╝╨╡╨╜╤С╨╜╨╜╨░╤П ╤А╨╡╨┐╨╗╨╕╨║╨░.".into();
+    changed.block_mut(&bid).unwrap().text = "Изменённая реплика.".into();
     storage::save_checked_revision(&st.workspace, &pid, &changed, live).unwrap();
     call(
         &app,
