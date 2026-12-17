@@ -77,12 +77,25 @@ fn observations(r: &Review, wav: &[u8]) -> Result<(Key, ReviewedRhythm, blake3::
         );
     }
     let a = &r.sample.audio;
-    let cut_wav = clip(wav, a, a.from, a.to)?;
-    let reader = hound::WavReader::new(std::io::Cursor::new(cut_wav)).map_err(|_| unavailable())?;
+    let mut reader = hound::WavReader::new(std::io::Cursor::new(wav)).map_err(|_| unavailable())?;
+    let spec = reader.spec();
+    if spec.channels != 1
+        || spec.sample_rate != a.sample_rate
+        || spec.bits_per_sample != 16
+        || spec.sample_format != hound::SampleFormat::Int
+    {
+        return Err(unavailable());
+    }
+    let frames = a.to.checked_sub(a.from).ok_or_else(unavailable)? as usize;
+    reader.seek(a.from).map_err(|_| unavailable())?;
     let pcm = reader
         .into_samples::<i16>()
+        .take(frames)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| unavailable())?;
+    if pcm.len() != frames {
+        return Err(unavailable());
+    }
     // Capture identity covers the full upload. Also recognize identical
     // reviewed audio in a different upload; zero edge padding is not evidence
     // of a separate performance. Keep this digest only in the scoped editor.
