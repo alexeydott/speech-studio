@@ -328,7 +328,7 @@ fn read_scope<T>(
         }
         return Ok(value);
     }
-    let file = open_namespace_lock(&root)?;
+    let file = open_namespace_lock(&root, false)?;
     file.lock_shared()?;
     read(&ReadScope {
         workspace,
@@ -418,14 +418,16 @@ pub(crate) fn with_project_read_scope_unbound<T>(
 /// Initial directory creation can survive a crash before its first lock is
 /// opened. Atomically create only an absent lock; never truncate or replace a
 /// real lock. A missing lock next to archive state is not a new namespace.
-fn open_namespace_lock(root: &Path) -> io::Result<File> {
+fn open_namespace_lock(root: &Path, writable: bool) -> io::Result<File> {
     let lock = root.join(LOCK);
     loop {
         if let Some(meta) = safe_metadata(&lock)? {
             if !meta.is_file() {
                 return Err(invalid("invalid archive namespace lock"));
             }
-            return OpenOptions::new().read(true).write(true).open(&lock);
+            // An initialized namespace can be read on a read-only mounted
+            // library. A writer still needs a writable handle and exclusive lock.
+            return OpenOptions::new().read(true).write(writable).open(&lock);
         }
         let mut contents = fs::read_dir(root)?;
         if contents.next().transpose()?.is_some() {
@@ -455,7 +457,7 @@ pub(crate) fn lock_voice_namespace(library: &Path) -> io::Result<NamespaceGuard>
     if !existing_directory(&root)? {
         return Err(invalid("invalid archive authority location"));
     }
-    let file = open_namespace_lock(&root)?;
+    let file = open_namespace_lock(&root, true)?;
     file.lock()?;
     Ok(NamespaceGuard { root, _lock: file })
 }
@@ -903,6 +905,26 @@ mod mutation_gate_tests {
         assert!(lock.is_file());
         assert_eq!(lock.metadata().unwrap().len(), 0);
         assert_eq!(fs::read(voices.join("Ordinary.wav")).unwrap(), b"synthetic legacy bytes");
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn windows_shared_read_can_use_an_initialized_read_only_namespace_lock() {
+        let root = tempfile::tempdir().unwrap();
+        let voices = root.path().join("fixture-voices");
+        drop(lock_voice_namespace(&voices).unwrap());
+        let path = voices.join(PRIVATE).join(LOCK);
+        let before = path.metadata().unwrap().permissions();
+        let mut read_only = before.clone();
+        read_only.set_readonly(true);
+        fs::set_permissions(&path, read_only).unwrap();
+        let write_access = OpenOptions::new().read(true).write(true).open(&path);
+        let visible = voice_visibility_at(&voices, "Legacy");
+        let writer = lock_voice_namespace(&voices);
+        fs::set_permissions(&path, before).unwrap();
+        assert!(write_access.is_err(), "the fixture must actually deny writable handles");
+        assert!(writer.is_err(), "exclusive mutation must not bypass read-only protection");
+        assert_eq!(visible.unwrap(), ImportVisibility::Legacy);
     }
 
     #[test]
