@@ -1001,8 +1001,8 @@ mod tests {
         assert!(mode(modes, "line"));
     }
 
-    #[test]
-    fn a_retained_line_cannot_be_handed_off_as_private_even_if_its_sample_is_missing() {
+    #[tokio::test]
+    async fn a_retained_line_cannot_be_handed_off_as_private_even_if_its_sample_is_missing() {
         let example: Performance = serde_json::from_str(include_str!(
             "../../../../../contracts/performance-v1/example.json"
         ))
