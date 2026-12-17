@@ -126,7 +126,7 @@ fn begin(path: &std::path::Path, device: Option<String>, test: bool, output: Opt
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
     if let Ok(file) = std::env::var("SPEECH_STUDIO_MIC_FILE") {
         let (samples, sr) = crate::audio::wavio::read_mono_f32(std::path::Path::new(&file))?;
-        tracing::warn!("the microphone is the file {file} (SPEECH_STUDIO_MIC_FILE)");
+        tracing::warn!("microphone input uses SPEECH_STUDIO_MIC_FILE");
         let spec = hound::WavSpec { channels: 1, sample_rate: sr, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
         let mut writer = create(spec)?;
         rate_cell().store(sr, Ordering::Relaxed);
@@ -218,9 +218,10 @@ fn begin(path: &std::path::Path, device: Option<String>, test: bool, output: Opt
                 }
             }};
         }
+        let stream_fault = fault_tx.clone();
         let err_fn = move |e| {
             if private {
-                let _ = fault_tx.try_send(format!("{e}"));
+                let _ = stream_fault.try_send(format!("{e}"));
             } else {
                 eprintln!("microphone stream error: {e}");
             }
