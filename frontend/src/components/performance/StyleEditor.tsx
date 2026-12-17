@@ -85,7 +85,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
   const proofURL = useRef<string | undefined>(undefined);
   const [preview, setPreview] = useState<StylePreview>();
   const [rhythm, setRhythm] = useState<{ key: string; result: RhythmPauseResult }>();
-  const rhythmGeneration = useRef(0);
+  const [rhythmGeneration, setRhythmGeneration] = useState(0);
   const [accepted, setAccepted] = useState(false);
   const [confirmedRussianIntent, confirmRussianIntent] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -166,13 +166,13 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
     (referenceMode !== "in_context" || !!eligibleReference.transcript));
   const personAudition = explicitReference || (scope.personOnly && paired) || (confirmedRussianIntent && !!languages?.directionLang);
   const canProceed = (!plan?.losses.length || accepted) && !rendered?.snapshot.transition.unavailable;
-  const rhythmKey = JSON.stringify([scope.key, edit.styleRev, edit.intensity ?? 1, edit.axesOff ?? []]);
+  const rhythmKey = JSON.stringify([scope.key, edit.styleRev, edit.intensity ?? 1, edit.axesOff ?? [], rhythmGeneration]);
   const rhythmEnabled = (edit.intensity ?? 1) === 1 && !edit.axesOff?.some(axis => axis.startsWith("rhythm_"));
   const currentRhythm = rhythmEnabled && rhythm?.key === rhythmKey ? rhythm.result : undefined;
   const change = (patch: Partial<StyleEdit>) => {
     setPreview(undefined);
     if (["styleRev","mode","target","axesOff","intensity"].some(key => Object.hasOwn(patch,key))) {
-      rhythmGeneration.current++;
+      setRhythmGeneration(n => n + 1);
       setRhythm(undefined);
     }
     setAccepted(false);
@@ -194,13 +194,12 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
   async function loadRhythm() {
     if (!rhythmEnabled || !scope.proposeRhythmPauses || !edit.styleRev || active.current || alternateReading || character || edit.mode === "off") return;
     const styleRev = edit.styleRev;
-    const generation = rhythmGeneration.current;
     const op = new AbortController();
     active.current = op;
     setBusy(true); setError(""); setRhythm(undefined);
     try {
       const result = await scope.proposeRhythmPauses(styleRev,op.signal);
-      if (!op.signal.aborted && generation === rhythmGeneration.current) setRhythm({key:rhythmKey,result});
+      if (!op.signal.aborted) setRhythm({key:rhythmKey,result});
     } catch (e) {
       if (!op.signal.aborted) setError(errorText(e));
     } finally {
