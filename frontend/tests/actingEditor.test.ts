@@ -86,6 +86,27 @@ it("drops rhythm proposals when the measured pause axis is disabled and does not
   expect(s.apply).not.toHaveBeenCalled();
 });
 
+it("sends a target quiet trial only after explicitly selecting it, without applying it", async () => {
+  const person=await import("../src/lib/person");
+  vi.spyOn(person,"byPerson").mockReturnValue(true);
+  const s=scope();
+  s.binding={schema:1,blockId:"b",mode:"explicit",styleRev:"calm@3"};
+  s.styles=[{...s.styles[0],analyzerVersion:"acting-relative-rhythm-v1",features:{
+    rhythm_clause_pause_ratio:{low:1.6,high:1.6,confidence:1,origin:"measured",observations:["one","two"]},
+  }}];
+  const row={kind:"clause" as const,after:1,ms:220,baselineMs:125,trial:"a".repeat(32)};
+  s.proposeRhythmPauses=vi.fn(async()=>({status:"ready" as const,suggestions:[row]}));
+  const m=await mount(s);
+  await m.click("actingRhythmProposal.suggest");
+  expect(s.preview).not.toHaveBeenCalled();
+  await m.click("actingRhythmProposal.trial");
+  expect(s.apply).not.toHaveBeenCalled();
+  await m.click("styleEditor.preview");
+  expect(s.preview).toHaveBeenLastCalledWith(expect.objectContaining({pauses:[{after:1,ms:220}]}),
+    expect.anything(),undefined,undefined,undefined,row);
+  expect(s.audition).not.toHaveBeenCalled();
+});
+
 it("keeps an unsaved author cue when a measured profile replaces the selected style", async () => {
   const div = document.createElement("div"), root = createRoot(div);
   cleanup.push(() => act_(() => root.unmount()));

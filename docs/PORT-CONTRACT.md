@@ -807,6 +807,24 @@ audio or project state. Preview the changes separately; the editor can add selec
 suggestions to the draft before any explicit apply. Do not reuse suggestions from
 another project revision, style choice, or target block.
 
+For Russian Supertonic presets only, a row can also carry an opaque editor-local
+`trial` token. A person may select **one** such row to audition a longer pause.
+Submit the selected pause in the normal block edit and pass
+`rhythm_trial: {format: "target-quiet-v1", token: "<row token>"}` on `/plan`.
+This authorizes trying a new take, not changing the current take or saving
+the edit with `/apply`. Neither a duration supplied by a caller nor an ordinary
+pause marker is evidence. Pair auditions, translations, Mandarin, cloned
+voices and shortening are not supported by this control.
+
+The baseline is the target character’s current neutral take at that word
+boundary, not a timestamp, pitch or voice from the demonstration. A successful
+candidate returns `style_quiet_result` with the original and final quiet
+durations measured on the new take and the number of inserted samples. Only
+the checked new take records `status: "applied"`. Ambiguous timing, breath,
+an unverified word, a failed ordinary quality check or a changed baseline
+stops the audition without publishing it. Compare and choose the take manually.
+No microphone, audition or acceptance authority is granted to MCP.
+
 These are editor routes. Agents can propose opening an editor but cannot use it as
 a route to private recordings, substitute human attestations or apply/generate on a
 person's behalf. The agent does not receive the underlying recordings or timing data.

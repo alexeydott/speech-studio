@@ -11,6 +11,7 @@ use crate::speech::{
 use serde::Deserialize;
 
 mod rhythm_proposals;
+pub(super) use rhythm_proposals::prepare_trial;
 mod style_measure;
 
 fn invalid(s: Status) -> Error {
@@ -181,6 +182,7 @@ pub(super) struct Workspace {
     pub(super) draft: Option<(u64, String, String)>,
     review: Option<Review>,
     neutral_rhythm: Option<style_measure::Neutral>,
+    rhythm_trials: Vec<(String, engine::target_rhythm::Goal)>,
     pub(super) pending: Option<String>,
 }
 

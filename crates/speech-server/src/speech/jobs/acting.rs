@@ -5,6 +5,7 @@ use crate::performance::{alignment::Projection, compile, types::*};
 use crate::speech::storage;
 use sp::acting as ctx;
 mod line;
+pub(in crate::speech) mod target_rhythm;
 pub(in crate::speech) use line::{LineProof, SessionLineProof};
 mod attestation;
 mod pair;
@@ -277,6 +278,7 @@ pub(in crate::speech) struct Options {
 pub(in crate::speech) struct Prepared {
     neutral: Option<Box<Prepared>>,
     line: Option<line::Line>,
+    rhythm: Option<target_rhythm::Goal>,
     restored: bool,
     restored_source: Option<attestation::SourceProof>,
     consumed: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -1046,6 +1048,7 @@ fn preview_impl(
     let mut frozen = Prepared {
         neutral: None,
         line: None,
+        rhythm: None,
         restored: false,
         restored_source: None,
         consumed: Default::default(),
@@ -1192,6 +1195,7 @@ impl Prepared {
         if let Some(line) = &self.line {
             line.recheck(p, plan, &proposed)?;
         }
+        target_rhythm::recheck(p, self, project)?;
         if let Some(s) = &self.restored_source {
             if s.source != snap.transition.source
                 || source::origin(p, pid, &proposed, b, &plan.voice_id, s.source)? != s.hash
@@ -1221,7 +1225,7 @@ pub(in crate::speech) fn candidate(
     if d.is_private_session() {
         return Err(unsupported());
     }
-    if d.line.is_some() {
+    if d.line.is_some() || d.rhythm.is_some() {
         let lang = d
             .plan
             .snapshot
@@ -1249,7 +1253,7 @@ pub(in crate::speech) fn candidate(
                 b,
                 t,
                 path,
-                d.line.is_some() || request.check.unwrap_or(false),
+                d.line.is_some() || d.rhythm.is_some() || request.check.unwrap_or(false),
                 reviewed,
             )
         },
@@ -1445,6 +1449,36 @@ fn render_arm(
         }
     })?;
     let mut timing = None;
+    if let Some(goal) = &arm.rhythm {
+        if arm.line.is_some() || !std::ptr::eq(arm,d) || take.fit_stretch != 1.
+            || take.fit_over || take.alignment.is_some() || take.fit_lead != 0.
+            || !take.flawed.is_empty() { return Err(unsupported()); }
+        let edit=goal.extend(&mut samples,&checked)?;
+        let (now,rev)=storage::load_with_revision(&p.workspace,pid)?;
+        d.verify(p,pid,bid,&now,rev)?;
+        let path=work.join("checked-target-rhythm.flac");
+        write_acting_flac(d,&samples,&path).map_err(|e|render::stage(e,"acting_store_failed"))?;
+        let duration=samples.len() as f64/f64::from(SR);
+        let added=duration-take.duration;
+        take.duration=duration;
+        take.inserted_silence=Some(added);
+        take.inserted_silence_inner=Some(added);
+        fit.after_ms=(1000.*duration).round() as u32;
+        take.bytes=std::fs::metadata(&path).map_err(|e|e.to_string())?.len();
+        let hash=source::hash(&path)?;
+        // No line-edit exemption: a suspect elsewhere or excessive pause still rejects the take.
+        checked=check(project,b,&take,&path,None)?;
+        let (decoded,sr)=crate::speech::acting::raw_take::staged_mono_flac(&path,&take,&|| d.live().is_err())?;
+        if sr!=SR || decoded.len()!=samples.len() || source::hash(&path)?!=hash { return Err(stale()); }
+        timing=Some(goal.verify_final(&decoded,&checked,&edit)?);
+        let (now,rev)=storage::load_with_revision(&p.workspace,pid)?;
+        d.verify(p,pid,bid,&now,rev)?;
+        let kept=crate::audio::trim::tidy_keeping_pauses(&decoded,SR).samples.len() as f64/f64::from(SR);
+        take.tidy=Some(kept);
+        take.tidy_pauses=Some(kept);
+        take.qc=marked(Some(checked),&take.flawed);
+        return Ok((take,fit,path,timing));
+    }
     if let Some(line) = &arm.line {
         let original = samples.len();
         let mut measurements = line.render(&mut samples, &checked).inspect_err(|_| {
@@ -1559,8 +1593,13 @@ fn execute(
             _ => Qc::Unavailable,
         };
         let mut plan = arm.plan.clone();
+        let timing_key = if arm.rhythm.is_some() { "style_quiet_result" } else { "line_timing" };
         if let Some(timing) = timing {
-            plan.provenance.insert("line_timing".into(), timing);
+            plan.provenance.insert(timing_key.into(), timing);
+            if arm.rhythm.is_some() {
+                plan.provenance.insert("axis:pause".into(),"timing".into());
+                plan.losses.retain(|s|s!="pause:unmeasured_boundary");
+            }
         }
         plan.provenance
             .insert("output_sha256".into(), output.clone());
@@ -1576,7 +1615,7 @@ fn execute(
             take.fit_over,
             take.native_speed,
         ))?;
-        let render_key = if let Some(timing) = plan.provenance.get("line_timing") {
+        let render_key = if let Some(timing) = plan.provenance.get(timing_key) {
             key(&(&render_key, timing))?
         } else {
             render_key
@@ -1606,6 +1645,9 @@ fn execute(
     let (plan, meta, take, _, _) = &staged[0];
     let mut response = json!({"plan_id":plan.id,"candidate_take":take.n,"reference_take":b.approved_take.or(b.active),"approved_take":b.approved_take,
         "first":b.approved_take.or(b.active).is_none(),"revision":revision+1,"render_key":meta.render_key,"target_key":meta.target_key,"matched_rate":take.alignment.as_ref().map(|a|a.rate),"qc":meta.qc});
+    if let Some(result)=plan.provenance.get("style_quiet_result") {
+        response["style_quiet_result"]=serde_json::from_str(result).map_err(|_|stale())?;
+    }
     if d.variant == "pair" {
         response["renders"] = json!(staged.len());
         response["style_pair_mode"] = json!(plan.provenance["style_pair_mode"]);

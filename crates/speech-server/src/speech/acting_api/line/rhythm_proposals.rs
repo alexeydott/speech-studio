@@ -84,6 +84,10 @@ struct Proposal {
     ms: u32,
     kind: &'static str,
     baseline_ms: u32,
+    #[serde(skip)]
+    pure: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    trial: Option<String>,
 }
 
 fn propose(
@@ -117,7 +121,10 @@ fn propose(
             }
             let kind = class(chars.get(after as usize..right as usize)?)?;
             let factor = ratio(style, kind)?;
-            let baseline_ms = quiet_ms(alignment.gap(after).ok()?, pcm, rate)?;
+            // A punctuation/noise token can sit between two matching lexical
+            // words. Its own timed audio does not belong to a verified pause.
+            let neighbors @ [left, right] = alignment.observe_punctuation_words(after)?;
+            let baseline_ms = quiet_ms([left[1], right[0]], pcm, rate)?;
             let ms = (f64::from(baseline_ms) * factor).round() as u32;
             // Do not clip an extreme style into a different requested rhythm.
             if !(100..=2000).contains(&ms)
@@ -132,6 +139,8 @@ fn propose(
                 ms,
                 kind: kind.name(),
                 baseline_ms,
+                pure: engine::target_rhythm::pure_gap(pcm, rate, neighbors).is_some(),
+                trial: None,
             })
         })
         .take(MAX_SUGGESTIONS)
@@ -252,10 +261,12 @@ pub(super) fn dispatch(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Resul
     {
         return Ok(unavailable("baseline_required"));
     }
-    let Ok((pcm, rate, audio_hash)) = raw_take::decode_kept_take_hashed(&paths, &s.pid, take, 8 * 1024 * 1024) else {
+    let Ok(source) = raw_take::decode_kept_take_with_native_evidence(&paths, &s.pid, take, 8 * 1024 * 1024, &|| e.check().is_err()) else {
         return Ok(unavailable("timing_unverified"));
     };
-    if crate::audio::qc::timing_proof(&audio_hash, &style.sample_lang, &qc.timed).as_ref() != Some(proof) {
+    if source.native_channels != 1 || !source.native_channels_admissible
+        || crate::audio::qc::timing_proof(&source.digest, &style.sample_lang, &qc.timed).as_ref() != Some(proof)
+    {
         return Ok(unavailable("timing_unverified"));
     }
     let locked: Vec<_> = src
@@ -266,11 +277,11 @@ pub(super) fn dispatch(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Resul
         .flatten()
         .map(|p| p.after)
         .collect();
-    let suggestions = propose(
+    let mut suggestions = propose(
         &src.projection,
         &qc.timed,
-        &pcm,
-        rate,
+        &source.pcm,
+        source.rate,
         &style,
         &locked,
     );
@@ -279,7 +290,42 @@ pub(super) fn dispatch(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Resul
     if suggestions.is_empty() {
         return Ok(unavailable("no_verified_boundary"));
     }
+    let mut trials = Vec::new();
+    if project.engine_of(block)=="supertonic" && style.sample_lang.split('-').next()==Some("ru")
+        && src.seed.language_plan.speech_lang.engine_code.as_deref()==Some("ru")
+    {
+        let projection = Arc::new(src.projection);
+        for p in &mut suggestions {
+            if p.pure && engine::target_rhythm::eligible_extension(p.baseline_ms,p.ms) {
+                let token = Uuid::new_v4().simple().to_string();
+                trials.push((token.clone(),engine::target_rhythm::Goal {
+                    project:s.pid.clone(), block:bid.into(), revision:s.expected_revision,
+                    style:style_rev.into(), voice:voice.clone(), lang:style.sample_lang.clone(),
+                    take:take.n, audio:source.digest.clone(), projection:projection.clone(),
+                    after:p.after, base_ms:p.baseline_ms, target_ms:p.ms,
+                }));
+                p.trial=Some(token);
+            }
+        }
+    }
+    e.line.lock().map_err(|_| Error::Busy)?.rhythm_trials=trials;
     Ok(json!({"status":"ready","suggestions":suggestions}))
+}
+
+pub(in crate::speech::acting_api) fn prepare_trial(st:&AppState,e:&Editor,s:&Scope,v:&Value, ticket:&mut render::Ticket) -> Result<(),Error> {
+    let req = v.get("rhythm_trial").ok_or(Error::Invalid)?;
+    let token = req.get("token").and_then(Value::as_str).ok_or(Error::Invalid)?;
+    if req.as_object().map(|x|x.len())!=Some(2) || req["format"]!=engine::target_rhythm::FORMAT
+        || v.get("variant").is_some() || v.get("reference_mode").is_some() || v.get("instruction_language").is_some()
+        || v["edit"]["target"]!="block" || v["edit"]["axesOff"].as_array().is_some_and(|a|!a.is_empty()) {
+        return Err(Error::Invalid);
+    }
+    let goal=e.line.lock().map_err(|_|Error::Busy)?.rhythm_trials.iter()
+        .find(|(key,g)| key==token && g.project==s.pid && g.revision==s.expected_revision
+            && v["block"]==g.block && v["edit"]["styleRev"]==g.style)
+        .map(|(_,g)|g.clone()).ok_or(Error::Conflict)?;
+    current(st,s)?; e.check()?;
+    engine::target_rhythm::attach(Arc::get_mut(ticket).ok_or(Error::Busy)?,goal).map_err(plans::failure)
 }
 
 #[cfg(test)]

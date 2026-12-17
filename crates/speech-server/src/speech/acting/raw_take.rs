@@ -99,7 +99,7 @@ pub(crate) fn decode_kept_take(
     take: &Take,
 ) -> Result<(Vec<f32>, u32), String> {
     let (file, bytes, format) = open_take(paths, pid, take, MAX_BYTES as u64)?;
-    let (pcm, rate, _) = decode(file, bytes, &format, take, &|| false)?;
+    let (pcm, rate, _, _) = decode(file, bytes, &format, take, &|| false)?;
     Ok((pcm, rate))
 }
 
@@ -170,6 +170,8 @@ pub(in crate::speech) struct ObservedSource {
     pub pcm: Vec<f32>,
     pub rate: u32,
     pub digest: String,
+    /// Separate from clipping: an unclipped stereo downmix can cancel two audible signals.
+    pub native_channels: u16,
     /// Checked before losing channel-specific evidence to mono averaging.
     /// For stereo FLAC the existing decoder only exposes the mix, so abstain.
     pub native_channels_admissible: bool,
@@ -186,7 +188,7 @@ pub(in crate::speech) fn decode_kept_take_with_native_evidence(
     let (mut file, bytes, format) = open_take(paths, pid, take, max_bytes)?;
     let before = hash_open_take(&mut file, bytes, cancelled)?;
     // Only use sequentially: duplicate handles share a cursor, and hash_open_take rewinds.
-    let (pcm, rate, native_channels_admissible) =
+    let (pcm, rate, native_channels, native_channels_admissible) =
         decode(file.try_clone().map_err(|_| DECODE)?, bytes, &format, take, cancelled)?;
     if before != hash_open_take(&mut file, bytes, cancelled)? {
         return Err(DECODE.into());
@@ -195,6 +197,7 @@ pub(in crate::speech) fn decode_kept_take_with_native_evidence(
         pcm,
         rate,
         digest: before,
+        native_channels,
         native_channels_admissible,
     })
 }
@@ -288,7 +291,7 @@ pub(in crate::speech) fn stage_exact_timing_bytes(paths: &SpeechPaths, pid: &str
 
 fn decode(
     file: File, bytes: u64, format: &str, take: &Take, cancelled: &dyn Fn() -> bool,
-) -> Result<(Vec<f32>, u32, bool), String> {
+) -> Result<(Vec<f32>, u32, u16, bool), String> {
     still_live(cancelled)?;
     if format == "wav" {
         return wav(BufReader::new(file), bytes, take, cancelled);
@@ -296,9 +299,19 @@ fn decode(
     flac(file, bytes, take, cancelled)
 }
 
+/// Read back an internally staged, bounded mono round-trip, before publication.
+pub(in crate::speech) fn staged_mono_flac(path: &Path, take: &Take, cancelled: &dyn Fn() -> bool) -> Result<(Vec<f32>, u32), String> {
+    let f = File::open(path).map_err(|_| DECODE)?;
+    let n = f.metadata().map_err(|_| DECODE)?.len();
+    if n == 0 || n > 8*1024*1024 || take.cut.is_some() || !(0.1..=30.).contains(&take.duration) { return Err(LIMIT.into()); }
+    let (samples, rate, channels, clean) = flac(f,n,take,cancelled)?;
+    if channels != 1 || !clean { return Err(FORMAT.into()); }
+    Ok((samples,rate))
+}
+
 fn wav<T: Read + Seek>(
     reader: T, bytes: u64, take: &Take, cancelled: &dyn Fn() -> bool,
-) -> Result<(Vec<f32>, u32, bool), String> {
+) -> Result<(Vec<f32>, u32, u16, bool), String> {
     still_live(cancelled)?;
     let mut reader = hound::WavReader::new(reader).map_err(|_| FORMAT)?;
     let spec = reader.spec();
@@ -360,7 +373,7 @@ fn wav<T: Read + Seek>(
         )?,
     };
     still_live(cancelled)?;
-    Ok((out, rate, native_channels_admissible))
+    Ok((out, rate, channels, native_channels_admissible))
 }
 
 // Preserve the same byte cap and exact-length check while allowing an editor
@@ -388,7 +401,7 @@ fn copy_until(
 
 fn flac(
     mut file: File, bytes: u64, take: &Take, cancelled: &dyn Fn() -> bool,
-) -> Result<(Vec<f32>, u32, bool), String> {
+) -> Result<(Vec<f32>, u32, u16, bool), String> {
     let mut header = [0u8; 42];
     file.read_exact(&mut header).map_err(|_| FORMAT)?;
     // First FLAC metadata block must be STREAMINFO (type 0, 34 bytes).
@@ -474,7 +487,7 @@ fn flac(
         result.push(value);
     }
     still_live(cancelled)?;
-    Ok((result, rate, native_channels_admissible))
+    Ok((result, rate, channels, native_channels_admissible))
 }
 
 fn wait_decoder(child: &mut Child, deadline: Instant, cancelled: &dyn Fn() -> bool) -> Result<(), String> {
@@ -579,6 +592,21 @@ mod tests {
     }
 
     #[test]
+    fn target_quiet_cannot_use_destructive_stereo_interference_as_silence() {
+        let (_tmp,paths)=fixture();
+        let file="antiphase.wav";
+        let path=jobs::takes_dir(&paths,"a03raw").join(file);
+        let mut writer=hound::WavWriter::create(&path,hound::WavSpec{channels:2,sample_rate:24000,bits_per_sample:16,sample_format:hound::SampleFormat::Int}).unwrap();
+        for _ in 0..24000 { writer.write_sample(12000i16).unwrap(); writer.write_sample(-12000i16).unwrap(); }
+        writer.finalize().unwrap();
+        let take=Take{file:file.into(),duration:1.,..Default::default()};
+        let src=decode_kept_take_with_native_evidence(&paths,"a03raw",&take,8*1024*1024,&||false).unwrap();
+        assert!(src.pcm.iter().all(|&v| v==0.));
+        assert!(src.native_channels_admissible);
+        assert_eq!(src.native_channels,2);
+    }
+
+    #[test]
     fn acting_raw_take_keeps_exact_wav_silence_amplitude_and_boundaries() {
         let (_tmp, paths) = fixture();
         let rate = 24000;
@@ -654,7 +682,7 @@ mod tests {
         cursor.set_position(0);
         let bytes = cursor.get_ref().len() as u64;
         let count = Cell::new(0);
-        let (samples, _, _) = wav(
+        let (samples, _, _, _) = wav(
             Counted {
                 cursor,
                 reads: &count,

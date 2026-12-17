@@ -124,12 +124,15 @@ pub(super) fn plan(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<Va
             && preview.binding.mode != Mode::Off
             && sample.is_none()
             && losses.is_empty();
+        let rhythm_trial=v.get("rhythm_trial").is_some();
+        if rhythm_trial && (!can_try || !e.line_enabled || variant!="style" || reference.is_some()) { return Err(Error::Invalid); }
         if reference.is_some() && (!can_try || variant != "style" || instruction_language.is_some()) {
             return Err(Error::Sample("unsupported_mode".into()));
         }
         if can_try {
             match render::prepare(st, e, s, &preview, variant, instruction_language, mode, reference) {
-                Ok(ticket) => {
+                Ok(mut ticket) => {
+                    if rhythm_trial { line::prepare_trial(st,e,s,v,&mut ticket)?; }
                     if protected {
                         blocked.clear()
                     }
@@ -145,7 +148,7 @@ pub(super) fn plan(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<Va
                     }
                     prepared = Some(ticket);
                 }
-                Err(error) if reference.is_some() => return Err(error),
+                Err(error) if reference.is_some() || rhythm_trial => return Err(error),
                 Err(Error::Conflict) => return Err(Error::Conflict),
                 Err(Error::Sample(code)) => reason = code,
                 Err(Error::Unavailable(render::MISSING_WESPEAKER)) => {
@@ -162,6 +165,7 @@ pub(super) fn plan(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<Va
         } else {
             json!({"manual":true,"id":id,"losses":losses,"blockId":bid,"projectId":pid,"revision":rev,"reason":reason})
         };
+        if rhythm_trial { preview.can_apply=false; }
         let mut reply = json!({"plan":plan,"affected":preview.affected,"axes":axes,"blocked":blocked,"canApply":preview.can_apply&&blocked.is_empty(),"canAudition":prepared.is_some()});
         if !preview.affected_scene_ids.is_empty() {
             reply["affectedSceneIds"] = json!(preview.affected_scene_ids);

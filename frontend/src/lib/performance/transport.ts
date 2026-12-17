@@ -6,7 +6,7 @@ import { followJob } from "../followJob";
 import i18n from "../i18n";
 import { proposalFrom, type ProposalActions } from "./proposals";
 import { actingError } from "./errors";
-import type { ActingScope, AuditionPair, RhythmPauseResult, SceneActions, SceneCue, ScenePreview, StyleEdit, StylePreview, TakeEvidence, StyleUndoReceipt } from "./editor";
+import type { ActingScope, AuditionPair, RhythmPauseResult, RhythmPauseSuggestion, SceneActions, SceneCue, ScenePreview, StyleEdit, StylePreview, TakeEvidence, StyleUndoReceipt } from "./editor";
 import type { CaptureDriver } from "../../components/performance/SampleCapture";
 import { checkLineStyleMeasurement, sameRevision, type LineReading, type LineReview, type LineScope, type LineStyleMeasurement, type PrivateLinePlan } from "./lineEditor";
 import { exactBatchSelection, MAX_BATCH_BLOCKS, type BatchActions, type BatchPreview, type BatchStatus } from "./batch";
@@ -215,7 +215,7 @@ export const actingTransport: ActingTransport = {
     };
   },
   bind(s, block, dto, styles, guard, refresh, protectedBlock, lineEnabled, privateLineEnabled, jevAdvisoryEnabled, onStyleApplied) {
-    const previewed = new Map<string, {view: StylePreview; pair?: true}>();
+    const previewed = new Map<string, {view: StylePreview; pair?: true; rhythmTrial?: RhythmPauseSuggestion}>();
     let sample: string | undefined;
     async function send<T>(path: string, data: object, signal?: AbortSignal, file?: File): Promise<T> {
       if (path !== "/record/cancel") guard();
@@ -379,7 +379,8 @@ export const actingTransport: ActingTransport = {
         } else if (result.status !== "ready" || !result.suggestions.length || result.suggestions.some((p,i,list) =>
           !p || !Number.isSafeInteger(p.after) || p.after < 1 || (i > 0 && list[i - 1].after >= p.after) ||
           !Number.isSafeInteger(p.ms) || p.ms < 1 || p.ms > 2000 || !Number.isFinite(p.baselineMs) ||
-          p.baselineMs <= 0 || (p.kind !== "clause" && p.kind !== "sentence"))) throw fail();
+          p.baselineMs <= 0 || (p.kind !== "clause" && p.kind !== "sentence") ||
+          (p.trial !== undefined && (typeof p.trial !== "string" || !/^[0-9a-f]{32}$/.test(p.trial) || p.ms <= p.baselineMs)))) throw fail();
         guard(); signal.throwIfAborted();
         return result;
       } : undefined,
@@ -496,17 +497,22 @@ export const actingTransport: ActingTransport = {
         const result = await job<{ style: StyleRevision }>(post(s, "/samples/" + encodeURIComponent(sample) + "/analyze", {}), signal, "analyze");
         return result.style;
       },
-      async preview(edit: StyleEdit, signal, pair, instructionLanguage, reference) {
+      async preview(edit: StyleEdit, signal, pair, instructionLanguage, reference, rhythmTrial) {
         previewed.clear();
+        if (rhythmTrial && (!rhythmTrial.trial || pair || instructionLanguage || reference || edit.pauses?.length!==1 ||
+          edit.pauses[0].after!==rhythmTrial.after || edit.pauses[0].ms!==rhythmTrial.ms)) throw fail();
         if (reference && (dto.referenceReviewEnabled !== true || pair || instructionLanguage || edit.target !== "block" || edit.mode === "off")) throw fail();
         const result = await send<StylePreview>("/plan", {
           block, edit, ...reference, ...(pair ? { variant: "pair", budget: 2 } : {}),
           ...(instructionLanguage ? { instruction_language: instructionLanguage } : {}),
+          ...(rhythmTrial ? {rhythm_trial:{format:"target-quiet-v1",token:rhythmTrial.trial}} : {}),
         }, signal);
         if (reference && ("manual" in result.plan || result.plan.snapshot?.referenceMode !== reference.reference_mode)) throw fail();
-        if (protectedBlock || reference) result.canApply = false;
+        if (rhythmTrial && ("manual" in result.plan || result.plan.provenance?.style_quiet_request !== "target-quiet-v1" ||
+          !result.canAudition || result.canApply)) throw fail();
+        if (protectedBlock || reference || rhythmTrial) result.canApply = false;
         if ("manual" in result.plan) result.canAudition = false;
-        previewed.set(result.plan.id, {view: result,pair});
+        previewed.set(result.plan.id, {view: result,pair,rhythmTrial});
         return result;
       },
       async apply(plan_id, accepted_losses, signal) {
@@ -527,8 +533,17 @@ export const actingTransport: ActingTransport = {
         signal.throwIfAborted();
         if (!p?.view.canAudition || p.view.blocked.length) throw fail();
         try {
-          const result = await job<{candidate_take: number; neutral_take?: number; style_pair_mode?: AuditionPair["mode"]; renders?: number}>(
+          const result = await job<{candidate_take: number; neutral_take?: number; style_pair_mode?: AuditionPair["mode"]; renders?: number; style_quiet_result?:{
+            format:string;status:string;after:number;baselineQuietMs:number;requestedQuietMs:number;dryQuietMs:number;finalQuietMs:number;insertedFrames:number;sampleRate:number;
+          }}>(
             post(s, "/candidate", { block, plan_id, accepted_losses, ...(p.pair ? {variant: "pair", budget: 2} : {}) }), signal, "synth");
+          if (p.rhythmTrial) {
+            const a=p.rhythmTrial, r=result.style_quiet_result;
+            if (!r || r.format!=="target-quiet-v1" || r.status!=="applied" || r.after!==a.after ||
+              r.baselineQuietMs!==a.baselineMs || r.requestedQuietMs!==a.ms || !Number.isSafeInteger(r.dryQuietMs) ||
+              !Number.isSafeInteger(r.finalQuietMs) || r.finalQuietMs<=r.dryQuietMs || Math.abs(r.finalQuietMs-a.ms)>20 ||
+              !Number.isSafeInteger(r.insertedFrames) || r.insertedFrames<=0 || r.sampleRate!==24000) throw fail();
+          }
           if (!p.pair) return result.candidate_take;
           const { candidate_take: candidate, neutral_take: neutral, style_pair_mode: mode, renders } = result;
           if (!Number.isSafeInteger(candidate) || candidate < 1 || typeof neutral !== "number" || !Number.isSafeInteger(neutral) || neutral < 1 ||

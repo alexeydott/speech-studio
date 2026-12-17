@@ -78,6 +78,8 @@
     "saveFailed": "No se pudo guardar el ajuste del modo de interpretación."
   },
   "actingRhythmProposal": {
+    "trial": "Probar una pausa más larga en una toma nueva",
+    "trialHint": "Supertonic intentará alargar solo el silencio verificado entre estas palabras en la voz del personaje. Revisa el plan, genera la toma y escúchala. Si no se pueden verificar las palabras o el silencio, no se guarda la toma. La toma actual sigue seleccionada.",
     "controlHint": "Las sugerencias usan todo el perfil medido. Ajusta la intensidad al 100 % y mantén activados los controles de ritmo. No se cambia nada hasta añadir y aplicar la sugerencia.",
     "timing_unverified": "No se pudo verificar que los tiempos de las palabras correspondan a este audio. Vuelve a comprobar el texto de la toma neutra localmente.",
     "author_constraint": "La dirección o las restricciones de pausa impiden sugerir otro ritmo.",

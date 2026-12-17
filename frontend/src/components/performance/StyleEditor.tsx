@@ -6,7 +6,7 @@ import { styleAxis, styleDetail, styleError } from "../../lib/performance/styleL
 import { ActingHelpNotes } from "./ActingHelp";
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
-import { useMeasuredActingStyle, type ActingScope, type AuditionPair, type RhythmPauseResult, type StyleEdit, type StylePreview } from "../../lib/performance/editor";
+import { useMeasuredActingStyle, type ActingScope, type AuditionPair, type RhythmPauseResult, type RhythmPauseSuggestion, type StyleEdit, type StylePreview } from "../../lib/performance/editor";
 import type { Source, StyleRevision } from "../../lib/performance/types";
 import { fromSelection } from "../../lib/performance/ranges";
 import { errorText } from "../../lib/voices";
@@ -86,6 +86,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
   const [preview, setPreview] = useState<StylePreview>();
   const [rhythm, setRhythm] = useState<{ key: string; result: RhythmPauseResult }>();
   const [rhythmGeneration, setRhythmGeneration] = useState(0);
+  const [trial, setTrial] = useState<RhythmPauseSuggestion>();
   const [accepted, setAccepted] = useState(false);
   const [confirmedRussianIntent, confirmRussianIntent] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -164,13 +165,16 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
   const witness = proofAudio && proofAudio.key === referenceKey && proofAudio.mode === referenceMode ? proofAudio : undefined;
   const canPreviewReference = !explicitReference || (!!eligibleReference && !!witness && referenceHeard && referenceConfirmed &&
     (referenceMode !== "in_context" || !!eligibleReference.transcript));
-  const personAudition = explicitReference || (scope.personOnly && paired) || (confirmedRussianIntent && !!languages?.directionLang);
+  const personAudition = !!trial || explicitReference || (scope.personOnly && paired) || (confirmedRussianIntent && !!languages?.directionLang);
   const canProceed = (!plan?.losses.length || accepted) && !rendered?.snapshot.transition.unavailable;
   const rhythmKey = JSON.stringify([scope.key, edit.styleRev, edit.intensity ?? 1, edit.axesOff ?? [], rhythmGeneration]);
   const rhythmEnabled = (edit.intensity ?? 1) === 1 && !edit.axesOff?.some(axis => axis.startsWith("rhythm_"));
   const currentRhythm = rhythmEnabled && rhythm?.key === rhythmKey ? rhythm.result : undefined;
+  const trialCurrent = !trial || (!paired && !explicitReference && !character && !alternateReading &&
+    !showInstructionConfirmation && currentRhythm?.status==="ready" && currentRhythm.suggestions.some(p => p.trial===trial.trial));
   const change = (patch: Partial<StyleEdit>) => {
     setPreview(undefined);
+    setTrial(undefined);
     if (["styleRev","mode","target","axesOff","intensity"].some(key => Object.hasOwn(patch,key))) {
       setRhythmGeneration(n => n + 1);
       setRhythm(undefined);
@@ -196,6 +200,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
     const styleRev = edit.styleRev;
     const op = new AbortController();
     active.current = op;
+    setTrial(undefined); setPreview(undefined);
     setBusy(true); setError(""); setRhythm(undefined);
     try {
       const result = await scope.proposeRhythmPauses(styleRev,op.signal);
@@ -233,7 +238,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
     }
   }
   async function run(action: "analyze" | "preview" | "apply" | "audition") {
-    if (active.current || (action === "preview" && (!canPreviewReference || emptyRoleReset))) return;
+    if (active.current || (action === "preview" && (!canPreviewReference || emptyRoleReset || !trialCurrent))) return;
     const op = new AbortController();
     active.current = op;
     activeReference.current = explicitReference ? referenceKey : undefined;
@@ -256,7 +261,8 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
         const reference = explicitReference && witness
           ? await makeReferenceReview(referenceMode,witness.voice) : undefined;
         op.signal.throwIfAborted();
-        const result = reference ? await scope.preview(edit,op.signal,undefined,undefined,reference)
+        const result = trial ? await scope.preview(edit,op.signal,undefined,undefined,undefined,trial)
+          : reference ? await scope.preview(edit,op.signal,undefined,undefined,reference)
           : confirmedRussianIntent && showInstructionConfirmation
           ? await scope.preview(edit, op.signal, paired ? true : undefined, "ru")
           : paired ? await scope.preview(edit, op.signal, true) : await scope.preview(edit, op.signal);
@@ -380,12 +386,18 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
             const detail = t("actingRhythmProposal.row",{text: text.slice(Math.max(0,p.after - 18),p.after).join(""),ms:p.ms,base:Math.round(p.baselineMs)});
             return <div key={p.after} className="flex flex-wrap items-center gap-2">
               <span>{detail}</span>
+              {p.trial && !paired && !explicitReference && !showInstructionConfirmation && !edit.focus?.length && !edit.axesOff?.length &&
+                <button {...help.control("style")} {...PERSON_ONLY} type="button" className={control} disabled={!!edit.pauses?.length}
+                  title={t("actingRhythmProposal.trialHint")} onClick={e => { if (byPerson(e) && !edit.pauses?.length) {
+                    change({pauses:[{after:p.after,ms:p.ms}]}); setTrial(p);
+                  } }}>{t("actingRhythmProposal.trial")}</button>}
               <button {...help.control("style")} {...PERSON_ONLY} type="button" className={control} disabled={edit.pauses?.some(x => x.after === p.after)}
                 onClick={e => { if (byPerson(e) && !edit.pauses?.some(x => x.after === p.after)) {
                   change({ pauses:[...edit.pauses ?? [],{after:p.after,ms:p.ms}].sort((a,b) => a.after - b.after) });
                 } }}>{t("actingRhythmProposal.add")}</button>
             </div>;
           })}
+          {trial && <p role="status">{t("actingRhythmProposal.trialHint")}</p>}
         </section>}
         {edit.focus?.map((f,i) => alternateReading
           ? <span key={i}>{f.expected} [{f.from}, {f.to})</span>

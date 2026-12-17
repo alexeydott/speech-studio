@@ -78,6 +78,8 @@
     "saveFailed": "Impossible d’enregistrer le réglage du mode de jeu."
   },
   "actingRhythmProposal": {
+    "trial": "Essayer une pause plus longue dans une nouvelle prise",
+    "trialHint": "Supertonic essaiera de prolonger uniquement le silence vérifié entre ces mots dans la voix du personnage. Vérifiez le plan, générez la prise et écoutez-la. Si les mots ou le silence ne peuvent pas être vérifiés, la prise ne sera pas enregistrée. La prise actuelle reste sélectionnée.",
     "controlHint": "Les suggestions utilisent le profil mesuré à pleine intensité. Réglez l’intensité à 100 % et laissez les réglages de rythme actifs. Rien ne change avant l’ajout à l’ébauche et son application.",
     "timing_unverified": "La correspondance des repères de mots avec cet audio n’est pas vérifiée. Relancez la vérification locale du texte de la prise neutre.",
     "author_constraint": "Les consignes ou contraintes de pause empêchent de suggérer un autre rythme.",

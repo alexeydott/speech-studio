@@ -351,6 +351,7 @@ fn run_bound(
         rate,
         digest,
         native_channels_admissible,
+        ..
     }) = raw_take::decode_kept_take_with_native_evidence(p, pid, take, MAX_BYTES, &cancelled_for_analysis)
     else {
         return unavailable("freshTimingRequired");
