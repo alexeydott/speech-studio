@@ -638,5 +638,63 @@ mod tests {
         .is_err());
         assert_eq!(storage::load_with_revision(ws, pid).unwrap(), (p, rev));
         assert!(!ws.join(pid).join("performance/sample-take.wav").exists());
+        // A successful apply publishes audio and binding together; undo does not
+        // revoke the user's independent decision to keep the recording.
+        use sha2::{Digest, Sha256};
+        let pcm = [12i16, -23, 34];
+        let mut hash = Sha256::new();
+        hash.update(b"pcm_s16le_mono\0");
+        hash.update(24000u32.to_le_bytes());
+        let mut wav = std::io::Cursor::new(Vec::new());
+        let mut writer = hound::WavWriter::new(
+            &mut wav,
+            hound::WavSpec {
+                channels: 1,
+                sample_rate: 24000,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            },
+        )
+        .unwrap();
+        for x in pcm {
+            writer.write_sample(x).unwrap();
+            hash.update(x.to_le_bytes());
+        }
+        writer.finalize().unwrap();
+        let mut sample = sample;
+        sample.audio.hash = hash
+            .finalize()
+            .iter()
+            .map(|x| format!("{x:02x}"))
+            .collect::<String>();
+        sample.audio.to = 3;
+        let undo_token = apply(
+            ws,
+            pid,
+            rev,
+            &plan,
+            &plan.affected,
+            Some((&sample, wav.get_ref())),
+        )
+        .unwrap();
+        let (saved, revision) = storage::load_with_revision(ws, pid).unwrap();
+        assert_eq!(
+            get_binding(&saved, &bid)
+                .unwrap()
+                .sample
+                .as_ref()
+                .unwrap()
+                .id,
+            sample.id
+        );
+        assert_eq!(
+            std::fs::read(ws.join(pid).join("performance/sample-take.wav")).unwrap(),
+            *wav.get_ref()
+        );
+        undo(ws, pid, revision, &undo_token).unwrap();
+        let back = storage::load(ws, pid).unwrap();
+        assert!(get_binding(&back, &bid).is_none());
+        assert_eq!(back.chapters, p.chapters);
+        assert!(ws.join(pid).join("performance/sample-take.wav").exists());
     }
 }
