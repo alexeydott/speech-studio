@@ -1748,3 +1748,224 @@ async fn prosody_guessed_ids_and_frontend_flags_cannot_unlock_a_scoped_receipt()
     assert_eq!(invalid.status(),StatusCode::BAD_REQUEST);
     assert!(!st.workspace.join(pid).join("director-review").exists());
 }
+
+#[tokio::test]
+async fn prosody_http_checks_revealed_take_from_real_comparison_without_publishing_a_result() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut st = AppState::new(temp.path());
+    st.workspace = temp.path().join("prosody-workspace");
+    st.voices_dir = temp.path().join("no-voices");
+    st.models_root = temp.path().join("no-models");
+    st.acting_at_startup = crate::app::acting_settings::Activation {
+        acting: true,
+        line: false,
+    };
+
+    // Tiny local WAVs and test-only timing evidence. The HTTP test exercises
+    // comparison and the scoped response, not a real TTS/ASR engine.
+    let pid = Uuid::new_v4().simple().to_string();
+    let mut project = project::from_text("Prosody route fixture", "A short line.", "Narrator");
+    project.settings.lang = "en".into();
+    project.settings.auto_stress = false;
+    project.settings.normalize = false;
+    let block = &project.chapters[0].blocks[0];
+    let bid = block.id.clone();
+    let p = api::paths(&st);
+    let spoken = crate::speech::text::visible(
+        &crate::speech::jobs::acting::author_projection(&p, &project, block, &block.text, "en")
+            .unwrap()
+            .engine,
+    );
+    let key = crate::speech::jobs::block_key(&p, &project, block).unwrap();
+    let takes = st.workspace.join(&pid).join("takes");
+    std::fs::create_dir_all(&takes).unwrap();
+    let sample = |name: &str, hz: f32| {
+        let wave: Vec<_> = (0..24_000)
+            .map(|i| 0.2 * (std::f32::consts::TAU * (hz * i as f32 / 24_000.)).sin())
+            .collect();
+        crate::audio::wavio::write_mono_f32(&takes.join(name), &wave, 24_000).unwrap();
+    };
+    let names = ["one.wav", "two.wav"];
+    sample(names[0], 200.);
+    sample(names[1], 240.);
+    let synthetic_timing = vec![
+        ("a".to_owned(), 0.05, 0.20),
+        ("short".to_owned(), 0.25, 0.45),
+        ("line".to_owned(), 0.52, 0.89),
+    ];
+    let mut dubs = Vec::new();
+    for (offset, name) in names.into_iter().enumerate() {
+        let sha = crate::setup::sha256_file(&takes.join(name), &|| false)
+            .unwrap()
+            .unwrap();
+        dubs.push(project::Take {
+            n: (offset + 1) as u32,
+            file: name.into(),
+            source: "synth".into(),
+            duration: 1.,
+            fit_stretch: 1.,
+            native_speed: 1.,
+            text: block.text.clone(),
+            spoken: spoken.clone(),
+            key: key.clone(),
+            qc: Some(crate::audio::qc::Check {
+                text_checked: true,
+                passed: true,
+                timed: synthetic_timing.clone(),
+                timing_proof: crate::audio::qc::timing_proof(&sha, "en", &synthetic_timing),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+    }
+    let block = &mut project.chapters[0].blocks[0];
+    block.active = Some(1);
+    block.approved_take = Some(1);
+    block.review = "approved".into();
+    block.takes = dubs;
+    storage::save(&st.workspace, &pid, &project).unwrap();
+    let snapshot = || storage::load_with_revision(&st.workspace, &pid).unwrap();
+    let (saved, rev) = snapshot();
+    let app = crate::build_router(st.clone());
+    let window = Uuid::new_v4().to_string();
+    let editor = Uuid::new_v4().to_string();
+    let request = |method: &str, uri: &str| {
+        Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("Host", "localhost:8797")
+            .header("Origin", "http://localhost:8797")
+            .header("Content-Type", "application/json")
+            .header("x-speech-window", &window)
+            .header("x-acting-editor", &editor)
+    };
+    let lease = format!("/projects/{pid}/performance");
+    let opened = call(&app, request("GET", &lease), Body::empty(), StatusCode::OK).await;
+    let nonce = opened["nonce"].as_str().unwrap();
+    assert_eq!(opened["revision"], rev);
+
+    let compare = format!("/projects/{pid}/blocks/{bid}/director-review/compare");
+    let admitted = call(
+        &app,
+        request("POST", &compare),
+        Body::from(json!({"candidate_take":2,"mode":"line"}).to_string()),
+        StatusCode::OK,
+    )
+    .await;
+    let job = admitted["job_id"].as_str().unwrap();
+    let done = call(
+        &app,
+        request("GET", &format!("/jobs/{job}?wait=20")),
+        Body::empty(),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        done["status"], "done",
+        "comparison did not complete: {done}"
+    );
+    let pair = &done["result"];
+    assert_eq!(pair["prosody_ready"], true, "{pair}");
+    assert_eq!(pair["reference_take"], 1);
+    assert_eq!(pair["candidate_take"], 2);
+    assert_eq!(pair["text_changed"], false);
+    assert!(pair.get("checkedWords").is_none());
+
+    let jobs_path = format!("/jobs?pid={pid}");
+    let jobs = call(
+        &app,
+        request("GET", &jobs_path),
+        Body::empty(),
+        StatusCode::OK,
+    )
+    .await;
+    let comparison = pair["comparison"].as_str().unwrap();
+    let check_path = format!("{lease}/prosody/check");
+    let post = || request("POST", &check_path).header("x-acting-nonce", nonce);
+    let payload = |revision: u64| {
+        Body::from(
+            json!({
+                "request_id":Uuid::new_v4().to_string(), "expected_revision":revision,
+                "block":bid, "take":1, "comparison":comparison,
+            })
+            .to_string(),
+        )
+    };
+
+    let _isolated = crate::speech::director_review::prosody::PROSODY_TEST_LOCK
+        .lock()
+        .await;
+    let unscoped = call(
+        &app,
+        request("POST", &check_path),
+        payload(rev),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    assert_eq!(unscoped["error"], "acting_forbidden");
+    let response = app
+        .clone()
+        .oneshot(post().body(payload(rev)).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+    let observation: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        observation["snapshot"],
+        json!({"projectId":pid,"blockId":bid,"take":1,"revision":rev})
+    );
+    assert_eq!(observation["status"], "ready", "{observation}");
+    assert_eq!(observation["checkedWords"], 3);
+    assert_eq!(observation["acoustic"]["time_basis"], "kept_pcm");
+    assert_eq!(observation["acoustic"]["sample_rate"], 16_000);
+    assert!(!observation.to_string().contains("A short line."));
+    assert!(!observation.to_string().contains("one.wav"));
+    assert!(observation.get("job_id").is_none());
+
+    let after = call(
+        &app,
+        request("GET", &jobs_path),
+        Body::empty(),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        after["jobs"], jobs["jobs"],
+        "prosody must not publish a job"
+    );
+    assert!(!after.to_string().contains("checkedWords"));
+    assert_eq!(
+        snapshot(),
+        (saved.clone(), rev),
+        "the check never edits the project"
+    );
+
+    // Replacing the other side with same-length synthetic audio invalidates
+    // the pair even though the observed take and project revision are intact.
+    let original_other = std::fs::read(takes.join(names[1])).unwrap();
+    sample(names[1], 260.);
+    assert_eq!(
+        std::fs::metadata(takes.join(names[1])).unwrap().len(),
+        original_other.len() as u64
+    );
+    assert_eq!(
+        call(&app, post(), payload(rev), StatusCode::CONFLICT).await["error"],
+        "acting_conflict"
+    );
+    assert_eq!(snapshot(), (saved.clone(), rev));
+    std::fs::write(takes.join(names[1]), original_other).unwrap();
+
+    let mut edited = saved;
+    edited.name = "Fixture edited after comparison".into();
+    storage::save(&st.workspace, &pid, &edited).unwrap();
+    let newer = snapshot().1;
+    assert!(newer > rev);
+    for stale in [rev, newer] {
+        assert_eq!(
+            call(&app, post(), payload(stale), StatusCode::CONFLICT).await["error"],
+            "acting_conflict"
+        );
+    }
+}
