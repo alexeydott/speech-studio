@@ -116,16 +116,19 @@ fn single_instance_wanted() -> bool {
 }
 
 /// Поднять встроенный сервис на порту или найти уже работающий. Err — текст для пользователя.
-fn start_or_reuse_service(repo_root: &std::path::Path, web_root: Option<PathBuf>) -> Result<u16, String> {
+fn start_or_reuse_service(repo_root: &std::path::Path, web_root: Option<PathBuf>) -> Result<(u16, Option<speech_server::DesktopActingSettings>), String> {
     let port = service::listen_port()?;
+    let settings;
     match service::claim_port(port, Duration::from_secs(20)).map_err(|busy| busy.to_string())? {
         Claim::Bound(listener) => {
             let root = repo_root.to_path_buf();
+            let access = speech_server::DesktopActingSettings::new(port);
+            settings = Some(access.clone());
             let (tx, rx) = std::sync::mpsc::channel();
             std::thread::Builder::new()
                 .name("speech-server".into())
                 .spawn(move || {
-                    let result = speech_server::serve_blocking_with_web_root(&root, listener, web_root).map_err(|e| format!("{e:#}"));
+                    let result = speech_server::serve_blocking_with_desktop(&root, listener, web_root, access).map_err(|e| format!("{e:#}"));
                     if let Err(e) = &result {
                         eprintln!("[ERROR] встроенный speech-server остановился: {e}");
                     }
@@ -135,13 +138,14 @@ fn start_or_reuse_service(repo_root: &std::path::Path, web_root: Option<PathBuf>
             wait_for_own_service(port, &rx)?;
         }
         Claim::AlreadyRunning(running) => {
+            settings = None;
             eprintln!(
                 "на 127.0.0.1:{port} уже работает Speech Studio {} ({}): окно откроется на неё",
                 running.version, running.service_executable
             );
         }
     }
-    Ok(port)
+    Ok((port, settings))
 }
 
 /// Окружение сервера до старта: путь к onnxruntime 1.31.1 (PATH под движок/инструменты добавит
@@ -567,7 +571,7 @@ pub fn run() {
         .setup(move |app| {
             // axum-бэкенд поднимается В ЭТОМ ЖЕ процессе на фоновом потоке — ОДИН exe, без speech-server.exe-сайдкара.
             // Окно открывается только после ответа /health, чтобы не встать на пустую страницу.
-            let port = match start_or_reuse_service(&repo_root, web_root.clone()) {
+            let (port, acting_settings) = match start_or_reuse_service(&repo_root, web_root.clone()) {
                 Ok(p) => p,
                 Err(message) => {
                     fatal(&message);
@@ -614,7 +618,11 @@ pub fn run() {
                 "main",
                 WebviewUrl::External(url.parse().expect("валидный URL")),
             )
-            .initialization_script(version_script())
+            .initialization_script(format!(
+                "{}{}",
+                version_script(),
+                acting_settings.as_ref().map_or_else(String::new, |access| access.initialization_script()),
+            ))
             .title(format!("Speech Studio {}", service::app_version()))
             .inner_size(1600.0, 1040.0)
             .min_inner_size(1280.0, 800.0)

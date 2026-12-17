@@ -196,11 +196,11 @@ fn sample(e: String) -> Error {
     }
 }
 pub(crate) fn available() -> bool {
-    std::env::var("SPEECH_STUDIO_ACTING").as_deref() == Ok("1")
+    crate::app::acting_settings::startup().acting
 }
-pub(crate) fn routes() -> Router<AppState> {
-    if available() {
-        enabled()
+pub(crate) fn routes(activation: crate::app::acting_settings::Activation) -> Router<AppState> {
+    if activation.acting {
+        configured(activation.line)
     } else {
         disabled_routes()
     }
@@ -217,8 +217,9 @@ fn disabled_routes() -> Router<AppState> {
 async fn disabled() -> StatusCode {
     StatusCode::NOT_FOUND
 }
+#[cfg(test)]
 fn enabled() -> Router<AppState> {
-    configured(line::enabled())
+    configured(crate::app::acting_settings::startup().line)
 }
 fn configured(line_enabled: bool) -> Router<AppState> {
     let capture = Capture::new();

@@ -214,7 +214,7 @@ async fn project_capture_real_router_replay_consent_and_analysis() {
     )
     .await;
     if !available() {
-        let off = routes()
+        let off = routes(Default::default())
             .fallback(|| async { "desktop SPA" })
             .with_state(st.clone());
         let response = off
@@ -710,7 +710,7 @@ async fn chapter_batch_router_does_not_dispatch_mixed_missing_or_stale_selection
         "chapter":cid,"selected_ids":[a,b]})
     };
     if !available() {
-        let off = routes().with_state(st.clone());
+        let off = routes(Default::default()).with_state(st.clone());
         let response = off
             .oneshot(
                 post("preview")

@@ -21,6 +21,26 @@ pub fn serve_blocking_with_web_root(
     listener: std::net::TcpListener,
     web_root: Option<std::path::PathBuf>,
 ) -> anyhow::Result<()> {
+    serve_blocking_inner(repo_root, listener, web_root, None)
+}
+
+/// Desktop startup owns the listening port and grants the setting's write
+/// permission only to its own main WebView.
+pub fn serve_blocking_with_desktop(
+    repo_root: impl AsRef<Path>,
+    listener: std::net::TcpListener,
+    web_root: Option<std::path::PathBuf>,
+    settings: super::DesktopActingSettings,
+) -> anyhow::Result<()> {
+    serve_blocking_inner(repo_root, listener, web_root, Some(settings))
+}
+
+fn serve_blocking_inner(
+    repo_root: impl AsRef<Path>,
+    listener: std::net::TcpListener,
+    web_root: Option<std::path::PathBuf>,
+    settings: Option<super::DesktopActingSettings>,
+) -> anyhow::Result<()> {
     let root = repo_root.as_ref().to_path_buf();
     let rt = tokio::runtime::Runtime::new()?;
     rt.block_on(async move {
@@ -28,6 +48,7 @@ pub fn serve_blocking_with_web_root(
         apply_hf_mirror(&root);
         init_proxy_route(&root);
         let mut state = AppState::new(&root);
+        state.desktop_acting_settings = settings;
         if let Some(web_root) = web_root {
             state.web_root = Some(web_root);
         }
@@ -38,6 +59,7 @@ pub fn serve_blocking_with_web_root(
 /// Обслуживать API и SPA на занятом слушателе до остановки рантайма.
 pub async fn serve(state: AppState, listener: std::net::TcpListener) -> anyhow::Result<()> {
     listener.set_nonblocking(true)?;
+    super::acting_settings::register_startup(state.acting_at_startup);
     service::record_port(listener.local_addr()?.port());
     apply_hf_mirror(&state.repo_root);
     let listener = tokio::net::TcpListener::from_std(listener)?;

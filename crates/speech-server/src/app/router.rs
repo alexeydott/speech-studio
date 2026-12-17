@@ -36,7 +36,8 @@ pub fn build_router(state: AppState) -> Router {
     tts_host::watch_idle(state.models_root.clone());
     hub::note_backend();
     let api = Router::new()
-        .merge(crate::speech::acting_api::routes())
+        .merge(crate::speech::acting_api::routes(state.acting_at_startup))
+        .merge(super::acting_settings::routes())
         .route("/health", get(service::health))
         .route("/audio-tools/fish/batch", post(audio_tools::fish))
         .route("/audio-tools/jev", post(audio_tools::jev).layer(axum::extract::DefaultBodyLimit::max(audio_tools::MAX_UPLOAD)))

@@ -302,10 +302,10 @@ fn proposal_update(pid: &str) {
 }
 
 pub(crate) fn run(st: &AppState, op: &str, args: Value) -> std::result::Result<Value, String> {
-    if !available() {
+    if !st.acting_at_startup.acting {
         return Err("acting_missing".into());
     }
-    run_enabled(st, op, args, line::enabled()).map_err(|e| match e {
+    run_enabled(st, op, args, st.acting_at_startup.line).map_err(|e| match e {
         Error::Conflict | Error::LeaseExpired => "acting_conflict".into(),
         Error::Busy => "acting_busy".into(),
         Error::Invalid => "acting_invalid".into(),

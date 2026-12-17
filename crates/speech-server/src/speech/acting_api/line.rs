@@ -911,9 +911,7 @@ pub(super) fn dispatch(
     Ok(result)
 }
 
-pub(super) fn enabled() -> bool {
-    super::available() && std::env::var("SPEECH_STUDIO_ACTING_LINE").as_deref() == Ok("1")
-}
+
 pub(super) fn target(
     e: &Editor,
     s: &Scope,
