@@ -330,6 +330,7 @@ export type VoiceCard = {
   /** The reference's loudness, LUFS; absent until measured. */
   lufs?: number;
 };
+// `audio` is the current library file extension returned by /voices (for example "wav"), not a path.
 export type VoiceEntry = { name: string; audio: string; size: number; audio_revision?: string; transcript: string | null; photo: string | null; original: boolean;
   /** Its reference is measured quiet: its clones would come out quiet. */
   quiet?: boolean; card: VoiceCard };

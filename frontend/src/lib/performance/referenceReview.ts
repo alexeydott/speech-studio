@@ -13,7 +13,7 @@ const supported = new Set(["ru","en","zh","ja","ko","de","fr","es","pt","it"]);
 export function reviewedReferenceCard(voice: VoiceEntry | undefined, caps: EngineCaps | undefined): ReferenceCard | undefined {
   if (!caps || (caps.id !== "qwen3-tts" && caps.id !== "qwen3-tts-ru") || caps.unavailable ||
       caps.clone === "none" || !voice || caps.presets.some(p => p.id === voice.name) ||
-      !voice.audio_revision || voice.audio_revision.length > 128 || !/\.wav$/iu.test(voice.audio) ||
+      !voice.audio_revision || voice.audio_revision.length > 128 || voice.audio.toLowerCase() !== "wav" ||
       voice.card.kind !== "clone" || voice.card.rotate || !["own","permitted","public"].includes(voice.card.consent)) return;
   const tag = voice.card.lang;
   if (!supported.has(tag.split("-")[0]) || !/^[a-z]{2}(?:-[a-zA-Z0-9]{2,8})*$/u.test(tag)) return;

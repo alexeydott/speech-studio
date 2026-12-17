@@ -27,7 +27,7 @@ vi.mock("../src/lib/person", async original => ({
 afterEach(() => {vi.restoreAllMocks();activeEngine=engine;trusted=true;});
 
 const voice: VoiceEntry = {
-  name:"trusted", audio:"trusted.wav", size:1024, audio_revision:"a1", transcript:" Exact text. \n", photo:null, original:false,
+  name:"trusted", audio:"wav", size:1024, audio_revision:"a1", transcript:" Exact text. \n", photo:null, original:false,
   card:{ gender:"",age:"",lang:"en",tags:[],source:"test",consent:"permitted",favorite:false,kind:"clone",
     transcript_auto:false,cleaned:false,variant_of:"",variant:"",license:"test",rotate:false },
 };
@@ -57,6 +57,9 @@ it("keeps old backends, incompatible engines, unknown cards and continuation on 
     expect(m.scope.preview).not.toHaveBeenCalled();
   } finally {await m.close();}
   expect(reviewedReferenceCard(voice,{...engine,id:"higgs"})).toBeUndefined();
+  expect(reviewedReferenceCard({...voice,audio:"mp3"},engine)).toBeUndefined();
+  expect(reviewedReferenceCard({...voice,audio:"trusted.wav"},engine)).toBeUndefined();
+  expect(reviewedReferenceCard({...voice,audio:"WAV"},engine)?.revision).toBe("a1");
   expect(reviewedReferenceCard({...voice,card:{...voice.card,rotate:true}},engine)).toBeUndefined();
   expect(reviewedReferenceCard({...voice,card:{...voice.card,kind:"preset"}},engine)).toBeUndefined();
   expect(reviewedReferenceCard({...voice,card:{...voice.card,lang:"unknown"}},engine)).toBeUndefined();
