@@ -30,8 +30,8 @@ type Props = { pid: string; bid: string; text: string; scope: StressAuditionScop
 
 function displayStress(text: string, vowel: number) {
   let at = -1;
-  return Array.from(text.replace(/[+\u0301]/gu, "").normalize("NFC"), char => {
-    if (/[аеёиоуыэюя]/iu.test(char) && ++at === vowel && !/[ё]/iu.test(char)) return char + "\u0301";
+  return Array.from(text.replaceAll("+", "").replaceAll("\u0301", "").normalize("NFC"), char => {
+    if (/[аеёиоуыэюя]/iu.test(char) && ++at === vowel && char.toLowerCase() !== "ё") return char + "\u0301";
     return char;
   }).join("");
 }
@@ -190,6 +190,7 @@ function AuditionForm({pid, bid, text, snapshot, scope, onSelected, initial}: Pr
   };
 
   const word = list?.words[Number(wordIndex)];
+  const keepsYo = word?.vowels.some(v => v.toLowerCase() === "ё") ?? false;
   const choose = async () => {
     if (!list || !word || wordIndex === "" || vowelIndex === "") return;
     const req = watch("preview");
@@ -355,7 +356,9 @@ function AuditionForm({pid, bid, text, snapshot, scope, onSelected, initial}: Pr
           <select className={control} value={vowelIndex} disabled={!!busy} title={t("stressAudition.vowelHint")}
             onChange={e => { setVowel(e.target.value); reset(); }}>
             <option value="">{t("stressAudition.choose")}</option>
-            {word.vowels.map((v, i) => <option key={i} value={i}>{number.format(i + 1)}. {v} · {displayStress(word.text, i)}</option>)}
+            {word.vowels.map((v, i) => <option key={i} value={i} disabled={keepsYo && v.toLowerCase() !== "ё"}>
+              {number.format(i + 1)}. {v} · {displayStress(word.text, i)}
+            </option>)}
           </select>
         </label>
         {vowelIndex !== "" && <p role="status">{t("stressAudition.vowelShows", {word:displayStress(word.text, Number(vowelIndex))})}</p>}
