@@ -1370,6 +1370,9 @@ drama-ipa-protected = L’audio actuel n’est pas vérifié pour ces paramètre
 
 stress-audition-scope = Utilisez la prise actuelle d’une réplique russe en texte simple dans un projet ordinaire. Cet essai n’accepte ni indications, ni repères temporels, ni référence de voix propre, ni préparation modifiant l’orthographe.
 stress-audition-selection = Choisissez un mot entier et une voyelle valide. Pour l’API manuelle, saisissez une transcription russe avec l’accent principal sur cette voyelle, sans balise.
-stress-audition-engine = Le moteur ou la voix ne permet pas cet essai. Drama 3 exige la DLL expérimentale locale vérifiée. Une marque d’accent ordinaire n’est pas de l’API.
+stress-audition-engine = Cet essai exige la version pilote Windows et un moteur local compatible. Drama 3 nécessite la DLL expérimentale vérifiée. Une marque ordinaire n’est pas de l’API phonétique.
 stress-audition-failed = Aucun extrait d’essai exploitable n’a été produit. La prise actuelle est inchangée.
 stress-audition-window = Ouvrez cet outil dans une fenêtre de l’éditeur Speech Studio.
+stress-audition-language = Sélectionnez explicitement le russe comme langue du bloc avant d’essayer l’API phonétique manuelle.
+stress-audition-busy = Un autre essai est en cours ou tous les emplacements sont occupés. Terminez ou annulez un essai et réessayez.
+stress-audition-linked = Le prochain bloc visible est lié au précédent. Supprimez ce lien avant de sélectionner l’essai de ce bloc source.

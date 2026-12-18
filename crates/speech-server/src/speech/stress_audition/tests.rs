@@ -5,6 +5,15 @@ use axum::{
 };
 use tower::ServiceExt;
 
+fn render(
+    p: &SpeechPaths,
+    scope: &Scope,
+    token: Uuid,
+    make: impl FnOnce(&SpeechPaths, &Plan) -> std::result::Result<tts_host::Synth, String>,
+) -> Result<Value> {
+    render_reserved(p, reserve(scope.clone(), token)?, make)
+}
+
 fn tone(hz: f32) -> Vec<f32> {
     (0..SR)
         .map(|i| 0.1 * (i as f32 * hz * std::f32::consts::TAU / SR as f32).sin())
@@ -137,6 +146,67 @@ fn test_audio(_: &SpeechPaths, plan: &Plan) -> std::result::Result<tts_host::Syn
 }
 
 #[tokio::test]
+async fn default_preset_keeps_normal_dictionary_scope_and_auto_language() {
+    let f = Fixture::make();
+    let fallback = engines::get(supertonic::ENGINE).unwrap().presets[0]
+        .id
+        .to_owned();
+    for (lang, wire_lang) in [("auto", ""), ("ru", "ru"), ("", "")] {
+        let mut project = f.project();
+        project.settings.lang = lang.into();
+        project.settings.voice = None;
+        project.dictionary = vec![pron_dict::Entry {
+            id: "scoped".into(),
+            find: "слово".into(),
+            say: "подмена".into(),
+            voice: fallback.clone(),
+            lang: "ru".into(),
+            ..Default::default()
+        }];
+        let block = project.blocks().next().unwrap();
+        let key = speech::block_key(&f.paths, &project, block).unwrap();
+        let dst = &mut project.block_mut(&f.scope.bid).unwrap().takes[0];
+        dst.voice = fallback.clone();
+        dst.key = key;
+        storage::save(&f.paths.workspace, &f.scope.pid, &project).unwrap();
+        let (_, rev) = storage::load_with_revision(&f.paths.workspace, &f.scope.pid).unwrap();
+        let block = project.blocks().next().unwrap();
+        let id = identity(&f.paths, &project, block, &block.takes[0]).unwrap();
+        assert_eq!(id.preparation_voice, None);
+        assert_eq!(id.voice, fallback);
+        assert_eq!(id.render_language(), wire_lang);
+        let compiled =
+            pron_dict::compiled_with_global(&f.paths.repo_root, &project.dictionary).unwrap();
+        let incorrect = preparation::opts(
+            &f.paths,
+            &project,
+            lang,
+            supertonic::ENGINE,
+            Some(&fallback),
+            &[],
+            false,
+        );
+        assert!(
+            preparation::prepare_compiled(&block.text, &incorrect, &compiled)
+                .unwrap()
+                .text
+                .contains("подмена")
+        );
+        let mut body = f.select(1);
+        body["snapshot"]["revision"] = json!(rev);
+        let response = preview(
+            &f.paths,
+            f.scope.clone(),
+            serde_json::from_value(body).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(response["original_audio_origin"], "saved_take");
+        assert_eq!(response["current_preparation"], block.text.as_str());
+        assert_eq!(response["wire"], "Скажи слово замок, а потом слово замо́к.");
+    }
+}
+
+#[tokio::test]
 async fn authored_probe_http_playback_and_adoption_keep_original_and_export() {
     const CHILD: &str = "SPEECH_TEST_STRESS_AUDITION_CHILD";
     if std::env::var_os(CHILD).is_none() {
@@ -170,6 +240,11 @@ async fn authored_probe_http_playback_and_adoption_keep_original_and_export() {
     assert_eq!(r.headers()[header::CACHE_CONTROL], "no-store");
     let options = json_response(r).await;
     assert_eq!(options["mode"], "stress");
+    let mut agent_read = call(Http::POST, "words", json!({}));
+    agent_read.extensions_mut().insert(McpCall);
+    let response = app.clone().oneshot(agent_read).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(json_response(response).await, options);
     assert_eq!(
         options["words"]
             .as_array()
@@ -202,6 +277,10 @@ async fn authored_probe_http_playback_and_adoption_keep_original_and_export() {
     assert_eq!(f.project(), original_project);
 
     let data = json!({"token":token});
+    let mut agent_adopt = call(Http::POST, "adopt", data.clone());
+    agent_adopt.extensions_mut().insert(McpCall);
+    let response = app.clone().oneshot(agent_adopt).await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
     let r = app
         .clone()
         .oneshot(call(Http::POST, "adopt", data.clone()))
@@ -326,12 +405,18 @@ async fn authored_probe_http_playback_and_adoption_keep_original_and_export() {
         &|_| {},
     )
     .unwrap();
+    let wav = std::path::Path::new(exported["path"].as_str().unwrap());
+    let (pcm, rate) = crate::audio::wavio::read_mono_f32(wav).unwrap();
+    let energy = |hz: f32| {
+        let (cos, sin) = pcm.iter().enumerate().fold((0.0, 0.0), |(c, s), (i, x)| {
+            let phase = i as f32 * hz * std::f32::consts::TAU / rate as f32;
+            (c + x * phase.cos(), s + x * phase.sin())
+        });
+        cos * cos + sin * sin
+    };
     assert!(
-        exported
-            .get("file")
-            .or_else(|| exported.get("files"))
-            .is_some(),
-        "{exported}"
+        energy(240.0) > 50.0 * energy(180.0) && energy(240.0) > 1.0,
+        "export must contain candidate B's 240 Hz signal, not the original's 180 Hz"
     );
     assert_eq!(f.project(), reopened);
 }
@@ -393,13 +478,119 @@ async fn refuses_a_legacy_dll_and_unrelated_engine_before_voicing() {
     let f = Fixture::make();
     assert!(provisional_method(&f.paths, "higgs").is_err());
     assert!(provisional_method(&f.paths, "openrouter").is_err());
+    assert!(provisional_method(&f.paths, crate::engines::qwen_tts::ENGINE_STRESS).is_err());
     let dll = crate::engines::models::drama_dll(&f.paths.models_root);
     std::fs::create_dir_all(dll.parent().unwrap()).unwrap();
-    std::fs::File::create(dll)
+    std::fs::File::create(&dll)
         .unwrap()
         .set_len(32_099_328)
         .unwrap();
     assert!(provisional_method(&f.paths, "drama3").is_err());
+    std::fs::File::create(&dll)
+        .unwrap()
+        .set_len(41_653_760)
+        .unwrap();
+    assert!(
+        provisional_method(&f.paths, "drama3").is_ok(),
+        "inventory is not byte proof"
+    );
+    assert!(
+        runtime::Dll::verify(&f.paths.models_root, Mode::Ipa).is_err(),
+        "same size cannot grant the native capability"
+    );
+}
+
+#[tokio::test]
+async fn queued_trial_keeps_its_reservation_and_ready_ttl_starts_after_render() {
+    let f = Fixture::make();
+    let id = token(
+        preview(
+            &f.paths,
+            f.scope.clone(),
+            serde_json::from_value(f.select(1)).unwrap(),
+        )
+        .unwrap()["token"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    let reserved = reserve(f.scope.clone(), id).unwrap();
+    let plan = {
+        let mut entries = cache().unwrap();
+        let e = entry(&mut entries, &f.scope, id).unwrap();
+        assert!(e.expires.is_none());
+        e.plan.clone()
+    };
+    let make = |id, scope, expires| Entry {
+        scope,
+        token: id,
+        expires,
+        plan: plan.clone(),
+        started: false,
+        sound: None,
+    };
+    let now = Instant::now();
+    let mut local: Vec<_> = (0..MAX_SLOTS)
+        .map(|_| {
+            let mut scope = f.scope.clone();
+            scope.window = Uuid::new_v4();
+            make(Uuid::new_v4(), scope, None)
+        })
+        .collect();
+    assert!(store_preview(
+        &mut local,
+        make(Uuid::new_v4(), f.scope.clone(), Some(now + PREVIEW_TTL))
+    )
+    .is_err());
+    prune(&mut local, now + READY_TTL + PREVIEW_TTL);
+    assert_eq!(local.len(), MAX_SLOTS);
+    assert!(preview(
+        &f.paths,
+        f.scope.clone(),
+        serde_json::from_value(f.select(1)).unwrap()
+    )
+    .is_err());
+    render_reserved(&f.paths, reserved, test_audio).unwrap();
+    let mut entries = cache().unwrap();
+    let e = entry(&mut entries, &f.scope, id).unwrap();
+    assert!(e.expires.unwrap() >= now + READY_TTL);
+}
+
+#[test]
+fn finds_a_live_matching_successor_through_hidden_blocks_but_not_across_chapters() {
+    let mut project = SpeechProject::default();
+    project.settings.engine = engines::models::DRAMA_TTS.into();
+    project.chapters.push(super::super::project::Chapter {
+        blocks: vec![
+            Block {
+                id: "left".into(),
+                ..Default::default()
+            },
+            Block {
+                id: "hidden".into(),
+                hidden: true,
+                ..Default::default()
+            },
+            Block {
+                id: "right".into(),
+                match_previous: true,
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    });
+    assert!(linked_successor(&project, "left"));
+    project.chapters[0].blocks[2].match_previous = false;
+    assert!(!linked_successor(&project, "left"));
+    project.chapters.push(super::super::project::Chapter {
+        blocks: vec![Block {
+            id: "next_scene".into(),
+            match_previous: true,
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    assert!(!linked_successor(&project, "right"));
 }
 
 #[tokio::test]

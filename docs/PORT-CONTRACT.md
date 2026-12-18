@@ -180,12 +180,12 @@ Tempo is measured from complete words with ASR timings after trim and voice mont
 
 ### One-word stress audition
 
-These editor routes require the same `x-speech-window` UUID and return no cacheable audio. They are not MCP mutations. The current block and take remain unchanged until adoption.
+The editor routes require the same `x-speech-window` UUID and return no cacheable audio. Only the read-only word list is offered through MCP (`block_stress_words`), where an empty body uses the current saved snapshot. The current block and take remain unchanged until adoption.
 
 | Method | Path suffix under `/projects/{pid}/blocks/{bid}/stress-audition` | Contract |
 | --- | --- | --- |
 | POST | `/words` | `{revision,take}` returns the saved `source`, `mode` and eligible word occurrences, each with a half-open Unicode-scalar `[start,end)` range and the ordered `vowels`. |
-| POST | `/preview` | `{snapshot:{revision,take},selection:{start,end,vowel,ipa?}}` returns `{token,baseline,wire,mode,seed,voice,revision,take}`. The vowel index starts at zero. `ipa` is only legal in `drama_ipa` mode, and must be an untagged word transcription. A preview revokes this window's previous trial for the block. |
+| POST | `/preview` | `{snapshot:{revision,take},selection:{start,end,vowel,ipa?}}` returns `{token,current_preparation,wire,original_audio_origin:"saved_take",mode,seed,voice,revision,take}`. `current_preparation` is calculated now, not the historical input of the saved original. The vowel index starts at zero. `ipa` is only legal in `drama_ipa` mode, and must be an untagged word transcription. A preview revokes this window's previous trial for the block. |
 | POST | `/render` | `{token}` starts a single local synthesis job. The private result is a short-lived audition, not a project take. A successful job returns `{ready:true}`. |
 | GET | `/{token}/audio/{side}` | `original` or `candidate` FLAC for the current window; source revision, settings and original audio are checked before delivery. |
 | POST | `/adopt` | Explicit `{token}` selects and approves the candidate, returning `{take}`. Saves with a checked project revision and keeps the previous take. Expired, cross-window or stale tokens do not save a change. |

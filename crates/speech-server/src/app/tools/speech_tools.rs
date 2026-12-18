@@ -65,6 +65,15 @@ pub(super) fn tools() -> Vec<Tool> {
             call: |args| post(director_block(args, "pronunciation")?, body_without(args, &["pid","bid"])),
         },
         Tool {
+            name: "block_stress_words",
+            description: "Read the eligible word occurrences and their ordered vowels for a current plain Russian block. Ranges count Unicode characters, not bytes. A revision and take may be supplied together to check an existing snapshot. Does not render or choose a take. Tell the author which occurrence to try under Block properties → How it will be read → Stress audition.",
+            schema: || object(json!({"pid":pid(),"bid":{"type":"string"},"revision":{"type":"integer","minimum":0},"take":{"type":"integer","minimum":1}}), &["pid","bid"]),
+            call: |args| {
+                let bid = segment(&text(args, "bid")?);
+                post(project_path(args, &format!("/blocks/{bid}/stress-audition/words"))?, body_without(args, &["pid","bid"]))
+            },
+        },
+        Tool {
             name: "block_director_compare",
             description: "Prepare blind manual A/B for a saved candidate and the approved take, or the take in baseline_chapter. Follow with studio_wait. Playback URLs use the Studio's loopback origin. Reveal the takes only after listening. If can_accept is false the comparison is for listening only. Example: {pid:'project',bid:'block',candidate_take:2,mode:'neighbors'}.",
             schema: || object(json!({"pid":pid(),"bid":{"type":"string"},"candidate_take":{"type":"integer","minimum":1},"mode":{"type":"string","enum":["line","neighbors"]},"baseline_chapter":{"type":"string"}}), &["pid","bid","candidate_take"]),

@@ -1,5 +1,5 @@
 //! A window-owned candidate for exactly one word, separate from saved takes until selected.
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests;
 mod words;
 
@@ -29,14 +29,15 @@ use super::{
 };
 use crate::{
     app::{AppState, McpCall},
-    engines::{self, qwen_tts, supertonic, tts_host},
+    engines::{self, supertonic, tts_host},
     jobs,
     text::{markup::Piece, pron_dict},
 };
 
 const MAX_SOURCE: usize = 400;
 const MAX_SECONDS: usize = 32;
-const TTL: Duration = Duration::from_secs(10 * 60);
+const PREVIEW_TTL: Duration = Duration::from_secs(3 * 60);
+const READY_TTL: Duration = Duration::from_secs(10 * 60);
 const MAX_SLOTS: usize = 8;
 
 #[derive(Debug)]
@@ -86,6 +87,13 @@ impl Error {
             t!("stress-audition-failed"),
         )
     }
+    fn busy() -> Self {
+        Self(
+            StatusCode::TOO_MANY_REQUESTS,
+            "stress_audition_busy",
+            t!("stress-audition-busy"),
+        )
+    }
 }
 
 impl IntoResponse for Error {
@@ -93,7 +101,7 @@ impl IntoResponse for Error {
         (
             self.0,
             [(header::CACHE_CONTROL, "no-store")],
-            Json(json!({"code":self.1,"detail":self.2})),
+            Json(json!({"error":self.1,"detail":self.2})),
         )
             .into_response()
     }
@@ -112,7 +120,7 @@ impl Scope {
         st: &AppState,
         headers: &HeaderMap,
         agent: Option<Extension<McpCall>>,
-        (pid, bid): (String, String),
+        path: (String, String),
     ) -> Result<Self> {
         let window = headers
             .get("x-speech-window")
@@ -126,6 +134,10 @@ impl Scope {
                 t!("stress-audition-window"),
             ));
         };
+        Self::new(st, window, path)
+    }
+
+    fn new(st: &AppState, window: Uuid, (pid, bid): (String, String)) -> Result<Self> {
         if !super::project::is_pid(&pid)
             || bid.is_empty()
             || bid.len() > 96
@@ -149,6 +161,13 @@ impl Scope {
 pub(crate) struct Snapshot {
     revision: u64,
     take: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WordQuery {
+    revision: Option<u64>,
+    take: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -182,11 +201,23 @@ struct Identity {
     key: String,
     engine: String,
     model: String,
+    language: String,
+    preparation_voice: Option<String>,
     voice: String,
     voice_tag: String,
     ref_limit: f64,
     params: tts_host::Params,
     method: Method,
+}
+
+impl Identity {
+    fn render_language(&self) -> &str {
+        if self.language == "auto" {
+            ""
+        } else {
+            &self.language
+        }
+    }
 }
 
 struct Plan {
@@ -209,7 +240,7 @@ struct Sound {
 struct Entry {
     scope: Scope,
     token: Uuid,
-    expires: Instant,
+    expires: Option<Instant>,
     plan: Arc<Plan>,
     started: bool,
     sound: Option<Sound>,
@@ -219,9 +250,53 @@ static CACHE: LazyLock<Mutex<Vec<Entry>>> = LazyLock::new(Default::default);
 
 fn cache() -> Result<std::sync::MutexGuard<'static, Vec<Entry>>> {
     let mut entries = CACHE.lock().map_err(|_| Error::join())?;
-    let now = Instant::now();
-    entries.retain(|entry| entry.expires > now);
+    prune(&mut entries, Instant::now());
     Ok(entries)
+}
+
+fn prune(entries: &mut Vec<Entry>, now: Instant) {
+    entries.retain(|entry| entry.expires.is_none_or(|end| end > now));
+}
+
+fn store_preview(entries: &mut Vec<Entry>, next: Entry) -> Result<()> {
+    if entries
+        .iter()
+        .any(|entry| entry.scope == next.scope && entry.expires.is_none())
+    {
+        return Err(Error::busy());
+    }
+    entries.retain(|entry| entry.scope != next.scope);
+    if entries.len() >= MAX_SLOTS {
+        return Err(Error::busy());
+    }
+    entries.push(next);
+    Ok(())
+}
+
+struct Reservation {
+    scope: Scope,
+    token: Uuid,
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        if let Ok(mut entries) = CACHE.lock() {
+            entries.retain(|entry| {
+                !(entry.token == self.token && entry.scope == self.scope && entry.sound.is_none())
+            });
+        }
+    }
+}
+
+fn reserve(scope: Scope, token: Uuid) -> Result<Reservation> {
+    let mut entries = cache()?;
+    let e = entry(&mut entries, &scope, token)?;
+    if e.started {
+        return Err(Error::stale());
+    }
+    e.started = true;
+    e.expires = None;
+    Ok(Reservation { scope, token })
 }
 
 fn entry<'a>(entries: &'a mut [Entry], scope: &Scope, token: Uuid) -> Result<&'a mut Entry> {
@@ -262,10 +337,11 @@ fn read_project(p: &SpeechPaths, scope: &Scope, req: Snapshot) -> Result<SpeechP
 }
 
 fn provisional_method(p: &SpeechPaths, engine: &str) -> Result<(Method, Option<String>)> {
+    if !cfg!(windows) {
+        return Err(Error::unavailable());
+    }
     match engine {
-        supertonic::ENGINE | qwen_tts::ENGINE_STRESS
-            if engines::get(engine).is_some_and(|m| m.reads.stress) =>
-        {
+        supertonic::ENGINE if engines::get(engine).is_some_and(|m| m.reads.stress) => {
             Ok((Method::Stress, None))
         }
         engines::models::DRAMA_TTS => {
@@ -276,6 +352,24 @@ fn provisional_method(p: &SpeechPaths, engine: &str) -> Result<(Method, Option<S
         }
         _ => Err(Error::unavailable()),
     }
+}
+
+fn linked_successor(project: &SpeechProject, bid: &str) -> bool {
+    project
+        .chapters
+        .iter()
+        .find_map(|chapter| {
+            let at = chapter.blocks.iter().position(|b| b.id == bid)?;
+            Some(
+                chapter.blocks[at + 1..]
+                    .iter()
+                    .find(|b| !b.hidden)
+                    .is_some_and(|b| {
+                        b.match_previous && project.engine_of(b) == engines::models::DRAMA_TTS
+                    }),
+            )
+        })
+        .unwrap_or(false)
 }
 
 fn identity(
@@ -301,8 +395,16 @@ fn identity(
     }
     let engine = project.engine_of(block);
     let (method, drama_model) = provisional_method(p, engine)?;
-    let voice = project
-        .voice_of(block)
+    let language = project.lang_of(block).to_owned();
+    if method == Method::DramaIpa && language != "ru" {
+        return Err(Error::detail(t!("stress-audition-language")));
+    }
+    if method == Method::DramaIpa && linked_successor(project, &block.id) {
+        return Err(Error::detail(t!("stress-audition-linked")));
+    }
+    let preparation_voice = project.voice_of(block);
+    let voice = preparation_voice
+        .clone()
         .or_else(|| {
             (engine == supertonic::ENGINE)
                 .then(|| {
@@ -359,6 +461,8 @@ fn identity(
         key,
         model,
         engine: engine.into(),
+        language,
+        preparation_voice,
         voice,
         voice_tag,
         ref_limit,
@@ -393,13 +497,13 @@ fn source_audio(
     Ok(audio)
 }
 
-fn one_phrase(value: &str, engine: &str) -> Result<String> {
+fn one_phrase(value: &str, engine: &str, lang: &str) -> Result<String> {
     let [Piece::Say(say)]: [Piece; 1] =
         text::pieces(value).try_into().map_err(|_| Error::scope())?
     else {
         return Err(Error::scope());
     };
-    let (wire, _) = text::for_engine(&say, "ru", engine);
+    let (wire, _) = text::for_engine(&say, lang, engine);
     let manifest = engines::get(engine).ok_or_else(Error::unavailable)?;
     let [(phrase, 0)]: [(String, u32); 1] = text::phrases(&wire, manifest.max_chars)
         .try_into()
@@ -427,20 +531,20 @@ fn preview(p: &SpeechPaths, scope: Scope, req: Preview) -> Result<Value> {
     let opts = preparation::opts(
         p,
         &project,
-        "ru",
+        &id.language,
         &id.engine,
-        Some(&id.voice),
+        id.preparation_voice.as_deref(),
         &[],
         project.settings.auto_stress,
     );
     let prepared =
         preparation::prepare_compiled(&block.text, &opts, &compiled).map_err(Error::detail)?;
-    let baseline = one_phrase(&prepared.text, &id.engine)?;
+    let baseline = one_phrase(&prepared.text, &id.engine, id.render_language())?;
     let exact = match id.method {
         Method::Stress => {
             let overlay = words::overlay(&block.text, &prepared.text, &req.selection, false)
                 .ok_or_else(Error::selection)?;
-            one_phrase(&overlay, &id.engine)?
+            one_phrase(&overlay, &id.engine, id.render_language())?
         }
         Method::DramaIpa => words::overlay(&block.text, &baseline, &req.selection, true)
             .ok_or_else(Error::selection)?,
@@ -453,8 +557,8 @@ fn preview(p: &SpeechPaths, scope: Scope, req: Preview) -> Result<Value> {
         return Err(Error::stale());
     }
     let token = Uuid::new_v4();
-    let response = json!({"token":token.to_string(),"baseline":baseline,"wire":exact,"mode":id.method,"seed":id.params.seed,
-        "voice":id.voice,"revision":req.snapshot.revision,"take":req.snapshot.take});
+    let response = json!({"token":token.to_string(),"current_preparation":baseline,"wire":exact,"original_audio_origin":"saved_take","mode":id.method,
+        "seed":id.params.seed,"voice":id.voice,"revision":req.snapshot.revision,"take":req.snapshot.take});
     let plan = Plan {
         snapshot: req.snapshot,
         source: block.text.clone(),
@@ -464,18 +568,17 @@ fn preview(p: &SpeechPaths, scope: Scope, req: Preview) -> Result<Value> {
         identity: id,
     };
     let mut entries = cache()?;
-    entries.retain(|e| e.scope != scope);
-    if entries.len() >= MAX_SLOTS {
-        entries.remove(0);
-    }
-    entries.push(Entry {
-        scope,
-        token,
-        expires: Instant::now() + TTL,
-        plan: Arc::new(plan),
-        started: false,
-        sound: None,
-    });
+    store_preview(
+        &mut entries,
+        Entry {
+            scope,
+            token,
+            expires: Some(Instant::now() + PREVIEW_TTL),
+            plan: Arc::new(plan),
+            started: false,
+            sound: None,
+        },
+    )?;
     Ok(response)
 }
 
@@ -485,7 +588,6 @@ fn synth(p: &SpeechPaths, plan: &Plan) -> std::result::Result<tts_host::Synth, S
         .then(|| runtime::Assets::prepare(p, Mode::Ipa, &id.voice, id.ref_limit, &id.params))
         .transpose()?
         .map(Arc::new);
-    let mut prepared_ref = None;
     let engine = match id.engine.as_str() {
         engines::models::DRAMA_TTS => {
             let a = drama.as_ref().ok_or_else(|| t!("stress-audition-engine"))?;
@@ -495,36 +597,12 @@ fn synth(p: &SpeechPaths, plan: &Plan) -> std::result::Result<tts_host::Synth, S
             tts_host::drama_for_trial(&p.models_root, Some(a))?
         }
         supertonic::ENGINE => tts_host::supertonic(&p.repo_root, &p.models_root)?,
-        qwen_tts::ENGINE_STRESS => {
-            let quant = id
-                .model
-                .strip_prefix(&format!("{}:", id.engine))
-                .ok_or_else(|| t!("stress-audition-engine"))?;
-            let (wav, transcript) = crate::voices::prepare_reference(
-                &p.voices_dir,
-                &id.voice,
-                id.ref_limit,
-                plan.snapshot.take,
-            )?;
-            prepared_ref = Some((
-                wav,
-                transcript
-                    .filter(|v| !v.trim().is_empty())
-                    .ok_or_else(|| t!("stress-audition-engine"))?,
-            ));
-            tts_host::qwen_at(&p.models_root, true, true, Some(quant))?
-        }
         _ => return Err(t!("stress-audition-engine")),
     };
     jobs::check_cancelled()?;
     let reference = drama
         .as_ref()
-        .map(|a| (a.wav.as_path(), a.transcript.as_str()))
-        .or_else(|| {
-            prepared_ref
-                .as_ref()
-                .map(|(wav, tx)| (wav.as_path(), tx.as_str()))
-        });
+        .map(|a| (a.wav.as_path(), a.transcript.as_str()));
     let recommended = engines::recommended_sampling(&id.engine, &id.params);
     let req = tts_host::Request {
         pace: if id.engine == supertonic::ENGINE {
@@ -537,7 +615,7 @@ fn synth(p: &SpeechPaths, plan: &Plan) -> std::result::Result<tts_host::Synth, S
         } else {
             &plan.exact
         },
-        lang: "ru",
+        lang: id.render_language(),
         ref_wav: reference.map(|a| a.0),
         ref_text: reference.map(|a| a.1),
         preset: (id.engine == supertonic::ENGINE).then_some(id.voice.as_str()),
@@ -556,19 +634,19 @@ fn synth(p: &SpeechPaths, plan: &Plan) -> std::result::Result<tts_host::Synth, S
     }
 }
 
-fn render(
+fn render_reserved(
     p: &SpeechPaths,
-    scope: &Scope,
-    token: Uuid,
+    reserved: Reservation,
     render: impl FnOnce(&SpeechPaths, &Plan) -> std::result::Result<tts_host::Synth, String>,
 ) -> Result<Value> {
+    let scope = &reserved.scope;
+    let token = reserved.token;
     let plan = {
         let mut entries = cache()?;
         let entry = entry(&mut entries, scope, token)?;
-        if entry.started {
+        if !entry.started || entry.expires.is_some() {
             return Err(Error::stale());
         }
-        entry.started = true;
         entry.plan.clone()
     };
     let verify = || {
@@ -613,6 +691,7 @@ fn render(
         tidy,
         flac,
     });
+    entry.expires = Some(Instant::now() + READY_TTL);
     Ok(json!({"ready":true}))
 }
 
@@ -708,12 +787,24 @@ pub(crate) async fn list_route(
     Path(path): Path<(String, String)>,
     headers: HeaderMap,
     agent: Option<Extension<McpCall>>,
-    Json(req): Json<Snapshot>,
+    Json(query): Json<WordQuery>,
 ) -> Result<Response> {
-    let scope = Scope::from_http(&st, &headers, agent, path)?;
+    let agent_read = agent.is_some();
+    let scope = if agent_read {
+        Scope::new(&st, Uuid::nil(), path)?
+    } else {
+        Scope::from_http(&st, &headers, None, path)?
+    };
     let p = super::api::paths(&st);
     blocking(move || {
-        let project = read_project(&p, &scope, req)?;
+        let (project, revision) = storage::load_with_revision(&p.workspace, &scope.pid).map_err(Error::detail)?;
+        let req = match (query.revision, query.take) {
+            (Some(rev), Some(take)) if rev == revision => Snapshot { revision, take },
+            (Some(_), Some(_)) => return Err(Error::stale()),
+            (None, None) if agent_read => Snapshot { revision, take: project.blocks()
+                .find(|b| b.id == scope.bid && !b.hidden).and_then(|b| b.active).ok_or_else(Error::stale)? },
+            _ => return Err(Error::selection()),
+        };
         let (block, take) = find(&project, &scope, req)?;
         let id = identity(&p, &project, block, take)?;
         let words: Vec<_> = words::words(&block.text).ok_or_else(Error::scope)?.into_iter().filter(words::Word::eligible).collect();
@@ -742,19 +833,14 @@ pub(crate) async fn render_route(
 ) -> Result<Response> {
     let scope = Scope::from_http(&st, &headers, agent, path)?;
     let token = token(&req.token)?;
-    {
-        let mut entries = cache()?;
-        if entry(&mut entries, &scope, token)?.started {
-            return Err(Error::stale());
-        }
-    }
     let p = super::api::paths(&st);
     let meta = jobs::JobMeta::new(jobs::JobKind::Synth, Some(&scope.pid));
+    let reserved = reserve(scope, token)?;
     let result = st
         .jobs
         .enqueue(
             meta,
-            Box::new(move |_| render(&p, &scope, token, synth).map_err(|e| e.2)),
+            Box::new(move |_| render_reserved(&p, reserved, synth).map_err(|e| e.2)),
         )
         .await;
     Ok(match result {

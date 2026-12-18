@@ -5,6 +5,7 @@ import { ApiError } from "../src/lib/api";
 import { PROJECT_CHANGED } from "../src/lib/mcpBridge";
 import type { Block, QcSettings, SpeechParams, SpeechProject, SpeechSettings, Take } from "../src/lib/speech";
 import { useSpeechProject } from "../src/lib/useSpeechProject";
+import { afterStressAdoption } from "../src/lib/projectMerge";
 
 /** The saves of the window, driven by the test: `get` answers with the server's copy, `put` records what was sent. */
 const speech = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), getRev: undefined as number | undefined, putRev: undefined as number | undefined }));
@@ -93,6 +94,43 @@ function deferred<T>() {
 }
 
 describe("saves of the window", () => {
+  it("keeps unrelated undo steps on audition adoption and does not discard them on a definite rejection", async () => {
+    const initial = project([block("b1", "line", [take(1)]), block("b2", "rest")]);
+    speech.get.mockResolvedValue(initial);
+    speech.put.mockImplementation(async (_pid, value: SpeechProject) => value);
+    await render();
+    await act(async () => {
+      api!.edit(p => { p.chapters[0].blocks[1].note = "saved note"; return p; });
+      await api!.flush();
+    });
+    expect(api!.canUndo).toBe(true);
+    const history = {
+      rebase: (before: SpeechProject, latest: SpeechProject) => afterStressAdoption(before, latest, "b1"),
+      rejected: (e: unknown) => e instanceof ApiError && e.code === "stress_audition_changed",
+    };
+    await act(async () => {
+      await expect(api!.replace(async () => { throw new ApiError("stress_audition_changed", "stale"); }, history)).rejects.toThrow("stale");
+    });
+    expect(api!.canUndo).toBe(true);
+    expect(speech.get).toHaveBeenCalledTimes(1);
+    const fresh = structuredClone(api!.project!);
+    const b = fresh.chapters[0].blocks[0];
+    b.takes.push({...take(2), source:"stress_audition"});
+    b.active = 2;
+    b.approved_take = 2;
+    b.review = "approved";
+    await act(async () => { await api!.replace(async () => fresh, history); });
+    expect(api!.canUndo).toBe(true);
+    await act(() => api!.undo());
+    await tick();
+    expect(api!.project!.chapters[0].blocks[1].note).toBe("");
+    expect(firstTakeNumbers(api!.project!)).toEqual([1,2]);
+    expect(api!.project!.chapters[0].blocks[0].active).toBe(2);
+    await act(() => api!.redo());
+    await tick();
+    expect(api!.project!.chapters[0].blocks[1].note).toBe("saved note");
+    expect(api!.project!.chapters[0].blocks[0].active).toBe(2);
+  });
   it("withholds the old saved snapshot from synchronous subscribers when a current refresh fails", async () => {
     const prior = project([block("b1", "before")]);
     const next = project([block("b2", "after")]);

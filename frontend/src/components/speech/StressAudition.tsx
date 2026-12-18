@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { api, apiFetch, BASE, JobCancelledError, postCoded } from "../../lib/api";
 import { followJob } from "../../lib/followJob";
-import { DICTIONARY_CHANGED, PROJECT_CHANGED, useChanged } from "../../lib/mcpBridge";
+import { DICTIONARY_CHANGED, PROJECT_CHANGED, SETTINGS_CHANGED, VOICES_CHANGED, useChanged } from "../../lib/mcpBridge";
 import type { ProjectSnapshotActivity } from "../../lib/useSpeechProject";
 import { errorText } from "../../lib/voices";
 
@@ -10,7 +10,7 @@ type Method = "stress" | "drama_ipa";
 type Snapshot = { revision: number; take: number };
 type Word = { start: number; end: number; text: string; vowels: string[] };
 type Options = Snapshot & { source: string; mode: Method; words: Word[] };
-type Preview = Snapshot & { token: string; baseline: string; wire: string; mode: Method; seed: number; voice: string };
+type Preview = Snapshot & { token: string; current_preparation: string; wire: string; original_audio_origin: "saved_take"; mode: Method; seed: number; voice: string };
 type Pair = { original: string; candidate: string };
 
 export type StressAuditionScope = {
@@ -35,6 +35,8 @@ export default function StressAudition({ pid, bid, text, scope }: Props) {
   const { revision, take, activity } = scope;
   const { busy } = useSyncExternalStore(activity.subscribe, activity.read, activity.read);
   useChanged(DICTIONARY_CHANGED, () => setEpoch(n => n + 1));
+  useChanged(SETTINGS_CHANGED, () => setEpoch(n => n + 1));
+  useChanged(VOICES_CHANGED, () => setEpoch(n => n + 1));
   useChanged(PROJECT_CHANGED, event => {
     if (event.changed === "everything") {
       setLatest(undefined);
@@ -64,6 +66,8 @@ function AuditionForm({pid, bid, text, snapshot, scope, onSelected}: Props & {sn
   const [ipa, setIpa] = useState("");
   const [preview, setPreview] = useState<Preview>();
   const [pair, setPair] = useState<Pair>();
+  const [mediaReady, setMediaReady] = useState({original: false, candidate: false});
+  const [mediaError, setMediaError] = useState(false);
   const [busy, setBusy] = useState<"preview" | "render" | "adopt">();
   const [rendered, setRendered] = useState(false);
   const [cancelRequested, setCancelRequested] = useState(false);
@@ -129,7 +133,7 @@ function AuditionForm({pid, bid, text, snapshot, scope, onSelected}: Props & {sn
         snapshot, selection: {start: word.start, end: word.end, vowel: Number(vowelIndex),
           ...(list.mode === "drama_ipa" ? {ipa} : {})},
       }, req.signal);
-      if (!req.signal.aborted && scope.isCurrent() && value.mode === list.mode &&
+      if (!req.signal.aborted && scope.isCurrent() && value.mode === list.mode && value.original_audio_origin === "saved_take" &&
           value.revision === snapshot.revision && value.take === snapshot.take) setPreview(value);
     } catch (e) {
       if (!req.signal.aborted) setError(errorText(e));
@@ -161,6 +165,8 @@ function AuditionForm({pid, bid, text, snapshot, scope, onSelected}: Props & {sn
       };
       const [a, b] = await Promise.all([fetchAudio("original"), fetchAudio("candidate")]);
       if (!req.signal.aborted && scope.isCurrent() && live.current) {
+        setMediaReady({original: false, candidate: false});
+        setMediaError(false);
         setPair({original: URL.createObjectURL(a), candidate: URL.createObjectURL(b)});
       }
     } catch (e) {
@@ -187,7 +193,7 @@ function AuditionForm({pid, bid, text, snapshot, scope, onSelected}: Props & {sn
   };
 
   const adopt = async () => {
-    if (!preview || !pair) return;
+    if (!preview || !pair || mediaError || !mediaReady.original || !mediaReady.candidate) return;
     const req = watch("adopt");
     if (!req) return;
     try {
@@ -197,6 +203,13 @@ function AuditionForm({pid, bid, text, snapshot, scope, onSelected}: Props & {sn
     } catch (e) { if (live.current) setError(errorText(e)); }
     finally { finish(req); }
   };
+
+  const playable = (side: keyof Pair, audio: HTMLAudioElement) => {
+    if (Number.isFinite(audio.duration) && audio.duration > 0 && audio.error === null) {
+      setMediaReady(old => ({ ...old, [side]: true }));
+    }
+  };
+  const audioFailed = () => setMediaError(true);
 
   return <div className="space-y-2 text-[11px]">
     <p className="text-[var(--color-muted)]">{t("stressAudition.hint")}</p>
@@ -238,7 +251,7 @@ function AuditionForm({pid, bid, text, snapshot, scope, onSelected}: Props & {sn
     </>}
     {preview && <div className="space-y-1">
       <dl className="break-words">
-        <dt>{t("stressAudition.baseline")}</dt><dd className="font-mono whitespace-pre-wrap">{preview.baseline}</dd>
+        <dt>{t("stressAudition.baseline")}</dt><dd className="font-mono whitespace-pre-wrap">{preview.current_preparation}</dd>
         <dt>{t("stressAudition.wire")}</dt><dd className="font-mono whitespace-pre-wrap">{preview.wire}</dd>
       </dl>
       <p>{t("stressAudition.settings", {voice: preview.voice, seed: number.format(preview.seed)})}</p>
@@ -249,10 +262,13 @@ function AuditionForm({pid, bid, text, snapshot, scope, onSelected}: Props & {sn
     {pair && <>
       <p className="text-[var(--color-muted)]">{t("stressAudition.listen")}</p>
       <p>{t("stressAudition.original")}</p>
-      <audio ref={audioA} className="w-full" controls src={pair.original} aria-label={t("stressAudition.original")} onPlay={() => audioB.current?.pause()} />
+      <audio ref={audioA} className="w-full" controls preload="auto" src={pair.original} aria-label={t("stressAudition.original")}
+        onCanPlay={e => playable("original", e.currentTarget)} onError={audioFailed} onPlay={() => audioB.current?.pause()} />
       <p>{t("stressAudition.candidate")}</p>
-      <audio ref={audioB} className="w-full" controls src={pair.candidate} aria-label={t("stressAudition.candidate")} onPlay={() => audioA.current?.pause()} />
-      <button type="button" className={button} disabled={!!busy} title={t("stressAudition.adoptHint")}
+      <audio ref={audioB} className="w-full" controls preload="auto" src={pair.candidate} aria-label={t("stressAudition.candidate")}
+        onCanPlay={e => playable("candidate", e.currentTarget)} onError={audioFailed} onPlay={() => audioA.current?.pause()} />
+      {mediaError && <p role="alert" className="text-[var(--color-warn)]">{t("stressAudition.decodeError")}</p>}
+      <button type="button" className={button} disabled={!!busy || mediaError || !mediaReady.original || !mediaReady.candidate} title={t("stressAudition.adoptHint")}
         onClick={() => void adopt()}>{t("stressAudition.adopt")}</button>
     </>}
   </div>;

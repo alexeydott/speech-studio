@@ -382,7 +382,7 @@ Check `models_status` for the optional Jev Tiny model. To install it, call `mode
 3. Save a candidate with `block_director_candidate` and `{"pid":"project","bid":"b10","voice":"Gong Jun RU Narrator","rate":0.9,"check":true}`. Omit `voice` for a tempo-only experiment. Choose the library reference with speech in the target language and use `rate` for the opening pace. Existing inline rate tags continue to apply where they occur.
 4. Use `block_director_compare` with the new take and `"mode":"neighbors"`. You can assess the candidate again by passing its take number to `block_director_pronunciation`. Accept only after listening. For a current unapproved reference, pass `reference_take` from the comparison as `approved_take` in the accept call.
 
-**One written word's stress.** Read `studio://guide/stress-audition` or call `studio_guide` with `{"topic":"stress-audition"}`. Suggest the exact occurrence and vowel using the block the user named. The audition and selection are editor actions; do not rewrite the project text, change engine, or treat a Jev or transcript result as an audition approval.
+**One written word's stress.** Read `studio://guide/stress-audition` or call `studio_guide` with `{"topic":"stress-audition"}`. Call `block_stress_words` on the user's block to get the exact eligible occurrences. Suggest the intended occurrence and vowel. The audition and selection are editor actions; do not rewrite the project text, change engine, or treat a Jev or transcript result as an audition approval.
 
 #### Let Jev select a cloned take
 

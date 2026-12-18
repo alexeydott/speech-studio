@@ -2,6 +2,9 @@ import { createElement as h } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import StressAudition, { type StressAuditionScope } from "../src/components/speech/StressAudition";
+import HistoryDialog from "../src/components/speech/HistoryDialog";
+import { SETTINGS_CHANGED, VOICES_CHANGED } from "../src/lib/mcpBridge";
+import { speechApi, type HistoryTake } from "../src/lib/speech";
 import { act_ } from "./support/mount";
 
 const wire = vi.hoisted(() => ({
@@ -11,7 +14,10 @@ const wire = vi.hoisted(() => ({
   follow: vi.fn(),
 }));
 
-vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key, i18n: { language: "en" } }) }));
+vi.mock("react-i18next", async actual => ({
+  ...await actual<typeof import("react-i18next")>(),
+  useTranslation: () => ({ t: (key: string) => key, i18n: { language: "en" } }),
+}));
 vi.mock("../src/lib/api", async actual => ({
   ...await actual<typeof import("../src/lib/api")>(), postCoded: wire.post, apiFetch: wire.audio,
   api: { cancelJob: wire.cancel }, BASE: "",
@@ -40,7 +46,7 @@ async function mount() {
   const reload = vi.fn(async () => undefined);
   const idle = { busy: false };
   const scope: StressAuditionScope = {
-    revision: 4, take: 1, activity: { read: () => idle, subscribe: () => () => undefined } as StressAuditionScope["activity"],
+    revision: 4, take: 1, activity: { read: () => idle, subscribe: () => () => undefined, isBusy: () => false },
     isCurrent: () => true, adopt: async (request) => { await request(); await reload(); },
   };
   const show = (next?: StressAuditionScope) => act_(() => root.render(h(StressAudition, { pid: "test", bid: "line", text: source, scope: next ?? scope })));
@@ -60,7 +66,7 @@ function responseFor(url: string) {
   switch (url.split("/").at(-1)) {
     case "words": return options;
     case "preview": return {
-      token: "result", wire: "Сначала замок, потом замо́к.", baseline: source,
+      token: "result", wire: "Сначала замок, потом замо́к.", current_preparation: source, original_audio_origin: "saved_take",
       mode: "stress", revision: 4, take: 1, voice: "F1", seed: 23,
     };
     case "render": return {job_id: "sound"};
@@ -68,6 +74,11 @@ function responseFor(url: string) {
     default: throw new Error("Unexpected path " + url);
   }
 }
+
+const playable = (a: HTMLAudioElement) => act_(() => {
+  Object.defineProperty(a, "duration", {value: 1, configurable: true});
+  a.dispatchEvent(new Event("canplay"));
+});
 
 it("shows the exact selected occurrence, makes a separate A/B and only saves on explicit use", async () => {
   wire.post.mockImplementation(async (url: string) => responseFor(url));
@@ -86,14 +97,46 @@ it("shows the exact selected occurrence, makes a separate A/B and only saves on 
   expect(endpoints()).toEqual(["words", "preview", "render"]);
   expect(m.host.querySelectorAll("audio").length).toBe(2);
   expect(m.reload).not.toHaveBeenCalled();
+  const [a, b] = [...m.host.querySelectorAll("audio")];
+  expect(m.button("adopt")?.disabled).toBe(true);
+  await playable(a);
+  expect(m.button("adopt")?.disabled).toBe(true);
+  await playable(b);
+  expect(m.button("adopt")?.disabled).toBe(false);
   await m.click("adopt");
   expect(endpoints().at(-1)).toBe("adopt");
   expect(m.reload).toHaveBeenCalledOnce();
 });
 
+it("a failed decoder never enables adoption and voice or settings changes reset an audition", async () => {
+  wire.post.mockImplementation(async (url: string) => responseFor(url));
+  wire.audio.mockImplementation(async () => new Response(new Blob(["fLaC"]), {headers: {"content-type": "audio/flac"}}));
+  wire.follow.mockResolvedValue({ready:true});
+  const m = await mount();
+  await m.click("title");
+  await m.select(0,"1");
+  await m.select(1,"1");
+  await m.click("preview");
+  await m.click("render");
+  const [a, b] = [...m.host.querySelectorAll("audio")];
+  await playable(a);
+  await playable(b);
+  await act_(() => b.dispatchEvent(new Event("error")));
+  expect(m.button("adopt")?.disabled).toBe(true);
+  expect(m.host.textContent).toContain("stressAudition.decodeError");
+  for (const event of [VOICES_CHANGED, SETTINGS_CHANGED]) {
+    const oldReads = endpoints().filter(x => x === "words").length;
+    await act_(() => window.dispatchEvent(new CustomEvent(event)));
+    expect(endpoints().filter(x => x === "words").length).toBe(oldReads + 1);
+    expect(m.button("adopt")).toBeUndefined();
+  }
+  expect(endpoints()).not.toContain("adopt");
+});
+
 it("a revised editor closes a pending probe and never shows or adopts its late audio", async () => {
-  const finish = Promise.withResolvers<unknown>();
-  wire.follow.mockImplementation(() => finish.promise);
+  let finish!: (result: unknown) => void;
+  const pending = new Promise<unknown>((resolve) => { finish = resolve; });
+  wire.follow.mockImplementation(() => pending);
   wire.post.mockImplementation(async (url: string) => responseFor(url));
   wire.cancel.mockResolvedValue(undefined);
   const m = await mount();
@@ -104,9 +147,31 @@ it("a revised editor closes a pending probe and never shows or adopts its late a
   await m.click("render");
   expect(m.button("adopt")).toBeUndefined();
   await m.show({...m.scope, isCurrent: () => false});
-  await act_(() => finish.resolve({ready: true}));
+  await act_(() => finish({ready: true}));
   expect(wire.cancel).toHaveBeenCalledWith("sound");
   expect(wire.audio).not.toHaveBeenCalled();
   expect(m.button("adopt")).toBeUndefined();
   expect(endpoints()).toEqual(["words", "preview", "render"]);
+});
+
+it("history cannot use ordinary Repeat for an adopted pronunciation take", async () => {
+  const common: HistoryTake = {
+    pid: "test", project: "book", block: "line", speaker: "reader", text: source, n: 1,
+    file: "line-1.flac", created: 0, duration: 1, synth_secs: 1, rtf: 1, seed: 9,
+    temperature: 1, top_k: 30, top_p: 0.9, max_tokens: 80, voice: "F1", engine: "supertonic:int8",
+    source: "synth", wer: null, active: false, first_ms: null,
+  };
+  vi.spyOn(speechApi, "history").mockResolvedValue({takes: [
+    common, {...common, n: 2, file: "line-2.flac", source: "stress_audition", active: true},
+  ]});
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const onRepeat = vi.fn();
+  await act_(() => root.render(h(HistoryDialog, {pid:"test", level:"video", onClose:vi.fn(), onRepeat})));
+  cleanup.push(() => act_(() => root.unmount()));
+  expect(host.textContent).toContain("stressAudition.historyNoRepeat");
+  const buttons = host.querySelectorAll<HTMLButtonElement>("button[aria-label='history.repeat']");
+  expect(buttons.length).toBe(1);
+  await act_(() => buttons[0].click());
+  expect(onRepeat).toHaveBeenCalledExactlyOnceWith("line", 9);
 });

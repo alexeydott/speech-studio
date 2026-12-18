@@ -222,7 +222,7 @@ function RetakeNote({ take, busy, onRun }: { take: Take; busy: boolean; onRun: (
 }
 
 function supportsStressAudition(engine: string, lang: string): boolean {
-  return ["", "auto", "ru"].includes(lang) && ["drama3", "qwen3-tts-ru", "supertonic"].includes(engine);
+  return ["", "auto", "ru"].includes(lang) && ["drama3", "supertonic"].includes(engine);
 }
 
 export default function BlockRow({ pid, engine, projectEngine, projectLang, speakerEngine, voice, block, index, state, fit, rendering, playing, playingTake, playhead, simple, variants, inheritedParams, tint, stressing, doubts, selected, selecting, open, side, managedTakes, dramaIpaScope, dramaIpaEvidence, stressAuditionScope, a, found = null, foundHere = false }: {

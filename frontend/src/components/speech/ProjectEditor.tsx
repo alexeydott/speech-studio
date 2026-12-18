@@ -6,6 +6,7 @@ import type { VoiceAge, VoiceGender } from "../../lib/api";
 import { activeTake, previousForMatch, reviewLanguage, engineOf, fxOf, newId, VOICE_FX, spliceChars, SPEAKER_TINTS, speechApi, stressDoubts, voiceOf, type Block, type BlockState, type SpeechProject, type QueuedSynth, type StressWord, type BookPreview } from "../../lib/speech";
 import { openSettings } from "../../lib/settingsNav";
 import { useSpeechProject } from "../../lib/useSpeechProject";
+import { afterStressAdoption } from "../../lib/projectMerge";
 import BookImport from "./BookImport";
 import { sentenceAt, wordAt, wordTimes } from "../../lib/readAlong";
 import { stopLivePlayback, useLivePlayback } from "../../lib/livePlayback";
@@ -2042,7 +2043,12 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
                     dramaIpaEvidence={project.settings.drama_ipa_trial ? project.status?.[b.id]?.drama_ipa_evidence : undefined}
                     stressAuditionScope={!project.settings.drama_ipa_trial && panel === b.id && !b.hidden ? {
                       revision, take: b.active, activity: snapshotActivity, isCurrent: () => isAcknowledged(project),
-                      adopt: async (request) => { await replace(async () => { await request(); return speechApi.get(pid); }); },
+                      adopt: async (request) => {
+                        await replace(async () => { await request(); return speechApi.get(pid); }, {
+                          rebase: (before, current) => afterStressAdoption(before, current, b.id),
+                          rejected: (error) => error instanceof ApiError && error.code === "stress_audition_changed",
+                        });
+                      },
                     } : undefined}
                     found={found.re} foundHere={found.current === b.id} />;
                   if (blocks.length < LAZY_FROM) return row();

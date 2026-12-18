@@ -13,6 +13,10 @@ const SAVE_DELAY = 500;
 const HISTORY = 100;
 
 type Snapshot<T> = { project: T; rev?: number };
+type ReplacementHistory<T> = {
+  rebase: (before: T, current: T) => ((savedStep: T) => T | null) | null;
+  rejected: (error: unknown) => boolean;
+};
 
 /** A read-only notification for a view that needs the acknowledged snapshot, not the editor's optimistic one. */
 export type ProjectSnapshotActivity = {
@@ -669,18 +673,39 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
    * running, and the saves queued while the request is on its way wait for its answer and are dropped by the install -
    * otherwise one of them would write the replaced text back after it. The edits made meanwhile are applied to the
    * answer, which the studio made before it saw them. */
-  const replace = useCallback((request: () => Promise<T>): Promise<T> => snapshotActivity.track("replace", async () => {
+  const replace = useCallback((request: () => Promise<T>, historyMode?: ReplacementHistory<T>): Promise<T> => snapshotActivity.track("replace", async () => {
     await settle();
+    const previous = lastSaved.current;
+    const installAnswer = (fresh: T, rev?: number) => {
+      const rebase = previous && historyMode ? historyMode.rebase(previous, fresh) : null;
+      const keep = (steps: T[]) => rebase ? steps.flatMap(step => {
+        const updated = rebase(step);
+        return updated === null ? [] : [updated];
+      }) : [];
+      const undo = keep(past.current);
+      const redo = keep(future.current);
+      install(fresh, rev);
+      past.current = undo;
+      future.current = redo;
+      setHistory({ undo: undo.length, redo: redo.length });
+    };
     let release!: () => void;
     replacing.current = new Promise<void>((resolve) => { release = resolve; });
     try {
       const fresh = await request();
       const made = deferred.current;
       deferred.current = [];
-      install(fresh);
+      installAnswer(fresh);
       applyDeferred(made);
       return fresh;
     } catch (e) {
+      if (historyMode?.rejected(e)) {
+        // A refused precondition made no server write. These edits already
+        // live in the editor and its queued saves; replay would apply them twice.
+        deferred.current = [];
+        setError(errorText(e));
+        throw e;
+      }
       // The request's answer was lost, so the request may have been applied: the state it was meant to replace must not
       // be written over it. The saves queued for that state are dropped and the studio is read to learn which state it
       // actually has; the edits made meanwhile are applied to that answer as they are to a successful one.
@@ -695,7 +720,7 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
       try {
         const { project: fresh, rev } = await doc.get(pid);
         if (at === epoch.current && started === read.current) {
-          install(fresh, rev);
+          installAnswer(fresh, rev);
           if (observedRead === snapshotReadGeneration.current) snapshotUnverified.current = false;
           applyDeferred(made);
           unknown.current = false;

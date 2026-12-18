@@ -2,9 +2,9 @@
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 use unicode_normalization::UnicodeNormalization;
+use unicode_segmentation::UnicodeSegmentation;
 
 const ACUTE: char = '\u{301}';
-const DIAERESIS: char = '\u{308}';
 const RU_VOWELS: &str = "аеёиоуыэюяАЕЁИОУЫЭЮЯ";
 const IPA_VOWELS: &str = "aeiouɐɑəɪʊɨɵɛʉɔɘ";
 const IPA_PHONES: &str = "pbtdkgɡfvszxɣrlmnjŋʂʐʃʒɕɟçʑʲːˈ͡";
@@ -51,19 +51,32 @@ fn clean(value: &str) -> String {
         .collect()
 }
 
-fn consume_word(cs: &[char], start: usize) -> Option<usize> {
+fn russian_grapheme(g: &str) -> Option<char> {
+    let mut n = g.nfc();
+    let c = n.next().filter(|c| ru_letter(*c))?;
+    if let Some(mark) = n.next() {
+        if mark != ACUTE || !RU_VOWELS.contains(c) || n.next().is_some() {
+            return None;
+        }
+    }
+    Some(c)
+}
+
+fn word_end(groups: &[(usize, usize, &str)], start: usize) -> Option<usize> {
+    let letter = |i: usize| groups.get(i).and_then(|g| russian_grapheme(g.2));
+    let plus_vowel = |i: usize| {
+        groups.get(i).is_some_and(|g| g.2 == "+")
+            && letter(i + 1).is_some_and(|c| RU_VOWELS.contains(c))
+    };
     let mut i = start;
-    while i < cs.len() {
-        let c = cs[i];
-        let before = i.checked_sub(1).and_then(|j| cs.get(j)).copied();
-        let after = cs.get(i + 1).copied();
-        if !(ru_letter(c)
-            || c == '+' && after.is_some_and(|v| RU_VOWELS.contains(v))
-            || c == ACUTE && before.is_some_and(|v| RU_VOWELS.contains(v) || v == DIAERESIS)
-            || c == DIAERESIS && matches!(before, Some('е' | 'Е'))
-            || joiner(c)
-                && before.is_some_and(ru_letter)
-                && after.is_some_and(|x| ru_letter(x) || x == '+'))
+    while let Some((_, _, g)) = groups.get(i) {
+        if !(letter(i).is_some()
+            || plus_vowel(i)
+            || g.starts_with(joiner)
+                && g.chars().count() == 1
+                && i > start
+                && letter(i - 1).is_some()
+                && (letter(i + 1).is_some() || plus_vowel(i + 1)))
         {
             break;
         }
@@ -73,24 +86,35 @@ fn consume_word(cs: &[char], start: usize) -> Option<usize> {
 }
 
 pub(super) fn words(text: &str) -> Option<Vec<Word>> {
-    let cs: Vec<_> = text.chars().collect();
+    let mut scalars = 0;
+    let groups: Vec<_> = text
+        .grapheme_indices(true)
+        .map(|(byte, grp)| {
+            let start = scalars;
+            scalars += grp.chars().count();
+            (byte, start, grp)
+        })
+        .collect();
     let mut i = 0;
     let mut out = Vec::new();
-    while i < cs.len() {
-        if plain_char(cs[i]) {
+    while i < groups.len() {
+        if groups[i].2.chars().all(plain_char) {
             i += 1;
             continue;
         }
-        let end = consume_word(&cs, i)?;
-        let text: String = cs[i..end].iter().collect();
-        let vowels = clean(&text)
+        let end = word_end(&groups, i)?;
+        let (end_byte, end_scalar) = groups
+            .get(end)
+            .map_or((text.len(), scalars), |g| (g.0, g.1));
+        let word = text[groups[i].0..end_byte].to_owned();
+        let vowels = clean(&word)
             .chars()
             .filter(|c| RU_VOWELS.contains(*c))
             .collect();
         out.push(Word {
-            start: i,
-            end,
-            text,
+            start: groups[i].1,
+            end: end_scalar,
+            text: word,
             vowels,
         });
         i = end;
@@ -238,6 +262,31 @@ mod tests {
         );
         assert!(overlay(source, "села села", &second, false).is_none());
         assert!(overlay(source, "сёла села", &choose(source, 0, 1, None), false).is_none());
+    }
+
+    #[test]
+    fn decomposed_short_i_and_yo_keep_scalar_offsets_and_compound_boundaries() {
+        let source = "маи\u{306}ка и все\u{308}\u{301}-таки майка";
+        let list = words(source).unwrap();
+        assert_eq!(list[0].vowels, ['а', 'а']);
+        assert_eq!(list[0].end, 6);
+        assert!(!list[2].eligible());
+        assert_eq!(list[2].text, "все\u{308}\u{301}-таки");
+        assert_eq!(
+            overlay(
+                source,
+                "майка и всё-таки майка",
+                &choose(source, 3, 0, None),
+                false
+            )
+            .as_deref(),
+            Some("майка и всё-таки м+айка")
+        );
+        assert_eq!(
+            overlay(source, source, &choose(source, 0, 0, None), false).as_deref(),
+            Some("м+айка и все\u{308}\u{301}-таки майка")
+        );
+        assert!(overlay(source, source, &choose(source, 2, 1, None), false).is_none());
     }
 
     #[test]

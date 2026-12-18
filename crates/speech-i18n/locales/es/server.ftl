@@ -1370,6 +1370,9 @@ drama-ipa-protected = El audio actual no está verificado con estos datos de com
 
 stress-audition-scope = Usa una toma vigente de una frase rusa sin formato en un proyecto normal. La prueba no admite indicaciones, marcas de tiempo, referencias de voz propias ni preparación que altere la grafía.
 stress-audition-selection = Elige una palabra completa y una vocal válida. En IPA manual, escribe una transcripción rusa con el acento principal en esa vocal, sin etiquetas.
-stress-audition-engine = El motor o la voz actual no admite esta prueba. Drama 3 requiere la DLL experimental local verificada; una marca de acento ordinaria no equivale a IPA.
+stress-audition-engine = La prueba requiere el piloto de Windows y un motor local compatible. Drama 3 necesita la DLL experimental verificada; la marca ordinaria no equivale a IPA.
 stress-audition-failed = No se obtuvo un clip de prueba utilizable. La toma actual no cambió.
 stress-audition-window = Abre esta herramienta en una ventana del editor de Speech Studio.
+stress-audition-language = Selecciona el ruso como idioma del bloque antes de probar el IPA manual.
+stress-audition-busy = Se está ejecutando otra prueba o no quedan plazas. Termina o cancela una prueba y vuelve a intentarlo.
+stress-audition-linked = El siguiente bloque visible usa Ajustar al anterior. Desvincúlalo antes de elegir una prueba para este bloque de origen.

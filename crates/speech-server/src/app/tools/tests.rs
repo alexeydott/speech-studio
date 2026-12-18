@@ -154,6 +154,10 @@ fn route_of(pattern: &str, path: &str) -> bool {
 const NOT_TOOLS: &[(&str, &str, &str)] = &[
     ("POST", "/books/imports/{id}/cancel", "the window owns the operation ID for its book transfer"),
     ("GET", "/projects/{pid}/director-review/audio/{token}", "audio/WAV response for the playback URLs returned by the director-review tools"),
+    ("POST", "/projects/{pid}/blocks/{bid}/stress-audition/preview", "an editor-window audition token is scoped to an author's chosen occurrence"),
+    ("POST", "/projects/{pid}/blocks/{bid}/stress-audition/render", "only the editor window that requested the preview can render its audition"),
+    ("GET", "/projects/{pid}/blocks/{bid}/stress-audition/{token}/audio/{side}", "the audition's two audio clips are private to its author window"),
+    ("POST", "/projects/{pid}/blocks/{bid}/stress-audition/adopt", "only the author explicitly selects an audition for the project in the editor"),
     ("POST", "/audio-tools/fish/batch", "the audio tool streams WAV payloads directly to the window for playback and saving"),
     ("POST", "/audio-tools/jev", "the audio tool accepts an audio upload and streams decisions to the window"),
     (

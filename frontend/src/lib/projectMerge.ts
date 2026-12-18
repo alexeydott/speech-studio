@@ -555,3 +555,51 @@ export function rebaseProject(base: SpeechProject, local: SpeechProject, server:
   out.dictionary = mergeDictionary(base.dictionary, local.dictionary, server.dictionary);
   return out;
 }
+
+/** A confirmed single-block audition is not a whole-document replacement.
+ * Rebase only history whose target block still belongs to the same project snapshot. */
+export function afterStressAdoption(before: SpeechProject, current: SpeechProject, bid: string): ((step: SpeechProject) => SpeechProject | null) | null {
+  const blocks = (p: SpeechProject) => p.chapters.flatMap(c => c.blocks);
+  const a = blocks(before).find(b => b.id === bid);
+  const b = blocks(current).find(b => b.id === bid);
+  if (!a || !b || b.active == null) return null;
+  const prior = {...before, status: undefined};
+  const fresh = {...current, status: undefined};
+  const scrubTakes = (block: Block) => {
+    const bits: Record<string, unknown> = {...block};
+    for (const key of ["takes", "active", "pinned", "review", "approved_take", "approved_take_inferred", "error"]) delete bits[key];
+    return bits;
+  };
+  const replaceBlock = (chapters: SpeechProject["chapters"]) => chapters.map(c => ({
+    ...c, blocks: c.blocks.map(old => old.id === bid ? a : old),
+  }));
+  if (!same(prior, {...fresh, chapters: replaceBlock(fresh.chapters)}) || !same(scrubTakes(a), scrubTakes(b))) return null;
+  const selected = b.takes.find(t => t.n === b.active && t.source === "stress_audition");
+  if (!selected || a.takes.some(t => t.n === selected.n) ||
+    !same(a.takes, b.takes.filter(t => t.n !== selected.n))) return null;
+
+  return step => {
+    const at = step.chapters.findIndex(c => c.blocks.some(block => block.id === bid));
+    if (at < 0) return null;
+    const chapter = step.chapters[at];
+    const index = chapter.blocks.findIndex(block => block.id === bid);
+    const s = chapter.blocks[index];
+    if (s.takes.some(t => t.n === selected.n)) return null;
+    const target = mergeBlock(a, s, b);
+    if (!same(scrubTakes(a), scrubTakes(s)) || !same(step.settings, before.settings) ||
+      !same(step.cast, before.cast) || !same(step.cast_engines, before.cast_engines) || !same(step.cast_params, before.cast_params)) {
+      // Undo to a different reading keeps the audio in history without
+      // silently approving it for that earlier text or voice.
+      target.active = s.active;
+      target.pinned = s.pinned;
+      target.approved_take = s.approved_take;
+      target.approved_take_inferred = s.approved_take_inferred;
+      target.review = s.review;
+    }
+    const chapters = step.chapters.slice();
+    const updated = chapter.blocks.slice();
+    updated[index] = target;
+    chapters[at] = {...chapter, blocks: updated};
+    return {...step, chapters, status: current.status};
+  };
+}

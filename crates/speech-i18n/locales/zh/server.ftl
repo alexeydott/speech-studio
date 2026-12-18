@@ -1169,6 +1169,9 @@ drama-ipa-protected = 当前音频未经本次对比所用条件验证。如需�
 
 stress-audition-scope = 请在普通项目中选择一条纯俄语台词的当前配音。本试听不支持表演备注、时间码、独立声音参考，或会改写单词的文本准备。
 stress-audition-selection = 请选择完整单词和有效的元音。手动 IPA 应输入一个俄语音标转写，将主重音标在所选元音上，不要添加标签。
-stress-audition-engine = 当前引擎或声音不支持此试听。Drama 3 需要已验证的本地实验 DLL；普通重音标记不等同于 IPA。
+stress-audition-engine = 此试听需要 Windows 试用版和受支持的本地引擎。Drama 3 须使用已验证的实验 DLL；普通标记不等同于 IPA。
 stress-audition-failed = 试听未生成可用音频。当前配音未改变。
 stress-audition-window = 请在 Speech Studio 编辑器窗口中打开此工具。
+stress-audition-language = 手动 IPA 试听前，请明确将段落语言设置为俄语。
+stress-audition-busy = 另一次试听正在进行，或已达到数量上限。请完成或取消一次试听后再试。
+stress-audition-linked = 下一个可见段落已设为匹配前段。为当前段落选择试配音前，请先解除关联。

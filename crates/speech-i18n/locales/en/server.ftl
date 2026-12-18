@@ -1376,6 +1376,9 @@ drama-ipa-protected = The current audio is not verified for these comparison inp
 
 stress-audition-scope = Use a current take of one plain Russian line in a regular project. This audition does not support directions, timed lines, reference overrides, or preparation that changes written words.
 stress-audition-selection = Choose one complete word and a supported vowel. In manual IPA, enter one Russian phonetic transcription with the primary stress at that vowel; do not add tags.
-stress-audition-engine = The current engine or voice cannot make this audition. Drama 3 needs the verified experimental local DLL; an ordinary stress mark is not an IPA tag.
+stress-audition-engine = This audition requires the Windows pilot and a supported local engine. Drama 3 needs the verified experimental DLL; an ordinary stress mark is not IPA.
 stress-audition-failed = The audition did not produce a usable clip. The current take was not changed.
 stress-audition-window = Open this tool in a Speech Studio editor window.
+stress-audition-language = Set this block's language to Russian before trying manual IPA.
+stress-audition-busy = Another pronunciation trial is running, or all audition slots are in use. Finish or cancel a trial and try again.
+stress-audition-linked = The next visible block uses Match previous. Unlink it before choosing a trial for this source block.
