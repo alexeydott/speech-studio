@@ -67,7 +67,10 @@ for the narrow correction to the spelling of «ч». Compare the modes on the sa
 unchanged weights, the same reference recording, and the same settings. Do not compare compatibility on and off
 across different builds. Never silently retry in another mode. Leave the normal
 `ru_hard` check and the author's project untouched. The stress marker may reach the model without moving
-the stress; changing a vowel may affect some recordings but is not an automatic rule. `project_quality`
+the stress; changing a vowel may affect some recordings but is not an automatic rule. For a local record
+of the synthesis input, read `project_get.status[block_id].drama_ipa_evidence`: `recorded_input` applies to the
+verified original audio, `unverified_audio` is not a verified trial, and `no_take` means there is no active take.
+A ready/green quality summary or a manual approval is not a substitute for that record. `project_quality`
 reports word checks and audio warnings, not lexical stress. Listen blind and score the word, the stressed
 syllable, and any extra sounds separately. The tool neither transcribes arbitrary text nor converts `+` to IPA.
 

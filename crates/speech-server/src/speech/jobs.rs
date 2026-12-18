@@ -2574,6 +2574,25 @@ fn controlled_seed_is_not_inherited_after_nested_or_failed_work(){
     };
     assert!(task().is_err());assert!(REPEAT_SEED.with(|s|s.get()).is_none());
 }
+#[cfg(test)]
+#[test]
+fn drama_ipa_hidden_selection_is_a_noop_without_models_or_a_voice_library() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = SpeechPaths { repo_root:root.path().into(), workspace:root.path().join("work"),
+        voices_dir:root.path().join("voices"), models_root:root.path().join("models") };
+    let mut project = super::corpus::optional_project(super::drama_ipa::CORPUS,"trial","voice").unwrap();
+    let hidden = &mut project.chapters[0].blocks[0];
+    hidden.hidden = true;
+    let bid = hidden.id.clone();
+    crate::speech::save(&paths.workspace,"sample",&project).unwrap();
+    // The remaining visible blocks have no readable voice/model. They were not requested.
+    for (ids, skipped) in [(vec![bid], 1), (vec![], 0)] {
+        let scope = Scope { ids: Some(ids), ..Default::default() };
+        assert_eq!(synth_scope(&paths,"sample",&scope,&|_|{}).unwrap(),
+            json!({"done":0,"failed":[],"skipped":skipped,"qc_failed":[]}));
+    }
+    assert!(!paths.models_root.exists() && !paths.voices_dir.exists());
+}
 #[cfg(all(test,windows))]
 #[test]
 fn controlled_run_rejects_old_module_before_editing_an_untranscribed_library_voice(){
@@ -2608,6 +2627,9 @@ fn synth_scope(p: &SpeechPaths, pid: &str, scope: &Scope, progress: &dyn Fn(Valu
     let assets=if let Some(mode)=project.settings.drama_ipa_trial {
         let params=&project.settings.params;
         if scope.seed.is_some_and(|s|s!=params.seed) {return Err(t!("drama-ipa-scope"));}
+        if !project.blocks().any(|b| wanted.contains(&b.id) && !b.hidden) {
+            return Ok(json!({ "done": 0, "failed": [], "skipped": ordered.len(), "qc_failed": [] }));
+        }
         let rules=pron_dict::compiled_with_global(&p.repo_root,&project.dictionary)?;
         let mut voice=None;
         for b in project.blocks().filter(|b|wanted.contains(&b.id)&&!b.hidden) {
