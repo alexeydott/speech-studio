@@ -33,8 +33,12 @@ pub(super) fn read_optional<'de, D: Deserializer<'de>, T: DeserializeOwned>(
 }
 
 pub(super) fn clear_take(take: &mut Take) {
-    take.drama_ipa_request = None;
-    take.drama_ipa_origin = None;
+    if take.drama_ipa_request.is_some() {
+        take.drama_ipa_request = None;
+    }
+    if take.drama_ipa_origin.is_some() {
+        take.drama_ipa_origin = None;
+    }
 }
 
 pub(super) fn strip(project: &mut SpeechProject) {
@@ -48,6 +52,16 @@ pub(super) fn strip(project: &mut SpeechProject) {
     }
 }
 
+fn canonical_filename(block_id: &str, t: &Take) -> bool {
+    t.n > 0
+        && !block_id.is_empty()
+        && block_id.len() <= 96
+        && block_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        && t.file == format!("{block_id}-{}.flac", t.n)
+}
+
 fn allowed_take(
     block_id: &str,
     source: &str,
@@ -56,13 +70,7 @@ fn allowed_take(
     req: &Transport,
 ) -> bool {
     mode == Some(req.mode)
-        && t.n > 0
-        && !block_id.is_empty()
-        && block_id.len() <= 96
-        && block_id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-        && t.file == format!("{block_id}-{}.flac", t.n)
+        && canonical_filename(block_id, t)
         && t.text == source
         && t.spoken == source
         && t.direction.trim().is_empty()
@@ -151,24 +159,20 @@ fn audio_bytes(path: &Path, size: u64) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Called by the narration job after encoding and assigning the final take
-/// number/file, under the project writer. No HTTP body or archive calls this.
-pub(super) fn bind_written(
+fn bind_encoded(
     pid: &str,
     b: &Block,
     mode: Option<Mode>,
-    path: &Path,
+    audio: &[u8],
     t: &mut Take,
 ) -> Result<(), String> {
     let Some(req) = &t.drama_ipa_request else {
         return Ok(());
     };
-    if !allowed_take(&b.id, &b.text, mode, t, req)
-        || path.file_name().and_then(|s| s.to_str()) != Some(t.file.as_str())
-    {
+    if !allowed_take(&b.id, &b.text, mode, t, req) {
         return Err(t!("drama-ipa-scope"));
     }
-    let audio_sha256 = sha256(audio_bytes(path, t.bytes).map_err(|e| e.to_string())?);
+    let audio_sha256 = sha256(audio);
     let identity =
         identity(pid, &b.id, t, req, &audio_sha256).ok_or_else(|| t!("drama-ipa-scope"))?;
     t.drama_ipa_origin = Some(Binding {
@@ -176,6 +180,60 @@ pub(super) fn bind_written(
         audio_sha256,
     });
     Ok(())
+}
+
+/// Stage and verify before publishing. A failed encoder or receipt check
+/// cannot create a visible take, and an existing basename is never replaced.
+pub(super) fn publish(
+    pid: &str,
+    b: &Block,
+    mode: Mode,
+    dir: &Path,
+    take: &mut Take,
+    encode: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), String> {
+    if take.drama_ipa_request.is_none() || !canonical_filename(&b.id, take) {
+        return Err(t!("drama-ipa-scope"));
+    }
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let staged = tempfile::Builder::new()
+        .prefix(".drama-trial-")
+        .tempdir_in(dir)
+        .map_err(|e| e.to_string())?;
+    let file = staged.path().join(&take.file);
+    encode(&file)?;
+    take.bytes = fs::metadata(&file).map_err(|e| e.to_string())?.len();
+    let bytes = audio_bytes(&file, take.bytes).map_err(|e| e.to_string())?;
+    bind_encoded(pid, b, Some(mode), &bytes, take)?;
+    crate::jobs::check_cancelled()?;
+    // On Windows this uses a write-through, no-replace rename, not an
+    // NTFS hard link (which is unavailable in some workspaces).
+    super::archive_import::persist_bytes(&dir.join(&take.file), &bytes, false, || Ok(()))
+        .map_err(|e| e.to_string())
+}
+
+/// Roll back only a newly published file still known to be ours, only after
+/// a readable project snapshot confirms no take references it.
+pub(super) fn retract(dir: &Path, t: &Take, saved: &SpeechProject) -> Result<(), String> {
+    let name = |s: &str| s.trim_end_matches([' ', '.']).to_ascii_lowercase();
+    let path = dir.join(&t.file);
+    let filename = name(&t.file);
+    if saved
+        .blocks()
+        .flat_map(|b| &b.takes)
+        .any(|t| name(&t.file) == filename)
+        || !path.exists()
+    {
+        return Ok(());
+    }
+    if !t
+        .drama_ipa_origin
+        .as_ref()
+        .is_some_and(|o| audio_matches(dir, t, o))
+    {
+        return Err("trial audio changed before rollback; left untouched".into());
+    }
+    fs::remove_file(path).map_err(|e| e.to_string())
 }
 
 fn audio_matches(dir: &Path, t: &Take, proof: &Binding) -> bool {
@@ -331,10 +389,11 @@ pub(super) mod tests {
             ..Default::default()
         };
         let dir = workspace.join(pid).join("takes");
-        fs::create_dir_all(&dir).unwrap();
         let file = dir.join(&take.file);
-        fs::write(&file, bytes).unwrap();
-        bind_written(pid, b, Some(mode), &file, &mut take).unwrap();
+        publish(pid, b, mode, &dir, &mut take, |path| {
+            fs::write(path, bytes).map_err(|e| e.to_string())
+        })
+        .unwrap();
         b.takes.push(take);
         b.active = Some(1);
         file
@@ -346,6 +405,45 @@ pub(super) mod tests {
         let take: Take = serde_json::from_value(raw).unwrap();
         assert_eq!(take.file, "old.flac");
         assert!(take.drama_ipa_request.is_none() && take.drama_ipa_origin.is_none());
+    }
+
+    #[test]
+    fn drama_ipa_publication_never_clobbers_and_only_retracts_its_own_unreferenced_audio() {
+        let root = tempfile::tempdir().unwrap();
+        let mut project = super::super::corpus::optional_project(
+            super::super::drama_ipa::CORPUS,
+            "trial",
+            "speaker",
+        )
+        .unwrap();
+        project.settings.drama_ipa_trial = Some(Mode::Compat);
+        let file = fixture_audio(root.path(), "p1", &mut project, b"fLaC original");
+        let dir = file.parent().unwrap();
+        let b = &project.chapters[0].blocks[0];
+        let original = &b.takes[0];
+        let mut duplicate = original.clone();
+        let encode = |file: &Path| fs::write(file, b"fLaC different").map_err(|e| e.to_string());
+        assert!(publish("p1", b, Mode::Compat, dir, &mut duplicate, encode).is_err());
+        assert_eq!(fs::read(&file).unwrap(), b"fLaC original");
+
+        let mut forged = original.clone();
+        forged.n = 2;
+        forged.file = format!("{}-2.flac", b.id);
+        forged.drama_ipa_request.as_mut().unwrap().case_id = "not-a-case".into();
+        assert!(publish("p1", b, Mode::Compat, dir, &mut forged, encode).is_err());
+        assert!(!dir.join(&forged.file).exists());
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 1);
+
+        retract(dir, original, &project).unwrap();
+        assert!(file.is_file()); // referenced by the committed book
+        let mut old = project.clone();
+        old.chapters[0].blocks[0].takes.clear();
+        fs::write(&file, b"fLaC modified").unwrap();
+        assert!(retract(dir, original, &old).is_err());
+        assert_eq!(fs::read(&file).unwrap(), b"fLaC modified");
+        fs::write(&file, b"fLaC original").unwrap();
+        retract(dir, original, &old).unwrap();
+        assert!(!file.exists());
     }
 
     #[test]

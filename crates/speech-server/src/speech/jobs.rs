@@ -1312,6 +1312,8 @@ fn voice_block(p: &SpeechPaths, pid: &str, id: &str, count: u32, source: &str, m
                 return Err(e.clone());
             }
         }
+        let dir = takes_dir(p, pid);
+        let mut published_trial = None;
         let kept = super::storage::edit_checked(&p.workspace, pid, |fresh| {
             crate::jobs::check_cancelled()?;
             if let Ok((_, _, take)) = &result {
@@ -1328,17 +1330,26 @@ fn voice_block(p: &SpeechPaths, pid: &str, id: &str, count: u32, source: &str, m
             Ok(match result {
                 Ok((samples, ignored, mut take)) => {
                     let n = next_take_number(block)?;
-                    let file = format!("{}-{n}.flac", b.id);
-                    let path = takes_dir(p, pid).join(&file);
-                    let written = write_flac(&samples, &path).and_then(|()| std::fs::metadata(&path).map(|m| m.len()).map_err(|e| e.to_string()));
+                    take.n = n;
+                    take.file = format!("{}-{n}.flac", b.id);
+                    take.key = key.clone();
+                    take.source = source.into();
+                    let written = match (project.settings.drama_ipa_trial, take.drama_ipa_request.is_some()) {
+                        (Some(mode), true) => super::drama_ipa_provenance::publish(pid, b, mode, &dir, &mut take,
+                            |path| write_flac(&samples, path)).map(|()| {
+                                published_trial = Some(take.clone());
+                            }),
+                        (None, false) => {
+                            let path = dir.join(&take.file);
+                            write_flac(&samples, &path).and_then(|()| {
+                                take.bytes = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+                                Ok(())
+                            })
+                        }
+                        _ => Err(t!("drama-ipa-scope")),
+                    };
                     match written {
-                        Ok(bytes) => {
-                            take.n = n;
-                            take.file = file;
-                            take.bytes = bytes;
-                            take.key = key.clone();
-                            take.source = source.into();
-                            super::drama_ipa_provenance::bind_written(pid, b, project.settings.drama_ipa_trial, &path, &mut take)?;
+                        Ok(()) => {
                             block.takes.push(take);
                             if block.pinned.is_none() {
                                 block.active = Some(n);
@@ -1363,6 +1374,18 @@ fn voice_block(p: &SpeechPaths, pid: &str, id: &str, count: u32, source: &str, m
                     Err(e)
                 }
             })
+        });
+        let kept = kept.map_err(|mut error| {
+            if let Some(take) = published_trial {
+                let rollback = super::storage::with_writer(&p.workspace, pid, || {
+                    let saved = crate::speech::load(&p.workspace, pid)?;
+                    super::drama_ipa_provenance::retract(&dir, &take, &saved)
+                });
+                if let Err(why) = rollback {
+                    error.push_str(&format!("; trial rollback: {why}"));
+                }
+            }
+            error
         })?;
         match kept {
             Ok((n, ignored)) => {
@@ -4743,6 +4766,59 @@ mod tests {
         assert_eq!(source, path);
         assert!(recipe_block(b, t, result).get("drama_ipa_request").is_none());
         assert_eq!(std::fs::read(&staged).unwrap(), b"fLaC made");
+    }
+
+    #[test]
+    fn drama_ipa_mixed_and_clip_export_omit_provenance_for_changed_flac() {
+        use crate::speech::{
+            corpus, drama_ipa::{sha256, Mode, CORPUS}, drama_ipa_provenance::tests::fixture_audio,
+        };
+        let root = tempfile::tempdir().unwrap();
+        let p = SpeechPaths {
+            repo_root: root.path().into(),
+            workspace: root.path().join("ws"),
+            voices_dir: root.path().join("voices"),
+            models_root: root.path().join("models"),
+        };
+        let mut project = corpus::optional_project(CORPUS, "trial export", "voice").unwrap();
+        project.settings.drama_ipa_trial = Some(Mode::Ipa);
+        project.settings.loudness = "off".into();
+        project.chapters[0].blocks.truncate(1);
+        let samples: Vec<_> = (0..SR / 2).map(|i| ((i as f32) * 0.1).sin() * 0.25).collect();
+        let mut bytes = audio_post::encode::flac(&audio_post::Stereo::new(samples.clone(), samples, SR)).unwrap();
+        assert_eq!(&bytes[..4], b"fLaC");
+        assert_eq!(&bytes[5..8], &[0, 0, 34]); // STREAMINFO preceding the other metadata
+        // An optional application-data block is ignored by FLAC players.
+        // Its payload can change without changing the file size or spoken audio.
+        let last = bytes[4] & 0x80;
+        bytes[4] &= 0x7f;
+        bytes.splice(42..42, [last | 2, 0, 0, 5, b'I', b'P', b'A', b'X', 1]);
+        let pid = sp::new_id();
+        let path = fixture_audio(&p.workspace, &pid, &mut project, &bytes);
+        let b = &mut project.chapters[0].blocks[0];
+        b.review = "approved".into();
+        b.approved_take = Some(1);
+        crate::speech::save(&p.workspace, &pid, &project).unwrap();
+        let check_exports = |expected: Option<&str>| {
+            for per_block in [false, true] {
+                let opts = ExportOpts {
+                    format: "wav".into(), chapter: None, per_block, part_minutes: None,
+                    per_chapter: false, stems: false, allow_duration: false,
+                    allow_unvoiced: false, quality: Default::default(),
+                };
+                let result = export(&p, &pid, &opts, &|_| {}).unwrap();
+                let dir = p.workspace.join(&pid).join("exports");
+                let recipe: Value = serde_json::from_slice(&std::fs::read(dir.join(result["recipe"].as_str().unwrap())).unwrap()).unwrap();
+                let audio = if per_block { &result["files"][0] } else { &result["file"] };
+                assert!(std::fs::metadata(dir.join(audio.as_str().unwrap())).unwrap().len() > 44);
+                assert_eq!(recipe["blocks"][0]["drama_ipa_source_sha256"].as_str(), expected);
+                assert_eq!(recipe["blocks"][0].get("drama_ipa_request").is_some(), expected.is_some());
+            }
+        };
+        check_exports(Some(&sha256(&bytes)));
+        bytes[50] = 2;
+        std::fs::write(&path, bytes).unwrap();
+        check_exports(None);
     }
 
     #[test]
