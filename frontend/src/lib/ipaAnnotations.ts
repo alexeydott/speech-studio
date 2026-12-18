@@ -23,10 +23,10 @@ export function ipaSelectedWord(text: string, value: string, left: number, right
   // Allow literal existing + / combining acute as part of the selected word. Never translate them into IPA.
   if (!anchor || !/^(?:\+?[аеёиоуыэюя]\u0301?|[бвгджзйклмнпрстфхцчшщъь])+$/iu.test(anchor.source.normalize("NFC"))) return null;
   const chars = [...text];
-  // Preview on the server will check its own whole-word boundary and notation rules again.
+  // Match the surrounding token punctuation used by speech-ipa-proposal. The server rechecks the exact range.
   const joins = (at: number) => {
     const ch = chars[at] ?? "";
-    return /[\p{L}\p{M}\p{N}+\u2010\u2011-]/u.test(ch) || ch === "\u200c" || ch === "\u200d";
+    return /[\p{L}\p{M}\p{N}_+'’\u00ad\u2010\u2011\u200c\u200d-]/u.test(ch);
   };
   return joins(anchor.start - 1) || joins(anchor.end) ? null : anchor;
 }
@@ -56,7 +56,9 @@ export function projectIpaMarks(text: string, projection?: IpaProjection): IpaMa
   return marks.some(({from}, i) => i > 0 && marks[i - 1].to > from) ? [] : marks;
 }
 
-export type IpaCapability = { status: "experimental_trial" | "unsupported"; profile?: string | null };
+export type IpaCapability = { status: "experimental_trial" | "unsupported"; profile?: string | null;
+  /** Admission to author a new note, independent of a take. Older servers may omit it. */
+  manual_annotation?: boolean };
 export type IpaProposalCapability = { available: boolean; language: "ru"; notation: "ipa";
   max_selection_bytes: number; max_words: number; max_saved_per_block: number };
 export type IpaSnapshot = IpaProjection & { revision: number; capability: IpaCapability; proposal?: IpaProposalCapability };

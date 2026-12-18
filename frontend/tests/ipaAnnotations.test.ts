@@ -23,7 +23,7 @@ const source = "🐻 муку отдали, муку вернули.";
 const from = source.lastIndexOf("муку");
 const anchor = ipaSelectedWord(source, source, from, from + 4)!;
 const note: IpaAnnotation = {id:"muku", ...anchor, ipa:"ˈmukʊ", vowel:0, language:"ru", notation:"ipa", trial_eligible:true, state:"current"};
-const present: IpaSnapshot = {revision:9, source, annotations:[note], capability:{status:"experimental_trial", profile:"demo"}};
+const present: IpaSnapshot = {revision:9, source, annotations:[note], capability:{status:"experimental_trial", manual_annotation:true, profile:"demo"}};
 const preview: IpaPreview = {...anchor, ipa:note.ipa, revision:9, vowel:0, notation:"ipa", language:"ru", status:"experimental_trial", wire:"TEST-WIRE"};
 const trial: IpaTrial = {revision:9, take:2, token:"p-test", mode:"drama_ipa", current_preparation:source, wire:"TEST-WIRE", seed:74017, voice:"Test voice",
   original_audio_origin:"saved_take", selection:{start:note.start, end:note.end, ipa:note.ipa, vowel:0}};
@@ -41,6 +41,13 @@ it("uses the exact selected occurrence and translates CRLF, UTF-16 and graphemes
   expect(ipaSelectedWord("м+уку и мука́", "м+уку и мука́", 0, 5)?.source).toBe("м+уку");
   expect(ipaSelectedWord("м+уку и мука́", "м+уку и мука́", 8, 13)?.source).toBe("мука́");
   expect(ipaSelectedWord("раз-два", "раз-два", 0, 3)).toBeNull();
+});
+
+it.each(["_", "'", "’", "\u00ad"])("will not select a piece of a token joined by %j", join => {
+  const book=`мука${join}муку`;
+  expect(ipaSelectedWord(book,book,0,4)).toBeNull();
+  expect(ipaSelectedWord(book,book,4+join.length,book.length)).toBeNull();
+  expect(ipaSelectedWord("мука, муку", "мука, муку", 6,10)?.source).toBe("муку");
 });
 
 it("projects only exact saved positions, rejecting changed editions, corrupt anchors and overlaps", () => {
@@ -79,7 +86,7 @@ it("renders only the second word as ruby; selecting and copying the paragraph re
   } finally { await act_(() => root.unmount()); box.remove(); }
 });
 
-async function panel(engine="drama3", script=source) {
+async function panel(engine="drama3", script=source, activeTake:number|null=2) {
   const box = document.createElement("div");
   const text = document.createElement("textarea");
   text.value = script;
@@ -92,7 +99,7 @@ async function panel(engine="drama3", script=source) {
   const commit = vi.fn<IpaEditorScope["commit"]>().mockImplementation(async fn => {receipt=await fn(); return receipt;});
   const scope: IpaEditorScope = {revision:9, activity, isCurrent:() => true, refresh:vi.fn(), commit};
   const repaint = (p: Partial<IpaEditorScope> = {}, selectedEngine = engine) => act_(() => root.render(h(IpaAnnotationsPanel, {
-    pid:"book", bid:"b", source:script, engine:selectedEngine, scope:{...scope,receipt,...p}, input:{current:text}, openTrial, activeTake:2,
+    pid:"book", bid:"b", source:script, engine:selectedEngine, scope:{...scope,receipt,...p}, input:{current:text}, openTrial, activeTake,
   })));
   await repaint();
   const button = (key:string) => [...box.querySelectorAll("button")].find(el => el.textContent === `ipaLayer.${key}`);
@@ -133,6 +140,65 @@ it("requires a person, exact selection, preview and explicit confirmation before
     await m.repaint({revision:11});
     expect(m.button("undo")).toBeUndefined();
   } finally { await m.unmount(); }
+});
+
+it("lets an author save a linguistic-only note on verified Drama without a take or call to audition",async()=>{
+  vi.spyOn(person,"byPerson").mockReturnValue(true);
+  const setup:IpaSnapshot={...present,annotations:[],capability:{status:"unsupported",manual_annotation:true,profile:"verified"}};
+  const get=vi.spyOn(ipaApi,"get").mockResolvedValue(setup);
+  const prepare=vi.spyOn(ipaApi,"preview").mockResolvedValue({...preview,status:"linguistic_only",wire:undefined});
+  const change=vi.spyOn(ipaApi,"change").mockResolvedValue({revision:10,source,annotations:[note],undo_token:"one"});
+  const tryAudio=vi.spyOn(ipaApi,"trial");
+  const m=await panel("drama3",source,null);
+  try {
+    expect(m.box.textContent).toContain("ipaLayer.manualOnly");
+    expect(m.button("insert")?.disabled).toBe(false);
+    expect(m.button("trial")).toBeUndefined();
+    await act_(()=>m.button("insert")!.click());
+    const field=m.box.querySelector<HTMLInputElement>("input")!;
+    await act_(()=>{
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(field,note.ipa);
+      field.dispatchEvent(new Event("input",{bubbles:true}));
+    });
+    expect(change).not.toHaveBeenCalled();
+    await act_(()=>m.button("preview")!.click());
+    expect(prepare.mock.calls[0].slice(0,4)).toEqual(["book","b",9,{...anchor,ipa:note.ipa}]);
+    expect(m.box.textContent).toContain("ipaLayer.linguistic");
+    expect(m.box.textContent).not.toContain("TEST-WIRE");
+    expect(change).not.toHaveBeenCalled();
+    await act_(()=>m.button("save")!.click());
+    expect(change).toHaveBeenCalledExactlyOnceWith("book","b",9,{op:"set",...anchor,ipa:note.ipa});
+    get.mockResolvedValue({...setup,revision:10,annotations:[note]});
+    await m.repaint({revision:10});
+    expect(m.box.querySelector("ruby")?.textContent).toBe("муку");
+    expect(m.button("trial")).toBeUndefined();
+    expect(tryAudio).not.toHaveBeenCalled();
+    expect(m.openTrial).not.toHaveBeenCalled();
+    expect(m.text.value).toBe(source);
+  } finally {await m.unmount();}
+});
+
+it("does not infer new insertion from an older server's per-take audition flag",async()=>{
+  vi.spyOn(person,"byPerson").mockReturnValue(true);
+  vi.spyOn(ipaApi,"get").mockResolvedValue({...present,capability:{status:"experimental_trial",profile:"legacy"}});
+  const m=await panel();
+  try {
+    expect(m.button("insert")?.disabled).toBe(true);
+    expect(m.button("trial")).toBeDefined();
+    await act_(()=>m.button("insert")!.click());
+    expect(m.box.querySelector("input")).toBeNull();
+    expect(m.commit).not.toHaveBeenCalled();
+  } finally {await m.unmount();}
+});
+
+it("does not open an audition without an active take if the lookup reports an obsolete audition status",async()=>{
+  vi.spyOn(ipaApi,"get").mockResolvedValue(present);
+  const m=await panel("drama3",source,null);
+  try {
+    expect(m.button("insert")?.disabled).toBe(false);
+    expect(m.button("trial")).toBeUndefined();
+    expect(m.box.textContent).toContain("ipaLayer.manualOnly");
+  } finally {await m.unmount();}
 });
 
 it("keeps an entered IPA after a rejected write at the same revision, but never transfers it to a new revision", async () => {
@@ -258,17 +324,21 @@ it("keeps the same ordinary prose excerpt in bridge read while leaving the IPA p
 });
 
 it("on a different engine the mark remains visible, but there is no engine-ready insertion or A/B", async () => {
+  vi.spyOn(person,"byPerson").mockReturnValue(true);
   const get = vi.spyOn(ipaApi,"get").mockResolvedValue(present);
   const m = await panel();
   try {
     expect(m.button("insert")?.disabled).toBe(false);
     expect(m.button("trial")).toBeDefined();
-    get.mockResolvedValue({...present,revision:10,capability:{status:"unsupported"}});
+    get.mockResolvedValue({...present,revision:10,capability:{status:"unsupported",manual_annotation:false}});
     await m.repaint({revision:10},"qwen3-tts-ru");
     expect(m.button("insert")?.disabled).toBe(true);
     expect(m.button("trial")).toBeUndefined();
     expect(m.box.textContent).toContain("ipaLayer.unsupported");
     expect(m.box.querySelector("ruby")?.textContent).toBe("муку");
+    await act_(()=>m.button("edit")!.click());
+    expect(m.box.querySelector<HTMLInputElement>("input")?.value).toBe(note.ipa);
+    expect(m.commit).not.toHaveBeenCalled();
   } finally { await m.unmount(); }
 });
 
