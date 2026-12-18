@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
 use super::{library, prepare_reference, ref_pick::Word};
@@ -240,6 +240,59 @@ fn existing_cache_key_and_contents_are_reused_without_decoding_the_source() {
         ],
         modified
     );
+}
+
+fn mandarin_cache_fixture(legacy_text: &str) -> (tempfile::TempDir, PathBuf) {
+    let (dir, _) = voice(17.946125, 16_000, 1);
+    let words = [
+        Word { word: "第一段,".into(), start: 0.40, end: 5.04 },
+        Word { word: "第二段,".into(), start: 5.12, end: 8.72 },
+        Word { word: "第三段。".into(), start: 8.80, end: 11.84 },
+        Word { word: "第四段。".into(), start: 11.92, end: 17.946125 },
+    ];
+    library::write_words(dir.path(), NAME, &words).unwrap();
+    library::write_transcript(dir.path(), NAME, "Whole source. Not an excerpt.").unwrap();
+    let snap = library::reference_snapshot(dir.path(), NAME).unwrap();
+    let timed = serde_json::to_string(snap.words.as_ref().unwrap()).unwrap();
+    // Exactly the previous key, not computed with the new cache policy.
+    let text = snap.voice.transcript.as_deref().unwrap();
+    let legacy = blake3::hash(format!("{NAME}|{}|12.0|0|{text}|{timed}", snap.voice.audio_revision).as_bytes())
+        .to_hex()[..16].to_string();
+    let cache = dir.path().join(".work/refs");
+    fs::create_dir_all(&cache).unwrap();
+    let wav = cache.join(format!("{legacy}.wav"));
+    fs::write(&wav, b"legacy-placeholder").unwrap();
+    fs::write(wav.with_extension("txt"), legacy_text).unwrap();
+    (dir, wav)
+}
+
+#[test]
+fn legacy_empty_chinese_cache_is_bypassed_without_overwriting_it() {
+    let (dir, legacy) = mandarin_cache_fixture("");
+    let source = fs::read(dir.path().join(format!("{NAME}.wav"))).unwrap();
+    let old_stamp = fs::metadata(&legacy).unwrap().modified().unwrap();
+    let (wav, transcript) = prepare_reference(dir.path(), NAME, 12.0, 1).unwrap();
+    assert_ne!(wav, legacy);
+    assert_eq!(transcript.as_deref(), Some("第一段, 第二段, 第三段。"));
+    assert_format(&wav, 16_000, 11.63);
+    let fresh_stamp = fs::metadata(&wav).unwrap().modified().unwrap();
+    assert_eq!(prepare_reference(dir.path(), NAME, 12.0, 4).unwrap(), (wav.clone(), transcript));
+    assert_eq!(fs::metadata(&wav).unwrap().modified().unwrap(), fresh_stamp);
+    assert_eq!(fs::metadata(&legacy).unwrap().modified().unwrap(), old_stamp);
+    assert_eq!(fs::read(&legacy).unwrap(), b"legacy-placeholder");
+    assert_eq!(fs::read(legacy.with_extension("txt")).unwrap(), b"");
+    assert_eq!(fs::read(dir.path().join(format!("{NAME}.wav"))).unwrap(), source);
+}
+
+#[test]
+fn legacy_chinese_cache_with_transcript_keeps_its_audio_and_key() {
+    let (dir, legacy) = mandarin_cache_fixture("Existing selected clip.");
+    assert_eq!(
+        prepare_reference(dir.path(), NAME, 12.0, 2).unwrap(),
+        (legacy.clone(), Some("Existing selected clip.".into()))
+    );
+    assert_eq!(fs::read(&legacy).unwrap(), b"legacy-placeholder");
+    assert_eq!(fs::read_dir(legacy.parent().unwrap()).unwrap().count(), 2);
 }
 
 #[test]

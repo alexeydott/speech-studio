@@ -32,6 +32,10 @@ const CLIP_LEVEL: f32 = 0.995;
 const CLIPPED_SHARE: f64 = 0.001;
 const FRAME_SECS: f64 = 0.020;
 
+pub(super) fn cjk_sentence_end(text: &str) -> bool {
+    text.trim_end().ends_with(['。', '！', '？', '；', '：', '｡', '．'])
+}
+
 fn frame_rms(samples: &[f32], sr: u32, start: f64, end: f64) -> Vec<f64> {
     let frame = ((sr as f64) * FRAME_SECS).max(1.0) as usize;
     let a = ((start.max(0.0) * sr as f64) as usize).min(samples.len());
@@ -85,8 +89,18 @@ fn find_candidates(words: &[Word], samples: &[f32], sr: u32, min_len: f64, max_l
     let n = words.len();
     let gap_before = |i: usize| if i == 0 { words[0].start } else { (words[i].start - words[i - 1].end).max(0.0) };
     let gap_after = |j: usize| if j + 1 == n { (total - words[j].end).max(0.0) } else { (words[j + 1].start - words[j].end).max(0.0) };
-    let sentence_end = |j: usize| words[j].word.trim_end().ends_with(['.', '!', '?', '…', ';', ':']);
-    let boundary_after = |j: usize| j + 1 == n || gap_after(j) >= BOUNDARY_GAP || sentence_end(j);
+    let boundary_after = |j: usize| {
+        if j + 1 == n || gap_after(j) >= BOUNDARY_GAP {
+            return true;
+        }
+        let text = words[j].word.trim_end();
+        // Mandarin recognizers can time whole clauses and emit ideographic or fullwidth
+        // sentence stops. Respect the end of the timed unit, not punctuation inside it.
+        // Commas are not sentence ends; don't turn overlapping timed units into a cut.
+        text.ends_with(['.', '!', '?', '…', ';', ':'])
+            || (words[j].end <= words[j + 1].start
+                && cjk_sentence_end(text))
+    };
     let mut all = Vec::new();
     for i in (0..n).filter(|&i| i == 0 || boundary_after(i - 1)) {
         let best_end = (i..n)
@@ -150,6 +164,69 @@ pub fn words_within(words: &[Word], start: f64, end: f64) -> Vec<Word> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mandarin_clause_timing_preserves_whole_units_with_short_gaps() {
+        // Synthetic strings and timings only; the captured shape is four coarse units
+        // with 80-ms gaps, two comma endings and two ideographic full stops.
+        let words = [
+            w("第一段,", 0.40, 5.04),
+            w("第二段,", 5.12, 8.72),
+            w("第三段。", 8.80, 11.84),
+            w("第四段。", 11.92, 17.946125),
+        ];
+        let sr = 16_000;
+        let samples = vec![0.1; 287_138];
+        let legacy = candidates(&words, &samples, sr, 4.8, 12.0, 5);
+        let bounded = bounded_candidates(&words, &samples, sr, 4.8, 12.0, 5);
+        for found in [legacy, bounded] {
+            assert_eq!(found.len(), 2);
+            assert!(found.iter().all(|c| c.duration >= 4.8 && c.duration <= 12.0));
+            let first = found.iter().find(|c| c.text == "第一段, 第二段, 第三段。").unwrap();
+            let last = found.iter().find(|c| c.text == "第四段。").unwrap();
+            assert!((first.start - 0.25).abs() < 1e-8);
+            assert!((first.end - 11.88).abs() < 1e-8);
+            assert!((last.start - 11.88).abs() < 1e-8);
+            assert!((last.end - 17.946125).abs() < 1e-8);
+            let first_words = words_within(&words, first.start, first.end);
+            assert_eq!(first_words.len(), 3);
+            assert_eq!(words_within(&words, last.start, last.end).len(), 1);
+        }
+    }
+
+    #[test]
+    fn punctuation_has_to_end_a_nonoverlapping_unit_to_add_a_cjk_cut() {
+        let sr = 1_000;
+        let samples = vec![0.1; 14_000];
+        let pick = |left: &str, right_start: f64| {
+            let words = [w(left, 0.2, 6.0), w("下一段", right_start, 13.5)];
+            bounded_candidates(&words, &samples, sr, 4.8, 12.0, 5)
+        };
+        for terminal in ['。', '！', '？', '；', '：', '｡', '．', '.', '!', '?', '…', ';', ':'] {
+            let left = format!("前一段{terminal}  ");
+            assert_eq!(pick(&left, 6.08).len(), 2, "{terminal}");
+        }
+        for left in ["前一段,", "前一段，", "前一段、", "前一。段", "前一！段"] {
+            assert!(pick(left, 6.08).is_empty(), "{left}");
+        }
+        assert!(pick("前一段。", 5.92).is_empty(), "overlap is not safe to split");
+    }
+
+    #[test]
+    fn fullwidth_sentence_stop_never_shortens_a_timed_unit_at_the_strict_limit() {
+        let sr = 1_000;
+        let samples = vec![0.1; 19_000];
+        let right = w("下一句。", 12.29, 18.5);
+        let words = [w("第一句。", 0.2, 12.2), right.clone()];
+        let at_limit = bounded_candidates(&words, &samples, sr, 4.8, 12.0, 5);
+        let longest = at_limit.iter().find(|c| c.text == "第一句。").unwrap();
+        assert_eq!((longest.start, longest.end, longest.duration), (0.2, 12.2, 12.0));
+        assert!(at_limit.iter().all(|c| c.duration <= 12.0));
+        let words = [w("第一句。", 0.2, 12.21), right];
+        let over_limit = bounded_candidates(&words, &samples, sr, 4.8, 12.0, 5);
+        assert_eq!(over_limit.len(), 1);
+        assert_eq!(over_limit[0].text, "下一句。");
+    }
 
     fn w(word: &str, start: f64, end: f64) -> Word {
         Word { word: word.into(), start, end }

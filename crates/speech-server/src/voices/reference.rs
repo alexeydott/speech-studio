@@ -15,6 +15,18 @@ pub(crate) fn fixed_reference(voices:&Path, name:&str, limit:f64, cache:&Path) -
     Ok((wav,text.ok_or_else(|| t!("drama-ipa-ref"))?))
 }
 
+const CJK_CACHE_EPOCH: &str = "cjk-sentence-end-v1";
+
+fn cache_tag(key: &str) -> String {
+    blake3::hash(key.as_bytes()).to_hex()[..16].to_string()
+}
+
+fn cached_reference(cache: &Path, tag: &str) -> Option<(PathBuf, Option<String>)> {
+    let wav = cache.join(format!("{tag}.wav"));
+    let txt = cache.join(format!("{tag}.txt"));
+    wav.is_file().then(|| (wav, std::fs::read_to_string(txt).ok().filter(|t| !t.trim().is_empty())))
+}
+
 fn prepare_in(voices:&Path,name:&str,limit:f64,take:u32,cache:&Path) -> Result<(PathBuf,Option<String>),String> {
     let mut snapshot = library::reference_snapshot(voices, name)?;
     let lib = &snapshot.voice;
@@ -22,12 +34,28 @@ fn prepare_in(voices:&Path,name:&str,limit:f64,take:u32,cache:&Path) -> Result<(
     let turn = if lib.card.rotate { take.saturating_sub(1) as usize } else { 0 };
     // the text and the word timings are in the key: a piece cut before they were edited or recognised again is stale
     let timed = snapshot.words.as_ref().map(|w| serde_json::to_string(w).unwrap_or_default()).unwrap_or_default();
-    let tag = blake3::hash(format!("{name}|{}|{limit:.1}|{turn}|{}|{timed}", lib.audio_revision, lib.transcript.as_deref().unwrap_or("")).as_bytes()).to_hex()[..16].to_string();
+    let key = format!("{name}|{}|{limit:.1}|{turn}|{}|{timed}", lib.audio_revision, lib.transcript.as_deref().unwrap_or(""));
+    let legacy_tag = cache_tag(&key);
+    let cjk = snapshot.words.as_deref().is_some_and(|words|
+        words.iter().any(|word| ref_pick::cjk_sentence_end(&word.word)));
+    if let Some(hit) = cached_reference(cache, &legacy_tag) {
+        if !cjk || hit.1.is_some() {
+            return Ok(hit);
+        }
+    }
+    // A previous head-only result without a transcript can hide a newly valid CJK
+    // window. Retry it once under the new key; never overwrite a legacy cache pair.
+    let tag = if cjk {
+        let tag = cache_tag(&format!("{key}|{CJK_CACHE_EPOCH}"));
+        if let Some(hit) = cached_reference(cache, &tag) {
+            return Ok(hit);
+        }
+        tag
+    } else {
+        legacy_tag
+    };
     let wav = cache.join(format!("{tag}.wav"));
     let txt = cache.join(format!("{tag}.txt"));
-    if wav.is_file() {
-        return Ok((wav, std::fs::read_to_string(&txt).ok().filter(|t| !t.trim().is_empty())));
-    }
     let staged = snapshot.stage_audio(cache)?;
     let audio = staged.path();
     let (lib, words) = (snapshot.voice, snapshot.words);
