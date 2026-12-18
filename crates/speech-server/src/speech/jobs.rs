@@ -703,7 +703,7 @@ fn synth_block_input(p: &SpeechPaths, pid: &str, project: &SpeechProject, b: &Bl
     let pinned=models.and_then(|m| m.trial.as_ref());
     if trial != pinned.map(|a|a.mode) || pinned.is_some_and(|a| project.voice_of(b).as_deref()!=Some(a.voice.as_str())
         || project.params_of(b)!=&a.params || crate::speech::voice_tag(&p.voices_dir,Some(&a.voice))!=a.voice_revision) {return Err(t!("drama-ipa-scope"));}
-    if trial.is_some() { validate_trial_prep(p,project,b,compiled)?; }
+    let trial_prep=trial.map(|_|super::drama_ipa::prepare_block(p,project,b,compiled)).transpose()?;
     let linked = (b.match_previous && matching.is_none()).then(|| alignment::linked(p, pid, project, b)).transpose()?;
     let matching = matching.or(linked.as_ref());
     let own = project.engine_of(b);
@@ -795,7 +795,7 @@ fn synth_block_input(p: &SpeechPaths, pid: &str, project: &SpeechProject, b: &Bl
         params.seed = seed % tts_host::SEED_RANGE;
     }
     let stress = project.settings.auto_stress && crate::engines::stress::is_russian(&b.text, project.lang_of(b));
-    let prepared = if spoken.is_none() {
+    let prepared = if trial_prep.is_some() {trial_prep} else if spoken.is_none() {
         Some(preparation::prepare_compiled(&b.text, &prep_opts(p, project, project.lang_of(b), own, voice.as_deref(), &[], stress), compiled).map_err(|e| t!("stress-failed", detail = e))?)
     } else {
         None
@@ -807,7 +807,6 @@ fn synth_block_input(p: &SpeechPaths, pid: &str, project: &SpeechProject, b: &Bl
             (text, stx::visible(&stx::for_engine(text, lang, own).0))
         }
     };
-    if trial.is_some() { super::drama_ipa::verify_prepared(&b.text, text, &spoken)?; }
     let max_chars = manifest.as_ref().map_or(usize::MAX, |m| m.max_chars.max(1));
     let speeds = manifest.as_ref().is_some_and(|m| m.params.iter().any(|s| s.key == "speed"));
     if let Some(ahead) = tempo_ahead(project, b).filter(|_| speeds) {
@@ -2515,13 +2514,6 @@ fn controlled_run_rejects_old_module_before_editing_an_untranscribed_library_voi
     assert_eq!(std::fs::read(&voice).unwrap(),b"unchanged (untranscribed) input");
     assert!(crate::speech::load(&paths.workspace,"sample").unwrap().blocks().all(|b|b.takes.is_empty() && b.error.is_none()));
 }
-fn validate_trial_prep(p:&SpeechPaths,project:&SpeechProject,b:&Block,compiled:&Compiled)->Result<(),String>{
-    let voice=project.voice_of(b);
-    let opts=prep_opts(p,project,"ru","drama3",voice.as_deref(),&[],false);
-    let prep=preparation::prepare_compiled(&b.text,&opts,compiled)?;
-    let lexical=stx::visible(&prep.engine_text);
-    super::drama_ipa::verify_prepared(&b.text,&prep.text,&lexical)
-}
 fn synth_scope(p: &SpeechPaths, pid: &str, scope: &Scope, progress: &dyn Fn(Value)) -> Result<Value, String> {
     crate::jobs::check_cancelled()?;
     let _seed_scope=SeedScope::enter(scope.seed);
@@ -2537,7 +2529,7 @@ fn synth_scope(p: &SpeechPaths, pid: &str, scope: &Scope, progress: &dyn Fn(Valu
         let rules=pron_dict::compiled_with_global(&p.repo_root,&project.dictionary)?;
         let mut voice=None;
         for b in project.blocks().filter(|b|wanted.contains(&b.id)&&!b.hidden) {
-            validate_trial_prep(p,&project,b,&rules)?;
+            super::drama_ipa::prepare_block(p,&project,b,&rules)?;
             let selected=project.voice_of(b).ok_or_else(||t!("drama-ipa-ref"))?;
             if voice.as_ref().is_some_and(|v|v!=&selected){return Err(t!("drama-ipa-scope"));}
             voice=Some(selected);

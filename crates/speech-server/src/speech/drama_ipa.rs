@@ -272,6 +272,26 @@ pub(super) fn verify_prepared(source: &str, synthesis: &str, lexical: &str) -> R
     }
 }
 
+/// The fixed trial and project read-only preview must agree even when a global
+/// or voice-scoped dictionary rule changed after project creation.
+pub(super) fn prepare_block(
+    paths: &super::jobs::SpeechPaths,
+    project: &super::project::SpeechProject,
+    block: &super::project::Block,
+    compiled: &crate::text::pron_dict::Compiled,
+) -> Result<crate::text::prep::Prepared, String> {
+    let voice = project.voice_of(block);
+    let options =
+        super::preparation::opts(paths, project, "ru", "drama3", voice.as_deref(), &[], false);
+    let prepared = super::preparation::prepare_compiled(&block.text, &options, compiled)?;
+    verify_prepared(
+        &block.text,
+        &prepared.text,
+        &super::text::visible(&prepared.engine_text),
+    )?;
+    Ok(prepared)
+}
+
 /// Common contract for saved preview, preflight and each reloaded project block.
 pub(super) fn validate_render(
     p: &super::project::SpeechProject,
@@ -282,6 +302,8 @@ pub(super) fn validate_render(
         return Ok(None);
     }
     let invalid = changed_input
+        || p.settings.engine != "drama3"
+        || p.settings.lang != "ru"
         || b.match_previous
         || !b.direction.trim().is_empty()
         || b.own_ref.is_some()

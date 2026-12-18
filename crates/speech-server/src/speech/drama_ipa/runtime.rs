@@ -79,7 +79,7 @@ fn digest(f: &mut File) -> Result<String, String> {
 fn tag(f: &File, sha: &str) -> Option<String> {
     Some(format!(
         "drama3:{WIRE_VERSION}:{sha}:{}",
-        speech_setup::windows_file_revision(f)?
+        sha256(speech_setup::windows_file_revision(f)?)
     ))
 }
 #[cfg(not(windows))]
