@@ -1382,8 +1382,8 @@ fn voice_block(p: &SpeechPaths, pid: &str, id: &str, count: u32, source: &str, m
                     take.source = source.into();
                     let written = match (trial, take.drama_ipa_request.is_some()) {
                         (Some(mode), true) => super::drama_ipa_provenance::publish(pid, b, mode, &dir, &mut take,
-                            |path| write_flac(&samples, path)).map(|()| {
-                                published_trial = Some(take.clone());
+                            |path| write_flac(&samples, path)).map(|publication| {
+                                published_trial = Some((take.clone(), publication));
                             }),
                         (None, false) => {
                             let path = dir.join(&take.file);
@@ -1434,10 +1434,10 @@ fn voice_block(p: &SpeechPaths, pid: &str, id: &str, count: u32, source: &str, m
             super::storage::edit_checked(&p.workspace, pid, change)
         };
         let kept = kept.map_err(|mut error| {
-            if let Some(take) = published_trial {
+            if let Some((take, publication)) = published_trial {
                 let rollback = super::storage::with_writer(&p.workspace, pid, || {
                     let saved = crate::speech::load(&p.workspace, pid)?;
-                    super::drama_ipa_provenance::retract(&dir, &take, &saved)
+                    super::drama_ipa_provenance::retract(&dir, &take, &saved, &publication)
                 });
                 if let Err(why) = rollback {
                     error.push_str(&format!("; trial rollback: {why}"));

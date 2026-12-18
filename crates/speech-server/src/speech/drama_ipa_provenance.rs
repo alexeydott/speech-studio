@@ -7,7 +7,7 @@ use super::{
 use serde::{de::DeserializeOwned, Deserialize, Deserializer, Serialize};
 use std::{
     collections::{HashMap, HashSet},
-    fs::{self, File},
+    fs::{self, File, OpenOptions},
     io::{self, Read, Write},
     path::{Path, PathBuf},
 };
@@ -159,16 +159,35 @@ fn ordinary_file(meta: &fs::Metadata) -> bool {
     meta.is_file() && !meta.is_symlink()
 }
 
-fn audio_bytes(path: &Path, size: u64) -> io::Result<Vec<u8>> {
+fn open_audio(path: &Path, for_delete: bool) -> io::Result<File> {
+    let mut opt = OpenOptions::new();
+    opt.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            DELETE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ, FILE_SHARE_READ,
+        };
+        opt.share_mode(FILE_SHARE_READ)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        if for_delete {
+            opt.access_mode(FILE_GENERIC_READ | DELETE);
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let _ = for_delete;
+        opt.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    opt.open(path)
+}
+
+fn read_audio(file: &File, size: u64) -> io::Result<Vec<u8>> {
     let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid Drama trial audio");
     if !(1..=MAX_AUDIO).contains(&size) {
         return Err(invalid());
     }
-    let meta = fs::symlink_metadata(path)?;
-    if !ordinary_file(&meta) || meta.len() != size {
-        return Err(invalid());
-    }
-    let file = File::open(path)?;
     let meta = file.metadata()?;
     if !ordinary_file(&meta) || meta.len() != size {
         return Err(invalid());
@@ -178,8 +197,61 @@ fn audio_bytes(path: &Path, size: u64) -> io::Result<Vec<u8>> {
     if bytes.len() as u64 != size || !bytes.starts_with(b"fLaC") {
         return Err(invalid());
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let after = file.metadata()?;
+        let changed = |m: &fs::Metadata| {
+            (
+                m.len(),
+                m.ctime(),
+                m.ctime_nsec(),
+                m.mtime(),
+                m.mtime_nsec(),
+            )
+        };
+        if changed(&after) != changed(&meta) {
+            return Err(invalid());
+        }
+    }
     Ok(bytes)
 }
+
+fn audio_bytes(path: &Path, size: u64) -> io::Result<Vec<u8>> {
+    // Open the basename itself. On Windows the held handle also refuses
+    // concurrent writes or replacement throughout the verified read.
+    read_audio(&open_audio(path, false)?, size)
+}
+
+#[cfg(windows)]
+type FileIdentity = (u64, [u8; 16]);
+
+#[cfg(windows)]
+fn file_identity(f: &File) -> io::Result<FileIdentity> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileIdInfo, GetFileInformationByHandleEx, FILE_ID_INFO,
+    };
+    let mut raw = FILE_ID_INFO::default();
+    let info = (&mut raw as *mut FILE_ID_INFO).cast();
+    // The open File owns a live handle; the destination is the exact C struct.
+    if unsafe {
+        GetFileInformationByHandleEx(
+            f.as_raw_handle(),
+            FileIdInfo,
+            info,
+            size_of::<FILE_ID_INFO>() as u32,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    Ok((raw.VolumeSerialNumber, raw.FileId.Identifier))
+}
+
+/// Only the publisher (not a serialized take) can carry this transient proof.
+#[derive(Debug)]
+pub(super) struct Publication(#[cfg(windows)] Option<FileIdentity>);
 
 fn bind_encoded(
     pid: &str,
@@ -213,7 +285,7 @@ pub(super) fn publish(
     dir: &Path,
     take: &mut Take,
     encode: impl FnOnce(&Path) -> Result<(), String>,
-) -> Result<(), String> {
+) -> Result<Publication, String> {
     publish_with(pid, b, mode, dir, take, crate::jobs::cancelled, encode)
 }
 
@@ -225,7 +297,7 @@ fn publish_with(
     take: &mut Take,
     cancelled: impl Fn() -> bool,
     encode: impl FnOnce(&Path) -> Result<(), String>,
-) -> Result<(), String> {
+) -> Result<Publication, String> {
     if take.drama_ipa_request.is_none() || !canonical_filename(&b.id, take) {
         return Err(t!("drama-ipa-scope"));
     }
@@ -244,27 +316,49 @@ fn publish_with(
     }
     // On Windows this uses a write-through, no-replace rename, not an
     // NTFS hard link (which is unavailable in some workspaces).
-    super::archive_import::persist_bytes(&dir.join(&take.file), &bytes, false, || {
-        if cancelled() {
-            return Err(io::Error::new(
-                io::ErrorKind::Interrupted,
-                crate::jobs::CANCELLED,
-            ));
-        }
-        Ok(())
-    })
+    #[cfg(windows)]
+    let mut identity = None;
+    super::archive_import::persist_bytes_with_source(
+        &dir.join(&take.file),
+        &bytes,
+        false,
+        |source| {
+            if cancelled() {
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    crate::jobs::CANCELLED,
+                ));
+            }
+            #[cfg(windows)]
+            {
+                identity = file_identity(source).ok();
+            }
+            #[cfg(not(windows))]
+            let _ = source;
+            Ok(())
+        },
+    )
     .map_err(|e| {
         if e.kind() == io::ErrorKind::Interrupted {
             crate::jobs::CANCELLED.into()
         } else {
             e.to_string()
         }
-    })
+    })?;
+    Ok(Publication(
+        #[cfg(windows)]
+        identity,
+    ))
 }
 
 /// Roll back only a newly published file still known to be ours, only after
 /// a readable project snapshot confirms no take references it.
-pub(super) fn retract(dir: &Path, t: &Take, saved: &SpeechProject) -> Result<(), String> {
+pub(super) fn retract(
+    dir: &Path,
+    t: &Take,
+    saved: &SpeechProject,
+    publication: &Publication,
+) -> Result<(), String> {
     let name = |s: &str| s.trim_end_matches([' ', '.']).to_ascii_lowercase();
     let path = dir.join(&t.file);
     let filename = name(&t.file);
@@ -272,18 +366,57 @@ pub(super) fn retract(dir: &Path, t: &Take, saved: &SpeechProject) -> Result<(),
         .blocks()
         .flat_map(|b| &b.takes)
         .any(|t| name(&t.file) == filename)
-        || !path.exists()
     {
         return Ok(());
     }
-    if !t
-        .drama_ipa_origin
-        .as_ref()
-        .is_some_and(|o| audio_matches(dir, t, o))
     {
-        return Err("trial audio changed before rollback; left untouched".into());
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawHandle;
+            use windows_sys::Win32::Storage::FileSystem::{
+                FileDispositionInfo, SetFileInformationByHandle, FILE_DISPOSITION_INFO,
+            };
+            let file = match open_audio(&path, true) {
+                Ok(file) => file,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+                Err(e) => return Err(e.to_string()),
+            };
+            let ours = file_identity(&file)
+                .ok()
+                .is_some_and(|id| Some(id) == publication.0)
+                && t.drama_ipa_origin.as_ref().is_some_and(|o| {
+                    read_audio(&file, t.bytes)
+                        .ok()
+                        .is_some_and(|bytes| sha256(bytes) == o.audio_sha256)
+                });
+            if !ours {
+                return Err("trial audio changed before rollback; left untouched".into());
+            }
+            let remove = FILE_DISPOSITION_INFO { DeleteFile: true };
+            // Delete through the same no-follow handle that was verified above.
+            // A path-based delete after dropping that lease could remove a replacement.
+            if unsafe {
+                SetFileInformationByHandle(
+                    file.as_raw_handle(),
+                    FileDispositionInfo,
+                    (&remove as *const FILE_DISPOSITION_INFO).cast(),
+                    size_of::<FILE_DISPOSITION_INFO>() as u32,
+                )
+            } == 0
+            {
+                return Err(io::Error::last_os_error().to_string());
+            }
+            Ok(())
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (path, publication);
+            Err(
+                "trial audio rollback needs a verified Windows file handle; file left untouched"
+                    .into(),
+            )
+        }
     }
-    fs::remove_file(path).map_err(|e| e.to_string())
 }
 
 fn audio_matches(dir: &Path, t: &Take, proof: &Binding) -> bool {
@@ -302,8 +435,7 @@ pub(super) fn verifies_saved_audio(
     mode: Option<Mode>,
     t: &Take,
 ) -> bool {
-    bound(pid, &b.id, &b.text, mode, t)
-        .is_some_and(|(_, proof)| audio_matches(dir, t, proof))
+    bound(pid, &b.id, &b.text, mode, t).is_some_and(|(_, proof)| audio_matches(dir, t, proof))
 }
 
 fn repeated<T: Eq + std::hash::Hash + Clone>(items: impl Iterator<Item = T>) -> HashSet<T> {
@@ -471,6 +603,7 @@ pub(super) mod tests {
         assert!(take.drama_ipa_request.is_none() && take.drama_ipa_origin.is_none());
     }
 
+    #[cfg(windows)]
     #[test]
     fn drama_ipa_publication_never_clobbers_and_only_retracts_its_own_unreferenced_audio() {
         let root = tempfile::tempdir().unwrap();
@@ -485,6 +618,9 @@ pub(super) mod tests {
         let dir = file.parent().unwrap();
         let b = &project.chapters[0].blocks[0];
         let original = &b.takes[0];
+        let publication = Publication(Some(
+            file_identity(&open_audio(&file, false).unwrap()).unwrap(),
+        ));
         let mut duplicate = original.clone();
         let encode = |file: &Path| fs::write(file, b"fLaC different").map_err(|e| e.to_string());
         assert!(publish("p1", b, Mode::Compat, dir, &mut duplicate, encode).is_err());
@@ -498,16 +634,49 @@ pub(super) mod tests {
         assert!(!dir.join(&forged.file).exists());
         assert_eq!(fs::read_dir(dir).unwrap().count(), 1);
 
-        retract(dir, original, &project).unwrap();
+        retract(dir, original, &project, &publication).unwrap();
         assert!(file.is_file()); // referenced by the committed book
         let mut old = project.clone();
         old.chapters[0].blocks[0].takes.clear();
         fs::write(&file, b"fLaC modified").unwrap();
-        assert!(retract(dir, original, &old).is_err());
+        assert!(retract(dir, original, &old, &publication).is_err());
         assert_eq!(fs::read(&file).unwrap(), b"fLaC modified");
         fs::write(&file, b"fLaC original").unwrap();
-        retract(dir, original, &old).unwrap();
+        let parked = root.path().join("original-object.flac");
+        fs::rename(&file, &parked).unwrap();
+        fs::write(&file, b"fLaC original").unwrap();
+        assert!(retract(dir, original, &old, &publication).is_err());
+        assert_eq!(fs::read(&file).unwrap(), b"fLaC original");
+        fs::remove_file(&file).unwrap();
+        fs::rename(&parked, &file).unwrap();
+        retract(dir, original, &old, &publication).unwrap();
         assert!(!file.exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn drama_ipa_verified_open_holds_the_file_read_only() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("approved.flac");
+        fs::write(&path, b"fLaC original").unwrap();
+        let lease = open_audio(&path, false).unwrap();
+        assert!(fs::write(&path, b"fLaC modified").is_err());
+        assert!(fs::rename(&path, root.path().join("moved.flac")).is_err());
+        assert_eq!(read_audio(&lease, 13).unwrap(), b"fLaC original");
+        drop(lease);
+        fs::write(&path, b"fLaC modified").unwrap();
+        assert_eq!(audio_bytes(&path, 13).unwrap(), b"fLaC modified");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn drama_ipa_open_does_not_follow_symlinks() {
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("actual.flac");
+        let alias = root.path().join("alias.flac");
+        fs::write(&target, b"fLaC original").unwrap();
+        std::os::unix::fs::symlink(target, &alias).unwrap();
+        assert!(audio_bytes(&alias, 13).is_err());
     }
 
     #[test]

@@ -543,6 +543,17 @@ pub(super) fn persist_bytes(
     replace: bool,
     before_install: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
+    persist_bytes_with_source(target, bytes, replace, |_| before_install())
+}
+
+/// The optional consumer may bind the identity of the exact synced staging
+/// object, which becomes the destination on a successful installation.
+pub(super) fn persist_bytes_with_source(
+    target: &Path,
+    bytes: &[u8],
+    replace: bool,
+    before_install: impl FnOnce(&File) -> io::Result<()>,
+) -> io::Result<()> {
     let dir = target
         .parent()
         .ok_or_else(|| invalid("invalid archive authority destination"))?;
@@ -550,7 +561,7 @@ pub(super) fn persist_bytes(
     use std::io::Write;
     temp.write_all(bytes)?;
     temp.as_file().sync_all()?;
-    before_install()?;
+    before_install(temp.as_file())?;
     let temp_path = temp.into_temp_path();
     #[cfg(windows)]
     {
