@@ -267,32 +267,50 @@ fn mandarin_cache_fixture(legacy_text: &str) -> (tempfile::TempDir, PathBuf) {
 }
 
 #[test]
-fn legacy_empty_chinese_cache_is_bypassed_without_overwriting_it() {
-    let (dir, legacy) = mandarin_cache_fixture("");
-    let source = fs::read(dir.path().join(format!("{NAME}.wav"))).unwrap();
-    let old_stamp = fs::metadata(&legacy).unwrap().modified().unwrap();
-    let (wav, transcript) = prepare_reference(dir.path(), NAME, 12.0, 1).unwrap();
-    assert_ne!(wav, legacy);
-    assert_eq!(transcript.as_deref(), Some("第一段, 第二段, 第三段。"));
-    assert_format(&wav, 16_000, 11.63);
-    let fresh_stamp = fs::metadata(&wav).unwrap().modified().unwrap();
-    assert_eq!(prepare_reference(dir.path(), NAME, 12.0, 4).unwrap(), (wav.clone(), transcript));
-    assert_eq!(fs::metadata(&wav).unwrap().modified().unwrap(), fresh_stamp);
-    assert_eq!(fs::metadata(&legacy).unwrap().modified().unwrap(), old_stamp);
-    assert_eq!(fs::read(&legacy).unwrap(), b"legacy-placeholder");
-    assert_eq!(fs::read(legacy.with_extension("txt")).unwrap(), b"");
-    assert_eq!(fs::read(dir.path().join(format!("{NAME}.wav"))).unwrap(), source);
+fn legacy_chinese_pairs_are_bypassed_even_if_the_old_sidecar_contains_text() {
+    for old in ["", "This is not the selected clip."] {
+        let (dir, legacy) = mandarin_cache_fixture(old);
+        let original = dir.path().join(format!("{NAME}.wav"));
+        let source = fs::read(&original).unwrap();
+        let old_stamp = fs::metadata(&legacy).unwrap().modified().unwrap();
+        let (wav, transcript) = prepare_reference(dir.path(), NAME, 12.0, 1).unwrap();
+        assert_ne!(wav, legacy);
+        assert_eq!(transcript.as_deref(), Some("第一段, 第二段, 第三段。"));
+        assert_format(&wav, 16_000, 11.63);
+        let mut published: Vec<_> = fs::read_dir(wav.parent().unwrap()).unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        published.sort();
+        assert_eq!(published, ["reference.txt", "reference.wav"]);
+        let fresh_stamp = fs::metadata(&wav).unwrap().modified().unwrap();
+        assert_eq!(prepare_reference(dir.path(), NAME, 12.0, 4).unwrap(), (wav.clone(), transcript));
+        assert_eq!(fs::metadata(&wav).unwrap().modified().unwrap(), fresh_stamp);
+        assert_eq!(fs::metadata(&legacy).unwrap().modified().unwrap(), old_stamp);
+        assert_eq!(fs::read(&legacy).unwrap(), b"legacy-placeholder");
+        assert_eq!(fs::read_to_string(legacy.with_extension("txt")).unwrap(), old);
+        assert_eq!(fs::read(original).unwrap(), source);
+    }
 }
 
 #[test]
-fn legacy_chinese_cache_with_transcript_keeps_its_audio_and_key() {
-    let (dir, legacy) = mandarin_cache_fixture("Existing selected clip.");
-    assert_eq!(
-        prepare_reference(dir.path(), NAME, 12.0, 2).unwrap(),
-        (legacy.clone(), Some("Existing selected clip.".into()))
-    );
-    assert_eq!(fs::read(&legacy).unwrap(), b"legacy-placeholder");
-    assert_eq!(fs::read_dir(legacy.parent().unwrap()).unwrap().count(), 2);
+fn cjk_pair_never_reads_an_orphan_and_keeps_a_concurrent_complete_pair() {
+    let dir = tempfile::tempdir().unwrap();
+    let destination = dir.path().join("cache.cjk");
+    fs::create_dir(&destination).unwrap();
+    let audio = destination.join("reference.wav");
+    fs::write(&audio, b"waveform placeholder").unwrap();
+    assert!(super::read_cjk_reference(&destination).is_none());
+    // An explicitly empty companion is a completed negative selection.
+    let marker = destination.join("reference.txt");
+    fs::write(&marker, "").unwrap();
+    assert_eq!(super::read_cjk_reference(&destination), Some((audio.clone(), None)));
+
+    let loser = dir.path().join("loser");
+    fs::create_dir(&loser).unwrap();
+    fs::write(loser.join("reference.wav"), b"replacement").unwrap();
+    fs::write(loser.join("reference.txt"), "Other result.").unwrap();
+    assert_eq!(super::publish_cjk_reference(&loser, &destination).unwrap(), (audio.clone(), None));
+    assert_eq!(fs::read(&audio).unwrap(), b"waveform placeholder");
+    assert_eq!(fs::read_to_string(&marker).unwrap(), "");
 }
 
 #[test]

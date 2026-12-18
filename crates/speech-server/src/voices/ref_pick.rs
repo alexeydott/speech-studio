@@ -32,8 +32,12 @@ const CLIP_LEVEL: f32 = 0.995;
 const CLIPPED_SHARE: f64 = 0.001;
 const FRAME_SECS: f64 = 0.020;
 
-pub(super) fn cjk_sentence_end(text: &str) -> bool {
+fn cjk_sentence_end(text: &str) -> bool {
     text.trim_end().ends_with(['。', '！', '？', '；', '：', '｡', '．'])
+}
+
+pub(super) fn cjk_timed_reference(words: &[Word]) -> bool {
+    words.iter().any(|w| cjk_sentence_end(&w.word))
 }
 
 fn frame_rms(samples: &[f32], sr: u32, start: f64, end: f64) -> Vec<f64> {
@@ -89,17 +93,29 @@ fn find_candidates(words: &[Word], samples: &[f32], sr: u32, min_len: f64, max_l
     let n = words.len();
     let gap_before = |i: usize| if i == 0 { words[0].start } else { (words[i].start - words[i - 1].end).max(0.0) };
     let gap_after = |j: usize| if j + 1 == n { (total - words[j].end).max(0.0) } else { (words[j + 1].start - words[j].end).max(0.0) };
+    let cjk = words.iter().any(|w| cjk_sentence_end(&w.word));
+    // For newly handled CJK timing, a preceding long/overlapping unit can own
+    // either edge even when the immediately adjacent timestamps don't overlap.
+    let safe_ends = if cjk {
+        let mut prefix_max_end = 0.0_f64;
+        words.iter().enumerate().map(|(j, word)| {
+            prefix_max_end = prefix_max_end.max(word.end);
+            word.end >= prefix_max_end
+                && words.get(j + 1).is_none_or(|next| next.start >= prefix_max_end)
+        }).collect()
+    } else {
+        Vec::new()
+    };
     let boundary_after = |j: usize| {
-        if j + 1 == n || gap_after(j) >= BOUNDARY_GAP {
-            return true;
+        if cjk && !safe_ends[j] {
+            return false;
         }
         let text = words[j].word.trim_end();
-        // Mandarin recognizers can time whole clauses and emit ideographic or fullwidth
-        // sentence stops. Respect the end of the timed unit, not punctuation inside it.
-        // Commas are not sentence ends; don't turn overlapping timed units into a cut.
-        text.ends_with(['.', '!', '?', '…', ';', ':'])
-            || (words[j].end <= words[j + 1].start
-                && cjk_sentence_end(text))
+        // Mandarin recognizers can time whole clauses. Accept a stop only at
+        // the end of the whole timed unit, not an embedded mark or a comma.
+        j + 1 == n || gap_after(j) >= BOUNDARY_GAP
+            || text.ends_with(['.', '!', '?', '…', ';', ':'])
+            || cjk_sentence_end(text)
     };
     let mut all = Vec::new();
     for i in (0..n).filter(|&i| i == 0 || boundary_after(i - 1)) {
@@ -109,11 +125,15 @@ fn find_candidates(words: &[Word], samples: &[f32], sr: u32, min_len: f64, max_l
             .filter(|&j| words[j].end - words[i].start >= min_len)
             .last();
         let Some(j) = best_end else { continue };
-        let padding = if bound_padding { (max_len - (words[j].end - words[i].start)).max(0.0) } else { f64::INFINITY };
+        let spoken_start = words[i].start;
+        let spoken_end = words[j].end;
+        let padding = if bound_padding || cjk { (max_len - (spoken_end - spoken_start)).max(0.0) } else { f64::INFINITY };
         let lead = (gap_before(i) / 2.0).min(0.15).min(padding);
         let tail = (gap_after(j) / 2.0).min(0.2).min(padding - lead);
-        let start = words[i].start - lead;
-        let end = words[j].end + tail;
+        let start = spoken_start - lead;
+        let end = spoken_end + tail;
+        // Never solve a floating-point padding overrun by shortening spoken audio.
+        let (start, end) = if cjk && end - start > max_len { (spoken_start, spoken_end) } else { (start, end) };
         let max_pause = (i + 1..=j).map(|k| (words[k].start - words[k - 1].end).max(0.0)).fold(0.0, f64::max);
         let snr = snr_db(samples, sr, start, end);
         let clip = clipping(samples, sr, start, end);
@@ -213,19 +233,42 @@ mod tests {
     }
 
     #[test]
+    fn cjk_seams_cannot_cut_a_nested_or_equal_start_timed_unit() {
+        let sr = 1_000;
+        let samples = vec![0.1; 14_000];
+        for words in [
+            [w("长句", 0.2, 10.0), w("内句。", 5.0, 6.0), w("后句", 6.08, 13.5)],
+            [w("长句", 0.2, 10.0), w("内句。", 0.2, 6.0), w("后句", 6.08, 13.5)],
+            [w("内句。", 0.2, 6.0), w("长句", 0.2, 10.0), w("后句", 6.08, 13.5)],
+            // A legacy gap at 7.0 also cannot become the beginning of a new window
+            // while a previous whole timed unit is still speaking.
+            [w("长句", 0.2, 13.0), w("内句", 5.0, 6.0), w("后句。", 7.0, 13.5)],
+        ] {
+            assert!(candidates(&words, &samples, sr, 4.8, 12.0, 5).is_empty());
+            assert!(bounded_candidates(&words, &samples, sr, 4.8, 12.0, 5).is_empty());
+        }
+    }
+
+    #[test]
     fn fullwidth_sentence_stop_never_shortens_a_timed_unit_at_the_strict_limit() {
         let sr = 1_000;
         let samples = vec![0.1; 19_000];
         let right = w("下一句。", 12.29, 18.5);
         let words = [w("第一句。", 0.2, 12.2), right.clone()];
-        let at_limit = bounded_candidates(&words, &samples, sr, 4.8, 12.0, 5);
-        let longest = at_limit.iter().find(|c| c.text == "第一句。").unwrap();
-        assert_eq!((longest.start, longest.end, longest.duration), (0.2, 12.2, 12.0));
-        assert!(at_limit.iter().all(|c| c.duration <= 12.0));
-        let words = [w("第一句。", 0.2, 12.21), right];
-        let over_limit = bounded_candidates(&words, &samples, sr, 4.8, 12.0, 5);
-        assert_eq!(over_limit.len(), 1);
-        assert_eq!(over_limit[0].text, "下一句。");
+        for pick in [candidates, bounded_candidates] {
+            let at_limit = pick(&words, &samples, sr, 4.8, 12.0, 5);
+            let longest = at_limit.iter().find(|c| c.text == "第一句。").unwrap();
+            assert_eq!((longest.start, longest.end, longest.duration), (0.2, 12.2, 12.0));
+            assert!(at_limit.iter().all(|c| c.duration <= 12.0));
+            let over_limit = [w("第一句。", 0.2, 12.21), right.clone()];
+            let found = pick(&over_limit, &samples, sr, 4.8, 12.0, 5);
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0].text, "下一句。");
+        }
+        // Keep the historical Latin runtime padding policy, not the CJK policy.
+        let latin = [w("First.", 0.2, 12.2), w("Second.", 12.29, 18.5)];
+        let found = candidates(&latin, &samples, sr, 4.8, 12.0, 5);
+        assert!(found.iter().any(|c| c.text == "First." && c.duration > 12.0));
     }
 
     fn w(word: &str, start: f64, end: f64) -> Word {
