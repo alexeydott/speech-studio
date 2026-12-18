@@ -40,6 +40,12 @@ const MAX_LITERAL_BYTES: usize = 192;
 const PROFILE: &str = "drama3-local-ru-ipa-trial/v1";
 const UNDO_LIMIT: usize = 64;
 const UNDO_TTL: Duration = Duration::from_secs(20 * 60);
+pub(crate) const PRIVATE_KEYS: [&str; 4] = [
+    "pronunciation_annotations",
+    "pronunciationAnnotations",
+    "ipa_annotations",
+    "ipaAnnotations",
+];
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -282,6 +288,7 @@ pub(crate) enum Error {
     Changed,
     Selection,
     Unsupported,
+    Busy,
     Unavailable,
     Failed,
 }
@@ -305,6 +312,11 @@ impl IntoResponse for Error {
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "ipa_annotations_unsupported",
                 t!("stress-audition-engine"),
+            ),
+            Self::Busy => (
+                StatusCode::TOO_MANY_REQUESTS,
+                "ipa_annotations_busy",
+                t!("stress-audition-busy"),
             ),
             Self::Unavailable => (
                 StatusCode::NOT_FOUND,
@@ -338,12 +350,12 @@ async fn work(task: impl FnOnce() -> ResultOf<Value> + Send + 'static) -> Result
 }
 
 fn current_project(
-    p: &SpeechPaths,
+    workspace: &std::path::Path,
     pid: &str,
     expected: Option<u64>,
 ) -> ResultOf<(SpeechProject, u64)> {
     let (project, revision) =
-        storage::load_with_revision(&p.workspace, pid).map_err(|_| Error::Unavailable)?;
+        storage::load_with_revision(workspace, pid).map_err(|_| Error::Unavailable)?;
     if expected.is_some_and(|value| revision != value) {
         return Err(Error::Changed);
     }
@@ -356,9 +368,8 @@ fn capability(p: &SpeechPaths, project: &SpeechProject, block: &Block) -> Value 
         "profile":enabled.then_some(PROFILE),"language":Language::Ru,"notation":Notation::Ipa})
 }
 
-fn snapshot(p: &SpeechPaths, project: &SpeechProject, block: &Block, revision: u64) -> Value {
-    json!({"revision":revision,"source":block.text,"annotations":view(&block.text,notes(project,&block.id)),
-        "capability":capability(p,project,block)})
+fn snapshot(project: &SpeechProject, block: &Block, revision: u64) -> Value {
+    json!({"revision":revision,"source":block.text,"annotations":view(&block.text,notes(project,&block.id))})
 }
 
 #[derive(Deserialize)]
@@ -421,9 +432,10 @@ pub(crate) async fn get(
     let p = api::paths(&st);
     work(move || {
         let (pid, bid) = scope.project_block();
-        let (project, revision) = current_project(&p, pid, None)?;
+        let (project, revision) = current_project(&p.workspace, pid, None)?;
         let block = only_block(&project, bid).ok_or(Error::Unavailable)?;
-        let result = snapshot(&p, &project, block, revision);
+        let mut result = snapshot(&project, block, revision);
+        result["capability"] = capability(&p, &project, block);
         if crate::app::revision(pid) != revision {
             return Err(Error::Changed);
         }
@@ -447,7 +459,7 @@ pub(crate) async fn preview(
     let p = api::paths(&st);
     work(move || {
         let (pid,bid) = scope.project_block();
-        let (project,revision) = current_project(&p,pid,Some(req.revision))?;
+        let (project,revision) = current_project(&p.workspace,pid,Some(req.revision))?;
         let block = only_block(&project,bid).ok_or(Error::Unavailable)?;
         let (note,vowel) = authored(&project,block,Id(Uuid::nil()),(req.start,req.end),req.source,req.ipa,req.language,req.notation)?;
         let mut result = json!({"revision":revision,"source":note.source,"start":note.start,"end":note.end,
@@ -493,7 +505,7 @@ pub(crate) async fn trial(
     let p = api::paths(&st);
     work(move || {
         let (pid, bid) = scope.project_block();
-        let (project, revision) = current_project(&p, pid, Some(req.revision))?;
+        let (project, revision) = current_project(&p.workspace, pid, Some(req.revision))?;
         let block = only_block(&project, bid).ok_or(Error::Unavailable)?;
         let note = notes(&project, bid)
             .iter()
@@ -517,12 +529,10 @@ pub(crate) async fn trial(
             note.ipa.clone(),
             true,
         )
-        .map_err(|e| {
-            if e.0 == StatusCode::CONFLICT {
-                Error::Changed
-            } else {
-                Error::Unsupported
-            }
+        .map_err(|e| match e.0 {
+            StatusCode::CONFLICT => Error::Changed,
+            StatusCode::TOO_MANY_REQUESTS => Error::Busy,
+            _ => Error::Unsupported,
         })
     })
     .await
@@ -586,10 +596,12 @@ pub(crate) struct Change {
     change: Op,
 }
 
-fn change_project(p: &SpeechPaths, scope: Scope, req: Change) -> ResultOf<Value> {
+/// Pure author data save/readback, owning neither a model root nor an engine.
+/// In particular no runtime digest or preparation runs while holding a writer.
+fn change_project(workspace: &std::path::Path, scope: Scope, req: Change) -> ResultOf<Value> {
     let (pid, bid) = scope.project_block();
-    storage::with_writer(&p.workspace, pid, || {
-        let (mut project, revision) = current_project(p, pid, Some(req.revision))?;
+    storage::with_writer(workspace, pid, || {
+        let (mut project, revision) = current_project(workspace, pid, Some(req.revision))?;
         let block = only_block(&project, bid).ok_or(Error::Unavailable)?;
         let hash = line_hash(&block.text);
         let before = notes(&project, bid).to_vec();
@@ -660,7 +672,7 @@ fn change_project(p: &SpeechPaths, scope: Scope, req: Change) -> ResultOf<Value>
             }
         };
         if before == after {
-            return Ok(snapshot(p, &project, block, revision));
+            return Ok(snapshot(&project, block, revision));
         }
         if after.is_empty() {
             project.pronunciation_annotations.remove(bid);
@@ -671,7 +683,7 @@ fn change_project(p: &SpeechPaths, scope: Scope, req: Change) -> ResultOf<Value>
                 .insert(bid.into(), after.clone());
         }
         validate(&project).map_err(|_| Error::Selection)?;
-        storage::save_checked_revision(&p.workspace, pid, &project, revision).map_err(|e| {
+        storage::save_checked_revision(workspace, pid, &project, revision).map_err(|e| {
             if e == "performance: stale project" || e.starts_with(crate::app::PROJECT_CHANGED) {
                 Error::Changed
             } else {
@@ -680,7 +692,10 @@ fn change_project(p: &SpeechPaths, scope: Scope, req: Change) -> ResultOf<Value>
         })?;
         let next = Id(Uuid::new_v4());
         let mut entries = receipts();
-        entries.retain(|entry| consumed != Some(entry.token));
+        entries.retain(|entry| {
+            consumed != Some(entry.token)
+                && (entry.scope == scope || !entry.scope.same_project_block(&scope))
+        });
         if entries.len() >= UNDO_LIMIT {
             entries.remove(0);
         }
@@ -695,7 +710,7 @@ fn change_project(p: &SpeechPaths, scope: Scope, req: Change) -> ResultOf<Value>
         });
         drop(entries);
         let committed = only_block(&project, bid).ok_or(Error::Unavailable)?;
-        let mut result = snapshot(p, &project, committed, revision + 1);
+        let mut result = snapshot(&project, committed, revision + 1);
         result[if direction == Direction::Undo {
             "undo_token"
         } else {
@@ -716,8 +731,7 @@ pub(crate) async fn change(
         Ok(s) => s,
         Err(e) => return e.into_response(),
     };
-    let p = api::paths(&st);
-    work(move || change_project(&p, scope, req))
+    work(move || change_project(&st.workspace, scope, req))
         .await
         .unwrap_or_else(IntoResponse::into_response)
 }

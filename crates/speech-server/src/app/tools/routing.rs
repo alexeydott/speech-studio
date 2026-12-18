@@ -91,7 +91,10 @@ pub(super) async fn dispatch_to(api: Router,call: Call)->Result<Response,String>
 fn redact_acting_projects(v:&mut Value)->bool {
     match v {
         Value::Object(o)=>{
-            let mut changed=false;
+            let before = o.len();
+            o.retain(|key,_| !crate::speech::ipa_annotations::PRIVATE_KEYS
+                .iter().any(|private|key.eq_ignore_ascii_case(private)));
+            let mut changed = o.len() != before;
             if o.get("kind").and_then(Value::as_str)==Some(crate::speech::KIND)
                 && o.get("chapters").is_some_and(Value::is_array) && o.contains_key("settings") {
                 for k in ["performance","reading_revisions","readingRevisions"] {
@@ -108,6 +111,17 @@ fn redact_acting_projects(v:&mut Value)->bool {
         }
         _=>false
     }
+}
+
+#[cfg(test)]
+#[test]
+fn nested_tool_payloads_cannot_carry_private_ipa_projections() {
+    let mut value = serde_json::json!({"result":[{"ipa_annotations":{"private":"ipa"},
+        "project":{"kind":"speech","settings":{},"chapters":[],"pronunciation_annotations":{"hidden":"data"}},
+        "alias":{"PronunciationAnnotations":{"confidential":"entry"}}}],"ordinary":true});
+    assert!(redact_acting_projects(&mut value));
+    assert_eq!(value,serde_json::json!({"result":[{"project":{"kind":"speech","settings":{},"chapters":[]},"alias":{}}],"ordinary":true}));
+    assert!(!redact_acting_projects(&mut value));
 }
 
 pub(super) fn mime_of(response: &Response) -> String {

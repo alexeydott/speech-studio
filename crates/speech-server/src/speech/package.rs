@@ -337,8 +337,12 @@ pub(crate) fn mcp_export_visible(path:&Path)->bool {
     if member.size()>max{return false}
     let mut data=Vec::new();
     if member.take(max+1).read_to_end(&mut data).is_err()||data.len() as u64>max{return false}
-    serde_json::from_slice::<serde_json::Value>(&data).is_ok_and(|v|
-        ["performance","reading_revisions","readingRevisions"].iter().all(|key|v.get(*key).is_none()))
+    serde_json::from_slice::<serde_json::Value>(&data).is_ok_and(|v| {
+        let private = ["performance","reading_revisions","readingRevisions"].into_iter()
+            .chain(super::ipa_annotations::PRIVATE_KEYS);
+        v.as_object().is_some_and(|fields| fields.keys().all(|key|
+            !private.clone().any(|name|key.eq_ignore_ascii_case(name))))
+    })
 }
 
 fn pack_inner(
@@ -653,17 +657,20 @@ fn prepare_archive<'a>(bytes: &'a [u8], include: &[String], reviewed_sha256: Opt
 pub fn unpack_reviewed(
     p: &SpeechPaths, bytes: &[u8], include: &[String], reviewed_sha256: Option<&str>,
 ) -> Result<(String, Vec<String>), String> {
-    unpack_reader(p, Cursor::new(bytes), include, reviewed_sha256)
+    unpack_reader(p, Cursor::new(bytes), include, reviewed_sha256, false)
 }
 
-pub(super) fn unpack_file(p: &SpeechPaths, upload: std::fs::File) -> Result<(String, Vec<String>), String> {
-    unpack_reader(p, upload, &[], None)
+pub(super) fn unpack_file(p: &SpeechPaths, upload: std::fs::File, mcp: bool) -> Result<(String, Vec<String>), String> {
+    unpack_reader(p, upload, &[], None, mcp)
 }
 
 fn unpack_reader<R: Read + Seek>(
-    p: &SpeechPaths, source: R, include: &[String], reviewed_sha256: Option<&str>,
+    p: &SpeechPaths, source: R, include: &[String], reviewed_sha256: Option<&str>, mcp: bool,
 ) -> Result<(String, Vec<String>), String> {
     let mut prepared = prepare_archive_reader(source, include, reviewed_sha256)?;
+    if mcp && !prepared.project.pronunciation_annotations.is_empty() {
+        return Err("Private pronunciation notes: import this project in the editor.".into());
+    }
     if prepared.archive.size("voices.zip").is_some() {
         return paired_import::run(p, prepared, || Ok(()));
     }

@@ -382,7 +382,6 @@ fn save_recordings(workspace: &Path, pid: &str, project: &SpeechProject, staged:
     // в проект.json словарь не пишется: он уже в отдельном файле, а пустой массив оставляет поле для старых версий
     let mut thin = project.clone();
     thin.dictionary = Vec::new();
-    super::ipa_annotations::retain_existing(&mut thin);
     super::drama_ipa_provenance::prune(&mut thin, pid, None);
     let text = serde_json::to_string_pretty(&thin).map_err(|e| e.to_string())?;
     if recording_operation {

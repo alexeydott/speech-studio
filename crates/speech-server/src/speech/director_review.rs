@@ -112,6 +112,7 @@ fn sound_snapshot(
     if let Some(settings) = settings.as_object_mut() {
         settings.remove("director_baselines");
         settings.remove("director_annotations");
+        settings.remove("pronunciation_annotations");
     }
     let fingerprint = digest(&(SCHEMA, settings, &files))?;
     Ok((fingerprint, hashes, files))

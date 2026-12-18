@@ -487,7 +487,11 @@ pub async fn get(State(st): State<AppState>, AxPath(pid): AxPath<String>, agent:
     .await);
     match res {
         Ok(Ok((v, rev))) => {
+            let private_ipa = v.get("ipa_annotations").is_some();
             let mut response = Json(v).into_response();
+            if private_ipa {
+                response.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+            }
             if let Some(rev) = rev {
                 response.headers_mut().insert(crate::app::REV_HEADER, axum::http::HeaderValue::from(rev));
             }
@@ -606,8 +610,7 @@ pub async fn put(State(st): State<AppState>, AxPath(pid): AxPath<String>, agent:
         return refuse(StatusCode::FORBIDDEN, "acting_forbidden", "Use the editor to change acting metadata");
     }
     if let Some(fields) = body.as_object_mut() {
-        fields.remove("ipa_annotations");
-        fields.remove("pronunciation_annotations");
+        fields.retain(|key,_| !super::ipa_annotations::PRIVATE_KEYS.iter().any(|private|key.eq_ignore_ascii_case(private)));
     }
     let p = paths(&st);
     let parsed: SpeechProject = match serde_json::from_value(body) {
@@ -650,7 +653,6 @@ pub async fn put(State(st): State<AppState>, AxPath(pid): AxPath<String>, agent:
             project.director_baselines = std::mem::take(&mut was.director_baselines);
             project.director_annotations = std::mem::take(&mut was.director_annotations);
             project.pronunciation_annotations = std::mem::take(&mut was.pronunciation_annotations);
-            super::ipa_annotations::retain_existing(&mut project);
             project.kind = sp::KIND.into();
             *was = project;
             Ok(shown_to(&p, &pid, was, agent))
@@ -658,6 +660,7 @@ pub async fn put(State(st): State<AppState>, AxPath(pid): AxPath<String>, agent:
     }))
     .await);
     match res {
+        Ok(Ok(v)) if v.get("ipa_annotations").is_some() => ([(axum::http::header::CACHE_CONTROL,"no-store")],Json(v)).into_response(),
         Ok(Ok(v)) => Json(v).into_response(),
         Ok(Err(e)) if e == crate::speech::archive_import::PROJECT_IMPORT_PENDING => refuse(StatusCode::CONFLICT, "archive_import_pending", e),
         Ok(Err(e)) if e.starts_with("performance:") => refuse(StatusCode::CONFLICT, "performance_conflict", e),
@@ -2510,7 +2513,7 @@ pub async fn package(State(st): State<AppState>, AxPath(pid): AxPath<String>, ag
 }
 
 /// POST /speechproj/import (multipart `file`) — новый проект из файла переноса; голоса — в библиотеку.
-pub async fn import_package(State(st): State<AppState>, mut multipart: axum::extract::Multipart) -> Response {
+pub async fn import_package(State(st): State<AppState>, agent: Option<axum::Extension<crate::app::McpCall>>, mut multipart: axum::extract::Multipart) -> Response {
     // Keep at most one upload/validation pipeline per process. Await writes
     // before consuming more input so request memory does not scale with a book.
     static IMPORT_SLOT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
@@ -2518,13 +2521,14 @@ pub async fn import_package(State(st): State<AppState>, mut multipart: axum::ext
         return refuse(StatusCode::SERVICE_UNAVAILABLE, "speechproj-import-busy", "another project import is running");
     };
     let p = paths(&st);
+    let agent = agent.is_some();
     let upload = match spool_package(&p.repo_root, &mut multipart).await {
         Ok(upload) => upload,
         Err(response) => return response,
     };
     match joined(tokio::task::spawn_blocking(move || {
         let _slot = slot;
-        crate::speech::package::unpack_file(&p, upload)
+        crate::speech::package::unpack_file(&p, upload, agent)
     }).await) {
         Ok(Ok((pid, voices))) => Json(json!({ "project_id": pid, "voices_added": voices })).into_response(),
         Ok(Err(e)) => refuse(StatusCode::BAD_REQUEST, "speechproj-refused", e),

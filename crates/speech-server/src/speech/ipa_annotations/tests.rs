@@ -59,6 +59,18 @@ impl Fixture {
         window: Uuid,
         agent: bool,
     ) -> (StatusCode, Value) {
+        let (status, bytes) = self.send_bytes(method, suffix, body, window, agent).await;
+        (status, serde_json::from_slice(&bytes).unwrap())
+    }
+
+    async fn send_bytes(
+        &self,
+        method: &str,
+        suffix: &str,
+        body: Value,
+        window: Uuid,
+        agent: bool,
+    ) -> (StatusCode, axum::body::Bytes) {
         let mut req = Request::builder()
             .method(method)
             .uri(format!("/projects/{}{}", self.pid, suffix))
@@ -73,7 +85,7 @@ impl Fixture {
         let response = self.app.clone().oneshot(req).await.unwrap();
         let status = response.status();
         let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
-        (status, serde_json::from_slice(&bytes).unwrap())
+        (status, bytes)
     }
 
     async fn ipa(&self, method: &str, suffix: &str, body: Value) -> (StatusCode, Value) {
@@ -90,6 +102,31 @@ impl Fixture {
     async fn change(&self, revision: u64, op: Value) -> (StatusCode, Value) {
         self.ipa("POST", "/change", json!({"revision":revision,"change":op}))
             .await
+    }
+
+    async fn import(&self, archive: &[u8], mcp: bool) -> (StatusCode, Value) {
+        let token = "local-ipanote-archive";
+        let mut body = format!("--{token}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"test.speechproj\"\r\nContent-Type: application/octet-stream\r\n\r\n").into_bytes();
+        body.extend_from_slice(archive);
+        body.extend_from_slice(format!("\r\n--{token}--\r\n").as_bytes());
+        let mut req = Request::builder()
+            .method("POST")
+            .uri("/speechproj/import")
+            .header(header::HOST, "127.0.0.1")
+            .header(
+                header::CONTENT_TYPE,
+                format!("multipart/form-data; boundary={token}"),
+            )
+            .header("x-speech-window", self.window.to_string())
+            .body(Body::from(body))
+            .unwrap();
+        if mcp {
+            req.extensions_mut().insert(McpCall);
+        }
+        let response = self.app.clone().oneshot(req).await.unwrap();
+        let status = response.status();
+        let value = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+        (status, serde_json::from_slice(&value).unwrap())
     }
 }
 
@@ -108,12 +145,17 @@ async fn saved_layer_survives_editor_copy_without_changing_script_take_or_ordina
     let source = "Свежая мука, [pause 400 ms] а потом настоящую муку.";
     let f = Fixture::new(source, "supertonic");
     let (before, revision) = f.load();
+    let fingerprint =
+        super::super::director_review::fingerprint(&f.p, &f.pid, &before, &[]).unwrap();
     let old = only_block(&before, &f.bid).unwrap();
     assert_eq!(old.text, source);
     let (status, saved) = f.change(revision, set(source, "муку", "ˈmukʊ")).await;
     assert_eq!(status, StatusCode::OK, "{saved}");
     assert_eq!(saved["source"], source);
-    assert_eq!(saved["capability"]["status"], "unsupported");
+    assert!(
+        saved.get("capability").is_none(),
+        "manual save cannot calculate engine capability"
+    );
     let record = &saved["annotations"][0];
     let id = record["id"].clone();
     assert_eq!(record["source"], "муку");
@@ -124,6 +166,14 @@ async fn saved_layer_survives_editor_copy_without_changing_script_take_or_ordina
     assert_eq!(saved["revision"], rev2);
     assert_eq!(only_block(&current, &f.bid).unwrap(), old);
     assert_eq!(notes(&current, &f.bid).len(), 1);
+    assert_eq!(
+        super::super::director_review::fingerprint(&f.p, &f.pid, &current, &[]).unwrap(),
+        fingerprint
+    );
+    assert_eq!(
+        f.ipa("GET", "", json!(null)).await.1["capability"]["status"],
+        "unsupported"
+    );
     let (ok, editor) = f.send("GET", "", json!(null), f.window, false).await;
     assert_eq!(ok, StatusCode::OK);
     assert!(editor.get("pronunciation_annotations").is_none());
@@ -177,9 +227,55 @@ async fn saved_layer_survives_editor_copy_without_changing_script_take_or_ordina
 
     let dir = f.p.workspace.join(&f.pid).join("exports");
     let (name, _) = super::super::package::pack(&f.p, &f.pid, false).unwrap();
-    let bytes = std::fs::read(dir.join(name)).unwrap();
-    let (copied, _) = super::super::package::unpack(&f.p, &bytes).unwrap();
-    let copy = storage::load(&f.p.workspace, &copied).unwrap();
+    let bytes = std::fs::read(dir.join(&name)).unwrap();
+    let private_download = format!("/exports/{name}");
+    let (status, owner_zip) = f
+        .send_bytes("GET", &private_download, json!(null), f.window, false)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(owner_zip.as_ref(), bytes);
+    assert_eq!(
+        f.send("GET", &private_download, json!(null), f.window, true)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert!(f
+        .send("GET", "/exports", json!(null), f.window, false)
+        .await
+        .1["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|file| file["file"] == name));
+    assert!(!f
+        .send("GET", "/exports", json!(null), f.window, true)
+        .await
+        .1["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|file| file["file"] == name));
+    let dest = f._temp.path().join("requested-copy.speechproj");
+    let copy_req = json!({"file":name,"path":dest});
+    assert_eq!(
+        f.send("POST", "/save-export", copy_req.clone(), f.window, true)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert!(!dest.exists());
+    assert_eq!(
+        f.send("POST", "/save-export", copy_req, f.window, false)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(std::fs::read(&dest).unwrap(), bytes);
+    assert_eq!(f.import(&bytes, true).await.0, StatusCode::BAD_REQUEST);
+    let (status, copied) = f.import(&bytes, false).await;
+    assert_eq!(status, StatusCode::OK, "{copied}");
+    let copy = storage::load(&f.p.workspace, copied["project_id"].as_str().unwrap()).unwrap();
     assert_eq!(notes(&copy, &f.bid), notes(&current, &f.bid));
     let taken = only_block(&copy, &f.bid).unwrap();
     assert_eq!(taken.text, source);
@@ -189,12 +285,71 @@ async fn saved_layer_survives_editor_copy_without_changing_script_take_or_ordina
     );
     assert!(!taken.text.contains("mukʊ"));
     let (name, _) = super::super::package::pack_mcp(&f.p, &f.pid, false).unwrap();
-    let bytes = std::fs::read(dir.join(name)).unwrap();
-    let (agent_copy, _) = super::super::package::unpack(&f.p, &bytes).unwrap();
-    assert!(storage::load(&f.p.workspace, &agent_copy)
+    assert!(f
+        .send("GET", "/exports", json!(null), f.window, true)
+        .await
+        .1["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|file| file["file"] == name));
+    let bytes = std::fs::read(dir.join(&name)).unwrap();
+    let (status, download) = f
+        .send_bytes(
+            "GET",
+            &format!("/exports/{name}"),
+            json!(null),
+            f.window,
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(download.as_ref(), bytes);
+    let (status, copied) = f.import(&bytes, true).await;
+    assert_eq!(status, StatusCode::OK, "{copied}");
+    assert!(
+        storage::load(&f.p.workspace, copied["project_id"].as_str().unwrap())
+            .unwrap()
+            .pronunciation_annotations
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn structural_remove_and_undo_keep_the_same_anchor_but_exports_omit_orphans() {
+    let text = "Скажи орган.";
+    let f = Fixture::new(text, "drama3");
+    let (_, r) = f.load();
+    let (status, saved) = f.change(r, set(text, "орган", "ɐrˈɡan")).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let (status, before) = f.send("GET", "", json!(null), f.window, false).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        before["ipa_annotations"][&f.bid]["annotations"][0]["id"],
+        saved["annotations"][0]["id"]
+    );
+    let mut removed = before.clone();
+    let block = &removed["chapters"][0]["blocks"][0];
+    let mut unrelated = block.clone();
+    unrelated["id"] = json!("not-the-same-id");
+    removed["chapters"][0]["blocks"] = json!([unrelated]);
+    let (status, after) = f.send("PUT", "", removed, f.window, false).await;
+    assert_eq!(status, StatusCode::OK, "{after}");
+    assert!(after.get("ipa_annotations").is_none());
+    assert_eq!(f.load().0.pronunciation_annotations[&f.bid].len(), 1);
+    assert_eq!(f.ipa("GET", "", json!(null)).await.0, StatusCode::NOT_FOUND);
+    let (file, _) = super::super::package::pack(&f.p, &f.pid, false).unwrap();
+    let bytes = std::fs::read(f.p.workspace.join(&f.pid).join("exports").join(file)).unwrap();
+    let (copy, _) = super::super::package::unpack(&f.p, &bytes).unwrap();
+    assert!(storage::load(&f.p.workspace, &copy)
         .unwrap()
         .pronunciation_annotations
         .is_empty());
+    let (status, restored) = f.send("PUT", "", before, f.window, false).await;
+    assert_eq!(status, StatusCode::OK, "{restored}");
+    let mark = &restored["ipa_annotations"][&f.bid]["annotations"][0];
+    assert_eq!(mark["id"], saved["annotations"][0]["id"]);
+    assert_eq!(mark["state"], "current");
 }
 
 #[tokio::test]

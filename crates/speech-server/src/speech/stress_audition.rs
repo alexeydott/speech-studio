@@ -125,6 +125,10 @@ impl Scope {
         (&self.pid, &self.bid)
     }
 
+    pub(super) fn same_project_block(&self, other: &Self) -> bool {
+        self.workspace == other.workspace && self.pid == other.pid && self.bid == other.bid
+    }
+
     pub(super) fn from_http(
         st: &AppState,
         headers: &HeaderMap,
