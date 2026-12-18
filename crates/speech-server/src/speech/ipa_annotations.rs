@@ -30,6 +30,7 @@ use super::{
 };
 use crate::app::{AppState, McpCall};
 
+pub(crate) mod suggestions;
 #[cfg(test)]
 mod tests;
 
@@ -436,6 +437,7 @@ pub(crate) async fn get(
         let block = only_block(&project, bid).ok_or(Error::Unavailable)?;
         let mut result = snapshot(&project, block, revision);
         result["capability"] = capability(&p, &project, block);
+        result["proposal"] = suggestions::availability(&project, block);
         if crate::app::revision(pid) != revision {
             return Err(Error::Changed);
         }
@@ -565,6 +567,19 @@ fn receipts() -> std::sync::MutexGuard<'static, Vec<Receipt>> {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewMark {
+    start: usize,
+    end: usize,
+    source: String,
+    ipa: String,
+    #[serde(default)]
+    language: Language,
+    #[serde(default)]
+    notation: Notation,
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Op {
     Set {
@@ -580,6 +595,9 @@ enum Op {
     },
     Remove {
         id: Id,
+    },
+    SetBatch {
+        marks: Vec<NewMark>,
     },
     Undo {
         token: Id,
@@ -644,6 +662,25 @@ fn change_project(workspace: &std::path::Path, scope: Scope, req: Change) -> Res
                     .position(|n| n.id == id)
                     .ok_or(Error::Changed)?;
                 after.remove(at);
+                (None, Direction::Undo)
+            }
+            Op::SetBatch { marks } => {
+                if marks.is_empty() || marks.len().saturating_add(after.len()) > PER_BLOCK {
+                    return Err(Error::Selection);
+                }
+                for mark in marks {
+                    let (annotation, _) = authored(
+                        &project,
+                        block,
+                        Id(Uuid::new_v4()),
+                        (mark.start, mark.end),
+                        mark.source,
+                        mark.ipa,
+                        mark.language,
+                        mark.notation,
+                    )?;
+                    after.push(annotation);
+                }
                 (None, Direction::Undo)
             }
             Op::Undo { token } | Op::Redo { token } => {

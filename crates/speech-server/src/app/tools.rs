@@ -106,7 +106,7 @@ enum Caller {
 
 impl Caller {
     fn allows(self, name: &str) -> bool {
-        matches!(self, Self::Agent) || (!name.starts_with("assistant_") && !name.starts_with("block_stress_agent_"))
+        matches!(self, Self::Agent) || (!name.starts_with("assistant_") && !private_pronunciation_tool(name))
     }
 }
 
@@ -563,7 +563,11 @@ pub(crate) async fn run_for_agent(tool: &'static Tool, args: &Value) -> Result<A
 }
 
 pub(crate) fn private_stress_call(name: &str, args: &Value) -> bool {
-    name.starts_with("block_stress_agent_") || name == "studio_batch" && args["calls"].as_array().is_some_and(|calls| {
-        calls.iter().any(|call| call["name"].as_str().is_some_and(|name| name.starts_with("block_stress_agent_")))
+    private_pronunciation_tool(name) || name == "studio_batch" && args["calls"].as_array().is_some_and(|calls| {
+        calls.iter().any(|call| call["name"].as_str().is_some_and(private_pronunciation_tool))
     })
+}
+
+fn private_pronunciation_tool(name: &str) -> bool {
+    name.starts_with("block_stress_agent_") || name.starts_with("block_ipa_suggest_")
 }

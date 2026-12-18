@@ -14,6 +14,7 @@ pub(crate) const TOPICS: &[(&str, &str)] = &[
     ("audiobook", "a book split into the narrator and characters the way the studio's director model splits it, from the file to the export"),
     ("jev-clone-selection", "compare cloned takes with Jev for accent or clarity and apply a clear winner when delegated"),
     ("stress-audition", "prepare an author-controlled audition of stress on one Russian word, without changing the source"),
+    ("ipa-annotations", "review partial offline Russian pronunciation suggestions and author-controlled saved notes"),
 ];
 
 /// The tags part of the skill, as it stands there.
@@ -41,6 +42,7 @@ pub(crate) fn guide(topic: &str) -> Option<String> {
     Some(match topic {
         "higgs-lora" => include_str!("../../../../../docs/CUSTOM-VOICE-LORA.md").to_owned(),
         "stress-audition" => include_str!("../../../../../docs/STRESS-AUDITION.md").to_owned(),
+        "ipa-annotations" => include_str!("../../../../../docs/IPA-ANNOTATIONS.md").to_owned(),
         "tags" => format!("{}\n\nEach engine, as the studio has it (engine_tags gives one as data):{}", skill_tags(), engine_tags()),
         "podcast" => format!(
             "The rules the studio's director model writes a podcast by (podcast_write runs it):\n\n{}\n\nAs a project: voices_list for the voices; project_create with the script as lines 'Name: text' and split lines makes a block per line with its speaker; project_get, then project_update puts each line's direction into its block and each speaker's voice into the project's cast; project_synth, studio_wait, project_export. Expression tags: the guide tags.",
@@ -117,7 +119,7 @@ pub(crate) fn prompt(name: &str, arguments: &Value) -> Option<String> {
 pub(crate) fn tools() -> Vec<Tool> {
     vec![Tool {
         name: "studio_guide",
-        description: "Guides for the studio: higgs-lora (offline merge and custom voice settings), tags (expression tags by engine), podcast (write and voice a podcast), audiobook (from the book to the export), jev-clone-selection (compare cloned takes for accent or clarity), and stress-audition (an author-controlled pronunciation trial). The same texts are the resources studio://guide/<topic>.",
+        description: "Guides for the studio: higgs-lora (offline merge and custom voice settings), tags (expression tags by engine), podcast (write and voice a podcast), audiobook (from the book to the export), jev-clone-selection (compare cloned takes for accent or clarity), stress-audition (an author-controlled pronunciation trial), and ipa-annotations (saved pronunciations and partial offline Russian suggestions). The same texts are the resources studio://guide/<topic>.",
         schema: || object(json!({ "topic": { "type": "string", "enum": TOPICS.iter().map(|(topic, _)| *topic).collect::<Vec<_>>() } }), &["topic"]),
         call: |_| composite("guide"),
     }]

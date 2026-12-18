@@ -17,6 +17,7 @@ For an agent given this repository: install the Windows fork from its download p
 - [Agent skill](https://raw.githubusercontent.com/alexeydott/speech-studio/main/docs/mcp-skill.md): every tool by area and the ground rules (the same text the server serves as `studio://skill`)
 - [Character pronunciation](docs/USER-GUIDE.md#character-pronunciation): cast and block settings, dictionary scope, prepared text and listening choices.
 - [Stress audition](docs/STRESS-AUDITION.md) (development builds): exact trial input, separate A/B takes and manual approval; also `studio://guide/stress-audition` in builds that serve it.
+- [Saved pronunciations and partial Russian IPA suggestions](docs/IPA-ANNOTATIONS.md) (development builds); also `studio://guide/ipa-annotations` in builds that serve it.
 - [README](https://github.com/alexeydott/speech-studio#readme): what the studio does, what it needs, how it works
 - [Windows fork v0.6.1-preview.9](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.9): standalone EXE, NSIS installer with Tauri updater signature, and portable archive
 - [Upstream releases](https://github.com/timoncool/speech-studio/releases): separate upstream builds
@@ -32,6 +33,7 @@ For an agent given this repository: install the Windows fork from its download p
 - **In development builds that list these tools**, register one pending trial with `block_stress_agent_preview`: `pid`, `bid`, `revision`, `take` and `selection` (its `start`, `end`, `vowel` and optional `ipa` per the live catalog). Keep the tool's opaque `request_id` private and bound to that scope. Tell the author only the short display code, which cannot grant access. Before author confirmation the pending request returns no trial text, audio or assessment. The author prepares the same input and confirms the matching request in the editor; no code is copied from the editor.
 - Once confirmed, use that scope and `request_id` with `block_stress_agent_preview`, one `block_stress_agent_render`, `block_stress_agent_status` or optional `block_stress_agent_jev` after the A/B pair is ready. Stop if permission is absent or expired or the saved block, take or selected occurrence changed. It does not permit private references or audio access, project edits, or selecting a take. Do not confirm or approve on the author's behalf via window tools or generic project requests.
 - Jev may add optional local listening hints for the complete pair (each side at most 24 seconds). It can be uncertain and does not verify every nearby word or choose a take. The author listens and approves in the editor. Do not infer these tools are present in a published build from this source-tree guide; check `studio_status` and the live tool list.
+- If advertised, use `block_ipa_suggest_request`, `block_ipa_suggest_generate` and `block_ipa_suggest_status` for a separate offline linguistic proposal. Ask the author to match the display code and authorize the exact saved selection; keep the request ID private. Unknown words may remain unmarked. This is not engine input, a synthesis request or permission to save the author's pronunciations.
 
 ## Custom Higgs voice from a LoRA
 

@@ -239,6 +239,9 @@ async fn saved_layer_survives_editor_copy_without_changing_script_take_or_ordina
     std::fs::write(&reserved, &public_bytes).unwrap();
     assert!(!super::super::package::mcp_export_visible(&reserved));
     let bytes = std::fs::read(dir.join(&name)).unwrap();
+    let renamed = dir.join("renamed.speechproj");
+    std::fs::write(&renamed, &bytes).unwrap();
+    assert!(!super::super::package::mcp_export_visible(&renamed));
     let private_download = format!("/exports/{name}");
     let (status, owner_zip) = f
         .send_bytes("GET", &private_download, json!(null), f.window, false)
@@ -468,4 +471,314 @@ fn anchors_must_be_complete_speech_words_and_keep_unicode_scalars() {
     assert_eq!(ipa_annotation_vowel("замок", "ˈzamək"), Some(0));
     assert!(ipa_annotation_vowel("замок слово", "ˈzaməkslovə").is_none());
     assert!(ipa_annotation_vowel("замок", "<|phoneme_start|>ˈzamək").is_none());
+}
+
+fn selection(text: &str, needle: &str) -> Value {
+    let (a, b) = at(text, needle);
+    json!({"start":a,"end":b,"source":needle})
+}
+
+fn whole_selection(text: &str) -> Value {
+    json!({"start":0,"end":text.chars().count(),"source":text})
+}
+
+#[tokio::test]
+async fn ipa_annotations_proposal_preserves_markup_foreign_spans_and_the_authored_occurrence() {
+    let text = "Ма́ма, [мама] [[ма́ма]] <слово> [pause 300 ms] Hello, потом ма́ма.";
+    let f = Fixture::new(text, "supertonic");
+    let (_, r) = f.load();
+    let (_, manual) = f.change(r, set(text, "ма́ма", "ˈmamə")).await;
+    let r = manual["revision"].as_u64().unwrap();
+    let saved = f.load();
+    let (status, result) = f
+        .ipa(
+            "POST",
+            "/suggest",
+            json!({"revision":r,"selection":whole_selection(text)}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["status"], "linguistic_only");
+    assert!(result.get("wire").is_none() && result.get("token").is_none());
+    let parts = result["pieces"].as_array().unwrap();
+    let reconstructed: String = parts
+        .iter()
+        .map(|p| p["source"].as_str().unwrap())
+        .collect();
+    assert_eq!(reconstructed, text);
+    let recognized = parts.iter().find(|p| p["source"] == "Ма́ма").unwrap();
+    assert_eq!(recognized["status"], "candidate");
+    for word in ["мама", "слово", "ма́ма"] {
+        for held in parts.iter().filter(|piece| piece["source"] == word) {
+            assert_eq!(held["status"], "preserved", "{held}");
+            assert!(held.get("ipa").is_none());
+        }
+    }
+    assert!(parts
+        .iter()
+        .filter(|p| p["source"] == "Hello")
+        .all(|p| p.get("ipa").is_none()));
+    let selected = selection("[мама]", "мама");
+    let a = text[..text.find("[мама]").unwrap()].chars().count()
+        + selected["start"].as_u64().unwrap() as usize;
+    let inside = json!({"start":a,"end":a+4,"source":"мама"});
+    let (status, held) = f
+        .ipa("POST", "/suggest", json!({"revision":r,"selection":inside}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{held}");
+    assert_eq!(held["pieces"][0]["status"], "preserved");
+    assert!(held["pieces"][0].get("ipa").is_none());
+    assert_eq!(f.load(), saved);
+    assert_eq!(
+        f.ipa(
+            "POST",
+            "/suggest",
+            json!({"revision":r+1,"selection":whole_selection(text)})
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    // Client input cannot masquerade as a trusted parser receipt.
+    assert_eq!(
+        f.send_bytes(
+            "POST",
+            &format!("/blocks/{}/ipa-annotations/suggest", f.bid),
+            json!({"revision":r,"selection":whole_selection(text),"parsed_plus":[]}),
+            f.window,
+            false
+        )
+        .await
+        .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+
+    for text in [
+        "Скажи <|phoneme_start|>ˈmamə<|phoneme_end|> ещё раз.",
+        "Скажи [lang:uk] Ма́ма поруч була.",
+    ] {
+        let f = Fixture::new(text, "supertonic");
+        let r = f.load().1;
+        let scoped = if text.contains("[lang:uk]") {
+            selection(text, "Ма́ма")
+        } else {
+            whole_selection(text)
+        };
+        let (status, held) = f
+            .ipa("POST", "/suggest", json!({"revision":r,"selection":scoped}))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{held}");
+        assert!(held["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p.get("ipa").is_none()));
+    }
+    let (_, mut editor) = f.send("GET", "", json!(null), f.window, false).await;
+    for lang in ["auto", "zh"] {
+        editor["settings"]["lang"] = json!(lang);
+        editor["chapters"][0]["blocks"][0]["lang"] = json!("");
+        let (status, changed) = f.send("PUT", "", editor.clone(), f.window, false).await;
+        assert_eq!(status, StatusCode::OK, "{changed}");
+        let r = f.load().1;
+        assert_eq!(
+            f.ipa(
+                "POST",
+                "/suggest",
+                json!({"revision":r,"selection":whole_selection(text)})
+            )
+            .await
+            .0,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
+}
+
+#[tokio::test]
+async fn ipa_annotations_explicit_batch_is_atomic_and_undo_does_not_remove_an_existing_note() {
+    let text = "Ма́ма, потом ма́ма.";
+    let f = Fixture::new(text, "supertonic");
+    let mut first = whole_selection("Ма́ма");
+    first["ipa"] = json!("ˈmamə");
+    let mut last = selection(text, "ма́ма");
+    last["ipa"] = json!("ˈmamə");
+    let r = f.load().1;
+    let (status, saved) = f.change(r, json!({"op":"set_batch","marks":[first]})).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let original = saved["annotations"].clone();
+    let r = f.load().1;
+    let (status, _) = f
+        .change(r, json!({"op":"set_batch","marks":[last,first]}))
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(f.load().1, r);
+    let (status, saved) = f.change(r, json!({"op":"set_batch","marks":[last]})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(saved["annotations"].as_array().unwrap().len(), 2);
+    let (_, undone) = f
+        .change(
+            saved["revision"].as_u64().unwrap(),
+            json!({"op":"undo","token":saved["undo_token"]}),
+        )
+        .await;
+    assert_eq!(undone["annotations"], original);
+}
+
+#[tokio::test]
+async fn ipa_annotations_agent_proposal_is_scoped_and_private_over_real_streamable_http() {
+    const CHILD: &str = "SPEECH_TEST_PROPOSAL_MCP_NESTED";
+    if std::env::var_os(CHILD).is_none() {
+        let result=std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact","speech::ipa_annotations::tests::ipa_annotations_agent_proposal_is_scoped_and_private_over_real_streamable_http","--nocapture"])
+            .env(CHILD,"1").output().unwrap();
+        assert!(
+            result.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        return;
+    }
+    let text = "Ма́ма, потом ма́ма.";
+    let f = Fixture::new(text, "supertonic");
+    let original = f.load();
+    let r = original.1;
+    let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = socket.local_addr().unwrap();
+    let app = f.app.clone();
+    let server = tokio::spawn(async move { axum::serve(socket, app).await.unwrap() });
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let rpc = |method: &str, params: Value| {
+        client
+            .post(format!("http://{address}/mcp"))
+            .header(header::ACCEPT, "application/json, text/event-stream")
+            .json(&json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}))
+            .send()
+    };
+    let call = |name: &str, arguments: Value| {
+        rpc("tools/call", json!({"name":name,"arguments":arguments}))
+    };
+    let tool = |name: &str, args: Value| {
+        let sent = call(name, args);
+        async move {
+            let response = sent.await.unwrap();
+            assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+            response.json::<Value>().await.unwrap()
+        }
+    };
+    let tools: Value = rpc("tools/list", json!({}))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    for name in [
+        "block_ipa_suggest_request",
+        "block_ipa_suggest_generate",
+        "block_ipa_suggest_status",
+    ] {
+        assert!(tools["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["name"] == name));
+    }
+    let (tx, mut steps) = tokio::sync::mpsc::channel(16);
+    let _visible = crate::app::agent::follow_agent_steps(tx);
+    let selected = selection(text, "ма́ма");
+    let proposed = tool(
+        "block_ipa_suggest_request",
+        json!({"pid":f.pid,"bid":f.bid,"revision":r,"selection":selected}),
+    )
+    .await;
+    let pending = &proposed["result"]["structuredContent"];
+    assert_eq!(pending["status"], "awaiting_author");
+    assert!(!proposed.to_string().contains("ма́ма"));
+    let request_id = pending["request_id"].clone();
+    let args = json!({"pid":f.pid,"bid":f.bid,"revision":r,"request_id":request_id});
+    assert_eq!(
+        tool("block_ipa_suggest_generate", args.clone()).await["result"]["isError"],
+        true
+    );
+    let before = tool("block_ipa_suggest_status", args.clone()).await;
+    assert_eq!(
+        before["result"]["structuredContent"]["status"],
+        "awaiting_author"
+    );
+    let other = json!({"revision":r,"selection":whole_selection(text)});
+    assert_eq!(
+        f.ipa("POST", "/agent/pending", other).await.1["requests"],
+        json!([])
+    );
+    let local = json!({"revision":r,"selection":selected});
+    let (_, permit) = f.ipa("POST", "/agent/pending", local.clone()).await;
+    assert_eq!(
+        permit["requests"][0]["display_code"],
+        pending["display_code"]
+    );
+    assert!(!permit.to_string().contains(request_id.as_str().unwrap()));
+    let mut approve = local;
+    approve["public_id"] = permit["requests"][0]["public_id"].clone();
+    assert_eq!(
+        f.ipa("POST", "/agent/allow", approve.clone()).await.1,
+        json!({"approved":true})
+    );
+    assert_eq!(
+        tool("block_ipa_suggest_generate", args.clone()).await["result"]["structuredContent"]
+            ["status"],
+        "ready"
+    );
+    assert_eq!(
+        tool("block_ipa_suggest_generate", args.clone()).await["result"]["isError"],
+        true
+    );
+    let read = tool("block_ipa_suggest_status", args.clone()).await;
+    let proposal = &read["result"]["structuredContent"]["proposal"];
+    assert_eq!(proposal["status"], "linguistic_only");
+    assert_eq!(proposal["pieces"][0]["source"], "ма́ма");
+    assert_eq!(proposal["pieces"][0]["status"], "candidate");
+    assert!(proposal.get("wire").is_none());
+    assert!(!read.to_string().contains("потом"));
+    // Each protected call, including a batch wrapping one, stays out of the
+    // shared Assistant activity stream.
+    let tx: Value = rpc(
+        "tools/call",
+        json!({"name":"studio_batch","arguments":{"calls":[
+            {"name":"block_ipa_suggest_status","arguments":args}
+        ]}}),
+    )
+    .await
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(
+        tx["result"]["structuredContent"]["calls"][0]["result"]["status"],
+        "ready"
+    );
+    assert!(matches!(
+        steps.try_recv(),
+        Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+    ));
+    assert_eq!(
+        f.ipa("POST", "/agent/revoke", approve).await.1,
+        json!({"revoked":true})
+    );
+    assert_eq!(
+        tool("block_ipa_suggest_status", args).await["result"]["isError"],
+        true
+    );
+    assert_eq!(f.load(), original);
+    let legal = client
+        .get(format!("http://{address}/about/ipa-notices"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    for expected in ["Apache License", "Copyright 2026", "DATA_LICENSES.md"] {
+        assert!(legal.contains(expected));
+    }
+    server.abort();
 }

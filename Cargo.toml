@@ -4,6 +4,7 @@ members = [
     "crates/speech-server",
     "crates/drama",
     "crates/speech-text",
+    "crates/speech-ipa-proposal",
     "crates/speech-i18n",
     "crates/speech-sys",
     "crates/speech-setup",

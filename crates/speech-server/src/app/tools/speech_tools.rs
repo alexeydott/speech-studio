@@ -65,6 +65,26 @@ fn stress_grant_call(args: &Value, operation: &str) -> Result<Call, String> {
     post(project_path(args, &format!("/blocks/{bid}/stress-audition/agent"))?, body)
 }
 
+fn ipa_suggest_request_schema() -> Value {
+    object(json!({"pid":pid(),"bid":{"type":"string","maxLength":96},"revision":{"type":"integer","minimum":0},
+        "selection":{"type":"object","properties":{"start":{"type":"integer","minimum":0},"end":{"type":"integer","minimum":1},
+            "source":{"type":"string","maxLength":16384}},
+        "required":["start","end","source"],"additionalProperties":false}}),&["pid","bid","revision","selection"])
+}
+
+fn ipa_suggest_permission_schema() -> Value {
+    object(json!({"pid":pid(),"bid":{"type":"string","maxLength":96},"revision":{"type":"integer","minimum":0},
+        "request_id":{"type":"string","format":"uuid","description":"Private ID returned with this exact author request. Never copy it into the editor or a shared log."}}),
+        &["pid","bid","revision","request_id"])
+}
+
+fn ipa_suggest_call(args: &Value, operation: &str) -> Result<Call,String> {
+    let bid=segment(&text(args,"bid")?);
+    let mut body=body_without(args,&["pid","bid"]);
+    body["operation"]=json!(operation);
+    post(project_path(args,&format!("/blocks/{bid}/ipa-annotations/agent"))?,body)
+}
+
 fn director_item(args: &Value, collection: &str, key: &str, tail: &str) -> Result<String, String> {
     let id = segment(&text(args, key)?);
     project_path(args, &format!("/director-review/{collection}/{id}{tail}"))
@@ -129,6 +149,24 @@ pub(super) fn tools() -> Vec<Tool> {
             description: "Poll this exact, current author-granted stress audition. Returns readiness and, when requested and ready, separate Jev observations for saved A and trial B. No audio, files, references, other projects, editor credentials, or approval. Stop on stale or revoked access.",
             schema: stress_grant_schema,
             call: |args| stress_grant_call(args, "status"),
+        },
+        Tool {
+            name: "block_ipa_suggest_request",
+            description: "Request permission to propose Russian IPA for a single exact saved selection. Give exact text in selection.source with half-open Unicode scalar offsets at revision. Share only the short display code with the author; they must approve the identical selection in the editor. Before approval no proposal or extra project text is returned. This does not edit or send anything to a synthesizer.",
+            schema: ipa_suggest_request_schema,
+            call: |args| ipa_suggest_call(args,"request"),
+        },
+        Tool {
+            name: "block_ipa_suggest_generate",
+            description: "Run the installed offline partial Russian IPA proposer once, only for the exact selection approved by the author. Use the same private request ID and project, block and revision. It cannot save notes or voice a line. Inspect the proposal with block_ipa_suggest_status.",
+            schema: ipa_suggest_permission_schema,
+            call: |args| ipa_suggest_call(args,"generate"),
+        },
+        Tool {
+            name: "block_ipa_suggest_status",
+            description: "Check this exact proposal request or read its scoped local suggestions once ready. Unknown, protected and ambiguous words can remain without an IPA suggestion. The results are linguistic drafts, not engine-ready input. Only the author can save a chosen note.",
+            schema: ipa_suggest_permission_schema,
+            call: |args| ipa_suggest_call(args,"status"),
         },
         Tool {
             name: "block_director_compare",

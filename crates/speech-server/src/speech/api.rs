@@ -90,6 +90,9 @@ fn shown_to(p: &SpeechPaths, pid: &str, project: &SpeechProject, agent: bool) ->
     } else if let Some(layer) = super::ipa_annotations::editor_projection(project) {
         out["ipa_annotations"] = layer;
     }
+    if !agent {
+        out["ipa_proposal"] = super::ipa_annotations::suggestions::capability(true);
+    }
     out
 }
 

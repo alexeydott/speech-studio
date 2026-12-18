@@ -174,6 +174,11 @@ const NOT_TOOLS: &[(&str, &str, &str)] = &[
     ("POST", "/projects/{pid}/blocks/{bid}/ipa-annotations/preview", "only the editor previews an author-entered IPA draft and its exact verified engine input"),
     ("POST", "/projects/{pid}/blocks/{bid}/ipa-annotations/change", "only the author adds, removes or undoes a manual IPA mark"),
     ("POST", "/projects/{pid}/blocks/{bid}/ipa-annotations/trial", "only the author sends a saved IPA mark to the existing scoped stress trial"),
+    ("POST", "/projects/{pid}/blocks/{bid}/ipa-annotations/suggest", "the editor asks for local linguistic proposals and supplies any manual choice"),
+    ("POST", "/projects/{pid}/blocks/{bid}/ipa-annotations/agent/pending", "only the editor sees proposals matching its exact selection"),
+    ("POST", "/projects/{pid}/blocks/{bid}/ipa-annotations/agent/allow", "only the author can authorize this exact linguistic proposal"),
+    ("POST", "/projects/{pid}/blocks/{bid}/ipa-annotations/agent/revoke", "the editor may withdraw the exact request or permission"),
+    ("GET", "/about/ipa-notices", "the desktop links to the embedded third-party pronunciation notices"),
     ("POST", "/audio-tools/fish/batch", "the audio tool streams WAV payloads directly to the window for playback and saving"),
     ("POST", "/audio-tools/jev", "the audio tool accepts an audio upload and streams decisions to the window"),
     (
