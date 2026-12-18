@@ -14,7 +14,11 @@ pub(super) fn open(path: &std::path::Path, current: &dyn Fn() -> bool) -> Option
 }
 
 #[cfg(windows)]
+pub(in crate::speech::ipa_annotations) use windows::install::{Destination, Fault, Stage};
+
+#[cfg(windows)]
 mod windows {
+    pub(super) mod install;
     use std::{
         fs::File,
         mem::size_of,
@@ -35,8 +39,8 @@ mod windows {
         },
         Win32::{
             Foundation::{
-                INVALID_HANDLE_VALUE, OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE, STATUS_SUCCESS,
-                UNICODE_STRING,
+                INVALID_HANDLE_VALUE, OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE,
+                STATUS_INVALID_PARAMETER, STATUS_SUCCESS, UNICODE_STRING,
             },
             Storage::FileSystem::{
                 FileAttributeTagInfo, GetFileInformationByHandleEx, QueryDosDeviceW,
@@ -138,7 +142,15 @@ mod windows {
     }
 
     fn no_reparse_open(name: &[u16], parent: Option<&File>, directory: bool) -> Option<File> {
-        let length = u16::try_from(name.len().checked_mul(2)?).ok()?;
+        open_plain(name, parent, directory).ok()
+    }
+
+    fn open_plain(name: &[u16], parent: Option<&File>, directory: bool) -> Result<File, i32> {
+        let length = name
+            .len()
+            .checked_mul(2)
+            .and_then(|n| u16::try_from(n).ok())
+            .ok_or(STATUS_INVALID_PARAMETER)?;
         let mut handle = null_mut();
         let mut io = IO_STATUS_BLOCK::default();
         let name = UNICODE_STRING {
@@ -175,15 +187,22 @@ mod windows {
                 FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_REPARSE_POINT | FILE_OPEN_NO_RECALL,
             )
         };
-        if status < 0 || handle.is_null() || handle == INVALID_HANDLE_VALUE {
-            return None;
+        if status < 0 {
+            return Err(status);
+        }
+        if handle.is_null() || handle == INVALID_HANDLE_VALUE {
+            return Err(STATUS_INVALID_PARAMETER);
         }
         // SAFETY: NT success with a non-null valid handle transfers ownership
         // to this caller. File closes exactly once, also on any later refusal.
         let file = unsafe { File::from_raw_handle(handle) };
-        if status != STATUS_SUCCESS {
-            return None;
+        if status != STATUS_SUCCESS || !plain_attributes(&file, directory) {
+            return Err(STATUS_INVALID_PARAMETER);
         }
+        Ok(file)
+    }
+
+    fn plain_attributes(file: &File, directory: bool) -> bool {
         let mut meta = FILE_ATTRIBUTE_TAG_INFO::default();
         let forbidden = FILE_ATTRIBUTE_REPARSE_POINT
             | FILE_ATTRIBUTE_OFFLINE
@@ -199,10 +218,9 @@ mod windows {
                 size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
             )
         };
-        (got != 0
+        got != 0
             && meta.FileAttributes & forbidden == 0
-            && (meta.FileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0) == directory)
-            .then_some(file)
+            && (meta.FileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0) == directory
     }
 
     #[repr(C)]

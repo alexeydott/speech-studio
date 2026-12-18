@@ -28,6 +28,7 @@ use super::{
 };
 use crate::app::{AppState, McpCall};
 
+pub(crate) mod dictionary_download;
 pub(crate) mod suggestions;
 #[cfg(test)]
 mod tests;

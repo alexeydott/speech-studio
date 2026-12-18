@@ -1,6 +1,6 @@
 //! Local, transient linguistic proposals. No code in this module can write a
 //! project, build engine input or schedule an audio job.
-mod stress_hints;
+pub(super) mod stress_hints;
 
 use super::*;
 use speech_ipa_proposal::{

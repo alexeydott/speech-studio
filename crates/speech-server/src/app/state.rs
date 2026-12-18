@@ -39,6 +39,7 @@ pub struct AppState {
     pub voices_dir: PathBuf,
     /// Фоновая закачка компонентов (мимо GPU-очереди джоб; состояние — в /setup/status).
     pub downloads: Downloads,
+    pub(crate) ipa_dictionary_downloads: crate::speech::ipa_annotations::dictionary_download::DictionaryDownloads,
     /// Загрузки видео по ссылке (yt-dlp), тоже мимо GPU-очереди; состояние — в /url/fetches.
     pub fetches: Fetches,
 }
@@ -114,6 +115,7 @@ impl AppState {
             models_root: mroot,
             voices_dir,
             downloads,
+            ipa_dictionary_downloads: Default::default(),
             fetches,
         }
     }
