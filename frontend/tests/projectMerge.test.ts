@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { rebaseProject } from "../src/lib/projectMerge";
+import { afterStressAdoption, rebaseProject } from "../src/lib/projectMerge";
+import { previousForMatch } from "../src/lib/speech";
 import { cloneProject } from "../src/lib/blockEdits";
 import type { Block, DictEntry, QcSettings, SpeechParams, SpeechProject, SpeechSettings, Take, Track, TrackClip } from "../src/lib/speech";
 
@@ -33,6 +34,29 @@ function project(blocks: Block[], extra: Partial<SpeechProject> = {}): SpeechPro
     cast: {}, chapters: [{ id: "c", title: "", blocks }], dictionary: [], ...extra,
   };
 }
+
+it("undoing an unlink restores its old source take without dropping the newly adopted audition", () => {
+  const original = {...take(1), engine:"drama3", voice:"reader", spoken:"one"};
+  const left = {...block("a", "one", [original]), pinned:1, approved_take:1, review:"approved" as const};
+  const right = {...block("b", "two", [take(1)]), match_previous:false};
+  const before = project([left, {...block("hidden", ""),hidden:true}, right], {settings:settings({engine:"drama3",voice:"reader"})});
+  const adopted = {...take(2), source:"stress_audition", engine:"drama3:drama-ru-fixture/2:verified", voice:"reader", spoken:"one"};
+  const current = cloneProject(before);
+  const selected = current.chapters[0].blocks[0];
+  selected.takes = [original,adopted];
+  selected.active = 2;
+  selected.pinned = 2;
+  selected.approved_take = 2;
+  const step = cloneProject(before);
+  step.chapters[0].blocks[2].match_previous = true;
+  const rebased = afterStressAdoption(before,current,"a")!(step)!;
+  expect(rebased.chapters[0].blocks[2].match_previous).toBe(true);
+  expect(rebased.chapters[0].blocks[0]).toMatchObject({active:1,pinned:1,approved_take:1,takes:[original,adopted]});
+  expect(previousForMatch(rebased, "b")).toMatchObject({block:"a",take:1});
+  const redo = afterStressAdoption(before,current,"a")!(before)!;
+  expect(redo.chapters[0].blocks[2].match_previous).toBe(false);
+  expect(redo.chapters[0].blocks[0]).toMatchObject({active:2,pinned:2,approved_take:2,takes:[original,adopted]});
+});
 
 describe("the window's edits on top of a project a job saved meanwhile", () => {
   it("keeps the job's new take while the window's text change wins", () => {

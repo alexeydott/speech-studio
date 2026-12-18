@@ -244,6 +244,7 @@ struct Entry {
     plan: Arc<Plan>,
     started: bool,
     sound: Option<Sound>,
+    result: Option<tokio::sync::oneshot::Receiver<std::result::Result<Value, String>>>,
 }
 
 static CACHE: LazyLock<Mutex<Vec<Entry>>> = LazyLock::new(Default::default);
@@ -255,7 +256,17 @@ fn cache() -> Result<std::sync::MutexGuard<'static, Vec<Entry>>> {
 }
 
 fn prune(entries: &mut Vec<Entry>, now: Instant) {
-    entries.retain(|entry| entry.expires.is_none_or(|end| end > now));
+    entries.retain_mut(|entry| {
+        if let Some(result) = &mut entry.result {
+            use tokio::sync::oneshot::error::TryRecvError;
+            match result.try_recv() {
+                Ok(Ok(_)) => entry.result = None,
+                Ok(Err(_)) | Err(TryRecvError::Closed) => return false,
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+        entry.expires.is_none_or(|end| end > now)
+    });
 }
 
 fn store_preview(entries: &mut Vec<Entry>, next: Entry) -> Result<()> {
@@ -577,6 +588,7 @@ fn preview(p: &SpeechPaths, scope: Scope, req: Preview) -> Result<Value> {
             plan: Arc::new(plan),
             started: false,
             sound: None,
+            result: None,
         },
     )?;
     Ok(response)
@@ -835,16 +847,25 @@ pub(crate) async fn render_route(
     let token = token(&req.token)?;
     let p = super::api::paths(&st);
     let meta = jobs::JobMeta::new(jobs::JobKind::Synth, Some(&scope.pid));
+    let owner = scope.clone();
     let reserved = reserve(scope, token)?;
     let result = st
         .jobs
-        .enqueue(
+        .enqueue_awaitable(
             meta,
             Box::new(move |_| render_reserved(&p, reserved, synth).map_err(|e| e.2)),
         )
         .await;
     Ok(match result {
-        Ok(job_id) => Json(json!({"job_id":job_id})).into_response(),
+        Ok((job_id, result)) => {
+            // Queued cancellation resolves this receipt immediately, even
+            // while another project's job still owns the native worker.
+            let mut entries = cache()?;
+            if let Ok(entry) = entry(&mut entries, &owner, token) {
+                entry.result = Some(result);
+            }
+            Json(json!({"job_id":job_id})).into_response()
+        }
         Err(e) => crate::app::enqueue_error(e),
     })
 }

@@ -528,6 +528,7 @@ async fn queued_trial_keeps_its_reservation_and_ready_ttl_starts_after_render() 
         plan: plan.clone(),
         started: false,
         sound: None,
+        result: None,
     };
     let now = Instant::now();
     let mut local: Vec<_> = (0..MAX_SLOTS)
@@ -591,6 +592,94 @@ fn finds_a_live_matching_successor_through_hidden_blocks_but_not_across_chapters
         ..Default::default()
     });
     assert!(!linked_successor(&project, "right"));
+}
+
+#[tokio::test]
+async fn cancelled_queued_trial_releases_the_window_before_a_foreign_job_finishes() {
+    let f = Fixture::make();
+    let (entered, running) = tokio::sync::oneshot::channel();
+    let (finish, release) = tokio::sync::oneshot::channel();
+    let foreign = f
+        .state
+        .jobs
+        .enqueue(
+            jobs::JobMeta::new(jobs::JobKind::Synth, Some("foreign")),
+            Box::new(move |_| {
+                let _ = entered.send(());
+                release.blocking_recv().map_err(|e| e.to_string())?;
+                Ok(json!({}))
+            }),
+        )
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(2), running)
+        .await
+        .unwrap()
+        .unwrap();
+
+    let request = || serde_json::from_value::<Preview>(f.select(1)).unwrap();
+    let old = preview(&f.paths, f.scope.clone(), request()).unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        "x-speech-window",
+        f.scope.window.to_string().parse().unwrap(),
+    );
+    let response = render_route(
+        State(f.state.clone()),
+        Path((f.scope.pid.clone(), f.scope.bid.clone())),
+        headers,
+        None,
+        Json(Token { token: old.clone() }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let id = json_response(response).await["job_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        f.state.jobs.snapshot(&id).await.unwrap()["status"],
+        "queued"
+    );
+    assert_eq!(
+        f.state.jobs.cancel(&id).await.unwrap()["status"],
+        "cancelled"
+    );
+    assert_eq!(
+        f.state.jobs.snapshot(&foreign).await.unwrap()["status"],
+        "running"
+    );
+
+    let new = preview(&f.paths, f.scope.clone(), request()).unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_ne!(new, old);
+    assert!(reserve(f.scope.clone(), token(&old).unwrap()).is_err());
+    finish.send(()).unwrap();
+    let reached = f
+        .state
+        .jobs
+        .enqueue(
+            jobs::JobMeta::new(jobs::JobKind::Analyze, None),
+            Box::new(|_| Ok(json!({}))),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        f.state.jobs.wait(&reached, 2).await.unwrap()["status"],
+        "done"
+    );
+    assert!(reserve(f.scope.clone(), token(&new).unwrap()).is_ok());
+    assert_eq!(
+        f.state.jobs.snapshot(&id).await.unwrap()["status"],
+        "cancelled"
+    );
+    assert_eq!(f.project().blocks().next().unwrap().active, Some(1));
 }
 
 #[tokio::test]

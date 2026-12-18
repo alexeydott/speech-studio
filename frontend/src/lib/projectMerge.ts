@@ -586,10 +586,14 @@ export function afterStressAdoption(before: SpeechProject, current: SpeechProjec
     const s = chapter.blocks[index];
     if (s.takes.some(t => t.n === selected.n)) return null;
     const target = mergeBlock(a, s, b);
+    const successor = chapter.blocks.slice(index + 1).find(block => !block.hidden);
+    const restoresLink = selected.engine?.startsWith("drama3:") && successor?.match_previous &&
+      engineOf(step, successor) === "drama3";
     if (!same(scrubTakes(a), scrubTakes(s)) || !same(step.settings, before.settings) ||
-      !same(step.cast, before.cast) || !same(step.cast_engines, before.cast_engines) || !same(step.cast_params, before.cast_params)) {
+      !same(step.cast, before.cast) || !same(step.cast_engines, before.cast_engines) || !same(step.cast_params, before.cast_params) ||
+      restoresLink) {
       // Undo to a different reading keeps the audio in history without
-      // silently approving it for that earlier text or voice.
+      // silently approving it for that earlier text, voice, or linked neighbor.
       target.active = s.active;
       target.pinned = s.pinned;
       target.approved_take = s.approved_take;
@@ -600,6 +604,6 @@ export function afterStressAdoption(before: SpeechProject, current: SpeechProjec
     const updated = chapter.blocks.slice();
     updated[index] = target;
     chapters[at] = {...chapter, blocks: updated};
-    return {...step, chapters, status: current.status};
+    return {...step, chapters, dictionary: current.dictionary, status: current.status};
   };
 }
