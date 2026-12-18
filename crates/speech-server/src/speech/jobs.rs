@@ -642,6 +642,47 @@ fn should_render(project: &SpeechProject, b: &Block, key: &str, scope: &Scope) -
     }
 }
 
+/// A saved approval chooses audio for the book; it does not certify a comparison.
+struct TrialInputs<'a> {
+    mode: super::drama_ipa::Mode,
+    dll: &'a str,
+    audio: &'a str,
+    text: &'a str,
+    seed: u64,
+}
+
+impl<'a> From<&'a super::drama_ipa::runtime::Assets> for TrialInputs<'a> {
+    fn from(a: &'a super::drama_ipa::runtime::Assets) -> Self {
+        Self { mode: a.mode, dll: a.dll.sha, audio: &a.audio_sha, text: &a.text_sha, seed: a.params.seed }
+    }
+}
+
+fn may_activate_render(b: &Block, trial: bool) -> bool {
+    b.pinned.is_none() && (!trial || b.review != "approved")
+}
+
+fn should_render_trial(
+    dir: &Path, pid: &str, project: &SpeechProject, b: &Block, key: &str, scope: &Scope,
+    inputs: &TrialInputs<'_>,
+) -> Result<bool, String> {
+    if b.hidden || sp::says_nothing_in(project, b) { return Ok(false); }
+    if project.settings.drama_ipa_trial != Some(inputs.mode) { return Err(t!("drama-ipa-scope")); }
+    let explicit = scope.force && scope.ids.as_ref().is_some_and(|ids| ids.contains(&b.id));
+    let protected = b.review == "approved" || b.pinned.is_some();
+    if explicit { return Ok(true); } // add a candidate; never delete the old take
+    let current = b.active.and_then(|n| b.takes.iter().find(|t| t.n == n)).is_some_and(|t| {
+        t.key == key && t.drama_ipa_request.as_ref().is_some_and(|r|
+            r.mode == inputs.mode && r.dll_sha256 == inputs.dll && r.ref_audio_sha256 == inputs.audio
+            && r.ref_text_sha256 == inputs.text && r.seed == inputs.seed
+        ) && super::drama_ipa_provenance::verifies_saved_audio(dir, pid, b, Some(inputs.mode), t)
+    });
+    if protected {
+        if !current { return Err(t!("drama-ipa-protected")); }
+        return Ok(false);
+    }
+    Ok(!current || should_render(project, b, key, scope))
+}
+
 /// Gemini: фразы всех блоков задачи, которые будут озвучены, заранее в кэш — обычными запросами в несколько потоков
 /// или пачкой, по режиму; синтез блоков берёт звук оттуда. Фразы собираются тем же разбором, что и в
 /// `synth_block_cloud`, с номерами дублей, которые получат блоки (`takes` на блок при нескольких дублях).
@@ -1357,7 +1398,7 @@ fn voice_block(p: &SpeechPaths, pid: &str, id: &str, count: u32, source: &str, m
                         Ok(()) => {
                             if trial.is_some() { crate::jobs::check_cancelled()?; }
                             block.takes.push(take);
-                            if block.pinned.is_none() {
+                            if may_activate_render(block, trial.is_some()) {
                                 block.active = Some(n);
                                 if block.review == "approved" {
                                     block.review.clear();
@@ -2672,6 +2713,9 @@ fn synth_scope(p: &SpeechPaths, pid: &str, scope: &Scope, progress: &dyn Fn(Valu
     'render: while pending.peek().is_some() {
         crate::jobs::check_cancelled()?;
         let project = crate::speech::load(&p.workspace, pid)?;
+        if project.settings.drama_ipa_trial != models.and_then(|m| m.trial.as_ref()).map(|a| a.mode) {
+            return Err(t!("drama-ipa-scope"));
+        }
         let compiled = pron_dict::compiled_with_global(&p.repo_root, &project.dictionary)?;
         let mut key_for = key_calculator(p, &project, &compiled, preparation::voice_tags, models, None);
         // Skipped blocks share a snapshot. A render may change the next continuation, even on retry.
@@ -2700,7 +2744,12 @@ fn synth_scope(p: &SpeechPaths, pid: &str, scope: &Scope, progress: &dyn Fn(Valu
             }
             pending.next();
             let key = key_with_current_source(b, |b| sp::continuation_source(&project, b), &mut key_for);
-            if !should_render(&project, b, &key, scope) {
+            let wants = if let Some(assets) = models.and_then(|m| m.trial.as_deref()) {
+                should_render_trial(&takes_dir(p, pid), pid, &project, b, &key, scope, &assets.into())?
+            } else {
+                should_render(&project, b, &key, scope)
+            };
+            if !wants {
                 skipped += 1;
                 continue;
             }
@@ -4755,6 +4804,51 @@ mod take_check_matrix;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drama_ipa_trial_skips_only_intact_takes_with_the_same_reference_and_request() {
+        use crate::speech::{corpus, drama_ipa::{sha256, Mode, CORPUS, DLL_EXPERIMENT},
+            drama_ipa_provenance::tests::fixture_audio};
+        let root = tempfile::tempdir().unwrap();
+        let mut p = corpus::optional_project(CORPUS, "trial", "voice").unwrap();
+        p.settings.drama_ipa_trial = Some(Mode::Ipa);
+        let path = fixture_audio(root.path(), "p1", &mut p, b"fLaC made");
+        let (audio, text) = (sha256(b"reference"), sha256(b"transcript"));
+        let input = TrialInputs { mode: Mode::Ipa, dll: DLL_EXPERIMENT, audio: &audio, text: &text, seed: 74017 };
+        let probe = |p: &SpeechProject, input: &TrialInputs<'_>, scope: &Scope| {
+            should_render_trial(path.parent().unwrap(), "p1", p, &p.chapters[0].blocks[0],
+                "local-ipa-render", scope, input)
+        };
+        let default = Scope::default();
+        assert!(!probe(&p, &input, &default).unwrap());
+        // A timing-only edit to the stored words can select a different clip
+        // without changing either the voice name or the ordinary block key.
+        assert!(probe(&p, &TrialInputs { audio: "changed-slice", ..input }, &default).unwrap());
+        assert!(probe(&p, &TrialInputs { text: "changed-transcript", ..input }, &default).unwrap());
+        assert!(probe(&p, &TrialInputs { seed: 2, ..input }, &default).unwrap());
+        assert!(probe(&p, &TrialInputs { dll: "different-dll", ..input }, &default).unwrap());
+        let mut imported = p.clone();
+        let b = &mut imported.chapters[0].blocks[0];
+        b.takes[0].drama_ipa_request = None;
+        b.takes[0].drama_ipa_origin = None;
+        let bid = b.id.clone();
+        assert!(probe(&imported, &input, &default).unwrap());
+        let b = &mut imported.chapters[0].blocks[0];
+        b.review = "approved".into();
+        assert!(!may_activate_render(b, true));
+        assert!(may_activate_render(b, false));
+        assert!(probe(&imported, &input, &default).is_err());
+        assert!(probe(&imported, &input, &Scope { force: true, ..Default::default() }).is_err());
+        assert!(probe(&imported, &input, &Scope { force: true, ids: Some(vec![bid]), ..Default::default() }).unwrap());
+        imported.chapters[0].blocks[0].review.clear();
+        imported.chapters[0].blocks[0].pinned = Some(1);
+        assert!(probe(&imported, &input, &default).is_err());
+        assert!(!may_activate_render(&imported.chapters[0].blocks[0], true));
+        std::fs::write(&path, b"fLaC fake").unwrap();
+        assert!(probe(&p, &input, &default).unwrap());
+        p.chapters[0].blocks[0].hidden = true;
+        assert!(!probe(&p, &input, &default).unwrap());
+    }
 
     #[test]
     fn drama_ipa_recipe_writes_only_the_request_for_the_verified_export_input() {

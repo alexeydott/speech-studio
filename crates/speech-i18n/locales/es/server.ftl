@@ -1366,3 +1366,4 @@ drama-ipa-unavailable = Este motor no admite la prueba de fonemas rusos. Elige t
 drama-ipa-busy = El motor se está usando para otra toma. Espera a que termine antes de cambiar de modo.
 drama-ipa-runtime = Esta prueba necesita una de las compilaciones verificadas de Drama 3 para Windows. No se ha cambiado el motor instalado.
 drama-ipa-ref = Elige una voz con la transcripción guardada y, para una grabación larga, con tiempos de palabras. La prueba no modifica la voz.
+drama-ipa-protected = El audio actual no está verificado con estos datos de comparación. Para crear otra toma y conservar la anterior, selecciona este bloque y vuelve a sintetizarlo explícitamente.

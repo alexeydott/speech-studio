@@ -1366,3 +1366,4 @@ drama-ipa-unavailable = Este motor não oferece o teste de fonemas russos. Escol
 drama-ipa-busy = O motor está a gerar outra tomada. Aguarde o fim antes de mudar de modo.
 drama-ipa-runtime = Este teste exige uma das versões verificadas do Drama 3 para Windows. O mecanismo instalado não foi alterado.
 drama-ipa-ref = Escolha uma voz com a transcrição salva e, para gravações longas, com os tempos das palavras. O teste não modifica a voz.
+drama-ipa-protected = O áudio atual não foi verificado com estes dados de comparação. Para criar outra tomada sem perder a anterior, selecione este bloco e peça uma nova síntese.

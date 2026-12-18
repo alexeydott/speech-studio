@@ -60,7 +60,22 @@ fn shown(p: &SpeechPaths, pid: &str, project: &SpeechProject) -> Value {
             take.drama_ipa_origin = None;
         }
     }
-    sp::with_status(&thin, &keys)
+    let mut view = sp::with_status(&thin, &keys);
+    if thin.settings.drama_ipa_trial.is_some() {
+        for b in thin.blocks() {
+            let evidence = match b.active {
+                None => "no_take",
+                Some(n) if b.takes.iter().any(|t| t.n == n && t.drama_ipa_request.is_some()) => "recorded_input",
+                Some(_) => "unverified_audio",
+            };
+            let entry = &mut view["status"][&b.id];
+            entry["drama_ipa_evidence"] = json!(evidence);
+            if evidence == "unverified_audio" && entry["state"] == "ready" {
+                entry["state"] = json!("stale");
+            }
+        }
+    }
+    view
 }
 
 fn shown_to(p: &SpeechPaths, pid: &str, project: &SpeechProject, agent: bool) -> Value {
@@ -3257,10 +3272,16 @@ mod route_tests {
         let mut trial = corpus::optional_project(CORPUS, "trial", "voice").unwrap();
         trial.settings.drama_ipa_trial = Some(Mode::Compat);
         let audio = fixture_audio(&workspace, &pid, &mut trial, b"fLaC original");
+        let bid = trial.chapters[0].blocks[0].id.clone();
+        let untouched = trial.chapters[0].blocks[1].id.clone();
+        trial.chapters[0].blocks[0].review = "approved".into();
         crate::speech::save(&workspace, &pid, &trial).unwrap();
         let (_, opened) = send(&app, request("GET", &url, json!({}))).await;
         let authentic = opened["chapters"][0]["blocks"][0]["takes"][0]["drama_ipa_request"].clone();
         assert_eq!(authentic["mode"], "compat");
+        assert_eq!(opened["status"][&untouched]["drama_ipa_evidence"], "no_take");
+        assert_eq!(opened["status"][&bid]["drama_ipa_evidence"], "recorded_input");
+        assert_eq!(opened["status"][&bid]["state"], "ready");
         assert!(opened["chapters"][0]["blocks"][0]["takes"][0].get("drama_ipa_origin").is_none());
 
         let mut incoming = opened;
@@ -3286,6 +3307,10 @@ mod route_tests {
         let (status, reopened) = send(&app, request("GET", &url, json!({}))).await;
         assert_eq!(status, StatusCode::OK);
         assert!(reopened["chapters"][0]["blocks"][0]["takes"][0].get("drama_ipa_request").is_none());
+        assert_eq!(reopened["status"][&bid]["drama_ipa_evidence"], "unverified_audio");
+        assert_eq!(reopened["status"][&bid]["state"], "stale");
+        assert_eq!(reopened["chapters"][0]["blocks"][0]["review"], "approved");
+        assert_eq!(reopened["chapters"][0]["blocks"][0]["active"], 1);
         let (status, saved) = send(&app, request("PUT", &url, reconciled)).await;
         assert_eq!(status, StatusCode::OK, "{saved}");
         assert!(crate::speech::load(&workspace, &pid).unwrap().blocks().flat_map(|b| &b.takes)

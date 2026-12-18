@@ -1366,3 +1366,4 @@ drama-ipa-unavailable = Ce moteur ne prend pas en charge le test de phonèmes ru
 drama-ipa-busy = Le moteur prépare une autre prise. Attendez la fin de celle-ci avant de changer de mode.
 drama-ipa-runtime = Cet essai nécessite une version vérifiée de Drama 3 pour Windows. Le moteur installé reste inchangé.
 drama-ipa-ref = Choisissez une voix avec une transcription enregistrée et, pour un enregistrement long, les minutages des mots. L’essai ne modifie pas la voix.
+drama-ipa-protected = L’audio actuel n’est pas vérifié pour ces paramètres de comparaison. Pour créer une prise sans perdre l’ancienne, sélectionnez ce bloc et relancez sa synthèse.

@@ -1372,3 +1372,4 @@ drama-ipa-unavailable = This engine does not support the optional Russian phonem
 drama-ipa-busy = Another render is using the current engine. Wait for it to finish before switching pronunciation modes.
 drama-ipa-runtime = This pronunciation trial needs one of the verified Windows Drama 3 builds. The installed engine has not been changed.
 drama-ipa-ref = Choose a library voice with a saved reference transcript and, for a long recording, saved word timings. The trial does not change the voice.
+drama-ipa-protected = The current audio is not verified for these comparison inputs. To make a new take and keep the old one, select this block and explicitly render it again.

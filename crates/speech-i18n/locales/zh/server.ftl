@@ -1165,3 +1165,4 @@ drama-ipa-unavailable = 此引擎不支持可选的俄语音素测试。请选�
 drama-ipa-busy = 引擎正在生成另一段录音。请等待完成后再切换发音模式。
 drama-ipa-runtime = 此试验需要经过验证的 Windows 版 Drama 3。已安装的引擎未被更改。
 drama-ipa-ref = 请选择已保存参考文本的声音；较长录音还需要已保存的逐词时间标记。试验不会修改声音。
+drama-ipa-protected = 当前音频未经本次对比所用条件验证。如需保留原录音并生成新版本，请选中此片段，再次执行合成。
