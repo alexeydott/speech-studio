@@ -1044,6 +1044,12 @@ fn usable_rank(kind: &str) -> Option<u8> {
     }
 }
 
+/// Unlike ordinary narration, an explicitly controlled trial cannot replace a
+/// failed render with a least-damaged candidate: report that seed as a failure.
+fn keep_defective(kind:&str, controlled:bool) -> Option<u8> {
+    if controlled {None} else {usable_rank(kind)}
+}
+
 /// Seconds of work an engine took on this machine per second of speech expected, lately: a slow card or the processor
 /// takes many times what a fast card does, and its phrase is not cut off as hung for that.
 static PACE: Mutex<Vec<(String, f64)>> = Mutex::new(Vec::new());
@@ -1104,7 +1110,9 @@ fn synth_bounded(engine: &Tts, req: &Request, policy: super::acpp::Attempts, tri
     let chars = req.text.chars().filter(|c| c.is_alphanumeric()).count();
     let cap = if req.params.max_tokens > 0 { req.params.max_tokens as usize } else { token_cap(chars, pace_lang(req.text, req.lang)) as usize };
     let fixed = req.params.seed_mode != "random";
-    let aloud = played_aloud(&req.live);
+    // Opening the live player must not waive the controlled trial’s technical
+    // gates or cause a partial take to be published as a completed trial.
+    let aloud = trial.is_none() && played_aloud(&req.live);
     let tries = if fixed || aloud || policy == super::acpp::Attempts::Once { 1 } else { 3 };
     let mut defects = Vec::new();
     let mut kept: Option<(u8, Synth)> = None;
@@ -1189,7 +1197,7 @@ fn synth_bounded(engine: &Tts, req: &Request, policy: super::acpp::Attempts, tri
                 defects.push(kind);
                 // a take that has speech in it is kept as a candidate: when every attempt is turned away the least
                 // damaged one is given with its defects named, instead of leaving the block without a voice
-                if let Some(rank) = usable_rank(kind) {
+                if let Some(rank) = keep_defective(kind, trial.is_some()) {
                     if kept.as_ref().is_none_or(|(r, _)| rank < *r) {
                         kept = Some((rank, Synth { samples, sr, seed, temperature, defects: Vec::new(), seconds, flawed: Some(kind) }));
                     }
@@ -1235,6 +1243,15 @@ mod tests {
         }
         assert!(trial_switch_busy(&checked(4096,Mode::Plain),&checked(4096,Mode::Compat),true));
         assert!(!trial_switch_busy("higgs:q8","qwen:q4",true));
+    }
+
+    #[test]
+    fn controlled_trial_never_falls_back_to_a_partial_or_clipped_take(){
+        for kind in ["cutoff","runaway","clipping"]{
+            assert!(keep_defective(kind,true).is_none());
+            assert_eq!(keep_defective(kind,false),usable_rank(kind));
+        }
+        assert!(keep_defective("silence",false).is_none());
     }
 
     #[test]
