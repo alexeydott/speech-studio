@@ -58,10 +58,14 @@ overrides. Read `prepared.engine_text` for the exact input in that preview. In `
 names the saved project snapshot and `expected_effective_text` is a prediction only. On `project_changed`,
 reread the project and try again. If current pronunciation rules changed the fixture, the preview stops and
 explains the conflict; do not change a dictionary or retry with different rules without the author's instruction.
+The refresh tracks project and dictionary changes in the running app. It is not an attestation against external
+file edits or changes after the preview; synthesis validates its own inputs again.
 
 The two phonetic modes require a verified experimental Windows Drama 3 build. The standard
 `engine-0.1.3-dot.1` runs the plain-text control only. `"ipa"` requests no rewrite; `"compat"` asks only
-for the narrow correction to the spelling of «ч». Never silently retry in another mode. Leave the normal
+for the narrow correction to the spelling of «ч». Compare the modes on the same verified experimental DLL,
+unchanged weights, the same reference recording, and the same settings. Do not compare compatibility on and off
+across different builds. Never silently retry in another mode. Leave the normal
 `ru_hard` check and the author's project untouched. The stress marker may reach the model without moving
 the stress; changing a vowel may affect some recordings but is not an automatic rule. `project_quality`
 reports word checks and audio warnings, not lexical stress. Listen blind and score the word, the stressed
@@ -69,8 +73,9 @@ syllable, and any extra sounds separately. The tool neither transcribes arbitrar
 
 If an audio export's recipe includes `drama_ipa_source_sha256`, it identifies the locally verified source
 take's original FLAC, **not** a hash of the final WAV. A portable project archive can carry the included
-audio but does not transfer the local proof of the synthesis request; do not present imported audio as a
-new verified test take.
+audio but does not transfer the local proof of the synthesis request. Audio without a receipt, including a
+playable old or imported take, is not a verified test result. The receipt binds the DLL, reference audio and
+text, and request; it does not hash the model weights.
 
 ## Ground rules
 

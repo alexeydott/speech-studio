@@ -60,13 +60,16 @@ skipping the rule. Refresh the panel if the project changed. It does not show th
 Both phonetic modes require a verified experimental Windows Drama 3 build. The published
 `engine-0.1.3-dot.1` runs the plain-text control only. A preview does not check the installed engine, start
 synthesis, or alter existing takes. An unsupported mode produces an error; it is never retried as plain text.
+For a side-by-side comparison, keep the experimental build, model files, voice recording, and settings the same
+across all modes. The preview reflects changes made in the running app, not changes another program might make
+to files before synthesis.
 Tests have shown the stress mark reaching the model without moving the audible stress; results with vowel
 changes do not establish a general rule. Listen to the whole sentence for the word itself («вечер» vs «ветер»),
 the stressed syllable, and any extra sounds. A correct transcript does not confirm stress.
 
 A portable project keeps the audio you include but not the local record that confirms how the test take
 was made. In an audio export report, the source take's checksum identifies the original FLAC, not the
-exported WAV. Moving the project does not turn imported audio into a verified new take.
+exported WAV. You can listen to old or imported audio, but without its local confirmation it is not a verified test take.
 
 In the quality report, open **Compare recognized text** to find saved
 substitutions in current takes that passed the ordinary word check. For example,
