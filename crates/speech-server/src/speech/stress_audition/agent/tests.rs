@@ -348,6 +348,97 @@ async fn one_author_grant_controls_the_exact_pair_over_streamable_http_mcp() {
     );
     assert_eq!(std::fs::read(&f.source).unwrap(), original);
     assert!(!f.source.with_file_name("line-2.flac").exists());
+
+    let (_, fresh_revision) =
+        storage::load_with_revision(&f.paths.workspace, &f.scope.pid).unwrap();
+    let mut selection = f.select(1);
+    selection["snapshot"]["revision"] = json!(fresh_revision);
+    let fresh: Value = rest("preview", selection.clone())
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let gui = fresh["token"].as_str().unwrap();
+    let proposal = json!({"pid":f.scope.pid,"bid":f.scope.bid,"revision":fresh_revision,
+        "take":1,"selection":selection["selection"]});
+    let propose = || call("block_stress_agent_preview", proposal.clone());
+    let status = |request: &str| {
+        call(
+            "block_stress_agent_status",
+            json!({"pid":f.scope.pid,"bid":f.scope.bid,
+            "revision":fresh_revision,"take":1,"request_id":request}),
+        )
+    };
+    let offer = |reply: Value| {
+        reply["result"]["structuredContent"]["request_id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let revoked = offer(propose().await.unwrap().json().await.unwrap());
+    let waiting: Value = rest("agent/pending", json!({"token":gui}))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let public = waiting["requests"][0]["public_id"].as_str().unwrap();
+    let exact = json!({"token":gui,"public_id":public});
+    // A revoke may arrive before the allow worker starts. The later allow must not resurrect it.
+    assert!(rest("agent/revoke", exact.clone())
+        .await
+        .unwrap()
+        .status()
+        .is_success());
+    assert_eq!(
+        rest("agent/allow", exact).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+
+    let pending_id = offer(propose().await.unwrap().json().await.unwrap());
+    let expired_id = offer(propose().await.unwrap().json().await.unwrap());
+    for entry in pending().unwrap().iter_mut() {
+        if entry.request.to_string() == expired_id {
+            entry.until = Instant::now();
+        }
+    }
+    let project_file = crate::platform::workspace::project_file(&f.paths.workspace, &f.scope.pid);
+    let previous = std::fs::read(&project_file).unwrap();
+    std::fs::write(&project_file, b"{ private malformed synthetic project }").unwrap();
+    let forbidden = t!("stress-audition-window");
+    let failed = t!("stress-audition-failed");
+    let wrong = Uuid::new_v4().to_string();
+    for (request, expected) in [
+        (&wrong, &forbidden),
+        (&expired_id, &forbidden),
+        (&revoked, &forbidden),
+        (&pending_id, &failed),
+    ] {
+        let value: Value = status(request).await.unwrap().json().await.unwrap();
+        assert_eq!(value["result"]["isError"], true);
+        let response = value.to_string();
+        assert!(response.contains(expected.as_str()), "{response}");
+        assert!(!response.contains("project.json") && !response.contains("private malformed"));
+        assert!(!response.contains(&f.scope.pid));
+    }
+    let refused: Value = propose().await.unwrap().json().await.unwrap();
+    assert_eq!(refused["result"]["isError"], true);
+    assert!(!refused.to_string().contains("project.json"));
+    assert!(refused.to_string().contains(&failed));
+    // The author still gets the normal editor-side diagnostic for their own preview.
+    let editor: Value = rest("agent/pending", json!({"token":gui}))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(editor["detail"].as_str().unwrap().contains("project.json"));
+    std::fs::write(project_file, previous).unwrap();
+    let voice_error = private_error(Error::detail(
+        "private voice card C:/test/voices/example.json".into(),
+    ));
+    assert_eq!(voice_error.2, failed);
     assert!(matches!(
         steps.try_recv(),
         Err(tokio::sync::mpsc::error::TryRecvError::Empty)

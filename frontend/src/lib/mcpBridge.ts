@@ -43,6 +43,7 @@ const MESSAGES = {
   not_text: () => "That element does not take text.",
   not_list: () => "That element is not a list; use ui_click on its options.",
   person_only: () => "Only the person turns the microphone on, with their own click in the window; ask them to.",
+  private_comparison: () => "The author has a private comparison open. Use its dedicated, author-approved tools instead.",
   no_option: (a: BridgeArgs) => `The list has no option ${JSON.stringify(a.value)}; it has ${a.options}.`,
   hidden: () => "The studio's window is hidden - minimised or covered by other windows - so it draws nothing to copy. Ask the user to bring it to the front, or use ui_read_page, which works either way.",
   no_screen: (a: BridgeArgs) => `The window cannot do "${a.command}" on the screen it shows now; open the screen it belongs to first (editor_open for a project's editor).`,
@@ -139,6 +140,11 @@ export function showElement(selector: string): void {
 // ---------------------------------------------------------------- what is on screen
 
 const INTERACTIVE = 'button, a[href], input, textarea, select, summary, [role="button"], [role="tab"], [role="menuitem"], [role="option"], [role="checkbox"], [role="switch"], [role="slider"], [contenteditable="true"], [data-mcp-context]';
+const PRIVATE_SCOPE = "[data-mcp-private]";
+/** The author can see and operate this part of the editor; generic MCP UI tools cannot. */
+export const MCP_PRIVATE = { "data-mcp-private": "" } as const;
+
+const inPrivateScope = (element: Element | null | undefined): boolean => !!element?.closest(PRIVATE_SCOPE);
 
 function visible(element: Element): boolean {
   // a closed <details> keeps a box for its content, though nothing but its summary is drawn
@@ -152,7 +158,7 @@ function visible(element: Element): boolean {
 
 /** The name of a lucide icon a button shows instead of words. */
 function iconName(element: Element): string {
-  const classes = element.querySelector("svg")?.getAttribute("class") ?? "";
+  const classes = Array.from(element.querySelectorAll("svg")).find(icon => !inPrivateScope(icon))?.getAttribute("class") ?? "";
   const icon = classes.split(/\s+/).find((name) => name.startsWith("lucide-"));
   return icon ? `${icon.slice("lucide-".length).replace(/-/g, " ")} icon` : "";
 }
@@ -163,7 +169,7 @@ function nearbyText(element: Element): string {
   for (let depth = 0; depth < 2 && node; depth += 1) {
     for (let sibling = node.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
       if (sibling.matches(INTERACTIVE) || sibling.querySelector(INTERACTIVE) || sibling.matches("h1, h2") || sibling.querySelector("h1, h2")) continue;
-      const text = (sibling.textContent || "").replace(/\s+/g, " ").trim();
+      const text = textOf(sibling);
       if (text && text.length <= 80) return text;
     }
     node = node.parentElement;
@@ -173,9 +179,11 @@ function nearbyText(element: Element): string {
 
 /** An element's words, its parts apart: a title and its caption in two spans read as two words, not one. */
 function textOf(element: Element): string {
+  if (inPrivateScope(element)) return "";
   const parts: string[] = [];
   const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (inPrivateScope(node.parentElement)) continue;
     const text = (node.textContent || "").replace(/\s+/g, " ").trim();
     if (text) parts.push(text);
   }
@@ -184,8 +192,9 @@ function textOf(element: Element): string {
 
 /** A <label>'s own words, without the text of the fields it wraps (a list's options, a field's value). */
 function labelText(tag: HTMLLabelElement): string {
+  if (inPrivateScope(tag)) return "";
   const copy = tag.cloneNode(true) as HTMLElement;
-  copy.querySelectorAll("select, textarea, input, button, [role='listbox']").forEach((field) => field.remove());
+  copy.querySelectorAll(`select, textarea, input, button, [role='listbox'], ${PRIVATE_SCOPE}`).forEach((field) => field.remove());
   const parts: string[] = [];
   const walker = document.createTreeWalker(copy, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) parts.push(node.textContent ?? "");
@@ -193,8 +202,9 @@ function labelText(tag: HTMLLabelElement): string {
 }
 
 export function label(element: Element): string {
+  if (inPrivateScope(element)) return "";
   const named = (element.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean)
-    .map((id) => document.getElementById(id)?.textContent ?? "").join(" ").replace(/\s+/g, " ").trim();
+    .map((id) => { const found = document.getElementById(id); return found ? textOf(found) : ""; }).join(" ").replace(/\s+/g, " ").trim();
   if (named) return named.slice(0, 80);
   const own = element.getAttribute("aria-label") || "";
   if (own) return own.slice(0, 80);
@@ -219,7 +229,7 @@ function refOf(element: Element): string {
 /** The dialog on top, when one is open: its controls are what the user can reach. A backdrop without controls is none. */
 function openDialog(): Element | null {
   const dialogs = Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"], .fixed.inset-0'))
-    .filter((element) => visible(element) && element.querySelector(INTERACTIVE) !== null);
+    .filter((element) => !inPrivateScope(element) && visible(element) && Array.from(element.querySelectorAll(INTERACTIVE)).some(control => !inPrivateScope(control)));
   return dialogs.length ? dialogs[dialogs.length - 1] : null;
 }
 
@@ -270,7 +280,9 @@ function valueOf(element: Element): string | null {
  */
 export function readPage(): string {
   const lines: string[] = [];
-  const title = document.querySelector("[data-mcp-page]")?.getAttribute("data-mcp-page")?.trim() || document.querySelector("h1, h2")?.textContent?.trim();
+  const titleElement = Array.from(document.querySelectorAll("[data-mcp-page]")).find(el => !inPrivateScope(el));
+  const heading = Array.from(document.querySelectorAll("h1, h2")).find(el => !inPrivateScope(el));
+  const title = titleElement?.getAttribute("data-mcp-page")?.trim() || (heading ? textOf(heading) : "");
   if (title) lines.push(`Page: ${title}`);
   const dialog = openDialog();
   if (dialog) lines.push("A dialog is open; its controls are listed first, then the page behind it.");
@@ -279,7 +291,7 @@ export function readPage(): string {
   const rows = new Map<string, { at: number; parts: string[] }>();
   for (const root of scope) {
     for (const element of Array.from(root.querySelectorAll(INTERACTIVE))) {
-      if (seen.has(element) || !visible(element)) continue;
+      if (seen.has(element) || inPrivateScope(element) || !visible(element)) continue;
       seen.add(element);
       const tag = element.tagName.toLowerCase();
       const kind = element.getAttribute("role") || (tag === "input" ? `input ${(element as HTMLInputElement).type}` : tag === "summary" ? "section" : tag);
@@ -325,10 +337,11 @@ function find(args: BridgeArgs): HTMLElement {
   if (!ref && !text) throw bridgeError("no_target");
   let element: Element | null = null;
   if (ref) element = document.querySelector(`[data-mcp-ref="${CSS.escape(ref)}"]`);
+  if (inPrivateScope(element)) throw bridgeError("private_comparison");
   if (!element && text) {
     // an open dialog covers the page: a label is looked for among its controls, as the user can reach only those
     const root = openDialog() ?? document.body;
-    const candidates = Array.from(root.querySelectorAll(INTERACTIVE)).filter(visible);
+    const candidates = Array.from(root.querySelectorAll(INTERACTIVE)).filter(candidate => !inPrivateScope(candidate) && visible(candidate));
     element = candidates.find((candidate) => label(candidate).toLowerCase() === text) ?? candidates.find((candidate) => label(candidate).toLowerCase().includes(text)) ?? null;
   }
   if (!element) throw ref ? bridgeError("no_ref", { ref }) : bridgeError("no_label", { text: args.text });
@@ -411,10 +424,14 @@ export function frameText(seconds: number, width: number, height: number): strin
 const builtIn: Record<string, Handler> = {
   async screenshot(args) {
     takeArgs("ui_screenshot", args, ["max_width"]);
+    if (document.querySelector(PRIVATE_SCOPE)) throw bridgeError("private_comparison");
     // a window that is minimised or covered draws no frames, and the copy waits for one
     if (document.visibilityState === "hidden") throw bridgeError("hidden");
     const scale = Math.min(1, (numberArg("ui_screenshot", args, "max_width") ?? 1600) / window.innerWidth);
-    const data = await domToJpeg(document.documentElement, { scale, quality: 0.9, width: window.innerWidth, height: window.innerHeight, backgroundColor: getComputedStyle(document.body).backgroundColor, onCloneEachNode: maskSecret, onCloneNode: showChosenOptions });
+    const data = await domToJpeg(document.documentElement, { scale, quality: 0.9, width: window.innerWidth, height: window.innerHeight, backgroundColor: getComputedStyle(document.body).backgroundColor,
+      filter: node => !inPrivateScope(node instanceof Element ? node : node.parentElement),
+      onCloneEachNode: maskSecret, onCloneNode: showChosenOptions });
+    if (document.querySelector(PRIVATE_SCOPE)) throw bridgeError("private_comparison");
     return { image: data.replace(/^data:image\/jpeg;base64,/, ""), mime: "image/jpeg", text: `${window.innerWidth}x${window.innerHeight} window` };
   },
   read_page: (args) => {
@@ -445,6 +462,7 @@ const builtIn: Record<string, Handler> = {
     takeArgs("ui_type", args, ["ref", "text", "value", "submit"]);
     if (typeof args.value !== "string") throw bridgeError("missing", { command: "ui_type", field: "value" });
     const element = find(args);
+    if (element.closest("[data-person-only]")) throw bridgeError("person_only");
     element.scrollIntoView({ block: "center" });
     flash(element);
     focusIn(element);
@@ -458,6 +476,7 @@ const builtIn: Record<string, Handler> = {
     takeArgs("ui_select", args, ["ref", "text", "value"]);
     if (typeof args.value !== "string") throw bridgeError("missing", { command: "ui_select", field: "value" });
     const element = find(args);
+    if (element.closest("[data-person-only]")) throw bridgeError("person_only");
     if (!(element instanceof HTMLSelectElement)) throw bridgeError("not_list");
     const value = args.value;
     const options = Array.from(element.options).map((option) => option.value);
@@ -473,6 +492,8 @@ const builtIn: Record<string, Handler> = {
     takeArgs("ui_press_key", args, ["key"]);
     if (typeof args.key !== "string" || !args.key.trim()) throw bridgeError("missing", { command: "ui_press_key", field: "key" });
     const target = (document.activeElement as HTMLElement | null) ?? document.body;
+    if (inPrivateScope(target)) throw bridgeError("private_comparison");
+    if (target.closest("[data-person-only]")) throw bridgeError("person_only");
     const combo = args.key;
     // Ctrl+K, Shift+Tab: modifiers before the key, joined by +
     const parts = combo.split("+").map((part) => part.trim()).filter(Boolean);

@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react"
 import { useTranslation } from "react-i18next";
 import { api, apiFetch, BASE, JobCancelledError, postCoded } from "../../lib/api";
 import { followJob } from "../../lib/followJob";
-import { DICTIONARY_CHANGED, PROJECT_CHANGED, SETTINGS_CHANGED, VOICES_CHANGED, useChanged } from "../../lib/mcpBridge";
+import { DICTIONARY_CHANGED, MCP_PRIVATE, PROJECT_CHANGED, SETTINGS_CHANGED, VOICES_CHANGED, useChanged } from "../../lib/mcpBridge";
 import type { ProjectSnapshotActivity } from "../../lib/useSpeechProject";
 import { errorText } from "../../lib/voices";
 import { byPerson, PERSON_ONLY } from "../../lib/person";
@@ -14,6 +14,7 @@ type Word = { start: number; end: number; text: string; vowels: string[] };
 type Options = Snapshot & { source: string; mode: Method; words: Word[] };
 type Preview = Snapshot & { token: string; current_preparation: string; wire: string; original_audio_origin: "saved_take"; mode: Method; seed: number; voice: string };
 type Pair = { original: string; candidate: string };
+type AgentGrant = {token: string; public_id: string};
 
 export type StressAuditionScope = {
   revision?: number;
@@ -28,16 +29,19 @@ const control = "w-full rounded border border-[var(--color-border)] bg-[var(--co
 
 type Props = { pid: string; bid: string; text: string; scope: StressAuditionScope };
 
+// Cyrillic yo already carries stress in the written word.
+const isYo = (char: string) => char.toLowerCase().charCodeAt(0) === 0x0451;
 function displayStress(text: string, vowel: number) {
   let at = -1;
   return Array.from(text.replaceAll("+", "").replaceAll("\u0301", "").normalize("NFC"), char => {
-    if (/[аеёиоуыэюя]/iu.test(char) && ++at === vowel && char.toLowerCase() !== "ё") return char + "\u0301";
+    if (/[аеёиоуыэюя]/iu.test(char) && ++at === vowel && !isYo(char)) return char + "\u0301";
     return char;
   }).join("");
 }
 
-function revokeAgent(root: string, token: string) {
-  return postCoded(root + "/agent/revoke", {token});
+async function revokeAgent(root: string, grant: AgentGrant) {
+  const reply = await postCoded<{revoked: boolean}>(root + "/agent/revoke", grant, undefined, true);
+  if (!reply.revoked) throw new Error();
 }
 
 function HighlightedLine({text, word}: {text: string; word: Word}) {
@@ -95,8 +99,8 @@ export default function StressAudition({ pid, bid, text, scope, engine }: Props 
   }
   return <div className="border-t border-[var(--color-border)] pt-2 space-y-2">
     {drama && prepared && <p id={hint} className="text-[11px] text-[var(--color-muted)]">{t("stressAudition.dramaNext")}</p>}
-    {(!drama || prepared) && <button type="button" className={button} aria-expanded={open} aria-describedby={drama ? hint : undefined} title={t("stressAudition.hint")}
-      onClick={() => { setOpen(!open); setSelected(false); }}>{t("stressAudition.title")}</button>}
+    {(!drama || prepared) && <button type="button" {...PERSON_ONLY} className={button} aria-expanded={open} aria-describedby={drama ? hint : undefined} title={t("stressAudition.hint")}
+      onClick={e => { if (byPerson(e)) {setOpen(!open); setSelected(false);} }}>{t("stressAudition.title")}</button>}
     {selected && <p role="status">{t("stressAudition.selected")}</p>}
     {open && (!current ? <p role="status" className="text-[11px]">{t("stressAudition.needsTake")}</p>
       : (!drama || prepared) && <AuditionForm key={key} initial={prepared}
@@ -121,10 +125,10 @@ function AuditionForm({pid, bid, text, snapshot, scope, onSelected, initial}: Pr
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [jobId, setJobId] = useState<string>();
-  const [agentGranted, setAgentGranted] = useState(false);
+  const [agentAccess, setAgentAccess] = useState<"unconfirmed" | "confirmed">();
   const [agentOffered, setAgentOffered] = useState(false);
   const [agentRequests, setAgentRequests] = useState<{public_id: string; display_code: string}[]>([]);
-  const agentGrant = useRef<string | null>(null);
+  const agentGrant = useRef<AgentGrant | null>(null);
   const live = useRef(true);
   const operation = useRef<AbortController | null>(null);
   const job = useRef<string | null>(null);
@@ -140,9 +144,7 @@ function AuditionForm({pid, bid, text, snapshot, scope, onSelected, initial}: Pr
       const grant = agentGrant.current;
       agentGrant.current = null;
       if (grant) void revokeAgent(root, grant).catch(() => undefined);
-      if (job.current) void api.cancelJob(job.current).catch((e: unknown) => {
-        console.info("Stress audition ended while closing the editor", e);
-      });
+      if (job.current) void api.cancelJob(job.current).catch(() => undefined);
     };
   }, [root]);
   useEffect(() => {
@@ -160,13 +162,12 @@ function AuditionForm({pid, bid, text, snapshot, scope, onSelected, initial}: Pr
     }
   }, [pair]);
 
-  const forgetAgent = async () => {
-    const grant = agentGrant.current;
+  const forgetAgent = async (grant = agentGrant.current) => {
     if (!grant) return;
     await revokeAgent(root, grant);
     if (agentGrant.current === grant) {
       agentGrant.current = null;
-      if (live.current) setAgentGranted(false);
+      if (live.current) setAgentAccess(undefined);
     }
   };
   const reset = () => {
@@ -190,7 +191,7 @@ function AuditionForm({pid, bid, text, snapshot, scope, onSelected, initial}: Pr
   };
 
   const word = list?.words[Number(wordIndex)];
-  const keepsYo = word?.vowels.some(v => v.toLowerCase() === "ё") ?? false;
+  const keepsYo = word?.vowels.some(isYo) ?? false;
   const choose = async () => {
     if (!list || !word || wordIndex === "" || vowelIndex === "") return;
     const req = watch("preview");
@@ -276,19 +277,31 @@ function AuditionForm({pid, bid, text, snapshot, scope, onSelected, initial}: Pr
     if (!preview || agentGrant.current || pair || rendered) return;
     const req = watch("preview");
     if (!req) return;
+    const grant = {token:preview.token, public_id:publicId};
+    // The server may act even if this window loses the acknowledgement. Remember
+    // which exact request to revoke before sending and retain Retry if revocation fails.
+    agentGrant.current = grant;
+    setAgentAccess("unconfirmed");
     try {
-      // Keep the acknowledgement until known, even if the editor closes, to revoke an unclaimed grant.
-      const {approved} = await postCoded<{approved:boolean}>(root + "/agent/allow", {token:preview.token, public_id:publicId});
-      if (!approved) return;
+      const {approved} = await postCoded<{approved:boolean}>(root + "/agent/allow", grant);
+      if (!approved) throw new Error();
       if (!live.current || req.signal.aborted || !scope.isCurrent()) {
-        await revokeAgent(root, preview.token);
-        return;
+        throw new Error();
       }
-      agentGrant.current = preview.token;
-      setAgentGranted(true);
+      setAgentAccess("confirmed");
       setAgentOffered(true);
       setAgentRequests([]);
-    } catch { if (live.current) setError(t("stressAudition.agentAllowFailed")); }
+    } catch {
+      try {
+        await forgetAgent(grant);
+        if (live.current) {
+          setAgentRequests([]);
+          setError(t("stressAudition.agentAllowFailed"));
+        }
+      } catch {
+        if (live.current) setError(t("stressAudition.agentRevokeFailed"));
+      }
+    }
     finally { finish(req); }
   };
 
@@ -334,7 +347,7 @@ function AuditionForm({pid, bid, text, snapshot, scope, onSelected, initial}: Pr
   };
   const audioFailed = () => setMediaError(true);
 
-  return <div className="space-y-2 text-[11px]">
+  return <div {...MCP_PRIVATE} className="space-y-2 text-[11px]">
     <p className="text-[var(--color-muted)]">{t("stressAudition.hint")}</p>
     {error && <p role="alert" className="text-[var(--color-warn)] break-words">{error}</p>}
     {notice && <p role="status">{notice}</p>}
@@ -356,7 +369,7 @@ function AuditionForm({pid, bid, text, snapshot, scope, onSelected, initial}: Pr
           <select className={control} value={vowelIndex} disabled={!!busy} title={t("stressAudition.vowelHint")}
             onChange={e => { setVowel(e.target.value); reset(); }}>
             <option value="">{t("stressAudition.choose")}</option>
-            {word.vowels.map((v, i) => <option key={i} value={i} disabled={keepsYo && v.toLowerCase() !== "ё"}>
+            {word.vowels.map((v, i) => <option key={i} value={i} disabled={keepsYo && !isYo(v)}>
               {number.format(i + 1)}. {v} · {displayStress(word.text, i)}
             </option>)}
           </select>
@@ -378,27 +391,30 @@ function AuditionForm({pid, bid, text, snapshot, scope, onSelected, initial}: Pr
         <dt>{t("stressAudition.wire")}</dt><dd className="font-mono whitespace-pre-wrap">{preview.wire}</dd>
       </dl>
       <p>{t("stressAudition.settings", {voice: preview.voice, seed: number.format(preview.seed)})}</p>
-      {!pair && <button type="button" {...PERSON_ONLY} className={button} disabled={!!busy || rendered || agentGranted}
+      <p className="text-[var(--color-muted)]">{t("stressAudition.listenLimit")}</p>
+      {!pair && <button type="button" {...PERSON_ONLY} className={button} disabled={!!busy || rendered || !!agentAccess}
         onClick={e => { if (byPerson(e)) void render(); }}>{t("stressAudition.render")}</button>}
-      {!pair && !rendered && !agentOffered && <button type="button" {...PERSON_ONLY} className={button} disabled={!!busy} title={t("stressAudition.agentHint")}
+      {!pair && !rendered && !agentOffered && !agentAccess && <button type="button" {...PERSON_ONLY} className={button} disabled={!!busy} title={t("stressAudition.agentHint")}
         onClick={e => {if (byPerson(e)) void findAgentRequests();}}>{t("stressAudition.agentFind")}</button>}
-      {!agentGranted && agentRequests.length > 0 && <div className="space-y-1">
+      {!agentAccess && agentRequests.length > 0 && <div className="space-y-1">
         <p className="text-[var(--color-muted)]">{t("stressAudition.agentHint")}</p>
         {agentRequests.map(req => <button type="button" {...PERSON_ONLY} key={req.public_id} className={button} disabled={!!busy}
           onClick={e => {if (byPerson(e)) void allowAgent(req.public_id);}}>
           {t("stressAudition.agentAllow", {code:req.display_code})}
         </button>)}
       </div>}
-      {agentGranted && <>
-        <p className="text-[var(--color-muted)]">{t("stressAudition.agentApproved")}</p>
-        <button type="button" {...PERSON_ONLY} className={button} disabled={!!busy}
-          onClick={e => { if (byPerson(e)) void forgetAgent().then(() => setNotice(t("stressAudition.agentRevoked"))).catch(() => setError(t("stressAudition.agentRevokeFailed"))); }}>
-          {t("stressAudition.agentRevoke")}
-        </button>
-      </>}
       {agentOffered && !pair && <button type="button" {...PERSON_ONLY} className={button} disabled={!!busy}
         onClick={e => { if (byPerson(e)) void loadAgentPair(); }}>{t("stressAudition.agentLoad")}</button>}
     </div>}
+    {agentAccess && <>
+      <p className="text-[var(--color-muted)]">{t(agentAccess === "confirmed" ? "stressAudition.agentApproved" : "stressAudition.agentUnconfirmed")}</p>
+      <button type="button" {...PERSON_ONLY} className={button} disabled={!!busy}
+        onClick={e => { if (byPerson(e)) void forgetAgent().then(() => {
+          setError(""); setNotice(t("stressAudition.agentRevoked"));
+        }).catch(() => setError(t("stressAudition.agentRevokeFailed"))); }}>
+        {t("stressAudition.agentRevoke")}
+      </button>
+    </>}
     {busy === "render" && <button type="button" className={button} disabled={cancelRequested}
       title={jobId ? t("hint.cancelWork") : t("stressAudition.stopped")} onClick={cancel}>{t("audioTools.cancel")}</button>}
     {pair && preview && word && <>

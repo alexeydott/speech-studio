@@ -139,9 +139,9 @@ export default function StressAuditionReview({endpoint, token, revision, take, p
     </div>}
     <label className="block">
       {t("stressAudition.restOfLine")}
-      <select className="w-full rounded border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-1"
+      <select {...PERSON_ONLY} className="w-full rounded border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-1"
         value={rest} disabled={!playable || busy} title={t("stressAudition.restHint")}
-        onChange={e => {setRest(e.target.value as Review); setConfirmWorse(false);}}>
+        onChange={e => {if (byPerson(e)) {setRest(e.target.value as Review); setConfirmWorse(false);}}}>
         <option value="">{t("stressAudition.restUnchecked")}</option>
         <option value="clear">{t("stressAudition.restClear")}</option>
         <option value="unsure">{t("stressAudition.heard_unsure")}</option>
@@ -152,7 +152,8 @@ export default function StressAuditionReview({endpoint, token, revision, take, p
     {worse && <>
       <p role="alert" className="text-[var(--color-warn)]">{t("stressAudition.restWarning")}</p>
       <label className="flex items-start gap-1">
-        <input type="checkbox" checked={confirmWorse} disabled={!playable || busy} onChange={e => setConfirmWorse(e.target.checked)} />
+        <input type="checkbox" {...PERSON_ONLY} checked={confirmWorse} disabled={!playable || busy}
+          onChange={e => { if (byPerson(e)) setConfirmWorse(e.target.checked); }} />
         {t("stressAudition.restConfirm")}
       </label>
     </>}

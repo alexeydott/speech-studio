@@ -182,7 +182,7 @@ Tempo is measured from complete words with ASR timings after trim and voice mont
 
 ### One-word stress audition
 
-The editor routes require the same `x-speech-window` UUID and return no cacheable audio. Only the read-only word list is offered through MCP (`block_stress_words`), where an empty body uses the current saved snapshot. The current block and take remain unchanged until adoption.
+The editor routes require the same `x-speech-window` UUID and return no cacheable audio. The MCP word list (`block_stress_words`) is read-only and uses the current saved snapshot when the body is empty. The four limited MCP audition tools also require an exact preview explicitly approved by the author before they can access the trial. The current block and take remain unchanged until the author's adoption.
 
 | Method | Path suffix under `/projects/{pid}/blocks/{bid}/stress-audition` | Contract |
 | --- | --- | --- |
@@ -193,8 +193,8 @@ The editor routes require the same `x-speech-window` UUID and return no cacheabl
 | POST | `/jev` | Optional `{token}` asks installed local Jev to review the complete rendered pair. Returns `{status:"queued",job_id,run}`, or `{status:"unavailable"}` without downloading anything. A successful common job result is only `{ready:true}`. |
 | POST | `/jev/result` | `{token,run}` returns the session-only `{token,run,revision,take,report}` to the original editor window. The fixed-choice observations for both sides are separate (stress, prominence, word clarity, and others). Missing, uncertain or overlong audio is never interpreted as a pass. The report is not an adoption credential. |
 | POST | `/agent/pending` | The owner sends `{token}` and sees only matching proposals' public IDs and display codes. The corresponding opaque MCP request IDs are not returned. |
-| POST | `/agent/allow` | The owner explicitly approves `{token,public_id}` for this exact preview. Does not return a transferable credential. `/agent/revoke` revokes by `{token}`; `/agent/owner-state` tells the window whether its A/B can be loaded. |
-| POST | `/agent` | In-process access only through the four MCP tools. `{operation:"preview",revision,take,selection}` creates a short-lived proposal; subsequent calls use `request_id` instead of `selection`. Pending access reveals only the proposal's status. Approved access is scoped to the exact saved snapshot and preview, runs at most one render and Jev job, and reports only the typed A/B advice in its private status. No audio, arbitrary paths, GUI tokens, or adoption. |
+| POST | `/agent/allow` | The owner explicitly approves `{token,public_id}` for this exact preview. Does not return a transferable credential. `/agent/revoke` accepts `{token,public_id?}`: supply the public ID to revoke that exact grant or still-pending matching proposal, including when the approval acknowledgement was lost. `/agent/owner-state` tells the window whether its A/B can be loaded. |
+| POST | `/agent` | In-process access only through the four MCP tools. `{operation:"preview",revision,take,selection}` creates a short-lived proposal; subsequent calls use `request_id` instead of `selection`. Pending access reveals only the proposal's status and display code. Approved access is scoped to the exact saved snapshot and preview and runs at most one render and Jev job. Read the cached session-only typed A/B advice through the private status while the grant is current; this response is not HTTP-cacheable. No audio, arbitrary paths, GUI tokens, or adoption. |
 | POST | `/adopt` | Explicit `{token}` selects and approves the candidate, returning `{take}`. Saves with a checked project revision and keeps the previous take. Expired, cross-window or stale tokens do not save a change. |
 
 ### jobs

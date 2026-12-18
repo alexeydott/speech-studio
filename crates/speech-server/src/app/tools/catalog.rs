@@ -693,7 +693,6 @@ pub(crate) fn annotations(name: &str) -> Value {
         "book_preview",
         "drama_ipa_preview",
         "block_stress_words",
-        "block_stress_agent_preview",
         "block_stress_agent_status",
         "text_prepare",
         "book_chapter",

@@ -2,6 +2,9 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { WINDOW_ID, acceptDictionaryRevision, getCoded, projectRev } from "../src/lib/api";
 import { DICTIONARY_CHANGED, PROJECT_CHANGED, SETTINGS_CHANGED, maskSecret, readPage, showChosenOptions, startBridge, takeArgs } from "../src/lib/mcpBridge";
 
+const screenshot = vi.hoisted(() => vi.fn(async () => "data:image/jpeg;base64,abc"));
+vi.mock("modern-screenshot", () => ({domToJpeg: screenshot}));
+
 /** The stream the studio opens to the page, driven by the test. */
 class FakeStream {
   static last: FakeStream | null = null;
@@ -83,6 +86,51 @@ describe("the page's side of the bridge", () => {
     expect(String(posted.at(-1)!.body.error)).toContain("cannot do \"editor_segment_split\"");
     await stream.send({ id: "w4", window: 7, command: "read_page", args: { verbose: true } });
     expect(posted.at(-1)!.body).toEqual({ id: "w4", error: "ui_read_page does not take verbose; it takes nothing." });
+  });
+
+  it("the real window bridge does not expose a private author comparison, even by a stale ref or labels", async () => {
+    const stream = FakeStream.last!;
+    document.body.innerHTML = `
+      <section data-mcp-private>
+        <h2 id="private-title">Not shared prepared speech</h2>
+        <label for="public-field">Internal selection name</label>
+        <input id="private-ipa" value="Verbatim manual pronunciation" data-mcp-ref="stale-ipa" aria-label="Private IPA">
+        <button id="private-approval">Approve a private trial</button>
+        <select data-mcp-ref="stale-assessment" aria-label="Private Jev evidence"><option>Private judgement text</option></select>
+      </section>
+      <h2>Visible editor</h2>
+      <button aria-labelledby="private-title">Visible action</button>
+      <input id="public-field" placeholder="Ordinary field">
+      <button>Public report <span data-mcp-private>Exact engine input</span></button>`;
+    const result = async (command: string, args = {}) => {
+      await stream.send({id:"private-test",window:7,command,args});
+      return posted.at(-1)!.body;
+    };
+    const click = vi.fn();
+    const input = document.querySelector<HTMLInputElement>("#private-ipa")!;
+    document.querySelector("#private-approval")!.addEventListener("click", click);
+    input.focus();
+    let text = JSON.stringify(await result("read_page"));
+    expect(text).toContain("Visible editor");
+    expect(text).toContain("Visible action");
+    expect(text).toContain("Public report");
+    expect(text).toContain("Ordinary field");
+    for (const marker of ["prepared speech", "Internal selection", "manual pronunciation", "Private IPA", "private trial", "Jev evidence", "judgement text", "Exact engine input", "stale-ipa"]) {
+      expect(text).not.toContain(marker);
+    }
+    expect((await result("screenshot")).error).toContain("private comparison");
+    expect(screenshot).not.toHaveBeenCalled();
+    expect((await result("click", {text:"Approve a private trial"})).error).toContain("No control");
+    expect((await result("type", {ref:"stale-ipa",value:"overwrite"})).error).toContain("private comparison");
+    expect((await result("select", {ref:"stale-assessment",value:"fake"})).error).toContain("private comparison");
+    expect((await result("press_key", {key:"Enter"})).error).toContain("private comparison");
+    expect(click).not.toHaveBeenCalled();
+    expect(input.value).toBe("Verbatim manual pronunciation");
+    expect(document.querySelector("[data-mcp-private]")?.textContent).toContain("Not shared prepared speech");
+    document.querySelectorAll("[data-mcp-private]").forEach(el => el.remove());
+    text = JSON.stringify(await result("screenshot"));
+    expect(text).toContain('"image":"abc"');
+    expect(screenshot).toHaveBeenCalledOnce();
   });
 
   it("clicks a control by its label and reports it", async () => {

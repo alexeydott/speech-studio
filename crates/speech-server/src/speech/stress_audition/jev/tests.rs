@@ -56,27 +56,34 @@ fn stress_can_be_clearly_wrong_and_word_clarity_is_independent() {
         other_words: true,
     };
     let call_count = std::cell::Cell::new(0);
-    let decode = |_: &FsPath, prompt: &str, options: Value| {
+    let decode = |path: &FsPath, prompt: &str, options: Value| {
         assert!(prompt.contains("Скажи замок, потом ⟦замок⟧."));
         assert!(prompt.contains("слово №4"));
         assert!(!prompt.contains("выбранная гласная"));
         assert!(!prompt.contains("пробный дубль") && !prompt.contains("сохранённый дубль"));
         let n = call_count.get();
         call_count.set(n + 1);
+        assert_eq!(
+            path,
+            FsPath::new(if n % 2 == 0 { "left.wav" } else { "right.wav" })
+        );
+        assert_eq!(prompt.contains("Какой слог"), n < 2);
         let i = match n {
-            0 | 1 => 0, // clearly wrong stress
-            2 | 3 => 1, // hard-to-hear sounds and a concern elsewhere
+            0 | 2 | 3 => 0, // clearly wrong stress in the historical take
+            1 | 4..=7 => 1, // distinct answer for B; some concerns on each side
             _ => unreachable!(),
         };
         Ok(question_answer(options, i, None))
     };
-    let result = assess(
+    let report = assess_pair(
         &decode,
-        FsPath::new("neutral-name.wav"),
+        &Ok("left.wav".into()),
+        &Ok("right.wav".into()),
         &target,
         Instant::now() + Duration::from_secs(3),
     );
-    assert_eq!(call_count.get(), 4);
+    assert_eq!(call_count.get(), 8);
+    let result = report.original;
     assert_eq!(
         (result.stress, result.heard_syllable),
         (Stress::Different, Some(1))
@@ -84,9 +91,47 @@ fn stress_can_be_clearly_wrong_and_word_clarity_is_independent() {
     assert_eq!(result.prominence, Observation::Clear);
     assert_eq!(result.clarity, Observation::Unclear);
     assert_eq!(result.surroundings, Observation::Concern);
+    assert_eq!(
+        (report.candidate.stress, report.candidate.heard_syllable),
+        (Stress::Matches, Some(2))
+    );
     assert!(!serde_json::to_string(&result)
         .unwrap()
         .contains("raw_response"));
+}
+
+#[test]
+fn exhausted_advisory_budget_does_not_prevent_scoring_both_stresses_first() {
+    let target = words::ListeningTarget {
+        line: "Скажи ⟦замок⟧.".into(),
+        ordinal: 2,
+        expected: 1,
+        vowels: 2,
+        other_words: true,
+    };
+    let call_count = std::cell::Cell::new(0);
+    let decode = |_: &FsPath, _: &str, options: Value| {
+        let n = call_count.get();
+        call_count.set(n + 1);
+        if n < 2 {
+            Ok(question_answer(options, 0, None))
+        } else {
+            Err("time budget".into())
+        }
+    };
+    let report = assess_pair(
+        &decode,
+        &Ok("a".into()),
+        &Ok("b".into()),
+        &target,
+        Instant::now() + Duration::from_secs(3),
+    );
+    for side in [report.original, report.candidate] {
+        assert_eq!(side.stress, Stress::Matches);
+        assert_eq!(side.prominence, Observation::NoData);
+        assert_eq!(side.clarity, Observation::NoData);
+        assert_eq!(side.surroundings, Observation::NoData);
+    }
 }
 
 #[test]

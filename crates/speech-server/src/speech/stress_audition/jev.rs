@@ -302,15 +302,35 @@ pub(super) fn agent_status(slot: &Entry) -> Value {
 
 #[cfg(all(test, windows))]
 pub(super) async fn enqueue_agent_fixture(
-    st: &AppState, p: SpeechPaths, scope: Scope, token: Uuid, lease: agent::Lease,
+    st: &AppState,
+    p: SpeechPaths,
+    scope: Scope,
+    token: Uuid,
+    lease: agent::Lease,
 ) -> Result<Response> {
-    enqueue_review(st, p, scope, token, Some(lease), |_, _, original, candidate| {
-        assert_ne!(original, candidate);
-        Report {
-            original: Side { stress: Stress::Different, heard_syllable: Some(1), ..Side::default() },
-            candidate: Side { stress: Stress::Matches, heard_syllable: Some(2), ..Side::default() },
-        }
-    }).await
+    enqueue_review(
+        st,
+        p,
+        scope,
+        token,
+        Some(lease),
+        |_, _, original, candidate| {
+            assert_ne!(original, candidate);
+            Report {
+                original: Side {
+                    stress: Stress::Different,
+                    heard_syllable: Some(1),
+                    ..Side::default()
+                },
+                candidate: Side {
+                    stress: Stress::Matches,
+                    heard_syllable: Some(2),
+                    ..Side::default()
+                },
+            }
+        },
+    )
+    .await
 }
 
 #[derive(Deserialize)]
@@ -417,18 +437,30 @@ fn ask(call: &Ask<'_>, wav: &FsPath, prompt: &str, labels: &[&str], deadline: In
     }
 }
 
-fn assess(
+#[derive(Clone, Copy)]
+enum Axis {
+    Stress,
+    Prominence,
+    Clarity,
+    Surroundings,
+}
+
+fn assess_axis(
     call: &Ask<'_>,
     wav: &FsPath,
     target: &words::ListeningTarget,
     deadline: Instant,
-) -> Side {
-    let mut report = Side::default();
+    axis: Axis,
+    side: &mut Side,
+) {
     let prefix = format!(
         "Прослушай реплику целиком: «{}». Цель — слово №{} в двойных скобках. Не угадывай по тексту. ",
         target.line, target.ordinal,
     );
-    if let Some(syllables) = SYLLABLES.get(..target.vowels) {
+    if matches!(axis, Axis::Stress) {
+        let Some(syllables) = SYLLABLES.get(..target.vowels) else {
+            return;
+        };
         let labels = syllables
             .iter()
             .copied()
@@ -436,12 +468,13 @@ fn assess(
             .collect::<Vec<_>>();
         match ask(call, wav, &format!("{prefix}Какой слог в указанном вхождении слышится ударным? Если слово или слог неясны, выбери «недостаточно данных»."), &labels, deadline) {
             Answer::Choice(i) => {
-                report.heard_syllable = Some(i + 1);
-                report.stress = if i + 1 == target.expected { Stress::Matches } else { Stress::Different };
+                side.heard_syllable = Some(i + 1);
+                side.stress = if i + 1 == target.expected { Stress::Matches } else { Stress::Different };
             }
-            Answer::Unsure => report.stress = Stress::Unsure,
+            Answer::Unsure => side.stress = Stress::Unsure,
             Answer::NoData => {}
         }
+        return;
     }
     let question = |instruction: &str, labels: &[&str], negative| match ask(
         call,
@@ -455,33 +488,76 @@ fn assess(
         Answer::Unsure => Observation::Unsure,
         _ => Observation::NoData,
     };
-    report.prominence = question(
-        "Насколько отчётливо различим ударный слог независимо от того, правильный ли он?",
-        &[
-            "ударный слог отчётливо различим",
-            "ударный слог выражен слабо",
-            UNSURE,
-        ],
-        Observation::Weak,
-    );
-    report.clarity = question(
-        "Насколько отчётливо слышны звуки указанного слова независимо от ударения?",
-        &[
-            "звуки слова чётко слышны",
-            "часть звуков трудно разобрать",
-            UNSURE,
-        ],
-        Observation::Unclear,
-    );
-    report.surroundings = if target.other_words {
-        question(
-            "Есть ли в остальной реплике, включая начало, слышимый пропуск, подмена или неясно звучащее слово? Не оценивай слово в скобках.",
-            &["остальные слова различимы", "в остальных словах есть сомнительное место", UNSURE],
-            Observation::Concern,
-        )
-    } else {
-        Observation::NotApplicable
+    match axis {
+        Axis::Prominence => {
+            side.prominence = question(
+                "Насколько отчётливо различим ударный слог независимо от того, правильный ли он?",
+                &[
+                    "ударный слог отчётливо различим",
+                    "ударный слог выражен слабо",
+                    UNSURE,
+                ],
+                Observation::Weak,
+            )
+        }
+        Axis::Clarity => {
+            side.clarity = question(
+                "Насколько отчётливо слышны звуки указанного слова независимо от ударения?",
+                &[
+                    "звуки слова чётко слышны",
+                    "часть звуков трудно разобрать",
+                    UNSURE,
+                ],
+                Observation::Unclear,
+            )
+        }
+        Axis::Surroundings => {
+            side.surroundings = if target.other_words {
+                question(
+                "Есть ли в остальной реплике, включая начало, слышимый пропуск, подмена или неясно звучащее слово? Не оценивай слово в скобках.",
+                &["остальные слова различимы", "в остальных словах есть сомнительное место", UNSURE],
+                Observation::Concern,
+            )
+            } else {
+                Observation::NotApplicable
+            }
+        }
+        Axis::Stress => unreachable!(),
+    }
+}
+
+fn assess_pair(
+    call: &Ask<'_>,
+    original: &std::result::Result<PathBuf, Issue>,
+    candidate: &std::result::Result<PathBuf, Issue>,
+    target: &words::ListeningTarget,
+    deadline: Instant,
+) -> Report {
+    let init = |wave: &std::result::Result<PathBuf, Issue>| Side {
+        issue: wave.as_ref().err().copied(),
+        ..Side::default()
     };
+    let mut report = Report {
+        original: init(original),
+        candidate: init(candidate),
+    };
+    // Spend the budget on identifying the stressed syllable in BOTH takes before
+    // asking about clarity, prominence, or the rest of the phrase in either take.
+    for axis in [
+        Axis::Stress,
+        Axis::Prominence,
+        Axis::Clarity,
+        Axis::Surroundings,
+    ] {
+        for (wave, side) in [
+            (original, &mut report.original),
+            (candidate, &mut report.candidate),
+        ] {
+            if let Ok(wav) = wave {
+                assess_axis(call, wav, target, deadline, axis, side);
+            }
+        }
+    }
     report
 }
 
@@ -512,14 +588,15 @@ fn local_report(p: &SpeechPaths, target: &words::ListeningTarget, a: &Bytes, b: 
     }
     audio_jev::with_offline_deadline(&p.repo_root, &p.models_root, QUESTION_DEADLINE, |call| {
         let deadline = Instant::now() + QUESTION_BUDGET;
-        let side = |wave: &std::result::Result<PathBuf, Issue>| match wave {
-            Ok(wav) => assess(call, wav, target, deadline),
-            Err(issue) => from_issue(*issue),
+        let bounded = |wav: &FsPath, prompt: &str, options: Value| {
+            if deadline.saturating_duration_since(Instant::now()) < QUESTION_DEADLINE {
+                return Err(t!("stress-audition-failed"));
+            }
+            call(wav, prompt, options)
         };
-        Ok(Report {
-            original: side(&original),
-            candidate: side(&candidate),
-        })
+        Ok(assess_pair(
+            &bounded, &original, &candidate, target, deadline,
+        ))
     })
     .unwrap_or_else(|_| fallback())
 }

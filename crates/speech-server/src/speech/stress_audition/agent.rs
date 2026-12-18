@@ -43,6 +43,7 @@ fn pending() -> Result<std::sync::MutexGuard<'static, Vec<Pending>>> {
 
 pub(super) struct Grant {
     code: Uuid,
+    public: Uuid,
     until: Instant,
     synth_job: Option<String>,
     jev_job: Option<String>,
@@ -111,6 +112,24 @@ pub(super) fn job_error(error: Error) -> String {
     }
 }
 
+/// The separate editor routes may explain local I/O errors. MCP never gets those
+/// details, whether or not this particular request has been approved.
+fn private_error(error: Error) -> Error {
+    match error.1 {
+        "stress_audition_changed" => Error::stale(),
+        "stress_audition_scope" => Error::scope(),
+        "stress_audition_selection" => Error::selection(),
+        "stress_audition_engine" => Error::unavailable(),
+        "stress_audition_busy" => Error::busy(),
+        "stress_audition_window" => Error::forbidden(),
+        _ => Error(
+            error.0,
+            "stress_audition_error",
+            t!("stress-audition-failed"),
+        ),
+    }
+}
+
 fn no_store(value: Value) -> Response {
     ([(header::CACHE_CONTROL, "no-store")], Json(value)).into_response()
 }
@@ -176,7 +195,10 @@ pub(crate) async fn allow_route(
             .ok_or_else(Error::forbidden)?;
         let mut slots = cache()?;
         let e = entry(&mut slots, &scope, token)?;
-        if !Arc::ptr_eq(&e.plan, &plan) || e.started {
+        if !Arc::ptr_eq(&e.plan, &plan)
+            || e.started
+            || crate::app::revision(&scope.pid) != plan.snapshot.revision
+        {
             return Err(Error::stale());
         }
         if e.grant
@@ -188,6 +210,7 @@ pub(crate) async fn allow_route(
         let request = offers.remove(at);
         e.grant = Some(Grant {
             code: request.request,
+            public: request.public,
             until: Instant::now() + GRANT_TTL,
             synth_job: None,
             jev_job: None,
@@ -199,27 +222,53 @@ pub(crate) async fn allow_route(
     .await
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Revoke {
+    token: String,
+    public_id: Option<String>,
+}
+
 pub(crate) async fn revoke_route(
     State(st): State<AppState>,
     Path(path): Path<(String, String)>,
     headers: HeaderMap,
     agent: Option<Extension<McpCall>>,
-    Json(req): Json<Token>,
+    Json(req): Json<Revoke>,
 ) -> Result<Response> {
     let scope = Scope::from_http(&st, &headers, agent, path)?;
     let token = token(&req.token)?;
-    let grant = {
-        let mut slots = cache()?;
-        entry(&mut slots, &scope, token)
-            .ok()
-            .and_then(|e| e.grant.take())
-    };
+    let public = req.public_id.as_deref().map(super::token).transpose()?;
+    let grant = revoke(&scope, token, public)?;
     if let Some(grant) = grant {
         for id in [grant.synth_job, grant.jev_job].into_iter().flatten() {
             let _ = st.jobs.cancel(&id).await;
         }
     }
     Ok(no_store(json!({"revoked":true})))
+}
+
+fn revoke(scope: &Scope, token: Uuid, public: Option<Uuid>) -> Result<Option<Grant>> {
+    // The same order as allow_route: revoke invalidates even an allow request whose
+    // worker is still checking the preview and has not published a grant.
+    let mut offers = pending()?;
+    let mut slots = cache()?;
+    let Ok(e) = entry(&mut slots, scope, token) else {
+        return Ok(None);
+    };
+    if let Some(public) = public {
+        offers.retain(|req| req.public != public || !req.matches_preview(scope, &e.plan));
+    }
+    Ok(
+        if e.grant
+            .as_ref()
+            .is_some_and(|g| public.is_none_or(|id| id == g.public))
+        {
+            e.grant.take()
+        } else {
+            None
+        },
+    )
 }
 
 pub(crate) async fn owner_state_route(
@@ -318,6 +367,9 @@ fn propose(
         return Err(Error::selection());
     }
     let mut offers = pending()?;
+    if crate::app::revision(&scope.pid) != snapshot.revision {
+        return Err(Error::stale());
+    }
     if offers.len() >= MAX_PENDING
         || offers.iter().filter(|r| r.scope(&scope)).count() >= MAX_FOR_BLOCK
     {
@@ -338,6 +390,14 @@ fn propose(
     Ok(answer)
 }
 
+fn pending_display(scope: &Scope, snapshot: Snapshot, code: Uuid) -> Result<String> {
+    pending()?
+        .iter()
+        .find(|r| r.request == code && r.snapshot == snapshot && r.scope(scope))
+        .map(Pending::display)
+        .ok_or_else(Error::forbidden)
+}
+
 pub(crate) async fn tool_route(
     State(st): State<AppState>,
     Path(path): Path<(String, String)>,
@@ -347,6 +407,10 @@ pub(crate) async fn tool_route(
     if agent.is_none() {
         return Err(Error::forbidden());
     }
+    dispatch_tool(st, path, req).await.map_err(private_error)
+}
+
+async fn dispatch_tool(st: AppState, path: (String, String), req: AgentQuery) -> Result<Response> {
     let p = super::super::api::paths(&st);
     let snapshot = Snapshot {
         revision: req.revision,
@@ -369,13 +433,13 @@ pub(crate) async fn tool_route(
             let code = request_id(&req)?;
             let scope = Scope::new(&st, Uuid::nil(), path)?;
             return blocking(move || {
+                pending_display(&scope, snapshot, code)?;
                 read_project(&p, &scope, snapshot)?;
-                let offers = pending()?;
-                let item = offers
-                    .iter()
-                    .find(|r| r.request == code && r.snapshot == snapshot && r.scope(&scope))
-                    .ok_or_else(Error::forbidden)?;
-                Ok(json!({"status":"awaiting_author","display_code":item.display()}))
+                let display = pending_display(&scope, snapshot, code)?;
+                if crate::app::revision(&scope.pid) != snapshot.revision {
+                    return Err(Error::stale());
+                }
+                Ok(json!({"status":"awaiting_author","display_code":display}))
             })
             .await;
         }
@@ -397,7 +461,9 @@ pub(crate) async fn tool_route(
             let mut slots = cache()?;
             let e = entry(&mut slots, &scope, token)?;
             lease.grant(e)?;
-            if !Arc::ptr_eq(&plan, &e.plan) {
+            if !Arc::ptr_eq(&plan, &e.plan)
+                || crate::app::revision(&scope.pid) != plan.snapshot.revision
+            {
                 return Err(Error::stale());
             }
             Ok(no_store(match req.operation {

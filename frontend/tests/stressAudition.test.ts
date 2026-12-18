@@ -147,6 +147,7 @@ it("Drama hints lead to an available audition and show the selected stress in wr
   expect(selected.textContent).toContain("замо́к");
   expect(m.host.textContent).toContain("stressAudition.vowelShows");
   expect(endpoints()).toEqual(["words"]);
+  expect(m.host.querySelector("input")?.closest("[data-mcp-private]")).not.toBeNull();
 
   wire.post.mockRejectedValueOnce(new Error("Verified local expansion not installed"));
   await act_(() => window.dispatchEvent(new CustomEvent(VOICES_CHANGED)));
@@ -220,21 +221,70 @@ it("shows independent whole-line Jev advice, but only a manually heard regressio
   expect(advice?.textContent).toContain("stressAudition.heard_weak");
   expect(advice?.textContent).toContain("stressAudition.heard_unclear");
   expect(advice?.textContent).toContain("stressAudition.jevCheckOthers");
+  expect(advice?.closest("[data-mcp-private]")).not.toBeNull();
   expect(endpoints()).not.toContain("adopt");
   expect(m.button("adopt")?.disabled).toBe(false);
 
   await m.select(2, "unsure");
   expect(m.host.textContent).toContain("stressAudition.restUnsure");
   expect(m.button("adopt")?.disabled).toBe(false);
+  expect(m.host.querySelectorAll("select")[2].hasAttribute("data-person-only")).toBe(true);
+  wire.person.trusted = false;
+  await m.select(2, "worse");
+  expect(m.host.textContent).not.toContain("stressAudition.restWarning");
+  await m.select(2, "unsure");
+  wire.person.trusted = true;
   await m.select(2, "worse");
   expect(m.host.querySelector("[role='alert']")?.textContent).toBe("stressAudition.restWarning");
   expect(m.button("adopt")?.disabled).toBe(true);
   expect(endpoints()).not.toContain("adopt");
+  expect(m.host.querySelector("input[type=checkbox]")?.hasAttribute("data-person-only")).toBe(true);
+  wire.person.trusted = false;
+  await act_(() => m.host.querySelector<HTMLInputElement>("input[type=checkbox]")!.click());
+  expect(m.button("adopt")?.disabled).toBe(true);
+  wire.person.trusted = true;
   await act_(() => m.host.querySelector<HTMLInputElement>("input[type=checkbox]")!.click());
   expect(m.button("adopt")?.disabled).toBe(false);
   await m.click("adopt");
   expect(wire.post.mock.calls.at(-1)?.[1]).toEqual({token:"result"});
   expect(m.reload).toHaveBeenCalledOnce();
+});
+
+it("retains the exact revocation control when the approval response and its first revoke are lost", async () => {
+  const grant = {token:"result",public_id:"32eaf413-f2b4-4389-9a1a-3283140e25ac"};
+  let revocations = 0;
+  wire.post.mockImplementation(async (url:string) => {
+    if (url.endsWith("/agent/pending")) return {requests:[{public_id:grant.public_id,display_code:"32eaf413"}]};
+    if (url.endsWith("/agent/allow")) throw new Error("approval acknowledgement lost");
+    if (url.endsWith("/agent/revoke")) {
+      if (++revocations === 1) throw new Error("temporary transport failure");
+      return {revoked:true};
+    }
+    return responseFor(url);
+  });
+  const m = await mount();
+  await m.click("title");
+  await m.select(0,"1");
+  await m.select(1,"1");
+  await m.click("preview");
+  await m.click("agentFind");
+  await m.click("agentAllow");
+  expect(endpoints().slice(-2)).toEqual(["allow","revoke"]);
+  expect(wire.post.mock.calls.at(-1)?.slice(1)).toEqual([grant,undefined,true]);
+  expect(m.host.textContent).toContain("stressAudition.agentUnconfirmed");
+  expect(m.host.textContent).toContain("stressAudition.agentRevokeFailed");
+  expect(m.button("agentLoad")).toBeUndefined();
+  expect(m.button("render")?.disabled).toBe(true);
+  wire.person.trusted = false;
+  await m.click("agentRevoke");
+  expect(revocations).toBe(1);
+  wire.person.trusted = true;
+  await m.click("agentRevoke");
+  expect(wire.post.mock.calls.at(-1)?.slice(1)).toEqual([grant,undefined,true]);
+  expect(revocations).toBe(2);
+  expect(m.button("agentRevoke")).toBeUndefined();
+  expect(m.host.textContent).toContain("stressAudition.agentRevoked");
+  expect(m.button("render")?.disabled).toBe(false);
 });
 
 it("missing local advice leaves the same A/B and manual acceptance available", async () => {

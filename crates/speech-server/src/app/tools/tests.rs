@@ -48,6 +48,12 @@ fn text_prepare_forwards_the_saved_block_snapshot_without_mutating_it() {
 }
 
 #[test]
+fn scoped_stress_status_does_not_claim_request_creation_is_read_only() {
+    assert_eq!(annotations("block_stress_agent_preview")["readOnlyHint"], false);
+    assert_eq!(annotations("block_stress_agent_status")["readOnlyHint"], true);
+}
+
+#[test]
 fn engine_check_corpora_are_exposed_by_mcp_and_use_the_project_route() {
     let tool = tools().iter().find(|tool| tool.name == "project_create").unwrap();
     let schema = (tool.schema)();
