@@ -267,8 +267,9 @@ it("keeps normal word and tag controls at the selected reading range with proper
     pinned:null,error:null,note:"",marker:"" as const,start:null,end:null};
   try{
     await act_(()=>root.render(h(BlockRow,{pid:"book",engine:"drama3",projectEngine:"drama3",projectLang:"ru",speakerEngine:null,voice:null,block,
-      index:7,state:"pending",rendering:false,playing:false,playingTake:null,simple:false,variants:null,inheritedParams:{} as Parameters<typeof BlockRow>[0]["inheritedParams"],
+      index:7,state:"pending",rendering:false,playing:false,playingTake:null,simple:false,variants:null,inheritedParams:projectParams,projectParams,oneVoice:false,
       tint:"blue",stressing:false,doubts:[],selected:true,selecting:true,open:true,side:null,ipaProjection:present,a})));
+    expect(box.querySelector('input[aria-label="speech.seedValue"]')).not.toBeNull();
     const ruby=box.querySelector("ruby")!;
     expect(ruby.textContent).toBe("муку");
     const text=box.querySelector<HTMLTextAreaElement>("textarea[data-block-source]")!;
