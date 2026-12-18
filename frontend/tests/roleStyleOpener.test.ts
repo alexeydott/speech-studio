@@ -7,7 +7,7 @@ import i18n from "../src/lib/i18n";
 import { roleStyleAnchors } from "../src/lib/performance/roleStyles";
 import type { ActingScope, StylePreview } from "../src/lib/performance/editor";
 import { speechApi, type SpeechProject } from "../src/lib/speech";
-import { block, chapter, speechProject, speechSettings, take } from "./support/factories";
+import { block, chapter, idleProjectActivity, speechProject, speechSettings, take } from "./support/factories";
 import { act_ } from "./support/mount";
 
 const shared = "Shared voice";
@@ -51,7 +51,7 @@ function libraryVoice(name: string): VoiceEntry {
 const listing = { voices: [libraryVoice(shared), libraryVoice(replacement)], broken: [] };
 const rememberVoice = vi.fn();
 
-vi.mock("../src/lib/useSpeechProject", () => ({ useSpeechProject: () => ({ project, edit }) }));
+vi.mock("../src/lib/useSpeechProject", () => ({ useSpeechProject: () => ({project,edit,snapshotActivity:idleProjectActivity,isAcknowledged:()=>false}) }));
 vi.mock("../src/lib/performance/session", () => ({
   useActingSession: () => ({ value: actingEnabled ? { ...session, pid: editorPid } : null }),
 }));

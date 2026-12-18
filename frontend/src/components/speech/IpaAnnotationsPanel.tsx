@@ -23,7 +23,7 @@ export type IpaEditorScope = {
 const button = "rounded border border-[var(--color-border)] px-2 py-1 text-[11px] hover:border-[var(--color-accent)] disabled:opacity-50";
 
 type Props = { pid: string; bid: string; source: string; engine: string; input: RefObject<HTMLTextAreaElement | null>;
-  scope: IpaEditorScope; activeTake: number | null; openTrial: (trial: IpaTrial) => void };
+  scope: IpaEditorScope; activeTake: number | null; openTrial?: (trial: IpaTrial) => void; auditionOnly?: boolean; trialBlocked?: boolean };
 const errors = {
   stale:"ipaLayer.stale",
   change:"ipaLayer.changeFailed",
@@ -35,7 +35,7 @@ const errors = {
 type Fault = (typeof errors)[keyof typeof errors];
 
 /** Opened on demand. Cold rows use the existing project snapshot; no per-row probe in the book view. */
-export default function IpaAnnotationsPanel({ pid, bid, source, engine, input, scope, activeTake, openTrial }: Props) {
+export default function IpaAnnotationsPanel({ pid, bid, source, engine, input, scope, activeTake, openTrial, auditionOnly = false, trialBlocked = false }: Props) {
   const { t } = useTranslation();
   const { revision, activity } = scope;
   const { busy } = useSyncExternalStore(activity.subscribe, activity.read, activity.read);
@@ -75,23 +75,24 @@ export default function IpaAnnotationsPanel({ pid, bid, source, engine, input, s
   const undo = current && scope.receipt?.revision === revision ? scope.receipt?.undo_token : undefined;
   const redo = current && scope.receipt?.revision === revision ? scope.receipt?.redo_token : undefined;
   return <div className="space-y-2 text-[11px]">
-    <p className="text-[var(--color-muted)]">{t("ipaLayer.hint")}</p>
+    {!auditionOnly && <p className="text-[var(--color-muted)]">{t("ipaLayer.hint")}</p>}
     {fault && <p role="alert" className="text-[var(--color-warn)]">{t(fault)}</p>}
     {writing && <p role="status">{t("ipaLayer.saving")}</p>}
     {!current && !writing && <p role="status">{t("ipaLayer.stale")}</p>}
-    <div className="flex flex-wrap gap-1">
+    {!auditionOnly && <div className="flex flex-wrap gap-1">
       <button type="button" className={button} disabled={writing} onClick={() => { again(); scope.refresh(); }}>{t("ipaLayer.refresh")}</button>
       {undo && <button type="button" {...PERSON_ONLY} className={button} disabled={writing}
         onClick={e => { if (byPerson(e)) void apply({op: "undo", token: undo}); }}>{t("ipaLayer.undo")}</button>}
       {redo && <button type="button" {...PERSON_ONLY} className={button} disabled={writing}
         onClick={e => { if (byPerson(e)) void apply({op: "redo", token: redo}); }}>{t("ipaLayer.redo")}</button>}
-    </div>
+    </div>}
     {revision !== undefined && <IpaForm key={JSON.stringify([pid,bid,revision,engine,source,activeTake])} pid={pid} bid={bid} source={source}
-      input={input} revision={revision} epoch={epoch} enabled={current && !writing} isCurrent={scope.isCurrent} apply={apply} activeTake={activeTake} openTrial={openTrial} />}
+      input={input} revision={revision} epoch={epoch} enabled={current && !writing} isCurrent={scope.isCurrent} apply={apply}
+      activeTake={activeTake} openTrial={openTrial} auditionOnly={auditionOnly} trialBlocked={trialBlocked} />}
   </div>;
 }
 
-function IpaForm({ pid, bid, source, input, revision, epoch, enabled, isCurrent, apply, activeTake, openTrial }: Pick<Props, "pid" | "bid" | "source" | "input" | "activeTake" | "openTrial"> & {
+function IpaForm({ pid, bid, source, input, revision, epoch, enabled, isCurrent, apply, activeTake, openTrial, auditionOnly, trialBlocked }: Pick<Props, "pid" | "bid" | "source" | "input" | "activeTake" | "openTrial" | "auditionOnly" | "trialBlocked"> & {
   revision: number; epoch:number; enabled:boolean; isCurrent: () => boolean; apply: (change: IpaChange) => Promise<void>;
 }) {
   const { t } = useTranslation();
@@ -109,9 +110,10 @@ function IpaForm({ pid, bid, source, input, revision, epoch, enabled, isCurrent,
   const hasDraft = !!proposal;
   const snapshot = enabled && read?.epoch === epoch ? read.snapshot : undefined;
   const canAnnotate = snapshot?.capability.manual_annotation === true;
-  const canAudition = snapshot?.capability.status === "experimental_trial" && activeTake != null;
+  const hasTrialInput = snapshot?.capability.status === "experimental_trial" && activeTake != null;
+  const canAudition = !!openTrial && hasTrialInput;
   const preview = enabled && inspected?.epoch === epoch ? inspected.value : undefined;
-  const previewWire = canAudition && preview?.status === "experimental_trial" ? preview.wire : undefined;
+  const previewWire = hasTrialInput && preview?.status === "experimental_trial" ? preview.wire : undefined;
   useLayoutEffect(() => { if (hasDraft && snapshot) ipaInput.current?.focus({preventScroll:true}); }, [hasDraft,snapshot]);
 
   useEffect(() => {
@@ -167,7 +169,7 @@ function IpaForm({ pid, bid, source, input, revision, epoch, enabled, isCurrent,
     }
   };
   const trial = async (a: IpaAnnotation) => {
-    if (!canAudition || activeTake == null || a.state !== "current" || !a.trial_eligible || task.current || !isCurrent()) return;
+    if (!openTrial || !canAudition || trialBlocked || activeTake == null || a.state !== "current" || !a.trial_eligible || task.current || !isCurrent()) return;
     const request = new AbortController();
     task.current = request;
     setBusy(true); setError(undefined);
@@ -213,18 +215,31 @@ function IpaForm({ pid, bid, source, input, revision, epoch, enabled, isCurrent,
       : <p role="alert" className="text-[var(--color-warn)]">{t(read.error ?? "ipaLayer.readFailed")}</p> : null}
     {suggestView}
   </>;
+  const auditionButton=(a:IpaAnnotation)=>canAudition && a.state === "current" && a.trial_eligible &&
+    <button type="button" {...PERSON_ONLY} className={button} disabled={busy || trialBlocked} title={t("ipaLayer.trialHint")}
+      onClick={e => { if (byPerson(e)) void trial(a); }}>{t("ipaLayer.trial")}</button>;
+  if (auditionOnly) return canAudition ? <div {...MCP_PRIVATE} className="space-y-1">
+    {error && <p role="alert">{t(error)}</p>}
+    <ul aria-label={t("ipaLayer.saved")} className="space-y-1">
+      {snapshot.annotations.filter(a=>a.state === "current" && a.trial_eligible).map(a=><li key={a.id} className="flex flex-wrap gap-1 items-center">
+        <span>{a.source} · {t("ipaLayer.position",{n:a.start+1})}</span>{auditionButton(a)}
+      </li>)}
+    </ul>
+  </div> : null;
   const hasMarks = snapshot.annotations.length > 0;
+  const availability = canAudition ? "ipaLayer.experimental" : !canAnnotate ? "ipaLayer.unsupported" :
+    openTrial ? "ipaLayer.manualOnly" : "ipaLayer.deliveryNotesOnly";
   const draftMarks = preview ? projectIpaMarks(source, { source, annotations: [{
     ...preview, id:"preview", trial_eligible:false, state:"current",
   }]}) : [];
   return <>
     <>
-      <p id={msg} role="status" className="text-[var(--color-muted)]">{t(canAudition ? "ipaLayer.experimental" : canAnnotate ? "ipaLayer.manualOnly" : "ipaLayer.unsupported")}</p>
+      <p id={msg} role="status" className="text-[var(--color-muted)]">{t(availability)}</p>
       <div className="flex flex-wrap gap-1">
         <button type="button" {...PERSON_ONLY} className={button} aria-describedby={msg} title={t("ipaLayer.insertHint")}
           disabled={!canAnnotate || busy} onClick={e => { if (byPerson(e)) manual(); }}>{t("ipaLayer.insert")}</button>
-        {suggestionsReady && <button type="button" {...PERSON_ONLY} className={button} aria-expanded={!!suggest}
-          title={t("ipaSuggest.hintButton")} disabled={busy} onClick={e => {
+        {(suggestionsReady || !openTrial) && <button type="button" {...PERSON_ONLY} className={button} aria-expanded={!!suggest}
+          title={t(suggestionsReady ? "ipaSuggest.hintButton" : "ipaLayer.deliverySuggestionUnavailable")} disabled={busy || !suggestionsReady} onClick={e => {
             if (!byPerson(e) || !ipaProviderAvailable(snapshot.proposal)) return;
             if (suggest) { setSuggest(undefined); return; }
             const el=input.current;
@@ -238,6 +253,8 @@ function IpaForm({ pid, bid, source, input, revision, epoch, enabled, isCurrent,
     </>
     {suggestView}
     {error && <p role="alert" className="text-[var(--color-warn)]">{t(error)}</p>}
+    {trialBlocked && canAudition && snapshot.annotations.some(a=>a.state === "current" && a.trial_eligible) &&
+      <p role="status" className="text-[var(--color-warn)]">{t("ipaLayer.deliveryTrialDraft",{apply:t("speech.deliveryApply")})}</p>}
     {hasMarks && <div {...MCP_PRIVATE} className="space-y-1">
       {!hide && <IpaReadingText text={source} marks={projectIpaMarks(source, snapshot)} className="text-[14px] leading-relaxed" />}
       <ul aria-label={t("ipaLayer.saved")} className="space-y-1">
@@ -249,9 +266,7 @@ function IpaForm({ pid, bid, source, input, revision, epoch, enabled, isCurrent,
               {t(a.state === "current" ? "ipaLayer.edit" : "ipaLayer.reanchor")}</button>
             <button type="button" {...PERSON_ONLY} className={button} disabled={busy}
               onClick={e => { if (byPerson(e)) void apply({ op:"remove", id:a.id }); }}>{t("ipaLayer.remove")}</button>
-            {canAudition && a.state === "current" && a.trial_eligible && <button type="button" {...PERSON_ONLY} className={button} disabled={busy}
-              title={t("ipaLayer.trialHint")}
-              onClick={e => { if (byPerson(e)) void trial(a); }}>{t("ipaLayer.trial")}</button>}
+            {auditionButton(a)}
           </div>
         </li>)}
       </ul>
@@ -266,6 +281,8 @@ function IpaForm({ pid, bid, source, input, revision, epoch, enabled, isCurrent,
       <p className="text-[var(--color-muted)]">{t("ipaLayer.inputHint")}</p>
       <div className="flex flex-wrap gap-1">
         <button type="button" {...PERSON_ONLY} className={button} disabled={busy || !proposal.ipa.trim()}
+          onClick={e => { if (byPerson(e)) void apply({op:"set", ...(proposal.id ? {id:proposal.id} : {}),...proposal.anchor,ipa:proposal.ipa}); }}>{t("ipaLayer.save")}</button>
+        <button type="button" {...PERSON_ONLY} className={button} disabled={busy || !proposal.ipa.trim()}
           onClick={e => { if (byPerson(e)) void check(); }}>{t("ipaLayer.preview")}</button>
         <button type="button" className={button} disabled={busy} onClick={() => { setProposal(undefined); setPreview(undefined); setError(undefined); }}>{t("ipaLayer.cancel")}</button>
       </div>
@@ -273,9 +290,6 @@ function IpaForm({ pid, bid, source, input, revision, epoch, enabled, isCurrent,
         <IpaReadingText text={source} marks={draftMarks} className="text-[14px] leading-relaxed" />
         <p>{t(previewWire ? "ipaLayer.wireLabel" : "ipaLayer.linguistic")}</p>
         {previewWire && <p className="break-all whitespace-pre-wrap font-mono">{previewWire}</p>}
-        <button type="button" {...PERSON_ONLY} className={button} disabled={busy} onClick={e => { if (byPerson(e)) void apply({
-          op:"set", ...(proposal.id ? {id:proposal.id} : {}), ...proposal.anchor, ipa:proposal.ipa,
-        }); }}>{t("ipaLayer.save")}</button>
       </>}
     </div>}
   </>;

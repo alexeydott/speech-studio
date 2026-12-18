@@ -17,6 +17,10 @@ vi.mock("react-i18next", async original => ({
   ...await original<typeof import("react-i18next")>(),
   useTranslation: () => ({ t: (key:string) => key, i18n:{language:"ru"} }),
 }));
+vi.mock("../src/lib/voices",async original=>({...await original<typeof import("../src/lib/voices")>(),useVoices:()=>({listing:null})}));
+vi.mock("../src/lib/engines",async original=>({...await original<typeof import("../src/lib/engines")>(),
+  useEngines:()=>[{id:"drama3",name:"Drama 3",tags:[],params:[],presets:[],direction:true,tag_format:"[{value}]",sentence_tags:[],glued_tags:[]}],
+}));
 afterEach(() => vi.restoreAllMocks());
 
 const source = "🐻 муку отдали, муку вернули.";
@@ -107,7 +111,7 @@ async function panel(engine="drama3", script=source, activeTake:number|null=2) {
     unmount: async () => { await act_(() => root.unmount()); text.remove(); box.remove(); }};
 }
 
-it("requires a person, exact selection, preview and explicit confirmation before a manual save", async () => {
+it("requires a person and exact selection before manual save, while the optional preview still shows the eligible wire", async () => {
   vi.spyOn(ipaApi,"get").mockResolvedValue({...present, annotations:[]});
   const prepare = vi.spyOn(ipaApi,"preview").mockResolvedValue(preview);
   const change = vi.spyOn(ipaApi,"change").mockResolvedValue({...present,revision:10,undo_token:"once"});
@@ -124,7 +128,8 @@ it("requires a person, exact selection, preview and explicit confirmation before
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(field,note.ipa);
       field.dispatchEvent(new Event("input", {bubbles:true}));
     });
-    expect(m.button("save")).toBeUndefined();
+    expect(m.button("save")?.disabled).toBe(false);
+    expect(prepare).not.toHaveBeenCalled();
     await act_(() => m.button("preview")!.click());
     expect(prepare.mock.calls[0].slice(0,4)).toEqual(["book","b",9,{...anchor,ipa:note.ipa}]);
     expect(change).not.toHaveBeenCalled();
@@ -219,7 +224,8 @@ it("keeps an entered IPA after a rejected write at the same revision, but never 
     expect(change).toHaveBeenCalledOnce();
     expect(m.box.textContent).toContain("ipaLayer.changeFailed");
     expect(m.box.querySelector<HTMLInputElement>("input")?.value).toBe(note.ipa);
-    expect(m.button("save")).toBeUndefined(); // A retry needs a new exact preview, not a stale confirmation.
+    expect(m.button("save")?.disabled).toBe(false); // A retry is explicit; the old optional preview is gone.
+    expect(m.box.textContent).not.toContain(preview.wire);
     get.mockResolvedValue({...present,revision:10,annotations:[]});
     await m.repaint({revision:10});
     expect(m.box.querySelector("input")).toBeNull();
@@ -249,6 +255,36 @@ it("reveals the actual source editor from outside an annotated row and safely pl
     expect(input.value.slice(input.selectionStart,input.selectionEnd)).toBe("муку");
     expect(box.querySelector("ruby")).toBeNull();
   } finally { await act_(()=>root.unmount()); box.remove(); vi.unstubAllGlobals(); }
+});
+
+it("keeps normal word and tag controls at the selected reading range with properties open",async()=>{
+  const box=document.body.appendChild(document.createElement("ul")), root=createRoot(box);
+  const save=vi.fn(), split=vi.fn();
+  const a=new Proxy({}, {get:(_o,k)=>k === "setText" ? save : k === "split" ? split : vi.fn()}) as Parameters<typeof BlockRow>[0]["a"];
+  const block={id:"reading-actions",speaker:"Reader",text:source,voice:null,direction:"",pause_ms:null,hidden:false,takes:[],active:null,
+    pinned:null,error:null,note:"",marker:"" as const,start:null,end:null};
+  try{
+    await act_(()=>root.render(h(BlockRow,{pid:"book",engine:"drama3",projectEngine:"drama3",projectLang:"ru",speakerEngine:null,voice:null,block,
+      index:7,state:"pending",rendering:false,playing:false,playingTake:null,simple:false,variants:null,inheritedParams:{} as Parameters<typeof BlockRow>[0]["inheritedParams"],
+      tint:"blue",stressing:false,doubts:[],selected:true,selecting:true,open:true,side:null,ipaProjection:present,a})));
+    const ruby=box.querySelector("ruby")!;
+    expect(ruby.textContent).toBe("муку");
+    const text=box.querySelector<HTMLTextAreaElement>("textarea[data-block-source]")!;
+    expect(text.hidden).toBe(true);
+    const action=(label:string)=>[...box.querySelectorAll("button")].find(el=>el.textContent===label)!;
+    await act_(()=>action("speech.split").click());
+    expect(split).not.toHaveBeenCalled(); // No silent use of the hidden textarea's last position.
+    const selection=window.getSelection()!, range=document.createRange();
+    range.selectNodeContents(ruby);selection.removeAllRanges();selection.addRange(range);
+    await act_(()=>action("speech.wordNoteTake").click());
+    expect(box.querySelector<HTMLInputElement>('input[aria-label="speech.wordNoteQuote"]')?.value).toBe("муку");
+    await act_(()=>action("speech.split").click());
+    expect(split).toHaveBeenCalledExactlyOnceWith(from);
+    await act_(()=>box.querySelector<HTMLButtonElement>('button[title="[rate:0.9]"]')!.click());
+    expect(save).toHaveBeenCalledExactlyOnceWith(source.slice(0,from)+"[rate:0.9]муку[rate:1]"+source.slice(from+4));
+    expect(text.hidden).toBe(false);
+    selection.removeAllRanges();
+  } finally {await act_(()=>root.unmount());box.remove();}
 });
 
 it("normalizes raw CRLF offsets only at the text field boundary, leaving copying and source identity intact", async () => {

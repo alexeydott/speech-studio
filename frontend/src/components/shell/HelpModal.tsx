@@ -80,7 +80,8 @@ export default function HelpModal({ onClose }: { onClose: () => void }) {
 
         <HelpSection title={t("ipaLayer.title")}>
           <div className="space-y-1.5 text-[13px] leading-relaxed">
-            <p>{t("ipaLayer.helpManual")}</p>
+            <p>{t("ipaLayer.helpManual",{delivery:t("speech.deliveryMenu"),insert:t("ipaLayer.insert")})}</p>
+            <p>{t("ipaLayer.helpDelivery",{delivery:t("speech.deliveryMenu"),apply:t("speech.deliveryApply")})}</p>
             <p>{t("ipaLayer.helpReading")}</p>
             <p>{t("ipaLayer.helpEngine")}</p>
             <p>{t("ipaSuggest.help")}</p>
