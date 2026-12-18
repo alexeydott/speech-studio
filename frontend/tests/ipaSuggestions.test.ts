@@ -361,3 +361,63 @@ it("only the author's explicit approval can include local stress hints in the ag
     expect(allow).toHaveBeenCalledExactlyOnceWith("book","b1",6,second,"hints-offer",true);
   } finally {await act_(()=>root.unmount());host.remove();}
 });
+
+it("retains edited IPA, checked notes and exact vowel decisions when regenerating only the dictionary evidence",async()=>{
+  vi.spyOn(person,"byPerson").mockReturnValue(true);
+  const ask=vi.spyOn(ipaApi,"suggest").mockImplementation(async(_pid,_bid,rev,_sel,_signal,choices,withStress)=>({
+    ...reviewWords(rev,choices),stress_sources:[{id:"uccharan_stress_ru",status:withStress ? "available" : "not_requested"}],
+  }));
+  const m=await mount([ambiguousTarget],{...limits,local_stress_hints:true});
+  try {
+    await m.click("generate");
+    await select(reviewRows(m.box)[1].querySelector("select")!,"0");
+    await m.click("recheck");
+    await set(reviewField(m.box,0)!,"ˈtʲɵpɫɨj");
+    await toggle(reviewCheck(m.box,0)!);
+    await toggle(reviewCheck(m.box,1)!);
+    await select(reviewRows(m.box)[2].querySelector("select")!,"1"); // not yet committed to a recheck
+    await toggle(m.box.querySelector<HTMLInputElement>("input[data-person-only]")!);
+    await m.click("generate");
+    expect(ask.mock.calls.at(-1)?.slice(5)).toEqual([[{...firstCastle,vowel:0}],true]);
+    expect(reviewField(m.box,0)?.value).toBe("ˈtʲɵpɫɨj");
+    expect(reviewCheck(m.box,0)?.checked).toBe(true);
+    expect(reviewField(m.box,1)?.value).toBe("ˈzamək");
+    expect(reviewCheck(m.box,1)?.checked).toBe(true);
+    expect(reviewRows(m.box)[2].querySelector("select")?.value).toBe("1");
+    expect(button(m.box,"confirm")?.disabled).toBe(true);
+    await m.click("recheck");
+    expect(ask.mock.calls.at(-1)?.[5]).toEqual([{...firstCastle,vowel:0},{...secondCastle,vowel:1}]);
+    await m.click("confirm");
+    expect(m.confirm).toHaveBeenCalledExactlyOnceWith("stress",6,{op:"set_batch",marks:[
+      {...warm,ipa:"ˈtʲɵpɫɨj"},{...firstCastle,ipa:"ˈzamək"},
+    ]});
+  } finally {await m.close();}
+});
+
+it("discards a changed base reading and never reuses author choices at another revision",async()=>{
+  vi.spyOn(person,"byPerson").mockReturnValue(true);
+  const ask=vi.spyOn(ipaApi,"suggest").mockImplementation(async(_pid,_bid,rev,_sel,_signal,choices,withStress)=>
+    reviewWords(rev,choices,withStress)
+  );
+  const m=await mount([ambiguousTarget],{...limits,local_stress_hints:true});
+  try {
+    await m.click("generate");
+    await set(reviewField(m.box,0)!,"ˈtʲɵpɫəj");
+    await toggle(reviewCheck(m.box,0)!);
+    await toggle(m.box.querySelector<HTMLInputElement>("input[data-person-only]")!);
+    await m.click("generate");
+    expect(reviewField(m.box,0)?.value).toBe("ˈtʲɵpɫɨj");
+    expect(reviewCheck(m.box,0)?.checked).toBe(false);
+    expect(m.box.textContent).toContain("ipaSuggest.recheckChanged");
+    await select(reviewRows(m.box)[1].querySelector("select")!,"1");
+    await m.click("recheck");
+    expect(ask.mock.calls.at(-1)?.[5]).toEqual([{...firstCastle,vowel:1}]);
+    await toggle(reviewCheck(m.box,1)!);
+    await m.draw(7);
+    await m.click("generate");
+    expect(ask.mock.calls.at(-1)?.[5]).toBeUndefined();
+    expect(reviewRows(m.box)[1].querySelector("select")?.value).toBe("");
+    expect(reviewCheck(m.box,1)).toBeNull();
+    expect(m.confirm).not.toHaveBeenCalled();
+  } finally {await m.close();}
+});

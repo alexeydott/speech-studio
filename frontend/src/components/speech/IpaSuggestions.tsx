@@ -56,19 +56,20 @@ function sameReading(a:IpaSuggestionPiece,b:IpaSuggestionPiece) {
 
 /** A new answer may retain only reviews of the same reading at the exact same occurrence. The caller has checked the
  * project revision and selection. Vowel decisions accepted for this request are separate from unsubmitted choices. */
-function afterRecheck(before:Suggestions, next:Suggestions, saved:ReviewState, sent:IpaStressChoice[]):ReviewState {
+function afterRecheck(before:Suggestions, next:Suggestions, saved:ReviewState, sent:IpaStressChoice[], submitted:boolean):ReviewState {
   const oldRows = new Map(before.pieces.map(p=>[p.start,p]));
   const newRows = new Map(next.pieces.map(p=>[p.start,p]));
   const words:Record<number,WordReview> = {};
   let readingsChanged = saved.readingsChanged;
   for (const [key,review] of Object.entries(saved.words)) {
     const at=Number(key), old=oldRows.get(at), item=newRows.get(at);
-    if (old && item && before.provider === next.provider && sameReading(old,item)) words[at]={...review,choice:undefined};
-    else if (review.checked || review.edit !== undefined || review.alternative !== undefined) readingsChanged=true;
+    if (old && item && before.provider === next.provider && sameReading(old,item)) words[at]=submitted ? {...review,choice:undefined} : review;
+    else if (review.checked || review.edit !== undefined || review.alternative !== undefined || review.choice !== undefined) readingsChanged=true;
   }
   const applied=sent.filter(choice=>{
-    const item=newRows.get(choice.start);
-    return item && sameAnchor(choice,item) && item.status !== "preserved" && item.status !== "gap";
+    const item=newRows.get(choice.start), old=oldRows.get(choice.start);
+    return before.provider === next.provider && item && sameAnchor(choice,item) &&
+      item.status !== "preserved" && item.status !== "gap" && (submitted || (old && sameReading(old,item)));
   });
   return {words,applied,show:saved.show,readingsChanged};
 }
@@ -95,7 +96,9 @@ export default function IpaSuggestions({pid,revision,limits,targets,isCurrent,co
 
   const ask = async (forTargets:readonly IpaSuggestionTarget[], choices?:IpaStressChoice[]) => {
     if (!isCurrent() || request.current || writing.current || !forTargets.length) return;
-    const previous = useCurrentResult && choices ? result?.suggestions : undefined;
+    // Dictionary evidence is optional; never discard an exact author review
+    // merely because the same revision is recalculated with different sources.
+    const previous = unchanged ? result?.suggestions : undefined;
     const selectedBid = forTargets[0].bid;
     if (choices && (!previous?.[selectedBid] || choices.length > limits.max_saved_per_block)) return;
     if (forTargets.some(a => !a.selection.source.trim() || new TextEncoder().encode(a.selection.source).length > limits.max_selection_bytes)) {
@@ -106,18 +109,28 @@ export default function IpaSuggestions({pid,revision,limits,targets,isCurrent,co
     setBusy(true); setError(undefined);
     try {
       const next:Record<string,Suggestions> = Object.create(null);
+      const sent:Record<string,IpaStressChoice[]> = Object.create(null);
       // Sequential reads keep the request load bounded and all pieces belong to one acknowledged project revision.
       for (const item of forTargets) {
         if (ctl.signal.aborted || !isCurrent()) return;
-        const data = await ipaApi.suggest(pid,item.bid,revision,item.selection,ctl.signal,choices,withStress);
+        const picked=choices ?? (previous?.[item.bid] ? reviews[item.bid]?.applied : undefined);
+        sent[item.bid]=picked ?? [];
+        const data = await ipaApi.suggest(pid,item.bid,revision,item.selection,ctl.signal,picked?.length ? picked : undefined,withStress);
         if (ctl.signal.aborted || !isCurrent()) return;
         if (!validateIpaSuggestions(data,item.source,item.selection,revision)) { setError(faults.stale); return; }
         next[item.bid] = data;
       }
       setResult({pid,revision,withStress,targets:[...targets],suggestions:{...previous,...next}});
-      setReviews(old=>previous && choices ? {
-        ...old,[selectedBid]:afterRecheck(previous[selectedBid], next[selectedBid], old[selectedBid] ?? emptyReview, choices),
-      } : {});
+      setReviews(old=>{
+        if (!previous) return {};
+        const updated={...old};
+        for (const item of forTargets) {
+          const prior=previous[item.bid];
+          if (!prior) delete updated[item.bid];
+          else updated[item.bid]=afterRecheck(prior,next[item.bid],old[item.bid] ?? emptyReview,sent[item.bid],!!choices);
+        }
+        return updated;
+      });
       setActive(selectedBid);
     } catch (e) {
       if (!ctl.signal.aborted) setError(e instanceof ApiError && e.code === "ipa_annotations_changed" ? faults.stale : faults.failed);
