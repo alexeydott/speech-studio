@@ -37,7 +37,7 @@ Nas compilações com a nova opção, ative **Configurações → Idioma e sons 
 
 ## Para agentes de IA
 
-Enquanto o Speech Studio está aberto, ele serve MCP em `http://127.0.0.1:8797/mcp`: um agente como Claude Code, Claude Desktop, Cursor ou Codex faz tudo o que a janela faz, pelo mesmo código: dá voz a um texto em um arquivo com uma só chamada, cria e edita projetos bloco a bloco, distribui vozes entre personagens, cria uma voz a partir de uma descrição, transcreve e confere gravações e exporta audiolivros com capítulos e legendas. Em Configurações, **Agente (MCP)** mostra se há um agente conectado e o que colar no cliente. A única coisa que um agente não pode fazer é ligar o microfone: o Live, uma gravação e o teste do microfone só começam com o seu próprio clique ou tecla.
+Enquanto o Speech Studio está aberto, o MCP fica disponível em `http://127.0.0.1:8797/mcp`. Claude Code, Claude Desktop, Cursor e Codex podem usar as ferramentas expostas pela versão instalada: dar voz a um texto, editar projetos, atribuir vozes, transcrever gravações e exportar audiolivros. **Configurações → Agente (MCP)** mostra a conexão e a configuração do cliente. Você é quem inicia o microfone. Um teste de pronúncia protegido pode exigir autorização própria e só é aprovado no editor.
 
 1. [Compile este fork a partir do código-fonte](desktop/src-tauri/STAGING.md) e abra o aplicativo.
 2. Conecte-se ao servidor MCP:
@@ -232,6 +232,12 @@ O editor de interpretação continua opcional. Comparar a interpretação gravad
 
 [Versão para Windows](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.9) · [Canal de atualizações do Windows](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [Compilar a partir do código-fonte](desktop/src-tauri/STAGING.md)
 <!-- fork-release:end -->
+
+## Pronúncia dos personagens
+
+Escolha a voz no **Elenco** e confira os ajustes específicos do bloco. Use o **Dicionário** para nomes e palavras que se repetem, revise **Acentos e ё** e abra **Como será lido** para ver o texto preparado. Uma regra pode ser limitada por idioma, voz ou motor, não pelo nome do personagem. Consulte o [guia de pronúncia](docs/USER-GUIDE.md#character-pronunciation).
+
+**Somente em versões de desenvolvimento:** o [teste de acento tónico](docs/STRESS-AUDITION.md) compara uma tomada salva com uma nova tentativa para uma ocorrência específica. A entrada exata exibida antes da síntese não é a entrada da gravação anterior. O [conjunto fixo do Drama 3](docs/USER-GUIDE.md#test-an-engine-on-hard-phrases) é um teste separado, sem conversão automática de `+` em IPA. Se Jev estiver disponível, ele dá sugestões de escuta. O agente precisa de permissão para esse teste; o autor ouve e escolhe no editor.
 
 ## Ferramentas experimentais de interpretação
 

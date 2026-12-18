@@ -37,7 +37,7 @@ Dans les versions dotées du nouveau réglage, activez **Paramètres → Langue 
 
 ## Pour les agents IA
 
-Tant que Speech Studio est ouvert, il sert MCP sur `http://127.0.0.1:8797/mcp` : un agent comme Claude Code, Claude Desktop, Cursor ou Codex fait tout ce que fait la fenêtre, avec le même code — fait parler un texte dans un fichier en un seul appel, crée et modifie des projets bloc par bloc, attribue des voix aux personnages, conçoit une voix d’après une description, transcrit et vérifie des enregistrements, exporte des livres audio avec chapitres et sous-titres. Dans Paramètres, **Agent IA (MCP)** indique si un agent est connecté et quoi coller dans le client. La seule chose qu’un agent ne peut pas faire, c’est allumer le micro : Live, un enregistrement et le test du micro ne démarrent que sur votre propre clic ou touche.
+Tant que Speech Studio est ouvert, MCP est disponible sur `http://127.0.0.1:8797/mcp`. Claude Code, Claude Desktop, Cursor et Codex peuvent appeler les outils proposés par la version installée : faire lire un texte, modifier des projets, attribuer des voix, transcrire des enregistrements et exporter des livres audio. **Paramètres → Agent IA (MCP)** indique la connexion et la configuration du client. C’est vous qui activez le micro. Un essai de prononciation protégé peut demander une autorisation distincte et s’approuve seulement dans l’éditeur.
 
 1. [Compilez ce fork à partir de ses sources](desktop/src-tauri/STAGING.md), puis lancez l’application.
 2. Connectez-vous à son serveur MCP :
@@ -232,6 +232,12 @@ L’éditeur de jeu vocal reste facultatif. Comparer le jeu enregistré et les p
 
 [Version Windows](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.9) · [Canal de mise à jour Windows](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [Compiler depuis les sources](desktop/src-tauri/STAGING.md)
 <!-- fork-release:end -->
+
+## Prononciation des personnages
+
+Choisissez la voix dans **Distribution**, puis vérifiez les réglages propres au bloc. Utilisez le **Dictionnaire** pour les noms et mots récurrents, vérifiez **Accents et ё**, puis ouvrez **Comment ce sera lu** pour voir le texte préparé. Une règle peut cibler une langue, une voix ou un moteur, pas un nom de personnage. Consultez le [guide de prononciation](docs/USER-GUIDE.md#character-pronunciation).
+
+**Versions de développement uniquement :** l’[essai d’accent tonique](docs/STRESS-AUDITION.md) compare une prise enregistrée à un essai sur une occurrence précise. L’entrée exacte affichée avant la synthèse n’est pas celle de l’ancienne prise. Le [jeu de phrases fixe de Drama 3](docs/USER-GUIDE.md#test-an-engine-on-hard-phrases) est un test distinct, sans conversion automatique de `+` en IPA. Si Jev est disponible, ses remarques aident à l’écoute. L’agent doit obtenir l’autorisation pour cet essai ; l’auteur écoute et choisit dans l’éditeur.
 
 ## Outils expérimentaux de jeu vocal
 

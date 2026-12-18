@@ -71,7 +71,8 @@ A portable project keeps the audio you include but not the local record that con
 was made. In an audio export report, the source take's checksum identifies the original FLAC, not the
 exported WAV. You can listen to old or imported audio, but without its local confirmation it is not a verified test take.
 
-For one occurrence in a regular Russian project, use the separate [stress audition tool](STRESS-AUDITION.md).
+To fix how one character says a word in a book, use [Character pronunciation](#character-pronunciation)
+instead of the fixed test set.
 
 In the quality report, open **Compare recognized text** to find saved
 substitutions in current takes that passed the ordinary word check. For example,
@@ -136,8 +137,9 @@ For agent control, open `studio://guide/higgs-lora` or call `studio_guide` with 
    the voice library. With a cloning engine the reference transcript matters: transcribe it once
    («Распознать текст рефа») — the clone then reads the words of the book, not a guess at them.
 3. **Listen to a block before voicing the book.** Open a block, press «Синтез» and check the engine,
-   voice, pauses and rate. «Подготовка текста» shows what the engine will actually read, including
-   the stress the app places and the pauses written in the text (`[pause 2s]`, `sil<[300]>`).
+   voice, pauses and rate. In the block properties, **How it will be read** shows the current text
+   preparation and what marks the engine does not read. It does not play the result or verify a pause.
+   See [Character pronunciation](#character-pronunciation) for dictionary rules and a one-word comparison.
 4. **Voice the whole project** with «Озвучить» / Voice. Every block gets a take; a take that fails
    or is out of date is shown on the block. If one project becomes too heavy to edit, make several
    projects up front, one per part, and voice each on its own.
@@ -168,6 +170,79 @@ After changing the narrator, voice the preceding block first. The next render us
 
 Approved blocks are locked. For an older Drama 3 take with an extra syllable before the line,
 render the affected block again. Updating the app leaves saved audio intact.
+
+### Character pronunciation
+
+**Choose the character's voice first.** In the project's **Cast** panel, choose the voice, engine
+and any settings the character needs. A block can override them. Without a block override, its
+engine and synthesis settings come from the character, then the project. A voice set under
+**Voices by language** for a block's other language takes priority over the character's voice;
+an explicit block voice takes priority over both. **One voice for the whole project** uses the
+project's voice, engine and synthesis settings without removing the cast or changing a block's
+language. For multilingual passages, set the block's language explicitly when needed.
+
+**Choose the smallest pronunciation change.** Use **Dictionary** in the project for a recurring
+name or term. Project rules are tried before studio-wide rules. A rule can be restricted by
+language, voice and engine, not by character name. Two characters sharing the same voice can
+therefore share a matching rule. For a single occurrence, keep the change in that block when
+possible rather than changing a term across the book. A match count shows where a pattern was
+found; use the block's preparation view to see whether the rule actually applied.
+
+In Russian, **Stress & ё** («Ударения и ё») can propose the spelling and word stress with RUAccent. Review
+ambiguous words yourself. In editable text the stress mark `+` goes before the stressed vowel
+(`з+амок` vs. `зам+ок`); only engines that support the mark use it. Fix `е` / `ё` first rather
+than trying to move stress away from `ё`. These are word-level choices, not instructions about
+sentence emphasis, pauses or whether a recording sounds natural. A voice reference's transcript
+describes the reference; it does not replace the block's text.
+
+**Check the input before listening.** In **Block properties → How it will be read** («Как прочтёт»)
+inspect the current prepared text, dictionary substitutions and marks the selected engine drops.
+This is a preparation view, not a reconstruction of the old take's request. If it is hidden, turn
+off **Simple mode** in **Settings → Language & sounds**. If the current build
+shows **Stress audition** («Проба ударения»), pick the exact occurrence and vowel in a saved Russian
+block, then choose **Show engine input**. The trial shows both current preparation without the
+trial mark and the exact text for the proposed request. Neither is proof of how the word sounds.
+
+**Compare one word without editing the book.** The [Windows stress-audition pilot](STRESS-AUDITION.md)
+is for one eligible saved line and its current take. Supertonic 3 uses its supported text stress
+mark. Drama 3 requires the admitted experimental Windows build and explicit, manually supplied
+phonemes in IPA (the International Phonetic Alphabet) for that word; it does not convert `+`
+automatically. The standard Drama 3 download is not a substitute. The trial keeps the saved take's
+voice and seed without replacing the original audio. Listen to both full sides, including the
+surrounding words. Choose **Use and approve trial take** only if you want that reading. This makes
+the trial audio active, but it does not change the book's text, the dictionary, or how ordinary
+future synthesis prepares that line. The original remains in history.
+For an engine-wide check independent of a book, use the separate
+[Drama 3 difficult-phrase comparison](#test-an-engine-on-hard-phrases).
+
+**Example.** In «Свежая белая мука рассыпалась по столу, и уборка превратилась в настоящую муку»,
+**How it will be read** may show the sentence without `+`. That does not tell you what any take
+will sound like. Open **Stress audition** below it. Select «муку» near the end (not the earlier
+«мука») and choose the first «у»: «му́ку». After checking the exact trial input, make a separate
+A/B comparison. Listen to «му́ку» and also to the earlier «мука́» in both takes before choosing.
+Matching text or a well-formed mark does not guarantee either stress. The trial does not invent
+IPA for the word or change the book's sentence.
+
+**Optional agent help in development builds.** This applies only if the installed build shows
+the permission control and advertises the matching tools. The agent uses
+`block_stress_agent_preview` to request, not run, one trial. Choose the same occurrence and vowel
+in the editor, open **Show engine input** and confirm the matching request yourself. Nothing needs
+to be copied from the editor. Until you confirm, the request cannot return trial text, audio or
+an assessment. Permission covers only that session, saved block, revision, take and selected
+occurrence, not general permission to render or edit.
+
+After that confirmation the agent can preview, render once with `block_stress_agent_render`, check
+`block_stress_agent_status` and request optional `block_stress_agent_jev` feedback. The agent does
+not receive audio files or private references. If the request expires or the source changes,
+start again with the current take. Do not ask the agent to confirm or choose for you. Only the
+author chooses and approves the take in the Studio window.
+
+The [optional local Jev model](#optional-jev-assisted-review) can help with a complete A/B pair
+up to 24 seconds per side. It may comment on the chosen word's stress, delivery and clarity and
+flag possible changes elsewhere;
+it does not verify every nearby word. Missing or uncertain feedback is not a failure or a vote.
+Recognition can help spot changed words, not confirm stress. Read the [audition steps and limits](STRESS-AUDITION.md)
+and [agent guide](mcp-skill.md) for the installed workflow.
 
 ### Checking and exporting a multilingual book
 
@@ -533,6 +608,9 @@ for you in a blind trial, or approve a candidate by setting fields. Continue
 from the proposal in your own Studio window. The [agent's capability and
 authority matrix](mcp-skill.md#acting-editor-boundary) describes the supported
 hand-offs and what to do when a build advertises nothing.
+
+For the separate one-word pronunciation trial, see
+[Character pronunciation](#character-pronunciation) and its limited, author-granted agent access.
 
 The studio serves an MCP server at `http://127.0.0.1:8797/mcp`; it lives while the studio runs. Any
 MCP client — Claude Code, Claude Desktop, Cursor, Codex, your own script — connects to it and gets

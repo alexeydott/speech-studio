@@ -37,7 +37,7 @@ En las compilaciones con el nuevo ajuste, activa **Ajustes → Idioma y sonidos 
 
 ## Para agentes de IA
 
-Mientras Speech Studio está abierto, sirve MCP en `http://127.0.0.1:8797/mcp`: un agente como Claude Code, Claude Desktop, Cursor o Codex hace todo lo que hace la ventana con el mismo código: pone voz a un texto en un archivo con una sola llamada, crea y edita proyectos bloque a bloque, asigna voces a personajes, diseña una voz a partir de una descripción, transcribe y comprueba grabaciones y exporta audiolibros con capítulos y subtítulos. En Ajustes, **Agente (MCP)** muestra si hay un agente conectado y qué pegar en el cliente. Lo único que un agente no puede hacer es encender el micrófono: Live, una grabación y la prueba del micrófono solo empiezan con tu propio clic o tecla.
+Mientras Speech Studio está abierto, ofrece MCP en `http://127.0.0.1:8797/mcp`. Claude Code, Claude Desktop, Cursor y Codex pueden usar las herramientas que expone la versión instalada: poner voz a un texto, editar proyectos, asignar voces, transcribir grabaciones y exportar audiolibros. **Ajustes → Agente (MCP)** muestra la conexión y los datos del cliente. El micrófono lo activas tú. Una prueba de pronunciación protegida puede requerir un permiso separado y solo se aprueba en el editor.
 
 1. [Compila este fork desde el código fuente](desktop/src-tauri/STAGING.md) y abre la aplicación.
 2. Conéctate a su servidor MCP:
@@ -232,6 +232,12 @@ El editor de interpretación sigue siendo opcional. Comparar la interpretación 
 
 [Versión para Windows](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.9) · [Canal de actualizaciones de Windows](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [Compilar desde el código fuente](desktop/src-tauri/STAGING.md)
 <!-- fork-release:end -->
+
+## Pronunciación de los personajes
+
+Elige la voz en **Reparto** y comprueba los ajustes propios del bloque. Usa el **Diccionario** para nombres y palabras repetidas, revisa **Acentos y ё** y abre **Cómo se leerá** para ver el texto preparado. Las reglas pueden limitarse por idioma, voz o motor, no por nombre del personaje. Consulta la [guía de pronunciación](docs/USER-GUIDE.md#character-pronunciation).
+
+**Solo en versiones de desarrollo:** la [prueba de acento](docs/STRESS-AUDITION.md) compara una toma guardada con otra para una aparición concreta de una palabra. Puedes ver la entrada exacta antes de sintetizar; no es la entrada histórica de la toma guardada. El [conjunto fijo de Drama 3](docs/USER-GUIDE.md#test-an-engine-on-hard-phrases) es una comprobación aparte y no convierte `+` a IPA automáticamente. Si Jev está disponible, ofrece pistas para la escucha. El agente necesita permiso para esa prueba y el autor escucha y elige en el editor.
 
 ## Herramientas experimentales de interpretación
 

@@ -37,7 +37,7 @@ In builds with the new setting, enable **Settings → Language & sounds → Expe
 
 ## For AI agents
 
-While Speech Studio is open it serves MCP at `http://127.0.0.1:8797/mcp`: an agent such as Claude Code, Claude Desktop, Cursor or Codex does everything the window does, through the same code — voices a text into a file in one call, makes and edits projects block by block, casts voices to characters, designs a voice from a description, transcribes and checks recordings, exports audiobooks with chapters and subtitles. Settings, **Agent (MCP)** shows whether an agent is connected and what to paste into the client. The one thing an agent cannot do is turn the microphone on: Live, a recording and the microphone test start only on your own click or key.
+While Speech Studio is open it serves MCP at `http://127.0.0.1:8797/mcp`. Clients such as Claude Code, Claude Desktop, Cursor and Codex can call the tools the installed build exposes: voice text, edit projects, cast characters, transcribe recordings or export audiobooks. **Settings → Agent (MCP)** shows the connection and client setup. Microphone capture must be started by you. A protected pronunciation trial may require a separate grant and is approved only in the editor.
 
 1. [Build this fork from source](desktop/src-tauri/STAGING.md) and start the app.
 2. Connect to its MCP server:
@@ -237,6 +237,12 @@ The acting editor remains optional. Recorded delivery and pause comparisons are 
 
 [Windows preview](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.9) · [Windows update feed](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [Build from source](desktop/src-tauri/STAGING.md)
 <!-- fork-release:end -->
+
+## Character pronunciation
+
+Choose the voice in **Cast**, then check the block's own settings. Use **Dictionary** for repeated words and names, review **Stress & ё**, and open **How it will be read** for the currently prepared text. Dictionary rules can target a language, voice or engine, not a character name. See [Character pronunciation in the user guide](docs/USER-GUIDE.md#character-pronunciation).
+
+**Development builds only:** [Stress audition](docs/STRESS-AUDITION.md) compares a saved take with a separate trial for one occurrence. Inspect the exact input before rendering; it is not the input of the old recording. The [Drama 3 fixed test set](docs/USER-GUIDE.md#test-an-engine-on-hard-phrases) is a separate check, not automatic IPA conversion. When available, Jev offers listening hints. An agent needs permission from the author for that trial; the author listens and decides in the editor.
 
 ## Experimental acting tools
 

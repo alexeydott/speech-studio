@@ -37,7 +37,7 @@
 
 ## 给 AI 智能体
 
-Speech Studio 打开时，会在 `http://127.0.0.1:8797/mcp` 提供 MCP：Claude Code、Claude Desktop、Cursor、Codex 等智能体可以用同一套代码完成窗口能做的一切——一次调用把文本配成文件、逐块创建和编辑项目、给角色分配声音、按描述设计声音、识别并核对录音、导出带章节和字幕的有声书。设置里的 **智能体 (MCP)** 显示是否已连接，以及要粘贴到客户端的内容。智能体唯一不能做的是打开麦克风：Live、录音和麦克风测试只会在你亲手点击或按键时开始。
+Speech Studio 打开时，会在 `http://127.0.0.1:8797/mcp` 提供 MCP。Claude Code、Claude Desktop、Cursor 和 Codex 可以调用已安装版本提供的工具，例如给文本配音、编辑项目、分配角色声音、转写录音和导出有声书。**设置 → 智能体 (MCP)** 会显示连接状态和客户端配置。麦克风由你亲自开启。受保护的发音试听可能需要单独授权，也只能在编辑器中批准。
 
 1. [从源代码构建此分支](desktop/src-tauri/STAGING.md)，然后启动应用。
 2. 连接它的 MCP 服务器：
@@ -232,6 +232,12 @@ Live——与 AI 智能体语音对话：你说了什么、它回答了什么，
 
 [Windows 预览版](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.9) · [Windows 更新源](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [从源代码构建](desktop/src-tauri/STAGING.md)
 <!-- fork-release:end -->
+
+## 角色发音
+
+先在 **角色表** 里选声音，再检查片段是否有单独设置。重复出现的人名和词语可用 **词典**，核对 **重音和 ё**，并打开 **将如何朗读** 查看准备后的文本。词典规则可以限定语言、声音或引擎，但不能限定角色名称。参见[角色发音指南](docs/USER-GUIDE.md#character-pronunciation)。
+
+**仅限开发版本：**[重音试听](docs/STRESS-AUDITION.md)把已保存的配音与某一次出现的词的试配音对比。合成前显示的确切输入不是旧配音的输入。[Drama 3 固定句测试](docs/USER-GUIDE.md#test-an-engine-on-hard-phrases)是另一项检查，不会自动将 `+` 转成 IPA。Jev 可用时提供试听提示。智能体只有经作者授权才能进行该次试听，作者仍在编辑器里听辨并选择。
 
 ## 实验性配音表演工具
 
