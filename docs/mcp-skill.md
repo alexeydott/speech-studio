@@ -181,6 +181,19 @@ as what the recognizer heard, not confirmed pronunciation errors. A person can o
 **Compare recognized text** in the desktop quality report without starting any new
 check. This view adds no MCP data or permission to edit or approve a take.
 
+### Russian pronunciation: from source to take
+
+Use this workflow with any voice. Keep the author's voice and engine choices; only markup support varies by engine. See the [Russian voiceover FAQ](RUSSIAN-VOICEOVER-FAQ.md) for common problems and fixes.
+
+1. Read the exact block and its effective engine, voice and language with `project_get`. Keep the author's spelling and punctuation. Restore an unambiguous missing **ё** when correcting the text (e.g. «Ёжик нёс … тёмный лес», «Мы ещё … ушёл», «уйдёт»); do not globally replace **е** with **ё**. For dates, times and phone numbers, preview Russian normalization first; keep digits in the source if it already reads correctly.
+2. For a pronunciation-only change, prefer a narrow project dictionary rule to rewriting the displayed text or changing the global dictionary. For a unique uppercase abbreviation, match the whole word and case; if it recurs, check every match before saving. Read all pages with `project_dictionary_get`, edit only the intended entry, and save with `project_dictionary_set` at the same revision. On a conflict, reread and reconcile.
+3. Call `text_prepare` with `pid`, `block`, `text` and `expected_revision`. Inspect `structuredContent.prepared.engine_text`, the dictionary steps and ignored marks. The collapsed block row shows the source; **How it will be read** («Как прочтёт») shows the engine input. Verify the actual engine input rather than assuming that `+`, an acute accent, or IPA survives adapter preparation. A mark reaching the model is not proof it was followed.
+4. Review the saved take separately from the preview: in `project_get`, the take's `spoken` records its input, while `qc.heard` is ASR output. WER can penalize written abbreviations versus expanded letter names, or Latin spellings, and cannot certify Russian stress or vowel length. An acoustic edge note is a separate check. Listen to the target word in the sentence; use Jev as a hint, not approval. Keep the old take, compare a separate candidate with one change at a time (same voice, engine and seed where supported), and leave selection or approval to the author. Do not waive QC or retry indefinitely because of spelling alone.
+
+**Example: «Он учился в МГУ, а она работает в ООН.»** In the Higgs test, the preview expanded `МГУ` to `эм гэ у` and initially expanded `ООН` to `о о эн`, which the listener also heard. A project-only rule `ООН → оон` removed `эн` from the input, but the two vowels could sound separated. The revised rule `ООН → оо́н` reached the engine unchanged. It did not guarantee the target in audio: the listener reported a short «он» in one take and a closer result in another, whose ASR spelled the ending `Own`. The target here is a smoothly joined, audible «оо» with stress on the second **о**, ending in **н** without a preceding **э**. If experimenting with vowel duration, edit a copy and touch only the identified vowel; do not turn one adjustment into a default or mislabel edited audio as engine output.
+
+**Drama 3 example, confirmed by a listener:** for «Хлопок рос на поле», `+` did not reach the engine; an acute accent did, but the take still stressed the last syllable. A manual IPA trial (`ˈxlopək`, first vowel, first occurrence only) helped. Use `block_stress_words` for the current exact word range and follow `studio_guide` topic `stress-audition` for the author-approved A/B trial. If an IPA note lost its anchor after a text edit, reselect the current whole word, including the accent. Do not assume the saved note applies to ordinary synthesis or generalize one successful trial.
+
 ### Acting editor boundary
 
 Start with `studio_status`. Inspect the live MCP tool listing

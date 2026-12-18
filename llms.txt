@@ -51,6 +51,11 @@ For an agent given this repository: install the Windows fork from its download p
 - To play existing audio only, use `editor_open`, `editor_select` and `ui_read_page`. Use `ui_click` to enable **Continuous** if needed and press Play. Verify progress with `editor_state`. Takes with quality errors play without clearing the errors. Gaps are skipped. For one block use `player_play` without `on`. Only use `on=true` when synthesis of missing blocks is wanted.
 - For **How to speak…**, read `studio_guide` with `{"topic":"tags"}` and fetch `project_get`. Edit the requested unapproved block's `direction` for supported voices and its `text` for expression, pause and rate tags. Preserve other blocks and takes. Send the whole project with `project_update`. On `project_changed` read it again and reconcile the edit. Render changed speech separately when requested.
 
+## Russian pronunciation
+
+- Read the [Russian voiceover FAQ](docs/RUSSIAN-VOICEOVER-FAQ.md) for advice that applies to any voice. Follow the [Russian pronunciation workflow](docs/mcp-skill.md#russian-pronunciation-from-source-to-take). Preserve source spelling and prior takes. Correct unambiguous **ё** explicitly; verify number normalization before editing the source. Use scoped, revision-checked project dictionary rules for pronunciation exceptions.
+- Check `text_prepare` → `prepared.engine_text` and ignored marks. The block row shows source text; **How it will be read** shows prepared input. Compare that with the saved take's `spoken`, ASR `qc.heard`, and the audible result. ASR and WER cannot establish Russian stress or vowel length (e.g. `ООН` may be transcribed as `ON` or `Own`). Listen and let the author choose; do not auto-approve or retry solely because of spelling.
+
 ## Director review
 
 - Read the [Director review workflow](docs/mcp-skill.md#director-review) for agent examples and the [HTTP contract](docs/PORT-CONTRACT.md#director-review) for request fields.
