@@ -6,7 +6,7 @@
       "ˈorɡan",
       "orˈɡan"
     ],
-    "observation": "Kopp: first-syllable stress in both conditions for three seeds. Marker U+02C8 reaches prefill; no automatic stress rule."
+    "observation": "Voice A: first-syllable stress in both conditions for three seeds. Marker U+02C8 reaches prefill; no automatic stress rule."
   },
   {
     "lexical": "орган",
@@ -15,7 +15,7 @@
       "orˈɡan",
       "ɐrˈɡan"
     ],
-    "observation": "Kopp: reduced first vowel coincided with second-syllable stress for three seeds. Not proven for other voices or words."
+    "observation": "Voice A: reduced first vowel coincided with second-syllable stress for three seeds. Not proven for other voices or words."
   },
   {
     "lexical": "замок",
@@ -24,6 +24,6 @@
       "ˈzamək",
       "zɐˈmok"
     ],
-    "observation": "Chonishvili: first-syllable stress in both conditions for all three tested seeds. A mixed-factor negative control, not isolated stress evidence."
+    "observation": "Voice B: first-syllable stress in both conditions for all three tested seeds. A mixed-factor negative control, not isolated stress evidence."
   }
 ]

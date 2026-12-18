@@ -157,7 +157,7 @@ impl Assets {
         if voice_revision != crate::speech::voice_tag(&paths.voices_dir, Some(voice)) {
             return Err(t!("speech-fragment-edited"));
         }
-        let mut handle = opened(&wav)?;
+        let mut handle = opened(&wav).map_err(|_| t!("drama-ipa-ref"))?;
         Ok(Self {
             dll,
             mode,
