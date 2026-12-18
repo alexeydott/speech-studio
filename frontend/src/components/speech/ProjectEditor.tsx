@@ -1683,6 +1683,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
       const at = locate(p, b.id);
       if (!at) return p;
       const src = p.chapters[at[0]].blocks[at[1]];
+      if (src.text !== b.text || src.review === "approved" || src.approved_take != null) return p;
       const head = src.text.slice(0, pos).trim();
       const tail = src.text.slice(pos).trim();
       if (!head || !tail) return p;
@@ -2278,7 +2279,8 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
                   <Play size={13} />{playing === menuTarget.id ? t("voices.stop") : t("voice.preview")}
                 </button>
               )}
-              {menuTarget && <button role="menuitem" className={menuItem + " disabled:opacity-40"} disabled={menuTarget.review === "approved" && !acting.value?.blocks.has(menuTarget.id)}
+              {menuTarget && <button role="menuitem" className={menuItem + " disabled:opacity-40"} disabled={menuTarget.review === "approved" && !acting.value?.blocks.has(menuTarget.id) &&
+                !(blockIpaScope(menuTarget) && project.ipa_annotations?.[menuTarget.id]?.annotations.length)}
                 title={menuTarget.review === "approved" ? t("review.approvedHint") : undefined}
                 onClick={() => { setMenu(null); openDelivery(menuTarget.id,menuReturn.current); }}>
                 <AudioLines size={13} />{t("speech.deliveryMenu")}

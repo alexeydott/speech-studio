@@ -32,6 +32,7 @@ import { ipaProseSelection, projectIpaMarks, type IpaMark, type IpaProjection, t
 import IpaReadingText from "./IpaReadingText";
 import IpaAnnotationsPanel, { type IpaEditorScope } from "./IpaAnnotationsPanel";
 import { blockInputText, focusBlockSource, putBlockCaret, registerSourceEditor, type BlockTextFocus } from "./blockRows";
+import { textareaSourceRange } from "../../lib/textareaSource";
 import Hint, { Tip } from "../Hint";
 
 /** A click that lands on one of these belongs to the control, not to the row's empty space: the row only moves its
@@ -335,7 +336,9 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
   const focusSource = useRef<BlockTextFocus|null>(null);
   const marks = useMemo(() => projectIpaMarks(block.text, ipaProjection), [block.text, ipaProjection]);
   const annotate = showIpa && !editSource && !!marks.length;
+  const hasIpa = !!ipaProjection?.annotations.length;
   const staleIpa = (ipaProjection?.annotations.length ?? 0) > marks.length;
+  const protectedBlock = block.review === "approved" || block.approved_take != null || !!acting?.protectedBlock;
   const admittedTrial = ipaTrial?.revision === stressAuditionScope?.revision && ipaTrial?.take === stressAuditionScope?.take ? ipaTrial : undefined;
   const openIpaTrial = (trial: IpaTrial) => {
     setIpaTrial(trial); setHowRead(true);
@@ -373,9 +376,15 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
   };
   const splitAt = () => {
     const el=text.current;
-    // The hidden editor can still hold an old caret. Do not split a marked row there.
-    const from=el?.hidden ? readingSelection()?.from : el?.selectionStart;
-    if (from !== undefined) a.split(from);
+    if (!el || protectedBlock) return;
+    let from: number | undefined;
+    try {
+      // A hidden input can hold an old caret. A real textarea has LF offsets even in a saved CRLF edition.
+      from=el.hidden ? readingSelection()?.from : textareaSourceRange(block.text,el.value,el.selectionStart,el.selectionEnd)[0];
+    } catch { return; } // A draft or stale DOM selection is not a split position in the saved text.
+    if (from === undefined || from === 0 || from >= block.text.length ||
+        new Intl.Segmenter(undefined,{granularity:"grapheme"}).segment(block.text).containing(from)?.index !== from) return;
+    a.split(from);
   };
   useLayoutEffect(() => {
     const el = text.current, pending = focusSource.current;
@@ -417,7 +426,7 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
       )}
       {a.delivery && <button type="button" {...(acting ? actingHelp.control("style") : {})}
         className="rounded-md border border-[var(--color-border)] px-2 py-1 text-xs hover:border-[var(--color-accent)] disabled:opacity-50"
-        disabled={block.review === "approved" && !acting} onClick={a.delivery}>
+        disabled={block.review === "approved" && !acting && !(ipaScope && hasIpa)} onClick={a.delivery}>
         {t("speech.deliveryMenu")}
       </button>}
       <div className="grid gap-2 @md:grid-cols-2 @2xl:grid-cols-4">
@@ -541,7 +550,7 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
         <summary ref={prepSummary} className="cursor-pointer text-[11px] text-[var(--color-muted)]">{t("speech.howRead")} <Hint text={t("hint.howRead")} /></summary>
         {howRead && <div className="mt-2 space-y-2">
           {ipaScope && a.delivery && <button type="button" className="rounded border border-[var(--color-border)] px-2 py-1 text-[11px] disabled:opacity-50"
-            disabled={block.review === "approved" || block.approved_take != null || !!acting?.protectedBlock} onClick={a.delivery}>{t("ipaLayer.openDelivery")}</button>}
+            disabled={protectedBlock && !hasIpa} onClick={a.delivery}>{t("ipaLayer.openDelivery")}</button>}
           {ipaScope && block.active != null && ipaProjection?.annotations.some(a=>a.state === "current" && a.trial_eligible) &&
             <IpaAnnotationsPanel auditionOnly pid={pid} bid={block.id} source={block.text} engine={engine} input={text} scope={ipaScope}
               activeTake={block.active} openTrial={openIpaTrial} />}
@@ -555,7 +564,7 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
         <div className="mt-2"><TagPalette engine={engine} input={text} onChange={a.setText} activateSource={activateTagSource} /></div>
       </details>}
       <div className="flex flex-wrap gap-1">
-        <button onMouseDown={e=>{ if(annotate) e.preventDefault(); }} onClick={splitAt} className={icon + " inline-flex items-center gap-1 text-[11px]"}><Scissors size={12} />{t("speech.split")}</button>
+        <button onMouseDown={e=>{ if(annotate) e.preventDefault(); }} onClick={splitAt} disabled={protectedBlock} className={icon + " inline-flex items-center gap-1 text-[11px]"}><Scissors size={12} />{t("speech.split")}</button>
         <button onClick={a.mergeNext} className={icon + " inline-flex items-center gap-1 text-[11px]"}><Combine size={12} />{t("speech.mergeNext")}</button>
         <button onClick={a.insertAfter} className={icon + " inline-flex items-center gap-1 text-[11px]"}><Plus size={12} />{t("speech.insertAfter")}</button>
         <Tip text={t("speech.stressAllHint")}><button onClick={a.stress} disabled={stressing} className={icon + " inline-flex items-center gap-1 text-[11px]"}>

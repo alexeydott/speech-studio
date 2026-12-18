@@ -259,10 +259,13 @@ but only you save notes and decide whether to use a take. See [Saved pronunciati
 Open **How to speak…** («Как произносить…» opens «Подача блока») from the row menu or block
 properties. The two IPA controls are directly beneath the large text field. For suggestions, select
 a passage or explicitly choose the whole block. The controls use the saved script only. If you
-change the text or add expression tags, click **Apply** and reopen the dialog before annotating
-the new text. Saving a note does not apply other delivery edits, change a take, or start synthesis.
+change the text or add expression tags, the pronunciation tools pause. Revert to the saved text
+to resume the IPA draft, or discard that draft, click **Apply** and reopen the dialog to annotate
+the new text. Protected blocks still show all their saved notes without editing them.
+Saving a note does not apply other delivery edits, change a take, or start synthesis.
 For a saved note and an eligible take, **Open stress audition** takes you to the separate comparison
-in **Block properties → How it will be read**. It does not synthesize or select a new take.
+in **Block properties → How it will be read** once you have saved or discarded any open drafts.
+It does not synthesize or select a new take.
 
 ### Checking and exporting a multilingual book
 

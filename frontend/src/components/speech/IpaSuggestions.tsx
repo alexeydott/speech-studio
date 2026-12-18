@@ -70,10 +70,11 @@ export default function IpaSuggestions({pid,revision,limits,targets,isCurrent,co
   const [error,setError] = useState<(typeof faults)[keyof typeof faults]>();
   const request = useRef<AbortController|null>(null);
   const writing = useRef(false);
-  useEffect(() => () => request.current?.abort(), []);
   const unchanged = result?.pid === pid && result.revision === revision && result.targets.length === targets.length && result.targets.every((a,i) =>
     a.bid === targets[i].bid && a.source === targets[i].source && sameAnchor(a.selection,targets[i].selection));
   const current = isCurrent();
+  // A temporarily changed Delivery source must not receive a late review. Keep completed local reviews in memory.
+  useEffect(() => current ? () => request.current?.abort() : undefined, [current]);
   const target = unchanged && current ? (targets.find(a=>a.bid === active) ?? targets[0]) : undefined;
   const proposal = target && result?.suggestions[target.bid];
 

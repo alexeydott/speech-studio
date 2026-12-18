@@ -143,3 +143,78 @@ it("stores a note from Delivery with one explicit save and installs live ruby in
     expect(row().querySelector("ruby")).not.toBeNull();
   } finally {await act_(()=>root.unmount());host.remove();}
 });
+
+it("opens the protected block's saved IPA notes through the book without acquiring edit or audition controls",async()=>{
+  vi.spyOn(Element.prototype,"getBoundingClientRect").mockReturnValue(new DOMRect(0,0,100,20));
+  const stale:IpaAnnotation={...note,id:"old",state:"needs_reanchor",trial_eligible:false,vowel:null,ipa:"ˈmuku"};
+  const persisted=speechProject({settings:speechSettings({lang:"ru",engine:"drama3"}),
+    chapters:[chapter("ch",[block(bid,{text,review:"approved",approved_take:2,active:2,takes:[take(2)]})])],
+    ipa_annotations:{[bid]:{source:text,annotations:[stale]}},
+  });
+  const reply=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json","x-project-rev":"53"}});
+  const fetch=vi.fn(async (url:string,init?:RequestInit)=>{
+    const path=new URL(url,"http://speech.test").pathname.replace(/^\/api(?=\/)/u,"");
+    if(init?.method && init.method !== "GET") return reply({code:"unexpected_fixture_write"},409);
+    if(path===apiPath) return reply(persisted);
+    if(path===annotationPath) return reply({revision:53,source:text,annotations:[stale],capability:{status:"unsupported",manual_annotation:true}});
+    if(path.startsWith("/jobs")) return reply({jobs:[],project_job:null});
+    return reply({code:"unexpected_fixture_route"},404);
+  });
+  vi.stubGlobal("fetch",fetch);
+  const host=document.body.appendChild(document.createElement("div")), root=createRoot(host);
+  try{
+    await act_(()=>root.render(h(ProjectEditor,{pid,onBack:vi.fn()})));
+    const row=host.querySelector<HTMLElement>(`#block-${bid}`)!;
+    await act_(()=>named(row,"speech.blockPanel").click());
+    const entry=button(host,"speech.deliveryMenu");
+    expect(entry.disabled).toBe(false);
+    await act_(()=>entry.click());
+    const modal=host.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]')!;
+    expect(modal.querySelector<HTMLTextAreaElement>("#delivery-words")?.readOnly).toBe(true);
+    expect(modal.querySelector('[data-mcp-private] ul')?.textContent).toContain(stale.ipa);
+    for (const key of ["ipaLayer.insert","ipaSuggest.title","ipaLayer.reanchor","ipaLayer.remove","ipaLayer.trial"])
+      expect(button(modal,key)).toBeUndefined();
+    expect(readPage()).not.toContain(stale.ipa);
+    await act_(()=>named(modal,"a11y.close").click());
+    await act_(()=>row.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,button:2,clientX:40,clientY:40})));
+    const menu=[...host.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')].find(b=>b.textContent===i18n.t("speech.deliveryMenu"))!;
+    expect(menu.disabled).toBe(false);
+    await act_(()=>menu.click());
+    expect(host.querySelector('[role="dialog"][aria-modal="true"] [data-mcp-private] ul')?.textContent).toContain(stale.ipa);
+    expect(fetch.mock.calls.some(([,req])=>!!req?.method && req.method!=="GET")).toBe(false);
+  }finally{await act_(()=>root.unmount());host.remove();}
+});
+
+it("uses a literal book boundary when the actual Pen textarea reports a CRLF-normalized split caret",async()=>{
+  const src="🐻 Они купили муку.\r\nПотом вернули муку, и ушли.";
+  const point=src.lastIndexOf(",")+1;
+  const start=[...src.slice(0,src.lastIndexOf("муку"))].length;
+  const mark:IpaAnnotation={...note,start,end:start+4};
+  const persisted=speechProject({settings:speechSettings({lang:"ru",engine:"drama3"}),chapters:[chapter("ch",[block(bid,{text:src})])],
+    ipa_annotations:{[bid]:{source:src,annotations:[mark]}},
+  });
+  const reply=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json","x-project-rev":"72"}});
+  vi.stubGlobal("fetch",vi.fn(async(url:string)=>{
+    const path=new URL(url,"http://speech.test").pathname.replace(/^\/api(?=\/)/u,"");
+    if(path===apiPath) return reply(persisted);
+    if(path.startsWith("/jobs")) return reply({jobs:[],project_job:null});
+    return reply({code:"unexpected_fixture_route"},404);
+  }));
+  const native=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.get!;
+  vi.spyOn(HTMLTextAreaElement.prototype,"value","get").mockImplementation(function(this:HTMLTextAreaElement){return blockInputText(native.call(this));});
+  const host=document.body.appendChild(document.createElement("div")), root=createRoot(host);
+  try{
+    await act_(()=>root.render(h(ProjectEditor,{pid,onBack:vi.fn()})));
+    const row=host.querySelector<HTMLElement>(`#block-${bid}`)!;
+    await act_(()=>named(row,"speech.blockPanel").click());
+    await act_(()=>named(row,"ipaLayer.editSource").click());
+    const area=row.querySelector<HTMLTextAreaElement>("textarea[data-block-source]")!;
+    expect(area.hidden).toBe(false);
+    expect(area.value).toBe(blockInputText(src));
+    await act_(()=>area.setSelectionRange(point-1,point-1));
+    await act_(()=>button(host,"speech.split").click());
+    expect([...host.querySelectorAll<HTMLTextAreaElement>("textarea[data-block-source]")].map(f=>f.value)).toEqual([
+      blockInputText(src.slice(0,point)), "и ушли.",
+    ]);
+  }finally{await act_(()=>root.unmount());host.remove();}
+});

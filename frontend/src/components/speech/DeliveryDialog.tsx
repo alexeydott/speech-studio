@@ -1,6 +1,6 @@
 import type { VoiceEntry } from "../../lib/api";
 import { reviewedReferenceCard } from "../../lib/performance/referenceReview";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { AudioLines, X } from "lucide-react";
 import { named } from "../../lib/a11y";
@@ -46,6 +46,12 @@ export default function DeliveryDialog({ initialActingPane, actingLeaseNotice, p
     activeDraft.id === measuredDraft.style.id && activeDraft.rev === measuredDraft.style.rev ? measuredDraft.style : undefined;
   const input = useRef<HTMLTextAreaElement>(null);
   const handoffReady = useRef(false);
+  const ipaDraftOpen = useRef(false);
+  const [ipaDraft, setIpaDraft] = useState(false);
+  const noteDraft = useCallback((open:boolean)=>{
+    ipaDraftOpen.current = open;
+    setIpaDraft(open);
+  },[]);
   const dialog = useRef<HTMLFormElement>(null);
   const close = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
@@ -53,10 +59,13 @@ export default function DeliveryDialog({ initialActingPane, actingLeaseNotice, p
     input.current?.setSelectionRange(0,0);
     const first=input.current?.matches(":disabled") ? close.current : input.current;
     first?.focus({preventScroll:true});
-    return ()=>{
+    return ()=>queueMicrotask(()=>{
+      // Wait for the dialog (and any last focused input) to leave the DOM. A handoff may already have
+      // focused a new panel in the same commit; do not take that focus back.
       const active=document.activeElement;
-      if (opener instanceof HTMLElement && opener.isConnected && (active === document.body || form?.contains(active))) opener.focus({preventScroll:true});
-    };
+      if (!form?.isConnected && opener instanceof HTMLElement && opener.isConnected &&
+          (!active?.isConnected || active === document.body)) opener.focus({preventScroll:true});
+    });
   }, [returnFocus]);
   const caps = useEngines()?.find((e) => e.id === start.engine);
   const presetOnly = caps?.direction_presets_only && start.voice !== null && !caps.presets.some((p) => p.id === start.voice);
@@ -74,19 +83,20 @@ export default function DeliveryDialog({ initialActingPane, actingLeaseNotice, p
   if (fx !== (start.block?.fx ?? "")) patch.fx = fx;
   const protectedBlock = !!scope?.protectedBlock || block?.review === "approved" || block?.approved_take != null;
   const dirty = Object.keys(patch).length > 0;
-  const canApply = !protectedBlock && !changed && text.trim().length > 0 && dirty;
+  const canApply = !protectedBlock && !changed && text.trim().length > 0 && dirty && !ipaDraft;
   useLayoutEffect(()=>{handoffReady.current=!dirty && !protectedBlock && !changed;});
   const updateText=(value:string)=>{if(value!==text) handoffReady.current=false;setText(value);};
   const updateDirection=(value:string)=>{if(value!==direction) handoffReady.current=false;setDirection(value);};
   const updateFx=(value:string)=>{if(value!==fx) handoffReady.current=false;setFx(value);};
-  // All requests are for the acknowledged project, not this dialog's draft. Checking the DOM value again also covers
-  // an input event that has changed the field but has not yet caused the panel to unmount.
-  const ipaFault = protectedBlock ? "ipaLayer.deliveryReadOnly" : changed ? "ipaLayer.stale" : textDirty ? "ipaLayer.deliveryDraft" : undefined;
+  // Temporarily editing this field suspends the IPA tools without dropping their local work. The DOM check also
+  // closes the window before React has processed an input event. Only the exact acknowledged source can be used.
+  const ipaSuspended = changed || textDirty;
+  const ipaFault = changed ? "ipaLayer.stale" : textDirty ? "ipaLayer.deliveryDraft" : protectedBlock ? "ipaLayer.deliveryReadOnly" : undefined;
   useEscapeLayer(onClose);
   return (
     <div className="fixed inset-0 z-[80] grid place-items-center glass-scrim anim-fade">
       <form ref={dialog} role="dialog" aria-modal="true" aria-labelledby="delivery-heading" className="glass-panel anim-pop flex flex-col w-[min(94vw,680px)] max-h-[92vh] rounded-xl shadow-xl"
-        onSubmit={(e) => { e.preventDefault(); if (canApply) onApply(patch); }}>
+        onSubmit={(e) => { e.preventDefault(); if (canApply && !ipaDraftOpen.current) onApply(patch); }}>
         <div className="flex items-center gap-2 px-5 py-3 border-b border-[var(--color-border)]">
           <AudioLines size={18} className="text-[var(--color-accent)]" />
           <h2 id="delivery-heading" className="font-semibold">{t("speech.deliveryTitle", { n: index })}</h2>
@@ -103,21 +113,22 @@ export default function DeliveryDialog({ initialActingPane, actingLeaseNotice, p
           </fieldset>
           {ipaScope && block && <section className="rounded-md border border-[var(--color-border)] p-2 space-y-1" aria-label={t("ipaLayer.title")}>
             <h3 className="font-medium">{t("ipaLayer.title")}</h3>
-            {ipaFault ? <p role="status" className="text-[var(--color-warn)]">{t(ipaFault,{apply:t("speech.deliveryApply")})}</p> :
-              <div onKeyDown={e=>{
-                // An IPA field is not a submit control for the outer delivery draft.
-                if (e.key === "Enter" && !e.nativeEvent.isComposing && e.target instanceof HTMLInputElement && e.target.type === "text") e.preventDefault();
-              }}>
-                <IpaAnnotationsPanel pid={pid} bid={block.id} source={block.text} engine={engine} input={input} activeTake={block.active}
-                  trialBlocked={dirty} openTrial={onIpaTrial ? trial=>{
-                    // A new draft while the preview was loading must not be discarded by the handoff.
-                    if (handoffReady.current && ipaScope.isCurrent()) onIpaTrial(trial);
-                  } : undefined}
-                  scope={{...ipaScope,isCurrent:()=>{
-                    const value=input.current?.value;
-                    return ipaScope.isCurrent() && (value === undefined || blockInputText(value) === blockInputText(block.text));
-                  }}} />
-              </div>}
+            {ipaFault && <p role="status" className="text-[var(--color-warn)]">{t(ipaFault,{apply:t("speech.deliveryApply")})}</p>}
+            <div onKeyDown={e=>{
+              // An IPA field is not a submit control for the outer delivery draft.
+              if (e.key === "Enter" && !e.nativeEvent.isComposing && e.target instanceof HTMLInputElement && e.target.type === "text") e.preventDefault();
+            }}>
+              <IpaAnnotationsPanel pid={pid} bid={block.id} source={block.text} engine={engine} input={input} activeTake={block.active}
+                suspended={ipaSuspended} readOnly={protectedBlock} onDraftChange={noteDraft}
+                trialBlocked={dirty} openTrial={!protectedBlock && onIpaTrial ? trial=>{
+                  // A new delivery or IPA draft while this preparation was loading must not be discarded.
+                  if (dialog.current?.isConnected && handoffReady.current && !ipaDraftOpen.current && ipaScope.isCurrent()) onIpaTrial(trial);
+                } : undefined}
+                scope={{...ipaScope,isCurrent:()=>{
+                  const value=input.current?.value;
+                  return ipaScope.isCurrent() && (value === undefined || blockInputText(value) === blockInputText(block.text));
+                }}} />
+            </div>
           </section>}
           <fieldset className="space-y-4" disabled={protectedBlock}>
           <div className="space-y-2">

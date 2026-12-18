@@ -143,11 +143,19 @@ it("stops using the old saved anchor as soon as the text or expression tags chan
     expect(m.onApply).not.toHaveBeenCalled();
     await type(m.text(),dom);
     expect(button(m.box,"ipaLayer.insert")?.disabled).toBe(false);
+    expect(m.box.querySelector<HTMLInputElement>('[data-mcp-private] input[type="text"]')?.value).toBe(note.ipa);
     const tag=m.box.querySelector<HTMLButtonElement>('button[title="[pause 500ms]"]')!;
     await act_(()=>tag.click());
     expect(m.text().value).toContain("[pause 500ms]");
     expect(button(m.box,"ipaLayer.insert")).toBeUndefined();
+    const apply=m.box.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    expect(apply.disabled).toBe(true);
     expect(m.onApply).not.toHaveBeenCalled();
+    await m.click("ipaLayer.discardDrafts");
+    expect(apply.disabled).toBe(false);
+    await act_(()=>apply.click());
+    expect(m.onApply).toHaveBeenCalledExactlyOnceWith({text:m.text().value});
+    expect(m.change).not.toHaveBeenCalled();
   } finally {await m.close();}
 });
 
@@ -162,16 +170,89 @@ it("does not prepare against a newer saved line in the same window",async()=>{
   } finally {await m.close();}
 });
 
-it("shows only passive IPA guidance on a protected block",async()=>{
-  const locked=await mount(block("b8",{text:script,review:"approved"}));
+it("keeps current and detached saved notes private and read-only in Delivery on a protected block",async()=>{
+  const detached:IpaAnnotation={...note,id:"detached",state:"needs_reanchor",trial_eligible:false,vowel:null,ipa:"ˈmuku"};
+  const locked=await mount(block("b8",{text:script,review:"approved",approved_take:2,active:2,takes:[take(2)]}),
+    {...preTake,annotations:[note,detached],capability:{status:"experimental_trial",manual_annotation:true}},vi.fn());
   try{
     expect(locked.text().readOnly).toBe(true);
     expect(locked.text().closest("fieldset")?.disabled).toBe(true);
     expect(locked.box.textContent).toContain(i18n.t("ipaLayer.deliveryReadOnly"));
     expect(button(locked.box,"ipaLayer.insert")).toBeUndefined();
-    expect(locked.get).not.toHaveBeenCalled();
+    expect(button(locked.box,"ipaLayer.edit")).toBeUndefined();
+    expect(button(locked.box,"ipaLayer.reanchor")).toBeUndefined();
+    expect(button(locked.box,"ipaLayer.remove")).toBeUndefined();
+    expect(button(locked.box,"ipaLayer.trial")).toBeUndefined();
+    expect(locked.get).toHaveBeenCalledOnce();
+    const saved=locked.box.querySelector<HTMLElement>('[data-mcp-private] ul')!;
+    expect(saved.textContent).toContain(note.ipa);
+    expect(saved.textContent).toContain(detached.ipa);
+    expect(saved.textContent).toContain(i18n.t("ipaLayer.readOnlyStale"));
+    expect(readPage()).not.toContain(detached.ipa);
+    expect(locked.change).not.toHaveBeenCalled();
+    expect(locked.tryAudio).not.toHaveBeenCalled();
     expect(locked.onApply).not.toHaveBeenCalled();
   } finally {await locked.close();}
+});
+
+it("requires either saving or explicitly discarding local IPA work before handing off an existing note",async()=>{
+  vi.spyOn(person,"byPerson").mockReturnValue(true);
+  const transcript="mʊˈku";
+  const snap:IpaSnapshot={...preTake,annotations:[note],capability:{status:"experimental_trial",manual_annotation:true}};
+  const plan:IpaTrial={token:"synthetic-preparation",revision:9,take:2,mode:"drama_ipa",seed:17,voice:"Voice",
+    current_preparation:script,wire:"synthetic wire",original_audio_origin:"saved_take",
+    selection:{start:note.start,end:note.end,vowel:0,ipa:note.ipa}};
+  const handoff=vi.fn();
+  const m=await mount(block("b8",{text:script,active:2,takes:[take(2)]}),snap,handoff);
+  m.tryAudio.mockResolvedValue(plan);
+  try{
+    await m.click("ipaLayer.edit");
+    const field=m.box.querySelector<HTMLInputElement>('[data-mcp-private] input[type="text"]')!;
+    await type(field,transcript);
+    expect(button(m.box,"ipaLayer.trial")?.disabled).toBe(true);
+    await m.click("ipaLayer.trial");
+    expect(handoff).not.toHaveBeenCalled();
+    expect(field.value).toBe(transcript);
+    expect(m.tryAudio).not.toHaveBeenCalled();
+    expect(m.change).not.toHaveBeenCalled();
+    expect(m.onApply).not.toHaveBeenCalled();
+    await m.click("ipaLayer.discardDrafts");
+    await m.click("ipaLayer.trial");
+    expect(handoff).toHaveBeenCalledExactlyOnceWith(plan);
+  }finally{await m.close();}
+});
+
+it("keeps separately reviewed suggestions on an exact text revert, without sending them through handoff",async()=>{
+  vi.spyOn(person,"byPerson").mockReturnValue(true);
+  const first="Муку", start=[...script.slice(0,script.indexOf(first))].length;
+  const snap:IpaSnapshot={...preTake,annotations:[note],capability:{status:"experimental_trial",manual_annotation:true}};
+  const propose=vi.spyOn(ipaApi,"suggest").mockImplementation(async(_pid,_bid,revision,selection)=>({
+    revision,start:selection.start,end:selection.end,status:"linguistic_only",language:"ru",notation:"ipa",provider:"test",
+    pieces:[{start,end:start+4,source:first,status:"candidate",ipa:"ˈmuku"}],
+  }));
+  const handoff=vi.fn();
+  const m=await mount(block("b8",{text:script,active:2,takes:[take(2)]}),snap,handoff);
+  const review=()=>m.box.querySelector<HTMLOListElement>('ol[aria-label="'+i18n.t("ipaSuggest.review")+'"]')!;
+  try{
+    await m.click("ipaSuggest.title");
+    await m.click("ipaSuggest.generate");
+    const phonemes=review().querySelector<HTMLInputElement>('input[type="text"]')!;
+    await type(phonemes,"mʊˈku");
+    await act_(()=>review().querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    await type(m.text(),dom+" Пересмотр.");
+    expect(review()).toBeNull();
+    expect(button(m.box,"ipaSuggest.generate")?.disabled).toBe(true);
+    expect(propose).toHaveBeenCalledOnce();
+    expect(m.change).not.toHaveBeenCalled();
+    await type(m.text(),dom);
+    expect(review().querySelector<HTMLInputElement>('input[type="text"]')?.value).toBe("mʊˈku");
+    expect(review().querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(true);
+    expect(button(m.box,"ipaLayer.trial")?.disabled).toBe(true);
+    await m.click("ipaLayer.trial");
+    expect(m.tryAudio).not.toHaveBeenCalled();
+    expect(handoff).not.toHaveBeenCalled();
+    expect(m.onApply).not.toHaveBeenCalled();
+  }finally{await m.close();}
 });
 
 it("keeps a freshly drafted direction on a late IPA handoff reply, then opens only the prepared trial from a clean modal",async()=>{
