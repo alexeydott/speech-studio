@@ -1643,7 +1643,7 @@
     "savedPreviewHint": "Prévia do bloco salvo com as regras atuais de pronúncia. Não é uma tomada nem uma garantia da próxima síntese.",
     "savedSource": "Texto salvo",
     "fixedProject": "Este teste de pronúncia usa um texto fixo. Escolha a voz para o teste. Para editar o texto, trocar de motor ou dirigir a interpretação, use um projeto comum.",
-    "unverifiedAudio": "É possível ouvir este áudio salvo, mas não há confirmação de que ele foi gerado com as configurações do teste.",
+    "unverifiedAudio": "Não há um registro local que confirme que esta tomada foi gerada com as configurações do teste.",
     "create": "Criar projeto de teste",
     "help": "Em Speech → Mais, escolha o conjunto experimental de pronúncia russa para o Drama 3. Compare projetos separados com a mesma voz e semente. A prévia mostra o texto de entrada, não o som. Seus livros e tomadas não são alterados."
   },

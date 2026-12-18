@@ -28,7 +28,7 @@ const notice = (event: string, detail: unknown) =>
   window.dispatchEvent(new CustomEvent(event, { detail }));
 const readings = (box: HTMLElement) => [...box.querySelectorAll("dd")].map(el => el.textContent);
 
-it("explains fixed text and shows playable but unverified audio only when the server says so", async () => {
+it("explains fixed text and shows the unverified audio note only when the server says so", async () => {
   const box = document.createElement("div");
   const root = createRoot(box);
   const render = (props: [Parameters<typeof DramaIpaProjectNote>[0], Parameters<typeof DramaIpaBlockNote>[0]]) =>

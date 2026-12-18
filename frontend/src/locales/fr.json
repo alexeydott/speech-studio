@@ -1643,7 +1643,7 @@
     "savedPreviewHint": "Aperçu du bloc enregistré avec les règles de prononciation actuelles. Ce n’est ni une prise ni une garantie du prochain rendu.",
     "savedSource": "Texte enregistré",
     "fixedProject": "Ce test de prononciation utilise un texte fixe. Choisissez la voix du test. Pour modifier le texte, changer de moteur ou diriger l’interprétation, utilisez un projet ordinaire.",
-    "unverifiedAudio": "Vous pouvez écouter cet audio enregistré, mais rien ne confirme qu’il a été généré avec les réglages du test.",
+    "unverifiedAudio": "Aucun relevé local ne confirme que cette prise a été générée avec les réglages du test.",
     "create": "Créer un projet de test",
     "help": "Dans Speech → Plus, choisissez le jeu expérimental de prononciation russe pour Drama 3. Comparez des projets distincts avec la même voix et la même graine. L’aperçu montre l’entrée, pas le son. Vos livres et vos prises restent intacts."
   },

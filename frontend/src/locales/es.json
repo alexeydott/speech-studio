@@ -1643,7 +1643,7 @@
     "savedPreviewHint": "Vista previa del bloque guardado con las reglas actuales de pronunciación. No es una toma ni garantiza la próxima síntesis.",
     "savedSource": "Texto guardado",
     "fixedProject": "Esta prueba de pronunciación utiliza un texto fijo. Elige la voz para la prueba; para editar el texto, cambiar de motor o dirigir la interpretación, usa un proyecto normal.",
-    "unverifiedAudio": "Puedes escuchar este audio guardado, pero no está confirmado que se haya generado con los ajustes de la prueba.",
+    "unverifiedAudio": "No hay un registro local que confirme que esta toma se generó con los ajustes de la prueba.",
     "create": "Crear proyecto de prueba",
     "help": "En Speech → Más, elige el conjunto experimental de pronunciación rusa para Drama 3. Compara proyectos separados con la misma voz y semilla; la vista previa muestra la entrada, no el sonido. No se modifican tus libros ni tomas."
   },
