@@ -114,7 +114,7 @@ pub(super) fn job_error(error: Error) -> String {
 
 /// The separate editor routes may explain local I/O errors. MCP never gets those
 /// details, whether or not this particular request has been approved.
-fn private_error(error: Error) -> Error {
+pub(super) fn private_error(error: Error) -> Error {
     match error.1 {
         "stress_audition_changed" => Error::stale(),
         "stress_audition_scope" => Error::scope(),

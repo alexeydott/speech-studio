@@ -59,7 +59,7 @@ export default function StressAudition({ pid, bid, text, scope, engine }: Props 
   const [epoch, setEpoch] = useState(0);
   const [latest, setLatest] = useState<number>();
   const [selected, setSelected] = useState(false);
-  const [verification, setVerification] = useState<{key: string; options?: Options; error?: string}>();
+  const [verification, setVerification] = useState<{key: string; options?: Options}>();
   const hint = useId();
   const { revision, take, activity } = scope;
   const { busy } = useSyncExternalStore(activity.subscribe, activity.read, activity.read);
@@ -87,14 +87,16 @@ export default function StressAudition({ pid, bid, text, scope, engine }: Props 
       if (options.revision === revision && options.take === take && options.source === text && options.mode === "drama_ipa") {
         setVerification({key,options});
       } else setVerification({key});
-    }, e => {if (!request.signal.aborted) setVerification({key,error:errorText(e)});});
+    // This status is outside the private comparison. Never display raw paths or
+    // voice/dictionary errors in an automatically visible readiness hint.
+    }, () => {if (!request.signal.aborted) setVerification({key});});
     return () => request.abort();
   }, [drama, current, key, pid, bid, text, revision, take]);
   const checked = current && verification?.key === key ? verification : undefined;
   const prepared = checked?.options;
   if (drama && !selected && (!prepared || !prepared.words.length)) {
     const message = !current ? t("stressAudition.needsTake") : !checked ? t("stressAudition.dramaChecking")
-      : checked.error ?? (prepared ? t("stressAudition.noWords") : t("stressAudition.dramaUnavailable"));
+      : prepared ? t("stressAudition.noWords") : t("stressAudition.dramaUnavailable");
     return <p role="status" className="text-[11px] text-[var(--color-muted)]">{message}</p>;
   }
   return <div className="border-t border-[var(--color-border)] pt-2 space-y-2">
@@ -410,7 +412,7 @@ function AuditionForm({pid, bid, text, snapshot, scope, onSelected, initial}: Pr
       <p className="text-[var(--color-muted)]">{t(agentAccess === "confirmed" ? "stressAudition.agentApproved" : "stressAudition.agentUnconfirmed")}</p>
       <button type="button" {...PERSON_ONLY} className={button} disabled={!!busy}
         onClick={e => { if (byPerson(e)) void forgetAgent().then(() => {
-          setError(""); setNotice(t("stressAudition.agentRevoked"));
+          setAgentRequests([]); setError(""); setNotice(t("stressAudition.agentRevoked"));
         }).catch(() => setError(t("stressAudition.agentRevokeFailed"))); }}>
         {t("stressAudition.agentRevoke")}
       </button>

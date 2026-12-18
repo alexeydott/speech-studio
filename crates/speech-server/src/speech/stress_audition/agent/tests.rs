@@ -426,6 +426,30 @@ async fn one_author_grant_controls_the_exact_pair_over_streamable_http_mcp() {
     assert_eq!(refused["result"]["isError"], true);
     assert!(!refused.to_string().contains("project.json"));
     assert!(refused.to_string().contains(&failed));
+    let words: Value = call(
+        "block_stress_words",
+        json!({"pid":f.scope.pid,"bid":f.scope.bid}),
+    )
+    .await
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(words["result"]["isError"], true);
+    assert!(!words.to_string().contains("project.json"));
+    assert!(words.to_string().contains(&failed));
+    // The ordinary words tool is intentionally visible in the Assistant stream,
+    // but it must never publish an internal error from the project or voice library.
+    assert!(!steps
+        .try_recv()
+        .unwrap()
+        .to_string()
+        .contains("project.json"));
+    assert!(!steps
+        .try_recv()
+        .unwrap()
+        .to_string()
+        .contains("project.json"));
     // The author still gets the normal editor-side diagnostic for their own preview.
     let editor: Value = rest("agent/pending", json!({"token":gui}))
         .await

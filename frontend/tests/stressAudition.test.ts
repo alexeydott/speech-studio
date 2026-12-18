@@ -149,11 +149,13 @@ it("Drama hints lead to an available audition and show the selected stress in wr
   expect(endpoints()).toEqual(["words"]);
   expect(m.host.querySelector("input")?.closest("[data-mcp-private]")).not.toBeNull();
 
-  wire.post.mockRejectedValueOnce(new Error("Verified local expansion not installed"));
+  wire.post.mockRejectedValueOnce(new Error("C:/synthetic/private/voice-card.json could not open"));
   await act_(() => window.dispatchEvent(new CustomEvent(VOICES_CHANGED)));
   expect(m.button("title")).toBeUndefined();
   expect(m.host.textContent).not.toContain("stressAudition.dramaNext");
-  expect(m.host.textContent).toContain("Verified local expansion not installed");
+  expect(m.host.textContent).toContain("stressAudition.dramaUnavailable");
+  expect(m.host.textContent).not.toContain("voice-card.json");
+  expect(m.host.querySelector("[data-mcp-private]")).toBeNull();
 });
 
 it("a failed decoder never enables adoption and voice or settings changes reset an audition", async () => {
@@ -283,6 +285,7 @@ it("retains the exact revocation control when the approval response and its firs
   expect(wire.post.mock.calls.at(-1)?.slice(1)).toEqual([grant,undefined,true]);
   expect(revocations).toBe(2);
   expect(m.button("agentRevoke")).toBeUndefined();
+  expect(m.button("agentAllow")).toBeUndefined();
   expect(m.host.textContent).toContain("stressAudition.agentRevoked");
   expect(m.button("render")?.disabled).toBe(false);
 });

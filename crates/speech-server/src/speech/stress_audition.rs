@@ -825,7 +825,7 @@ pub(crate) async fn list_route(
         Scope::from_http(&st, &headers, None, path)?
     };
     let p = super::api::paths(&st);
-    blocking(move || {
+    let response = blocking(move || {
         let (project, revision) = storage::load_with_revision(&p.workspace, &scope.pid).map_err(Error::detail)?;
         let req = match (query.revision, query.take) {
             (Some(rev), Some(take)) if rev == revision => Snapshot { revision, take },
@@ -847,7 +847,9 @@ pub(crate) async fn list_route(
         }
         let words: Vec<_> = words::words(&block.text).ok_or_else(Error::scope)?.into_iter().filter(words::Word::eligible).collect();
         Ok(json!({"mode":id.method,"source":block.text,"words":words,"take":take.n,"revision":req.revision}))
-    }).await
+    }).await;
+    // The ordinary MCP discovery call does not need local project/voice I/O errors.
+    if agent_read {response.map_err(agent::private_error)} else {response}
 }
 
 pub(crate) async fn preview_route(
