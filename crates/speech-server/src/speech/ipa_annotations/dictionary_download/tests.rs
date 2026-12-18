@@ -538,13 +538,16 @@ async fn refused_junction_never_reaches_transport_and_cancel_releases_stage_with
     let (entered_tx, entered_rx) = std::sync::mpsc::channel();
     let (resume_tx, resume_rx) = std::sync::mpsc::channel();
     let resume = Mutex::new(resume_rx);
+    let pause_once = AtomicUsize::new(0);
     let stopped = Fixture::new(move |_| {
-        entered_tx.send(()).unwrap();
-        resume
-            .lock()
-            .unwrap()
-            .recv_timeout(Duration::from_secs(4))
-            .unwrap();
+        if pause_once.fetch_add(1, Ordering::SeqCst) == 0 {
+            entered_tx.send(()).unwrap();
+            resume
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap();
+        }
         Ok(Box::new(Cursor::new(FIXED_BYTES)))
     });
     let id = stopped.start().await;
@@ -563,6 +566,24 @@ async fn refused_junction_never_reaches_transport_and_cancel_releases_stage_with
             .1["paused"],
         true
     );
+    assert_eq!(stopped.staged(), 1);
+    assert!(!stopped.target().exists());
+    // Simulate a last progress callback racing a stop in the gap between
+    // bytes being copied and the UI's next poll.
+    stopped.downloads.progress("download", 1, Instant::now());
+    let running = stopped.call("GET", "", json!(null), true, false).await.1;
+    assert_eq!(running["active"]["id"], id);
+    assert_eq!(running["active"]["status"], "downloading");
+    assert_eq!(running["active"]["phase"], "stopping");
+    assert_eq!(running["active"]["speedBps"], 0);
+    assert_eq!(running["active"]["downloaded"], 0);
+    assert_eq!(
+        stopped
+            .call("POST", "/cancel", json!({"id":id}), true, false)
+            .await
+            .1["paused"],
+        false
+    );
     assert_eq!(
         stopped
             .call("POST", "/download", json!({"id":FIXED.id}), true, false)
@@ -571,7 +592,50 @@ async fn refused_junction_never_reaches_transport_and_cancel_releases_stage_with
         StatusCode::CONFLICT
     );
     resume_tx.send(()).unwrap();
-    assert_eq!(stopped.settled().await.status, DownloadStatus::Paused);
+    let paused = stopped.settled().await;
+    assert_eq!(paused.id, id);
+    assert_eq!(paused.status, DownloadStatus::Paused);
+    assert!(paused.phase.is_empty());
     assert!(!stopped.target().exists());
     assert_eq!(stopped.staged(), 0);
+    let receipt = stopped.call("GET", "", json!(null), true, false).await.1;
+    assert_eq!(receipt["active"]["id"], id);
+    assert_eq!(receipt["active"]["status"], "paused");
+    assert_eq!(receipt["components"][0]["status"], "missing");
+    let retry = stopped.start().await;
+    assert_ne!(retry, id);
+    assert_eq!(stopped.settled().await.status, DownloadStatus::Completed);
+    assert_eq!(fs::read(stopped.target()).unwrap(), FIXED_BYTES);
+    assert_eq!(stopped.staged(), 0);
+    assert_eq!(stopped.requests.load(Ordering::SeqCst), 2);
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn cleanup_failure_never_reports_clean_pause_even_after_stop_request() {
+    let f = Fixture::new(|_| panic!("synthetic failure has no transport"));
+    let mut state = f.downloads.state();
+    state.worker_running = true;
+    state.active = Some(DownloadJob {
+        id: "cleanup-error-fixture".into(),
+        ids: vec![FIXED.id.into()],
+        status: DownloadStatus::Downloading,
+        phase: "download".into(),
+        downloaded: 0,
+        total: FIXED.size,
+        speed_bps: 0,
+        waiting_s: 0,
+        parts: Vec::new(),
+        error_code: None,
+        error: None,
+        started_at: now(),
+        updated_at: now(),
+    });
+    drop(state);
+    assert!(f.downloads.pause("cleanup-error-fixture"));
+    f.downloads.finish(Err(Failure::Cleanup));
+    let failed = f.settled().await;
+    assert_eq!(failed.status, DownloadStatus::Failed);
+    assert_eq!(failed.error_code.as_deref(), Some("io"));
+    assert_eq!(f.requests.load(Ordering::SeqCst), 0);
 }

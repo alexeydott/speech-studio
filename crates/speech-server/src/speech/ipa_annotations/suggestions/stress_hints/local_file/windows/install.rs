@@ -113,7 +113,7 @@ impl Destination {
         Ok(Stage {
             file: create(&name, self.directory(), false)?,
             destination: self,
-            published: false,
+            settled: false,
         })
     }
 }
@@ -182,7 +182,7 @@ fn create(name: &[u16], parent: &File, directory: bool) -> Result<File, Fault> {
     let file = unsafe { File::from_raw_handle(handle) };
     if status != STATUS_SUCCESS || !plain_attributes(&file, directory) {
         if !directory {
-            delete_held(&file);
+            let _ = delete_held(&file);
         }
         return Err(Fault::Unsafe);
     }
@@ -192,7 +192,7 @@ fn create(name: &[u16], parent: &File, directory: bool) -> Result<File, Fault> {
 pub(in crate::speech::ipa_annotations) struct Stage<'a> {
     file: File,
     destination: &'a Destination,
-    published: bool,
+    settled: bool,
 }
 
 impl Stage<'_> {
@@ -243,7 +243,7 @@ impl Stage<'_> {
             )
         };
         if result == STATUS_SUCCESS {
-            self.published = true;
+            self.settled = true;
             Ok(())
         } else if result == STATUS_OBJECT_NAME_COLLISION {
             Err(Fault::Conflict)
@@ -251,15 +251,23 @@ impl Stage<'_> {
             Err(Fault::Io)
         }
     }
+
+    /// Request deletion of exactly this exclusively held stage. Dropping
+    /// the only handle completes deletion before the worker releases its job.
+    pub(in crate::speech::ipa_annotations) fn discard(mut self) -> Result<(), Fault> {
+        delete_held(&self.file)?;
+        self.settled = true;
+        Ok(())
+    }
 }
 
-fn delete_held(file: &File) {
+fn delete_held(file: &File) -> Result<(), Fault> {
     let mut io = IO_STATUS_BLOCK::default();
     let remove = FILE_DISPOSITION_INFORMATION { DeleteFile: true };
     // SAFETY: the exact unpublished stage was created with DELETE; never
     // reopen a name or delete a file someone substituted after this open.
     // The caller closes this handle without any further I/O after disposition.
-    let _ = unsafe {
+    let status = unsafe {
         NtSetInformationFile(
             file.as_raw_handle(),
             &mut io,
@@ -268,12 +276,17 @@ fn delete_held(file: &File) {
             FileDispositionInformation,
         )
     };
+    if status == STATUS_SUCCESS {
+        Ok(())
+    } else {
+        Err(Fault::Io)
+    }
 }
 
 impl Drop for Stage<'_> {
     fn drop(&mut self) {
-        if !self.published {
-            delete_held(&self.file);
+        if !self.settled {
+            let _ = delete_held(&self.file);
         }
     }
 }

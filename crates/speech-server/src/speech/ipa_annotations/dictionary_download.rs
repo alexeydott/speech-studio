@@ -98,6 +98,9 @@ enum Failure {
     Size,
     Hash,
     Io,
+    // The exact temporary file might not have been removed. A cancellation
+    // request must not disguise this as a clean, restartable stop.
+    Cleanup,
 }
 
 impl Failure {
@@ -112,7 +115,7 @@ impl Failure {
             Self::Network => "network",
             Self::Size => "size_mismatch",
             Self::Hash => "hash_mismatch",
-            Self::Io => "io",
+            Self::Io | Self::Cleanup => "io",
         }
     }
 }
@@ -337,10 +340,10 @@ impl DictionaryDownloads {
             return false;
         }
         guard.cancel = true;
-        // Keep the worker reservation until it exits. A user retry must
-        // not race a request that is still unblocking or cleaning up.
+        // Keep polling until both the staging file and the worker/claims
+        // have been released. A successful request is not yet a clean stop.
         if let Some(job) = guard.active.as_mut() {
-            job.status = DownloadStatus::Paused;
+            job.phase = "stopping".into();
             job.speed_bps = 0;
             job.updated_at = now();
         }
@@ -390,7 +393,7 @@ impl DictionaryDownloads {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     this.install(&models, asset)
                 }))
-                .unwrap_or(Err(Failure::Io));
+                .unwrap_or(Err(Failure::Cleanup));
                 drop(shared_component);
                 drop(location_guard);
                 this.finish(result);
@@ -420,6 +423,15 @@ impl DictionaryDownloads {
         }
         // Validate/stage the local destination before making a request.
         let mut stage = location.stage()?;
+        let result = self.transfer(asset, &mut stage);
+        if result.is_err() {
+            stage.discard().map_err(|_| Failure::Cleanup)?;
+        }
+        result
+    }
+
+    #[cfg(windows)]
+    fn transfer(&self, asset: &Asset, stage: &mut Stage<'_>) -> Result<(), Failure> {
         let start = Instant::now();
         self.progress("download", 0, start);
         if !self.live() {
@@ -431,7 +443,7 @@ impl DictionaryDownloads {
         })?;
         self.progress("verify", asset.size, start);
         stage.file().sync_all().map_err(|_| Failure::Io)?;
-        self.publish(&mut stage)
+        self.publish(stage)
     }
 
     #[cfg(not(windows))]
@@ -442,6 +454,9 @@ impl DictionaryDownloads {
     #[cfg(windows)]
     fn progress(&self, phase: &str, n: u64, start: Instant) {
         let mut state = self.state();
+        if state.cancel {
+            return;
+        }
         if let Some(job) = state
             .active
             .as_mut()
@@ -480,9 +495,13 @@ impl DictionaryDownloads {
         if let Some(job) = state.active.as_mut() {
             job.updated_at = now();
             job.speed_bps = 0;
-            if cancelled || result == Err(Failure::Cancelled) {
+            if (cancelled && result != Err(Failure::Cleanup)) || result == Err(Failure::Cancelled) {
                 job.status = DownloadStatus::Paused;
+                job.phase.clear();
             } else if let Err(err) = result {
+                if err == Failure::Cleanup {
+                    job.phase.clear();
+                }
                 job.status = DownloadStatus::Failed;
                 job.error_code = Some(err.code().into());
             } else {

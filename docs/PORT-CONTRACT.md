@@ -448,8 +448,12 @@ existing text. No mirrors, model proxies or redirected URLs are used. After
 checking the exact length and SHA-256, the unpublished file is atomically moved
 within the pinned local models directory without replacing any existing file.
 An already verified copy needs no transfer; an incompatible existing file or
-unsafe destination is refused. After publication is claimed, cancellation is
-no longer possible.
+unsafe destination is refused. `{paused:true}` acknowledges a stop request;
+poll while `active.status="downloading"` and `active.phase="stopping"`. A clean
+stop becomes `paused` only after the temporary file is deleted and the worker
+and component reservation are released. A new start checks that the prior
+worker has stopped, and any retry begins from scratch. Once publication is
+claimed, cancellation is no longer possible.
 
 `GET /setup/status` includes `downloadDependencies` for Supertonic 3 and Qwen3-TTS. The map lists the components for the configured voicing device and, for the Russian stress adapter, the active Qwen talker quantization. `POST /setup/download` includes missing dependencies in the background job. If the request also names a Qwen talker quantization, that explicit choice takes precedence. Model status, completed files, resumable downloads and selection use `SPEECH_STUDIO_MODELS_ROOT` when set. ONNX Runtime, CUDA/cuDNN, and bundled VC++ libraries remain in the application installation. The setup form installs and checks these runtime components at the same paths the loader uses.
 
