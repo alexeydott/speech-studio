@@ -18,6 +18,12 @@ and degrees using the block or project language. Undo restores the original text
 dictionary reports a conflict, choose whether to keep your draft or load the saved rules.
 Russian stress (RUAccent) and voice similarity (WeSpeaker) can be enabled together.
 
+### Update the optional Drama 3 engine
+
+On Windows, open **Settings → Models → Voice · TTS** and choose **Update engine** next to Drama 3 when it is offered. Speech Studio checks the files and downloads only missing or changed files. Verified model files, projects and voices stay in place. If the engine is in use, restart the app and update before starting synthesis.
+
+The engine update is separate from the Windows app update. If you have not installed Drama 3, you do not need to download it to use the other engines.
+
 ## Test an engine on hard phrases
 
 On the Speech project home, open **More**, choose a **Phrase set**, then select

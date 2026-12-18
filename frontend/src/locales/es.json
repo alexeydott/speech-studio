@@ -927,6 +927,8 @@
     "updateList": "Qué se actualiza y por qué",
     "download": "Descargar lo marcado",
     "downloadOne": "Descargar",
+    "updateEngine": "Actualizar motor",
+    "dramaEngineUpdateHint": "Comprueba todo el componente Drama 3 y descarga solo los archivos que faltan o han cambiado. Los archivos verificados del modelo se conservan. Si la DLL está en uso, reinicia Speech Studio y actualiza antes de sintetizar.",
     "cancel": "Cancelar",
     "installed": "Instalado",
     "missing": "Falta",

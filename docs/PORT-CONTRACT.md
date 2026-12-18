@@ -531,6 +531,8 @@ language or recognizer and declines an ambiguous result.
 
 `POST /setup/catalogue/refresh` downloads `docs/components/1/components.json` and its minisign signature from the published channel addresses. The new catalogue is installed only when its signature verifies for Speech Studio, `product` is `speech-studio`, `schema` is `1`, and `revision` is strictly newer than the active one. On success the replaced verified snapshot is retained as `components.previous.snapshot`. A bad signature, another product, or a stale revision is an explicit error and leaves the active catalogue unchanged.
 
+The Windows fork pins `models/drama-engine/drama_engine.dll` in the application, not in the upstream catalogue. A signed catalogue, including a cached or rolled-back revision, can still update all other eligible files (including Drama 3 weights and the Linux `.so`), but not this one DLL. `GET /setup/status` reports `engineUpdateAvailable` on `drama3` when the only missing or unverified component file is an existing Windows DLL. Settings → Models offers an optional **Update engine** action. It verifies the whole Drama 3 component as usual, reuses files whose bytes match the pins, and verifies the replacement DLL before replacing the old file. The startup neighbor importer never replaces an existing Windows Drama DLL; a manual import must match the pinned digest. This does not make Drama 3 a first-run requirement. If Windows reports the file in use, restart the application and update before starting synthesis.
+
 `POST /setup/catalogue/rollback` restores the verified `components.previous.snapshot`. The snapshot being replaced becomes the previous one, so the rollback itself can be rolled back.
 
 # Speech export

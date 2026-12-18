@@ -944,6 +944,8 @@
     "noVramGroup": "No variant fits this card's video memory: run this stage on a server or in the cloud, with the preset above.",
     "download": "Download selected",
     "downloadOne": "Download",
+    "updateEngine": "Update engine",
+    "dramaEngineUpdateHint": "Checks the full Drama 3 component and downloads only missing or changed files. Verified model files are left untouched. If the DLL is in use, restart Speech Studio, then update before starting synthesis.",
     "cancel": "Cancel",
     "installed": "Installed",
     "missing": "Missing",

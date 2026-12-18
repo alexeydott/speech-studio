@@ -255,6 +255,8 @@ Les agents peuvent consulter [le guide MCP](docs/CUSTOM-VOICE-LORA.md#agent-cont
 
 Le panneau du premier lancement récupère tout ceci d’un clic. Derrière un proxy, ou là où Hugging Face est bloqué, réglez le proxy dans Paramètres → **Réseau**. Vous pouvez aussi télécharger vous-même les fichiers directs, les placer là où l’indique la dernière colonne (à partir du dossier de l’application) et cliquer sur **Importer d’un dossier** ; les composants en archive, l’application les télécharge elle-même. Chaque fichier est vérifié contre son SHA-256 épinglé avant usage. Tailles et empreintes viennent du manifeste de l’application, `crates/speech-server/src/setup.rs`, et des versions épinglées des crates partagés qu’il nomme, et ce tableau est vérifié contre eux. Le tableau donne les fichiers de Windows : une carte NVIDIA où tourne CUDA 13 prend les builds CUDA 13, une carte NVIDIA ou un pilote plus anciens les builds CUDA 12.9, une carte AMD ou Intel les builds Vulkan, un ordinateur sans carte les builds CPU ; une étape réglée sur un autre appareil dans Réglages → Modèles prend le build de cet appareil. Sous Linux et macOS, l’application télécharge les builds des mêmes composants pour ce système.
 
+Sous Windows, ouvrez **Paramètres → Modèles → Voix · TTS** et choisissez **Mettre à jour le moteur** à côté de Drama 3 si le bouton apparaît. Speech Studio vérifie les fichiers et télécharge uniquement ceux qui manquent ou ont changé. Les fichiers vérifiés du modèle, les projets et les voix restent en place. Si le moteur est utilisé, redémarrez l’application et mettez à jour avant la synthèse.
+
 <!-- downloads:start -->
 | Composant | Besoin | Fichiers (liens directs) | Taille | Où le placer |
 |---|---|---|---|---|

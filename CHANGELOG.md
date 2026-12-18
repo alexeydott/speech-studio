@@ -6,6 +6,10 @@ release notes on GitHub are taken from the release's section.
 
 ## Unreleased
 
+### Changed
+
+- **Drama 3 engine updates on Windows** appear under **Settings → Models** when the engine can be updated. Speech Studio keeps the current engine until the replacement passes verification and reuses model files that already match. Drama 3 remains optional.
+
 ## 0.6.1-preview.9 — 2026-12-17
 
 ### Added

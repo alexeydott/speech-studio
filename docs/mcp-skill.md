@@ -31,6 +31,10 @@ Use `studio_paths`, `models_status` and `settings_get` to find an installed Higg
 
 Call `settings_set` with `{"key":"higgs_model","value":"D:/voices/Demo"}`, substituting the absolute output directory. Verify with `settings_get` and a short new synthesis. Use `{"key":"higgs_model","value":"none"}` for the downloaded model. For a temporary comparison, restore the previous choice if the selection still points to your test model.
 
+## Update Drama 3 on Windows
+
+`models_status` reports `engineUpdateAvailable` on `drama3` when its existing Windows engine can be updated without any known missing model files. Do not start an optional update without the user's approval. Once approved, use `models_download` with `{"ids":["drama3"]}` and `studio_wait` with `{"until":"download"}`. The standard component check reuses verified files and downloads only missing or changed files. Verify `active.status` is `completed` and `drama3.installed` is true in `models_status`. If Windows reports the engine is in use, ask the user to restart and update before synthesizing. Do not delete the old DLL or reinstall the model to work around a locked file.
+
 ## Ground rules
 
 - **Start with `studio_status`**: what runs now, what finished last, whether the required models are there.

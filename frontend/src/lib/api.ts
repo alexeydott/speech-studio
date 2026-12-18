@@ -267,6 +267,7 @@ export type SetupComponent = {
   requirement: "required" | "recommended" | "optional";
   delivery: "download" | "bundled" | "external";
   size: number; installed: boolean; bytesOnDisk: number;
+  engineUpdateAvailable?: boolean;
   spaceNeeded: number;   // место на томе моделей под докачку (остаток + распаковка архивов)
   missing: string[]; detail?: string | null; externalUrl?: string | null; vram?: number; fitsVram?: boolean | null; takenFrom?: string | null;
 };

@@ -199,12 +199,15 @@ export default function ModelsSection({ part = "models", focus }: { part?: "mode
     const need = comps.reduce((n, c) => n + c.spaceNeeded, 0);
     const vram = Math.max(0, ...comps.map((c) => c.vram ?? 0));
     const fits = status.freeBytes == null || need <= status.freeBytes;
+    const engineUpdate = comps.length === 1 && comps[0]?.engineUpdateAvailable ? comps[0] : undefined;
     const message = [
+      engineUpdate ? t("setup.dramaEngineUpdateHint") : "",
       t("settings.dlSize", { size: fmtBytes(size), need: fmtBytes(need) }),
       status.freeBytes != null ? t(fits ? "settings.dlFree" : "settings.dlNoSpace", { free: fmtBytes(status.freeBytes) }) : "",
       vram ? t("settings.dlVram", { vram: fmtBytes(vram) }) : "",
     ].filter(Boolean).join(" ");
-    return <ConfirmDialog title={t("settings.dlTitle", { name: comps.map((c) => c.name).join(", ") })} message={message} confirmLabel={t("setup.downloadOne")}
+    const title = engineUpdate ? `${t("setup.updateEngine")}: ${engineUpdate.name}` : t("settings.dlTitle", { name: comps.map((c) => c.name).join(", ") });
+    return <ConfirmDialog title={title} message={message} confirmLabel={t(engineUpdate ? "setup.updateEngine" : "setup.downloadOne")}
       disabled={!fits} onConfirm={() => startDownload(asking)} onCancel={() => setAsking(null)} />;
   };
   const pause = () => { api.setupCancel().then(() => refreshStatus()).catch(setupErr); };
@@ -254,6 +257,7 @@ export default function ModelsSection({ part = "models", focus }: { part?: "mode
   const rowView = (c: SetupComponent) => {
     const pct = partPct(c.id);
     const active = pct != null;
+    const engineUpdate = c.engineUpdateAvailable === true;
     return (
       <div key={c.id} data-model={c.id} className={`flex items-center gap-2.5 px-2.5 py-2 rounded-lg border ${focusId === c.id ? "border-[var(--color-accent)]" : "border-[var(--color-border)]"} bg-[var(--color-surface-2)]`}>
         <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${c.installed ? "bg-[var(--color-accent)]" : "bg-[var(--color-muted)]"}`} />
@@ -273,9 +277,10 @@ export default function ModelsSection({ part = "models", focus }: { part?: "mode
             {browseBtn(c.id)}
             {c.fitsVram === false && !c.installed
               ? <span className="text-[11px] text-[var(--color-warn)]">{t("setup.noVramShort")}</span>
-              : <button onClick={() => dl([c.id])} disabled={!!prog}
+              : <button onClick={() => dl([c.id])} disabled={!!prog} title={engineUpdate ? t("setup.dramaEngineUpdateHint") : undefined}
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[12px] border border-[var(--color-border)] text-[var(--color-accent-2)] hover:border-[var(--color-accent)] disabled:opacity-40">
-                  {c.installed ? <RefreshCw size={12} /> : <Download size={12} />}{c.installed ? t("settings.redownload") : t("setup.downloadOne")}
+                  {c.installed || engineUpdate ? <RefreshCw size={12} /> : <Download size={12} />}
+                  {t(engineUpdate ? "setup.updateEngine" : c.installed ? "settings.redownload" : "setup.downloadOne")}
                 </button>}
           </div>
         )}

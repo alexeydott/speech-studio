@@ -440,6 +440,11 @@ fn replacement_files(catalogue: &Catalogue, component: &Component) -> Option<Vec
         .iter()
         .enumerate()
         .map(|(index, file)| {
+            // The Windows fork ships its own verified Drama engine pin. An upstream catalogue,
+            // even when validly signed (or restored from the cache), cannot replace this DLL.
+            if file.dest_rel == speech_setup::WINDOWS_DRAMA_ENGINE_REL {
+                return file.clone();
+            }
             let Some(replacement) = entry_override(catalogue, component.id, file.dest_rel, index, total) else {
                 return file.clone();
             };
@@ -627,6 +632,52 @@ mod tests {
         assert_eq!(changed.files[0].size, 123);
         assert_eq!(changed.files[0].sha256, "a".repeat(64));
         assert_eq!(changed.size, changed.files.iter().map(|file| file.size).sum::<u64>());
+    }
+
+    fn drama_policy_fixture() -> Component {
+        static FILES: [FileSpec; 3] = [
+            FileSpec { url: "https://example.invalid/windows-fixture/drama_engine.dll", size: 3, sha256: "b", dest_rel: speech_setup::WINDOWS_DRAMA_ENGINE_REL, extract: speech_setup::Extract::None },
+            FileSpec { url: "https://example.invalid/linux-fixture/libdrama_engine.so", size: 4, sha256: "c", dest_rel: "models/drama-engine/libdrama_engine.so", extract: speech_setup::Extract::None },
+            FileSpec { url: "https://example.invalid/model-fixture/model.safetensors", size: 5, sha256: "d", dest_rel: "models/drama3/model.safetensors", extract: speech_setup::Extract::None },
+        ];
+        Component { id: "drama3", name: String::new(), purpose: String::new(), requirement: speech_setup::Requirement::Optional, delivery: speech_setup::Delivery::Download, size: 12, files: &FILES, markers: &[], external_url: None }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_drama_pin_survives_an_older_signed_catalogue_snapshot() {
+        let root = tempfile::tempdir().unwrap();
+        let cached = stage_snapshot(root.path(), BUILT_IN, BUILT_IN_SIGNATURE).unwrap();
+        let (catalogue, _, _) = read_snapshot(cached.path()).unwrap().expect("signed snapshot verifies");
+        let component = drama_policy_fixture();
+        let dll = &component.files[0];
+        let old = entry_override(&catalogue, component.id, dll.dest_rel, 0, component.files.len()).unwrap();
+        assert_ne!(old.url, dll.url, "check requires a real differing signed override");
+        let chosen = apply_to_manifest(&catalogue, vec![component.clone()]);
+        assert_eq!(chosen[0].files[0].url, dll.url);
+        assert_eq!(chosen[0].files[0].sha256, dll.sha256);
+        assert_eq!(chosen[0].files[0].size, dll.size);
+    }
+
+    #[test]
+    fn windows_drama_pin_excludes_aliases_without_disabling_linux_or_weights() {
+        let component = drama_policy_fixture();
+        let every = component.files.len();
+        let mut catalogue = built_in().catalogue.clone();
+        catalogue.components.clear();
+        catalogue.components.insert(component.id.into(), ComponentOverride::Files { files: BTreeMap::from([
+            ("0".into(), replacement("https://example.org/older-dll")),
+            ("libdrama_engine.so".into(), replacement("https://example.org/new-so")),
+            ("models/drama3/model.safetensors".into(), replacement("https://example.org/new-model")),
+        ]) });
+        // Bypass via allowed case: the Windows DLL override is by list index; the guard must apply to the destination.
+        assert!(entry_override(&catalogue, component.id, component.files[0].dest_rel, 0, every).is_some());
+        let new = apply_to_manifest(&catalogue, vec![component.clone()]);
+        assert_eq!(new[0].files[0].url, component.files[0].url);
+        assert_eq!(new[0].files[0].sha256, component.files[0].sha256);
+        assert_eq!(new[0].files[1].url, "https://example.org/new-so");
+        assert_eq!(new[0].files[2].url, "https://example.org/new-model");
+        assert_eq!(new[0].size, 3 + 123 + 123);
     }
 
     #[test]

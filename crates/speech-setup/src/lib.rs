@@ -116,6 +116,9 @@ fn destination(repo_root: &Path, relative: &str) -> PathBuf {
         .map_or_else(|| repo_root.join(relative), |name| models_root(repo_root).join(name))
 }
 
+/// The raw Windows Drama 3 DLL owned by the Speech Studio fork, relative to the installation.
+pub const WINDOWS_DRAMA_ENGINE_REL: &str = "models/drama-engine/drama_engine.dll";
+
 // ── Тип файла-члена компонента ──────────────────────────────────────────────
 
 /// Одна закачиваемая единица компонента: закреплённый URL + относительный путь назначения (от repo_root) +
@@ -414,7 +417,7 @@ mod platform {
 
     // Движок Drama 3 (C ABI форка timoncool/drama-rs, capi), CUDA 13.3, sm 75/80/86/89/90/100/120 без PTX:
     // импортирует cublas64_13.dll (ставит cuda-runtime), cudart слинкован статически.
-    pub const DRAMA_ENGINE: FileSpec = FileSpec { url: "https://github.com/timoncool/drama-rs/releases/download/engine-0.1.3/drama_engine.dll", dest_rel: "models/drama-engine/drama_engine.dll", size: 32_075_264, sha256: "677133f63605d72e3eceb148eb1fd3eee72f0aae02b65750da59bf60d041793f", extract: Extract::None };
+    pub const DRAMA_ENGINE: FileSpec = FileSpec { url: "https://github.com/timoncool/drama-rs/releases/download/engine-0.1.3/drama_engine.dll", dest_rel: super::WINDOWS_DRAMA_ENGINE_REL, size: 32_075_264, sha256: "677133f63605d72e3eceb148eb1fd3eee72f0aae02b65750da59bf60d041793f", extract: Extract::None };
 
     // transcribe.cpp (fork timoncool/transcribe.cpp, branch studio, scripts/build-engine-windows.cmd): transcribe.dll,
     // ggml, a ggml-cpu per instruction level and the device's backend module, unpacked flat. CUDA 13, sm
@@ -1983,6 +1986,9 @@ pub struct ComponentStatus {
     /// External — драйвер и видеокарта годятся под CUDA 13; Download — все files закреплённой версии на месте
     /// (прямые файлы точного размера, архивы с записью об установке) и маркеры целы.
     pub installed: bool,
+    /// The installed Windows Drama engine can be replaced without fetching model weights.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub engine_update_available: bool,
     /// Сколько байт закачки уже на диске: целые файлы, принятые архивы и докачанные куски .part.
     pub bytes_on_disk: u64,
     /// Сколько места на томе моделей нужно, чтобы докачать компонент (остаток + распаковка архивов).
@@ -2307,11 +2313,16 @@ pub struct ImportReport {
 /// копия через .part + rename (частичной копии под финальным именем не бывает). The file already at dest is replaced
 /// only by a finished link or copy: a link that fails (another drive) leaves it as it was.
 
-fn adopt_file(src: &Path, dest: &Path, copy: bool) -> std::io::Result<()> {
+fn adopt_file(src: &Path, dest: &Path, copy: bool, pin: Option<&FileSpec>, replace: bool) -> std::io::Result<()> {
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let tmp = with_suffix(dest, ".import");
+    // Give each Windows Drama import an exclusive staging name, so another
+    // process cannot replace the file between the digest check and publication.
+    let scratch = pin.map(|_| {
+        tempfile::Builder::new().prefix(".drama-import-").tempdir_in(dest.parent().unwrap_or_else(|| Path::new(".")))
+    }).transpose()?;
+    let tmp = scratch.as_ref().map_or_else(|| with_suffix(dest, ".import"), |dir| dir.path().join("candidate.dll"));
     if tmp.exists() {
         std::fs::remove_file(&tmp)?;
     }
@@ -2319,11 +2330,35 @@ fn adopt_file(src: &Path, dest: &Path, copy: bool) -> std::io::Result<()> {
         if !copy {
             return Err(e);
         }
-        std::fs::copy(src, &tmp)?;
+        std::fs::copy(src, &tmp).inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })?;
+    }
+    if pin.is_some_and(|pin| !installed::program_bytes_match(&tmp, pin)) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "the staged engine does not match the pinned SHA-256"));
+    }
+    if !replace {
+        // Both paths are next to each other. Publish without clobbering a DLL
+        // that appeared while the neighbor copy was being verified.
+        let result = std::fs::hard_link(&tmp, dest);
+        let _ = std::fs::remove_file(&tmp);
+        return result;
     }
     std::fs::rename(&tmp, dest).inspect_err(|_| {
         let _ = std::fs::remove_file(&tmp);
     })
+}
+
+fn direct_import_needed(dest: &Path, f: &FileSpec, from_neighbor: bool) -> bool {
+    if f.dest_rel != WINDOWS_DRAMA_ENGINE_REL {
+        return !file_ok(dest, f.size);
+    }
+    if from_neighbor {
+        // Startup reuse is for a missing program, not for upgrading an installed or custom DLL.
+        return matches!(std::fs::symlink_metadata(dest), Err(error) if error.kind() == std::io::ErrorKind::NotFound);
+    }
+    !installed::program_bytes_match(dest, f)
 }
 
 /// Импорт готовых весов из папки без закачки: для каждого недостающего ПРЯМОГО файла компонента ищем в src_dir
@@ -2341,7 +2376,7 @@ pub fn import_from_dir(repo_root: &Path, src_dir: &Path, only: Option<&str>, cop
         let mut any = false;
         for f in c.files.iter().filter(|f| f.extract == Extract::None) {
             let dest = destination(repo_root, f.dest_rel);
-            if file_ok(&dest, f.size) {
+            if !direct_import_needed(&dest, f, same_folder) {
                 continue;
             }
             // у соседней программы — ещё и та же папка модели: config.json и словари совпадают по имени и размеру у
@@ -2359,7 +2394,9 @@ pub fn import_from_dir(repo_root: &Path, src_dir: &Path, only: Option<&str>, cop
                     .map(|(p, _)| p),
             };
             let Some(src) = src else { continue };
-            match adopt_file(src, &dest, copy) {
+            let pin = (f.dest_rel == WINDOWS_DRAMA_ENGINE_REL).then_some(f);
+            let replace = pin.is_none() || !same_folder;
+            match adopt_file(src, &dest, copy, pin, replace) {
                 Ok(()) => {
                     let part = part_path(repo_root, f);
                     let _ = std::fs::remove_file(done_manifest_path(&part));
@@ -4274,6 +4311,131 @@ mod tests {
         }
     }
 
+    const DRAMA_UPGRADE_FIXTURE: FileSpec = FileSpec {
+        url: "https://example.invalid/test-fixture/drama_engine.dll",
+        dest_rel: WINDOWS_DRAMA_ENGINE_REL,
+        size: 4,
+        sha256: "c6c1c9a9c8543f1e4cd980064cf1625eeb61a90703b2464fff039f21682508b3",
+        extract: Extract::None,
+    };
+    const DRAMA_WEIGHT_FIXTURE: FileSpec = FileSpec {
+        url: "https://example.invalid/test-fixture/weight.safetensors",
+        dest_rel: "models/drama3/test-weight.safetensors",
+        ..DRAMA_UPGRADE_FIXTURE
+    };
+
+    fn drama_upgrade_fixture() -> Component {
+        static FILES: [FileSpec; 2] = [DRAMA_UPGRADE_FIXTURE, DRAMA_WEIGHT_FIXTURE];
+        Component {
+            id: "drama3",
+            name: "Engine update fixture".into(),
+            purpose: String::new(),
+            delivery: Delivery::Download,
+            requirement: Requirement::Optional,
+            size: 8,
+            files: &FILES,
+            markers: &[],
+            external_url: None,
+        }
+    }
+
+    #[test]
+    fn windows_drama_same_size_local_binary_and_stale_receipt_are_not_installed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let spec = &DRAMA_UPGRADE_FIXTURE;
+        let dll = destination(root, spec.dest_rel);
+        let weight = destination(root, DRAMA_WEIGHT_FIXTURE.dest_rel);
+        std::fs::create_dir_all(dll.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(weight.parent().unwrap()).unwrap();
+        let c = drama_upgrade_fixture();
+        assert!(!component_status(root, &c).engine_update_available, "not a remote model download on first run");
+        std::fs::write(&dll, b"next").unwrap();
+        write_record(root, spec, std::slice::from_ref(&dll)).unwrap();
+        std::fs::write(&dll, b"prev").unwrap(); // same length, receipt still claims the pin
+        assert!(!file_installed(root, spec), "the actual DLL is not the pinned build");
+        assert!(!component_status(root, &c).engine_update_available, "missing weights are not an engine-only update");
+        std::fs::write(&weight, b"next").unwrap();
+        let status = component_status(root, &c);
+        assert!(status.engine_update_available && !status.installed);
+        assert_eq!(status.requirement, Requirement::Optional);
+        assert_eq!(status.missing, [WINDOWS_DRAMA_ENGINE_REL]);
+        assert_eq!(status.space_needed, spec.size);
+        assert_eq!(status.bytes_on_disk, DRAMA_WEIGHT_FIXTURE.size);
+        std::fs::write(&dll, b"next").unwrap();
+        let status = component_status(root, &c);
+        assert!(status.installed && !status.engine_update_available);
+    }
+
+    #[test]
+    fn windows_drama_manual_import_checks_staged_bytes_and_neighbor_never_replaces() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let spec = &DRAMA_UPGRADE_FIXTURE;
+        let dll = destination(root, spec.dest_rel);
+        let src = root.join("candidate.dll");
+        assert!(direct_import_needed(&dll, spec, true));
+        std::fs::create_dir_all(dll.parent().unwrap()).unwrap();
+        std::fs::write(&dll, b"workstation-specific build").unwrap();
+        assert!(!direct_import_needed(&dll, spec, true), "startup preserves the local DLL even when its size is different");
+        assert!(direct_import_needed(&dll, spec, false), "a user-initiated offline import may install the pinned engine");
+        std::fs::write(&src, b"prev").unwrap();
+        let error = adopt_file(&src, &dll, true, Some(spec), true).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(std::fs::read(&dll).unwrap(), b"workstation-specific build");
+        assert!(!with_suffix(&dll, ".import").exists());
+        std::fs::write(&src, b"next").unwrap();
+        // A DLL appeared in the interval between a neighbor's precheck and commit.
+        assert!(adopt_file(&src, &dll, true, Some(spec), false).is_err());
+        assert_eq!(std::fs::read(&dll).unwrap(), b"workstation-specific build");
+        assert!(!with_suffix(&dll, ".import").exists());
+        adopt_file(&src, &dll, true, Some(spec), true).unwrap();
+        assert!(file_installed(root, spec));
+
+        let fresh = root.join("fresh/drama_engine.dll");
+        adopt_file(&src, &fresh, true, Some(spec), false).unwrap();
+        assert_eq!(std::fs::read(&fresh).unwrap(), b"next");
+        assert!(!with_suffix(&fresh, ".import").exists());
+        for parent in [dll.parent().unwrap(), fresh.parent().unwrap()] {
+            assert!(!std::fs::read_dir(parent).unwrap().flatten().any(|entry| entry.file_name().to_string_lossy().starts_with(".drama-import-")));
+        }
+    }
+
+    #[test]
+    fn windows_drama_failed_or_cancelled_upgrade_leaves_existing_dll() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let spec = &DRAMA_UPGRADE_FIXTURE;
+        let dll = destination(root, spec.dest_rel);
+        let part = part_path(root, spec);
+        std::fs::create_dir_all(dll.parent().unwrap()).unwrap();
+        std::fs::write(&dll, b"prev").unwrap();
+        std::fs::write(&part, b"prev").unwrap();
+        let progress = |_: Value| {};
+        assert!(direct_download_needed(root, spec, &|| false, &progress).unwrap());
+        assert_eq!(publish(root, spec, &part, &|| false, &progress, 0, spec.size).unwrap_err().code, "hash_mismatch");
+        assert!(!part.exists());
+        assert_eq!(std::fs::read(&dll).unwrap(), b"prev");
+
+        std::fs::write(&part, b"next").unwrap();
+        assert_eq!(publish(root, spec, &part, &|| true, &progress, 0, spec.size).unwrap_err().code, CANCELLED);
+        assert_eq!(std::fs::read(&dll).unwrap(), b"prev");
+        assert!(part.is_file(), "verified retry still has its staging file");
+        #[cfg(windows)]
+        {
+            // File opened without sharing deletion, as when a DLL is already in use.
+            use std::os::windows::fs::OpenOptionsExt;
+            let in_use = std::fs::OpenOptions::new().read(true).share_mode(1).open(&dll).unwrap();
+            assert_eq!(publish(root, spec, &part, &|| false, &progress, 0, spec.size).unwrap_err().code, "io");
+            assert_eq!(std::fs::read(&dll).unwrap(), b"prev");
+            assert!(part.is_file());
+            drop(in_use);
+        }
+        publish(root, spec, &part, &|| false, &progress, 0, spec.size).unwrap();
+        assert_eq!(std::fs::read(&dll).unwrap(), b"next");
+        assert!(!part.exists());
+    }
+
     #[test]
     fn direct_update_keeps_same_size_installed_bytes_until_verified() {
         let dir = tempfile::tempdir().unwrap();
@@ -4579,11 +4741,11 @@ mod tests {
         let dest = root.path().join("tools/yt-dlp/yt-dlp.exe");
         std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
         std::fs::write(&dest, b"older build").unwrap();
-        assert!(adopt_file(&root.path().join("nowhere/yt-dlp.exe"), &dest, false).is_err());
+        assert!(adopt_file(&root.path().join("nowhere/yt-dlp.exe"), &dest, false, None, true).is_err());
         assert_eq!(std::fs::read(&dest).unwrap(), b"older build");
         let src = root.path().join("neighbour.exe");
         std::fs::write(&src, b"pinned build").unwrap();
-        adopt_file(&src, &dest, false).unwrap();
+        adopt_file(&src, &dest, false, None, true).unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), b"pinned build");
         assert!(!with_suffix(&dest, ".import").exists());
     }

@@ -13,11 +13,20 @@ pub(super) fn is_program(f: &FileSpec) -> bool {
     f.extract == Extract::None && (f.dest_rel.starts_with("tools/") || [".dll", ".so", ".dylib", ".exe"].iter().any(|ext| f.dest_rel.ends_with(ext)))
 }
 
+pub(super) fn program_bytes_match(path: &Path, f: &FileSpec) -> bool {
+    file_ok(path, f.size) && matches!(sha256_file(path, &|| false), Ok(Some(hash)) if hash == f.sha256)
+}
+
 /// A program counts when it has the pinned size and its record names the pinned sha256. A file without a record
 /// (laid down before records or taken from a neighbouring program) is hashed once and the record keeps its real
 /// sha256, so a foreign build stays not installed and is not hashed again.
 fn program_installed(repo_root: &Path, f: &FileSpec) -> bool {
     let dest = destination(repo_root, f.dest_rel);
+    if f.dest_rel == WINDOWS_DRAMA_ENGINE_REL {
+        // A DLL replaced beside an old receipt must not hide an engine update. This checks only
+        // the small executable, never the existing Drama model (23 GB of pinned weights).
+        return program_bytes_match(&dest, f);
+    }
     if !file_ok(&dest, f.size) {
         return false;
     }
@@ -67,8 +76,9 @@ pub(super) fn status_with_system_dir(repo_root: &Path, c: &Component, system: Op
             bytes_on_disk += f.size;
         } else {
             missing.push(f.dest_rel.to_string());
-            bytes_on_disk += resumed_bytes(&part_path(repo_root, f), f.size);
-            space_needed += file_space_needed(repo_root, f);
+            let part = part_path(repo_root, f);
+            bytes_on_disk += resumed_bytes(&part, f.size);
+            space_needed += pending_file_space(f, &part);
         }
     }
     let mut from_system = false;
@@ -98,6 +108,9 @@ pub(super) fn status_with_system_dir(repo_root: &Path, c: &Component, system: Op
         }
         _ => (missing.is_empty(), from_system.then(|| "system".to_string())),
     };
+    let engine_update_available = c.id == "drama3"
+        && matches!(missing.as_slice(), [only] if only == WINDOWS_DRAMA_ENGINE_REL)
+        && destination(repo_root, WINDOWS_DRAMA_ENGINE_REL).is_file();
     ComponentStatus {
         id: c.id.to_string(),
         name: c.name.to_string(),
@@ -106,6 +119,7 @@ pub(super) fn status_with_system_dir(repo_root: &Path, c: &Component, system: Op
         delivery: c.delivery,
         size: c.size,
         installed,
+        engine_update_available,
         bytes_on_disk,
         space_needed,
         missing,

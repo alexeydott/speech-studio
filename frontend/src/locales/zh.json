@@ -927,6 +927,8 @@
     "updateList": "更新了什么以及原因",
     "download": "下载所选",
     "downloadOne": "下载",
+    "updateEngine": "更新引擎",
+    "dramaEngineUpdateHint": "检查整个 Drama 3 组件，仅下载缺失或已更改的文件。已通过校验的模型文件保持不变。如果 DLL 正在使用，请重启 Speech Studio，并在开始合成之前更新。",
     "cancel": "取消",
     "installed": "已安装",
     "missing": "缺失",

@@ -25,6 +25,7 @@ tar = "0.4"
 flate2 = "1"
 lzma-rust2 = { version = "0.25", default-features = false, features = ["std", "optimization", "xz"] }
 sha2 = "0.11"
+tempfile = "3"
 
 [target.'cfg(not(windows))'.dependencies]
 libc = "0.2"
@@ -32,5 +33,4 @@ libc = "0.2"
 [dev-dependencies]
 dub-core = { workspace = true, features = ["ort"] }
 dub-asr = { git = "https://github.com/timoncool/dub-studio", rev = "7abecbd2af248395c2e968c978eb64ead89c3b30", features = ["cuda"] }
-tempfile = "3"
 uuid = { version = "1", features = ["v4"] }

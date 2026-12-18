@@ -51,7 +51,7 @@ pub(super) fn tools() -> &'static [Tool] {
             // ---------------------------------------------------------------- models and settings
             Tool {
                 name: "models_status",
-                description: "Every model and engine the studio uses: whether it is installed, its size, what is on disk, the video memory it takes, whether it is required, and whether the required set is ready (ready, driver_ok). Download what is missing with models_download.",
+                description: "Every model and engine the studio uses: whether it is installed, its size, what is on disk, the video memory it takes, whether it is required, and whether the required set is ready (ready, driver_ok). engineUpdateAvailable on the optional Windows Drama 3 component means its engine can be updated. Download missing files or apply that update with models_download.",
                 schema: nothing,
                 call: |_| get("/setup/status".into()),
             },

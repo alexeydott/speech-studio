@@ -310,6 +310,7 @@ fn model(id: &str, gb: f64, requirement: Requirement) -> ComponentStatus {
         delivery: Delivery::Download,
         size: 0,
         installed: false,
+        engine_update_available: false,
         bytes_on_disk: 0,
         space_needed: 0,
         missing: vec![],

@@ -20,7 +20,7 @@ fn search_dirs(root: &Path) -> Vec<PathBuf> {
 /// Что грузят процессы студии: (компонент, файл). ggml-cuda.dll llama.cpp и BSRoformer, подбиблиотеки cuDNN
 /// грузятся LoadLibrary'ем, поэтому проверяются отдельными точками входа. Сборки сервера и Qwen — в `entry_points`.
 const FIXED_ENTRY_POINTS: &[(&str, &str)] = &[
-    ("drama3", "models/drama-engine/drama_engine.dll"),
+    ("drama3", super::WINDOWS_DRAMA_ENGINE_REL),
     ("transcribe-engine", "models/transcribe-engine/transcribe.dll"),
     ("transcribe-engine", "models/transcribe-engine/ggml-cpu-x64.dll"),
     ("transcribe-engine", "models/transcribe-engine/ggml-cuda.dll"),
