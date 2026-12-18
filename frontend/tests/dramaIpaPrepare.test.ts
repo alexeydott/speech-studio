@@ -2,6 +2,7 @@ import { createElement as h } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import PrepareView, { type DramaIpaBlockScope } from "../src/components/speech/PrepareView";
+import { DramaIpaBlockNote, DramaIpaProjectNote } from "../src/components/speech/DramaIpaNotes";
 import { ApiError } from "../src/lib/api";
 import { DICTIONARY_CHANGED, PROJECT_CHANGED } from "../src/lib/mcpBridge";
 import { speechApi, type TextPreview } from "../src/lib/speech";
@@ -26,6 +27,23 @@ const reply = (revision: number): TextPreview => ({
 const notice = (event: string, detail: unknown) =>
   window.dispatchEvent(new CustomEvent(event, { detail }));
 const readings = (box: HTMLElement) => [...box.querySelectorAll("dd")].map(el => el.textContent);
+
+it("explains fixed text and shows playable but unverified audio only when the server says so", async () => {
+  const box = document.createElement("div");
+  const root = createRoot(box);
+  const render = (props: [Parameters<typeof DramaIpaProjectNote>[0], Parameters<typeof DramaIpaBlockNote>[0]]) =>
+    act_(() => root.render(h("section", {}, h(DramaIpaProjectNote, props[0]), h(DramaIpaBlockNote, props[1]))));
+  try {
+    await render([{}, {}]);
+    expect(box.textContent).toBe("");
+    await render([{mode: "plain"}, {evidence:"no_take"}]);
+    expect(box.textContent).toBe("dramaIpa.fixedProject");
+    await render([{mode: "compat"}, {evidence:"unverified_audio"}]);
+    expect([...box.querySelectorAll('[role="note"]')].map(el => el.textContent)).toEqual(["dramaIpa.fixedProject","dramaIpa.unverifiedAudio"]);
+    await render([{mode: "ipa"}, {evidence:"recorded_input"}]);
+    expect(box.textContent).toBe("dramaIpa.fixedProject");
+  } finally { await act_(() => root.unmount()); }
+});
 
 async function fixture() {
   const box = document.createElement("div");

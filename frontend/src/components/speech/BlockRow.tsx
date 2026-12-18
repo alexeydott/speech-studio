@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { ArrowDown, ArrowUp, AudioLines, ChevronDown, Combine, Eye, EyeOff, GripVertical, Loader2, Pause, Pin, Play, Plus, RefreshCw, Scale, Scissors, SlidersHorizontal, SpellCheck, Square, Trash2, X } from "lucide-react";
-import { activeTake, cueTime, MARKERS, speechApi, withCase, type Block, type BlockState, type Marker, type QcCheck, type SpeechParams, type StressWord, type Take } from "../../lib/speech";
+import { activeTake, cueTime, MARKERS, speechApi, withCase, type Block, type BlockState, type DramaIpaEvidence, type Marker, type QcCheck, type SpeechParams, type StressWord, type Take } from "../../lib/speech";
 import { askCloneTerms } from "../../lib/cloudConsent";
 import { named } from "../../lib/a11y";
 import { cancelRowRelease, registerRowPanel, rowHoldsFocus, scheduleRowRelease } from "../../lib/rowRetention";
@@ -22,6 +22,7 @@ import TagPalette from "./TagPalette";
 import BlockVoiceFx from "./BlockVoiceFx";
 import { useEngines } from "../../lib/engines";
 import PrepareView, { type DramaIpaBlockScope } from "./PrepareView";
+import { DramaIpaBlockNote } from "./DramaIpaNotes";
 import RefTrim from "../voices/RefTrim";
 import HeardDiff from "./HeardDiff";
 import { cues, spans, withoutCue, type Cue } from "../../lib/prosody";
@@ -219,7 +220,7 @@ function RetakeNote({ take, busy, onRun }: { take: Take; busy: boolean; onRun: (
   );
 }
 
-export default function BlockRow({ pid, engine, projectEngine, projectLang, speakerEngine, voice, block, index, state, fit, rendering, playing, playingTake, playhead, simple, variants, inheritedParams, tint, stressing, doubts, selected, selecting, open, side, managedTakes, dramaIpaScope, a, found = null, foundHere = false }: {
+export default function BlockRow({ pid, engine, projectEngine, projectLang, speakerEngine, voice, block, index, state, fit, rendering, playing, playingTake, playhead, simple, variants, inheritedParams, tint, stressing, doubts, selected, selecting, open, side, managedTakes, dramaIpaScope, dramaIpaEvidence, a, found = null, foundHere = false }: {
   /** The project search's pattern, highlighted in the text; foundHere: the block the search last went to. */
   found?: RegExp | null;
   foundHere?: boolean;
@@ -241,6 +242,7 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
   fit?: "fits" | "tight" | "impossible";
   block: Block;
   dramaIpaScope?: DramaIpaBlockScope;
+  dramaIpaEvidence?: DramaIpaEvidence;
   managedTakes?: ReadonlySet<number>;
   stressing: boolean;
   doubts: StressWord[];
@@ -532,6 +534,7 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
         <div className="col-span-3 order-last min-w-0 sm:order-none sm:flex-1">
           <AutoText value={block.text} onCommit={a.setText} label={t("speech.blockText", { n: index + 1 })} inputRef={text} stale={state === "stale"} locked={block.review === "approved"} reading={reading} found={found} foundHere={foundHere} />
           <CueList text={text} value={block.text} locked={block.review === "approved"} onChange={a.setText} />
+          {dramaIpaEvidence && <DramaIpaBlockNote evidence={dramaIpaEvidence} />}
           {doubts.length > 0 && (
             <div className="mt-1 flex flex-wrap items-center gap-1 text-[11px]">
               <span className="text-[var(--color-muted)]">{t("speech.stressCheck")}</span>

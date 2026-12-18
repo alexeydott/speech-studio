@@ -149,7 +149,7 @@ export type SpeechProject = {
   cast_fx?: Record<string, string>;
   /** A project made from a book: its title, author and cover file. */
   book?: { title: string; author: string; cover: string | null } | null;
-  status?: Record<string, { state: BlockState; key: string; review_lang?: string; fit?: "fits" | "tight" | "impossible" }>;
+  status?: Record<string, { state: BlockState; key: string; review_lang?: string; fit?: "fits" | "tight" | "impossible"; drama_ipa_evidence?: DramaIpaEvidence }>;
   /** The book's or the play's own tracks beside the voices, mixed into the export. */
   tracks?: Track[];
   performance?: import("./performance/types").Performance;
@@ -245,6 +245,7 @@ export type QualityTake = { block: string; chapter: string; speaker: string; tak
 export type QualityReport = { total: number; ready: number; checked: number; passed: number; failed: number; unchecked: string[]; light: QualityLight; green: number; amber: number; worst: QualityTake[] };
 
 export type DramaIpaMode = "plain" | "ipa" | "compat";
+export type DramaIpaEvidence = "no_take" | "unverified_audio" | "recorded_input";
 export type DramaIpaPreview = {
   mode: DramaIpaMode;
   supported_platform: boolean;

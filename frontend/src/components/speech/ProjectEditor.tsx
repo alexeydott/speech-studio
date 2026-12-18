@@ -45,6 +45,7 @@ import { JOBS_CHANGED, bridgeError, isMine, useChanged } from "../../lib/mcpBrid
 import { closestCenter, getClientRect, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors, type Announcements, type DragEndEvent, type DragStartEvent, type UniqueIdentifier } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import BlockRow, { type BlockActions } from "./BlockRow";
+import { DramaIpaProjectNote } from "./DramaIpaNotes";
 import LazyBlock from "./LazyBlock";
 
 /** Where the settings mend what keeps voicing from starting, by the studio's code for it. */
@@ -1951,6 +1952,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
           ))}
         </aside>
         <div data-block-scroll className="flex-1 min-w-0 overflow-y-auto px-4 py-4">
+          <DramaIpaProjectNote mode={project.settings.drama_ipa_trial} />
           {error && <ErrorNote text={error} />}
           {jobError && <ErrorNote text={jobError} onClose={() => setJobError(null)} />}
           <input ref={bookFile} type="file" accept=".epub,.fb2,.pdf,.docx,.html,.htm,.md,.txt" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void openEditedBook(f); }} />
@@ -2037,6 +2039,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
                     dramaIpaScope={project.settings.drama_ipa_trial && panel === b.id ? {
                       mode: project.settings.drama_ipa_trial, revision, activity: snapshotActivity, isCurrent: () => isAcknowledged(project), reload,
                     } : undefined}
+                    dramaIpaEvidence={project.settings.drama_ipa_trial ? project.status?.[b.id]?.drama_ipa_evidence : undefined}
                     found={found.re} foundHere={found.current === b.id} />;
                   if (blocks.length < LAZY_FROM) return row();
                   return <LazyBlock key={b.id} id={b.id} drag={dragRows} chars={b.text.length} keep={panel === b.id || playing === b.id || found.current === b.id || keptIds.has(b.id)} label={t("speech.blockN", { n: index + 1 })}>{row}</LazyBlock>;

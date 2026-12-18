@@ -1642,6 +1642,8 @@
     "refreshBlock": "Refresh from the saved block",
     "savedPreviewHint": "Preview of the saved block with the current pronunciation rules, not a take or a promise of later synthesis.",
     "savedSource": "Saved text",
+    "fixedProject": "This pronunciation test uses fixed text. Choose the voice for the test, but use an ordinary project if you want to edit the wording, change the engine, or direct the performance.",
+    "unverifiedAudio": "This saved audio has no confirmation that it was made with the test settings. You can still listen to it.",
     "create": "Create test project",
     "help": "In Speech → More, choose the experimental Russian pronunciation set for Drama 3. Compare separate projects using the same voice and seed; the IPA preview predicts input, not the sound. Your books and takes are unchanged."
   },
