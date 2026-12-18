@@ -39,8 +39,10 @@ pub const BLOCK_CHARS: usize = 400;
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
 pub struct Take {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "super::drama_ipa_provenance::read_optional", skip_serializing_if = "Option::is_none")]
     pub(crate) drama_ipa_request: Option<super::drama_ipa::Transport>,
+    #[serde(default, deserialize_with = "super::drama_ipa_provenance::read_optional", skip_serializing_if = "Option::is_none")]
+    pub(crate) drama_ipa_origin: Option<super::drama_ipa_provenance::Binding>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub alignment: Option<Alignment>,
     pub n: u32,

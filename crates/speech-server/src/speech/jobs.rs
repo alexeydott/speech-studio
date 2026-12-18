@@ -1338,6 +1338,7 @@ fn voice_block(p: &SpeechPaths, pid: &str, id: &str, count: u32, source: &str, m
                             take.bytes = bytes;
                             take.key = key.clone();
                             take.source = source.into();
+                            super::drama_ipa_provenance::bind_written(pid, b, project.settings.drama_ipa_trial, &path, &mut take)?;
                             block.takes.push(take);
                             if block.pinned.is_none() {
                                 block.active = Some(n);
@@ -1790,7 +1791,7 @@ fn commit_patch(p: &SpeechPaths, pid: &str, id: &str, source: &PatchSource, out:
         take.bytes = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
         take.key = key;
         take.source = "patch".into();
-        take.drama_ipa_request = None;
+        super::drama_ipa_provenance::clear_take(&mut take);
         take.created = sp::now();
         take.qc = None;
         take.cut = None;
@@ -3740,7 +3741,7 @@ fn add_take(fresh: &mut SpeechProject, p: &SpeechPaths, pid: &str, id: &str, old
     let path = takes_dir(p, pid).join(&file);
     write_flac(out, &path)?;
     let mut take = old.clone();
-    take.drama_ipa_request = None;
+    super::drama_ipa_provenance::clear_take(&mut take);
     take.n = n;
     take.file = file;
     take.duration = out.len() as f64 / sr as f64;
@@ -4187,7 +4188,12 @@ pub fn export(p: &SpeechPaths, pid: &str, opts: &ExportOpts, progress: &dyn Fn(V
     for (i, b) in blocks.iter().enumerate() {
         progress(json!({ "type": "progress", "stage": "speech_export", "msg": t!("speech-export-block", n = (i + 1) as i64, total = blocks.len() as i64), "pct": (i * 90 / blocks.len()) as i64 }));
         let take = b.active.and_then(|n| b.takes.iter().find(|t| t.n == n)).ok_or_else(|| t!("speech-export-not-ready", count = 1))?;
-        let VoiceClip { samples, words } = voice_clip(&project, b, take, &takes_dir(p, pid).join(&take.file), &work.path().join(format!("{i}.wav")))?;
+        let (source, trial) = super::drama_ipa_provenance::export_source(
+            takes_dir(p, pid).join(&take.file), &work.path().join(format!("trial-{i}.flac")),
+            pid, b, project.settings.drama_ipa_trial, take,
+        );
+        let VoiceClip { samples, words } = voice_clip(&project, b, take, &source, &work.path().join(format!("{i}.wav")))?;
+        if trial.is_some() { let _ = std::fs::remove_file(source); }
         if acx && opts.per_chapter && i > 0 && !project.settings.timeline && project.tracks.is_empty()
             && chapter_of[blocks[i - 1].id.as_str()] != chapter_of[b.id.as_str()] {
             let pause = blocks[i - 1].pause_ms.unwrap_or(0).max(0);
@@ -4219,7 +4225,7 @@ pub fn export(p: &SpeechPaths, pid: &str, opts: &ExportOpts, progress: &dyn Fn(V
             }
         }
         cues.push((at as f64 / SR as f64, (at + samples.len()) as f64 / SR as f64, b.speaker.clone(), crate::speech::text::visible(&b.text)));
-        made.push((at as f64 / SR as f64, recipe_block(b, take)));
+        made.push((at as f64 / SR as f64, recipe_block(b, take, trial)));
         let offset = at as f64 / SR as f64;
         let words = words.into_iter().map(|(word, a, z)| (word, offset + a, offset + z)).collect();
         timed.push((at as f64 / SR as f64, (at + samples.len()) as f64 / SR as f64, b.speaker.clone(), crate::speech::text::visible(&b.text), words));
@@ -4503,13 +4509,16 @@ pub fn export(p: &SpeechPaths, pid: &str, opts: &ExportOpts, progress: &dyn Fn(V
 }
 
 /// How a block was voiced: the take in the file and what made it, to make it again.
-fn recipe_block(b: &Block, take: &Take) -> Value {
+fn recipe_block(b: &Block, take: &Take, trial: Option<(&super::drama_ipa::Transport, &str)>) -> Value {
     let mut recipe = json!({
         "block": b.id, "speaker": b.speaker, "text": take.text, "take": take.n, "engine": take.engine, "voice": take.voice,
         "seed": take.seed, "temperature": take.temperature, "top_k": take.top_k, "top_p": take.top_p, "max_tokens": take.max_tokens,
         "direction": take.direction, "source": take.source, "wer": take.qc.as_ref().map(|q| q.wer),
     });
-    if let Some(request) = &take.drama_ipa_request { recipe["drama_ipa_request"] = json!(request); }
+    if let Some((request, source_hash)) = trial {
+        recipe["drama_ipa_request"] = json!(request);
+        recipe["drama_ipa_source_sha256"] = json!(source_hash);
+    }
     recipe
 }
 
@@ -4544,7 +4553,12 @@ fn export_clips(p: &SpeechPaths, pid: &str, project: &SpeechProject, blocks: &[&
         progress(json!({ "type": "progress", "stage": "speech_export", "msg": t!("speech-export-block", n = (i + 1) as i64, total = blocks.len() as i64), "pct": (i * 100 / blocks.len()) as i64 }));
         let take = b.active.and_then(|n| b.takes.iter().find(|t| t.n == n)).ok_or_else(|| t!("speech-export-not-ready", count = 1))?;
         let wav = work.join(format!("{i}.wav"));
-        let DecodedForMix{samples,keep_pauses,..}=decoded_for_mix(project,b,take,&takes_dir(p,pid).join(&take.file),&wav,false)?;
+        let (source, trial) = super::drama_ipa_provenance::export_source(
+            takes_dir(p, pid).join(&take.file), &work.join(format!("trial-{i}.flac")),
+            pid, b, project.settings.drama_ipa_trial, take,
+        );
+        let DecodedForMix{samples,keep_pauses,..}=decoded_for_mix(project,b,take,&source,&wav,false)?;
+        if trial.is_some() { let _ = std::fs::remove_file(source); }
         let samples = if project.settings.tidy_pauses {
             if keep_pauses {
                 crate::audio::trim::tidy_keeping_pauses(&samples, SR).samples
@@ -4576,7 +4590,7 @@ fn export_clips(p: &SpeechPaths, pid: &str, project: &SpeechProject, blocks: &[&
         let name = format!("{stem}.{}", opts.format);
         let meta = crate::audio::media::AudioMeta { title: crate::speech::text::visible(&b.text), artist: project.voice_of(b).unwrap_or_default(), album: project.name.clone(), ..Default::default() };
         crate::audio::media::encode_audio_meta(&wav, &folder.join(&name), &opts.format, project.settings.loudness == "acx", &meta, &opts.quality)?;
-        let mut how = recipe_block(b, take);
+        let mut how = recipe_block(b, take, trial);
         how["file"] = json!(name);
         made.push(how);
         files.push(format!("{base}/{name}"));
@@ -4701,6 +4715,35 @@ mod take_check_matrix;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drama_ipa_recipe_writes_only_the_request_for_the_verified_export_input() {
+        use crate::speech::{
+            corpus, drama_ipa::{sha256, Mode, CORPUS}, drama_ipa_provenance::{export_source, tests::fixture_audio},
+        };
+        let root = tempfile::tempdir().unwrap();
+        let mut project = corpus::optional_project(CORPUS, "trial", "voice").unwrap();
+        project.settings.drama_ipa_trial = Some(Mode::Ipa);
+        let path = fixture_audio(root.path(), "p1", &mut project, b"fLaC made");
+        let b = &project.chapters[0].blocks[0];
+        let t = &b.takes[0];
+        // Both mixed and clip exports pass only the exporter-verified packet
+        // to this same serializer. A take's metadata alone is not consulted.
+        let no_proof = recipe_block(b, t, None);
+        assert!(no_proof.get("drama_ipa_request").is_none());
+        let staged = root.path().join("exact-source.flac");
+        let (source, verified) = export_source(path.clone(), &staged, "p1", b, Some(Mode::Ipa), t);
+        assert_eq!(source, staged);
+        let recipe = recipe_block(b, t, verified);
+        assert_eq!(recipe["drama_ipa_request"]["case_id"], "wind-control");
+        assert_eq!(recipe["drama_ipa_source_sha256"], sha256(b"fLaC made"));
+        assert_eq!(recipe["text"], b.text);
+        std::fs::write(&path, b"fLaC fake").unwrap();
+        let (source, result) = export_source(path.clone(), &staged, "p1", b, Some(Mode::Ipa), t);
+        assert_eq!(source, path);
+        assert!(recipe_block(b, t, result).get("drama_ipa_request").is_none());
+        assert_eq!(std::fs::read(&staged).unwrap(), b"fLaC made");
+    }
 
     #[test]
     fn a_check_cannot_commit_to_a_take_whose_transcript_changed() {

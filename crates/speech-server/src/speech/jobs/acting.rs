@@ -258,6 +258,7 @@ fn commit<T>(
 ) -> Result<T, String> {
     storage::with_writer(&p.workspace, pid, || {
         let (mut project, rev) = storage::load_with_revision(&p.workspace, pid)?;
+        refuse_drama_trial(&project)?;
         if rev != expected {
             return Err(stale());
         }
@@ -549,6 +550,7 @@ pub(in crate::speech) fn prepare_line_reading(
     o: &Options,
 ) -> Result<(Reading, LanguagePlan, Projection), String> {
     let (mut project, rev) = storage::load_with_revision(&p.workspace, pid)?;
+    refuse_drama_trial(&project)?;
     if rev != expected_revision || o.binding.block_id != bid {
         return Err(stale());
     }
@@ -763,6 +765,7 @@ fn preview_impl(
     reference_review: Option<(Requested, &ReferenceReview)>,
 ) -> Result<Prepared, String> {
     let (mut project, revision) = storage::load_with_revision(&p.workspace, pid)?;
+    refuse_drama_trial(&project)?;
     if revision != expected_revision || bid != o.binding.block_id {
         return Err(stale());
     }
@@ -1187,6 +1190,9 @@ impl Prepared {
         retained_replay: bool,
     ) -> Result<SpeechProject, String> {
         self.live()?;
+        // Restored plans or an older browser cannot reach the ordinary Drama
+        // render with a trial block's distinct key or transport.
+        refuse_drama_trial(project)?;
         let plan = &self.plan;
         let snap = &plan.snapshot;
         if revision != snap.revision
@@ -2037,6 +2043,12 @@ fn guard_key(project: &SpeechProject) -> Result<String, String> {
         project.performance = None
     }
     key(&project)
+}
+
+fn refuse_drama_trial(project: &SpeechProject) -> Result<(), String> {
+    // Include the control mode: a trial has its own reference/seed identity
+    // even when its text happens to use the ordinary Drama phoneme handling.
+    if project.settings.drama_ipa_trial.is_some() { Err(unsupported()) } else { Ok(()) }
 }
 
 #[cfg(test)]

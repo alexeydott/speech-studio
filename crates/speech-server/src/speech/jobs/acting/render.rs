@@ -69,6 +69,7 @@ pub(super) fn synth(
     b: &Block,
     run: impl FnOnce(&tts_host::Request) -> Result<tts_host::Synth, String>,
 ) -> Result<(Take, Vec<f32>, Fit), String> {
+    refuse_drama_trial(project)?;
     let plan = &d.plan;
     let r = d.clip.as_ref();
     let params = &d.params;

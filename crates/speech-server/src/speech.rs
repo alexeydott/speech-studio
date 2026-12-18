@@ -8,6 +8,7 @@ pub(crate) mod book_operations;
 mod book_rebuild;
 pub(crate) mod corpus;
 pub(crate) mod drama_ipa;
+mod drama_ipa_provenance;
 mod creation;
 mod director;
 mod director_api;

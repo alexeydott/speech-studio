@@ -48,17 +48,23 @@ fn kept_take_filename(bid: &str, n: u32, samples: &[f32]) -> String {
 
 /// Окно получает проект без словаря: он бывает в сотню тысяч записей и грузится отдельно, когда открыт. Ключи блоков
 /// при этом считаются по полному словарю, иначе готовые дубли выглядели бы устаревшими.
-fn shown(p: &SpeechPaths, project: &SpeechProject) -> Value {
+fn shown(p: &SpeechPaths, pid: &str, project: &SpeechProject) -> Value {
     let keys = speech_jobs::keys_cached(p, project);
     let mut thin = project.clone();
     thin.dictionary = Vec::new();
     thin.director_baselines.clear();
     thin.director_annotations = Default::default();
+    if thin.settings.drama_ipa_trial.is_some() {
+        super::drama_ipa_provenance::prune(&mut thin, pid, Some(&speech_jobs::takes_dir(p, pid)));
+        for take in thin.chapters.iter_mut().flat_map(|c| &mut c.blocks).flat_map(|b| &mut b.takes) {
+            take.drama_ipa_origin = None;
+        }
+    }
     sp::with_status(&thin, &keys)
 }
 
-fn shown_to(p: &SpeechPaths, project: &SpeechProject, agent: bool) -> Value {
-    let mut out = shown(p, project);
+fn shown_to(p: &SpeechPaths, pid: &str, project: &SpeechProject, agent: bool) -> Value {
+    let mut out = shown(p, pid, project);
     if agent {
         if let Some(v) = out.as_object_mut() {
             v.remove("performance");
@@ -299,7 +305,7 @@ pub async fn create(State(st): State<AppState>, Json(body): Json<Value>) -> Resp
             if project.settings.drama_ipa_trial != trial {
                 return refuse(StatusCode::CONFLICT, "project_changed", t!("drama-ipa-scope"));
             }
-            return Json(json!({ "project_id": pid, "project": shown(&p, &project), "existing": true })).into_response();
+            return Json(json!({ "project_id": pid, "project": shown(&p, &pid, &project), "existing": true })).into_response();
         }
     }
     let files: Vec<(String, String)> = body
@@ -385,7 +391,8 @@ pub async fn create(State(st): State<AppState>, Json(body): Json<Value>) -> Resp
         }
         let pid = sp::new_id();
         crate::speech::save(&p.workspace, &pid, &project)?;
-        Ok((pid, shown(&p, &project)))
+        let shown = shown(&p, &pid, &project);
+        Ok((pid, shown))
     }))
     .await);
     match res {
@@ -449,7 +456,7 @@ pub async fn get(State(st): State<AppState>, AxPath(pid): AxPath<String>, agent:
                 // Read the body, dictionary and revision under one publication guard.
                 let (project, rev) = crate::speech::load_with_revision(&p.workspace, &pid)
                     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-                Ok((shown_to(&p, &project, agent), Some(rev)))
+                Ok((shown_to(&p, &pid, &project, agent), Some(rev)))
             }
             ProjectOnDisk::Listening => {
                 let (body, rev) = crate::listening::load_value_with_revision(&p.workspace, &pid)
@@ -516,7 +523,7 @@ mod get_kind_tests {
         let (saved, revision) = crate::speech::load_with_revision(&st.workspace, &pid).unwrap();
         assert_eq!(saved.dictionary.len(), 1);
         for agent in [false, true] {
-            let expected = shown_to(&p, &saved, agent);
+            let expected = shown_to(&p, &pid, &saved, agent);
             assert_eq!(
                 read(&st, &pid, agent).await,
                 (StatusCode::OK, Some(revision), expected)
@@ -597,6 +604,7 @@ pub async fn put(State(st): State<AppState>, AxPath(pid): AxPath<String>, agent:
             }
             // A take whose edges moved is checked anew: its old verdict covered different audio.
             sp::reset_moved_checks(&mut project, was);
+            super::drama_ipa_provenance::reconcile(&speech_jobs::takes_dir(&p, &pid), &pid, was, &mut project);
             super::acting::reconcile_timing_proofs(was, &mut project);
             let old: HashMap<_, _> = was.blocks().map(|block| (block.id.as_str(), block)).collect();
             for b in project.chapters.iter_mut().flat_map(|chapter| &mut chapter.blocks) {
@@ -621,7 +629,7 @@ pub async fn put(State(st): State<AppState>, AxPath(pid): AxPath<String>, agent:
             project.director_annotations = std::mem::take(&mut was.director_annotations);
             project.kind = sp::KIND.into();
             *was = project;
-            Ok(shown_to(&p, was, agent))
+            Ok(shown_to(&p, &pid, was, agent))
         })
     }))
     .await);
@@ -666,7 +674,7 @@ pub async fn replace_text(State(st): State<AppState>, AxPath(pid): AxPath<String
             let narrator = given_narrator.clone().unwrap_or_else(|| t!("speech-narrator"));
             let title = project.chapters.first().map(|chapter| chapter.title.clone()).unwrap_or_default();
             project.chapters = sp::chapters_from_text(&text, &split, &narrator, &title);
-            shown(&p, project)
+            shown(&p, &pid, project)
         })
     }))
     .await);
@@ -1130,7 +1138,7 @@ pub async fn own_ref(State(st): State<AppState>, AxPath((pid, bid)): AxPath<(Str
         let (p4, pid4) = (p_after.clone(), pid_after.clone());
         let res = joined(tokio::task::spawn_blocking(crate::app::carry(move || -> Result<Value, String> {
             let project = crate::speech::load(&p4.workspace, &pid4)?;
-            Ok(shown(&p4, &project))
+            Ok(shown(&p4, &pid4, &project))
         }))
         .await);
         return match res {
@@ -1148,7 +1156,7 @@ pub async fn own_ref(State(st): State<AppState>, AxPath((pid, bid)): AxPath<(Str
                 .map_err(|error| format!("{}: {error}", crate::app::PROJECT_CHANGED))
         })?;
         let project = crate::speech::load(&p3.workspace, &pid3)?;
-        Ok(shown(&p3, &project))
+        Ok(shown(&p3, &pid3, &project))
     }))
     .await);
     match res {
@@ -2320,7 +2328,7 @@ fn place_files(p: &SpeechPaths, pid: &str, files: &[std::path::PathBuf], track: 
     crate::speech::load(&p.workspace, pid)?;
     let clips = crate::speech::tracks::clips_of(&p.workspace, pid, files, at.unwrap_or(0.0))?;
     let project = crate::speech::edit(&p.workspace, pid, |project| crate::speech::tracks::place(project, track, name, clips, at).map(|_| project.clone()))??;
-    Ok(shown(p, &project))
+    Ok(shown(p, pid, &project))
 }
 
 fn project_answer(res: Result<Result<Value, String>, Response>) -> Response {
@@ -2567,7 +2575,8 @@ pub async fn from_subtitles(State(st): State<AppState>, mut multipart: axum::ext
             let project = sp::from_cues(&title, &cues, &t!("speech-narrator"));
             let pid = sp::new_id();
             crate::speech::save(&p.workspace, &pid, &project)?;
-            Ok((pid, shown(&p, &project)))
+            let shown = shown(&p, &pid, &project);
+            Ok((pid, shown))
         })
         .await,
     );
@@ -2824,7 +2833,7 @@ pub async fn from_book(State(st): State<AppState>, headers: HeaderMap, Json(req)
                 clear_book_preview(&src);
                 let mut answer = json!({ "project_id": pid, "stats": stats, "backup": backup.to_string_lossy() });
                 if !req.summary_only {
-                    answer["project"] = shown(&p, &rebuilt);
+                    answer["project"] = shown(&p, &pid, &rebuilt);
                 }
                 return Ok(answer);
             }
@@ -2856,7 +2865,7 @@ pub async fn from_book(State(st): State<AppState>, headers: HeaderMap, Json(req)
             clear_book_preview(&src);
             let mut answer = json!({ "project_id": pid });
             if !req.summary_only {
-                answer["project"] = shown(&p, &project);
+                answer["project"] = shown(&p, &pid, &project);
             }
             Ok(answer)
         })
@@ -3231,6 +3240,56 @@ mod route_tests {
         assert_eq!(s,StatusCode::OK);
         assert_eq!(plain["mode"],"plain");
         assert_eq!(send(&app,request("GET","/tools/drama-ipa/preview?mode=outside",json!({}))).await.0,StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn drama_ipa_put_keeps_only_the_exact_local_receipt() {
+        use crate::speech::{
+            corpus, drama_ipa::{Mode, CORPUS}, drama_ipa_provenance::tests::fixture_audio,
+        };
+        use std::fs;
+        let scratch = tempfile::tempdir().unwrap();
+        let st = crate::AppState::new(scratch.path());
+        let workspace = st.workspace.clone();
+        let app = crate::build_router(st);
+        let pid = sp::new_id();
+        let url = format!("/projects/{pid}");
+        let mut trial = corpus::optional_project(CORPUS, "trial", "voice").unwrap();
+        trial.settings.drama_ipa_trial = Some(Mode::Compat);
+        let audio = fixture_audio(&workspace, &pid, &mut trial, b"fLaC original");
+        crate::speech::save(&workspace, &pid, &trial).unwrap();
+        let (_, opened) = send(&app, request("GET", &url, json!({}))).await;
+        let authentic = opened["chapters"][0]["blocks"][0]["takes"][0]["drama_ipa_request"].clone();
+        assert_eq!(authentic["mode"], "compat");
+        assert!(opened["chapters"][0]["blocks"][0]["takes"][0].get("drama_ipa_origin").is_none());
+
+        let mut incoming = opened;
+        let takes = &mut incoming["chapters"][0]["blocks"][0]["takes"];
+        // Even a copied authentic record and its internal binding cannot create
+        // an attestation for a second take or change the original request.
+        let mut invented = serde_json::to_value(&trial.chapters[0].blocks[0].takes[0]).unwrap();
+        invented["n"] = json!(2);
+        invented["file"] = json!(format!("{}-2.flac", trial.chapters[0].blocks[0].id));
+        fs::copy(&audio, audio.with_file_name(invented["file"].as_str().unwrap())).unwrap();
+        takes.as_array_mut().unwrap().push(invented);
+        takes[0]["drama_ipa_request"] = json!({"mode":"plain","engine_text":"invented"});
+        takes[0]["drama_ipa_origin"] = json!([1,2]);
+        let (status, reconciled) = send(&app, request("PUT", &url, incoming)).await;
+        assert_eq!(status, StatusCode::OK, "{reconciled}");
+        let takes = &reconciled["chapters"][0]["blocks"][0]["takes"];
+        assert_eq!(takes[0]["drama_ipa_request"], authentic);
+        assert!(takes[1].get("drama_ipa_request").is_none());
+        assert!(takes[1].get("drama_ipa_origin").is_none());
+
+        // Same length, same name, and matching submitted receipt are insufficient.
+        fs::write(&audio, b"fLaC modified").unwrap();
+        let (status, reopened) = send(&app, request("GET", &url, json!({}))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(reopened["chapters"][0]["blocks"][0]["takes"][0].get("drama_ipa_request").is_none());
+        let (status, saved) = send(&app, request("PUT", &url, reconciled)).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        assert!(crate::speech::load(&workspace, &pid).unwrap().blocks().flat_map(|b| &b.takes)
+            .all(|t| t.drama_ipa_request.is_none() && t.drama_ipa_origin.is_none()));
     }
 
     #[tokio::test]

@@ -213,6 +213,7 @@ fn load_unlocked(workspace: &Path, pid: &str) -> Result<SpeechProject, String> {
         return Err(format!("project {pid} is not a speech project"));
     }
     let mut project: SpeechProject = serde_json::from_value(v).map_err(|e| format!("{}: {e}", p.display()))?;
+    super::drama_ipa_provenance::prune(&mut project, pid, None);
     for block in project.chapters.iter_mut().flat_map(|chapter| &mut chapter.blocks) {
         if block.review == "approved" && block.approved_take.is_none() {
             block.approved_take = block.active.filter(|n| block.takes.iter().filter(|take| take.n == *n).count() == 1);
@@ -381,6 +382,7 @@ fn save_recordings(workspace: &Path, pid: &str, project: &SpeechProject, staged:
     // в проект.json словарь не пишется: он уже в отдельном файле, а пустой массив оставляет поле для старых версий
     let mut thin = project.clone();
     thin.dictionary = Vec::new();
+    super::drama_ipa_provenance::prune(&mut thin, pid, None);
     let text = serde_json::to_string_pretty(&thin).map_err(|e| e.to_string())?;
     if recording_operation {
         let committed = acting::cleanup::committed(workspace,pid)?;

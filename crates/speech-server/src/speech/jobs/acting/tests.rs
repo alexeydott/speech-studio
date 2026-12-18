@@ -167,6 +167,31 @@ fn backend(req: &tts_host::Request) -> Result<tts_host::Synth, String> {
 }
 
 #[test]
+fn drama_ipa_trials_cannot_prepare_render_or_adopt_an_acting_take() {
+    use crate::speech::{corpus, drama_ipa::{Mode, CASES, CORPUS}};
+    let s = setup("qwen3-tts");
+    let before = s.preview();
+    let old = s.load();
+    for mode in [Mode::Plain, Mode::Ipa, Mode::Compat] {
+        let mut trial = old.clone();
+        trial.settings = corpus::optional_project(CORPUS, "trial", "voice").unwrap().settings;
+        trial.settings.drama_ipa_trial = Some(mode);
+        trial.chapters[0].blocks[0].text = CASES[0].text(Mode::Plain, false);
+        storage::save(&s.p.workspace, &s.pid, &trial).unwrap();
+        let rev = crate::app::revision(&s.pid);
+        assert_eq!(preview_impl(&s.p, &s.pid, "b17", rev, s.options(), None, None, None).err(), Some(unsupported()));
+        assert_eq!(prepare_line_reading(&s.p, &s.pid, "b17", rev, &s.options()).err(), Some(unsupported()));
+        let b = block(&trial, "b17").unwrap();
+        assert_eq!(render::synth(&before, &trial, b, |_| panic!("must not call an ordinary TTS engine")).err(), Some(unsupported()));
+        let mut accept_old = first(&before);
+        accept_old.expected_revision = rev;
+        assert_eq!(accept(&s.p, &s.pid, "b17", &before, &accept_old, |_, _, _, _| panic!("cannot compare an acting trial")).err(), Some(unsupported()));
+        let b = &s.load().chapters[0].blocks[0];
+        assert!(b.takes.is_empty() && b.active.is_none());
+    }
+}
+
+#[test]
 fn actual_first_candidate_is_audition_until_checked_use() {
     let s = setup("qwen3-tts");
     let d = s.preview();

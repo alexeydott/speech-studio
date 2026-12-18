@@ -450,6 +450,7 @@ fn pack_with_limits(
         }
     }
     super::acting::strip_timing_proofs(&mut project);
+    super::drama_ipa_provenance::strip(&mut project);
     files.push(("project.json".into(), bounded_json(&project, "project.json", limits.project)?));
     let manifest = Manifest {
         format: FORMAT.into(),
@@ -588,6 +589,7 @@ fn prepare_archive_reader<R: Read + Seek>(mut source: R, include: &[String], rev
     if archive.names().any(|k|k!="manifest.json" && !declared.contains(k)){return Err("speechproj: unlisted archive entry".into());}
     let mut project = archive.project()?;
     super::acting::strip_timing_proofs(&mut project);
+    super::drama_ipa_provenance::strip(&mut project);
     super::validate(&project)?;
     let assets = project_assets(&project);
     check_project_asset_names(&assets)?;
@@ -816,6 +818,53 @@ mod tests {
         let imported_check = imported.blocks().next().unwrap().takes[0].qc.as_ref().unwrap();
         assert_eq!(imported_check.timed, qc.timed);
         assert_eq!(imported_check.timing_proof, None);
+    }
+
+    #[test]
+    fn drama_ipa_package_never_transfers_local_render_authority() {
+        use crate::speech::{
+            corpus, drama_ipa::{Mode, CORPUS}, drama_ipa_provenance::tests::fixture_audio,
+        };
+        let root = tempfile::tempdir().unwrap();
+        let p = paths(root.path());
+        let mut project = corpus::optional_project(CORPUS, "trial", "speaker").unwrap();
+        project.settings.drama_ipa_trial = Some(Mode::Compat);
+        fixture_audio(&p.workspace, "p1", &mut project, b"fLaC synthetic");
+        crate::speech::save(&p.workspace, "p1", &project).unwrap();
+        let (file, _) = pack(&p, "p1", true).unwrap();
+        let portable = archive_read::CheckedZip::open(Cursor::new(
+            std::fs::read(p.workspace.join("p1/exports").join(file)).unwrap()
+        )).unwrap();
+        let exported = portable.project().unwrap();
+        assert_eq!(exported.blocks().next().unwrap().takes[0].n, 1);
+        assert!(exported.blocks().next().unwrap().takes[0].drama_ipa_request.is_none());
+        assert!(exported.blocks().next().unwrap().takes[0].drama_ipa_origin.is_none());
+        assert!(crate::speech::load(&p.workspace, "p1").unwrap().blocks().next().unwrap().takes[0].drama_ipa_request.is_some());
+
+        // Even externally supplied JSON with an exact copy of a real local
+        // record and correct archive digests has no local render authority.
+        let mut manifest = portable.manifest().unwrap();
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for asset in &mut manifest.assets {
+            let bytes = if asset.path == "project.json" { serde_json::to_vec(&project).unwrap() }
+                else { portable.bytes(&asset.path, asset.size).unwrap() };
+            asset.size = bytes.len() as u64;
+            asset.sha256 = sha(&bytes);
+            writer.start_file(&asset.path, zip::write::SimpleFileOptions::default()).unwrap();
+            writer.write_all(&bytes).unwrap();
+        }
+        writer.start_file("manifest.json", zip::write::SimpleFileOptions::default()).unwrap();
+        writer.write_all(&serde_json::to_vec(&manifest).unwrap()).unwrap();
+        let archive = writer.finish().unwrap().into_inner();
+        let target = paths(&root.path().join("imported"));
+        let (pid, _) = unpack(&target, &archive).unwrap();
+        let imported = crate::speech::load(&target.workspace, &pid).unwrap();
+        let t = &imported.blocks().next().unwrap().takes[0];
+        assert_eq!(std::fs::read(target.workspace.join(&pid).join("takes").join(&t.file)).unwrap(), b"fLaC synthetic");
+        assert!(t.drama_ipa_request.is_none() && t.drama_ipa_origin.is_none());
+        // Check the raw DB too; loading alone would prune a cross-project binding.
+        let stored = std::fs::read_to_string(target.workspace.join(&pid).join("project.json")).unwrap();
+        assert!(!stored.contains("\"drama_ipa_request\"") && !stored.contains("\"drama_ipa_origin\""));
     }
 
     #[test]
