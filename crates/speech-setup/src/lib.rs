@@ -34,6 +34,8 @@ pub mod build;
 mod installed;
 mod selection;
 pub use installed::{component_inventory_status, component_status};
+#[cfg(windows)]
+pub use installed::windows_file_revision;
 pub use selection::component_selection;
 
 /// The mirror of huggingface.co (`hf-mirror.com`), reachable from China without a VPN. Files keep their pinned

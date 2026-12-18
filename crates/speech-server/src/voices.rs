@@ -13,7 +13,7 @@ pub(crate) mod zip_plan;
 pub(crate) use api::export_zip_with_limits;
 
 pub(crate) use library::{audio_path, check_name, rename};
-pub(crate) use reference::prepare_reference;
+pub(crate) use reference::{fixed_reference,prepare_reference};
 
 pub(crate) use jobs::{ensure_words, transcribe_in, VoicePaths};
 

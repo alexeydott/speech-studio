@@ -6,9 +6,18 @@ use super::{library, ref_pick};
 /// текстом (у голоса с `rotate` — кусок по очереди для дубля `take`), а без таймингов — первые `limit` секунд без
 /// текста (клон по одному звуку). Готовые куски кэшируются по размеру и времени файла.
 pub(crate) fn prepare_reference(voices: &Path, name: &str, limit: f64, take: u32) -> Result<(PathBuf, Option<String>), String> {
+    prepare_in(voices, name, limit, take, &voices.join(".work").join("refs"))
+}
+
+/// Controlled trials use a private empty cache and the same first reference on every take.
+pub(crate) fn fixed_reference(voices:&Path, name:&str, limit:f64, cache:&Path) -> Result<(PathBuf,String),String> {
+    let (wav,text)=prepare_in(voices,name,limit,1,cache)?;
+    Ok((wav,text.ok_or_else(|| t!("drama-ipa-ref"))?))
+}
+
+fn prepare_in(voices:&Path,name:&str,limit:f64,take:u32,cache:&Path) -> Result<(PathBuf,Option<String>),String> {
     let mut snapshot = library::reference_snapshot(voices, name)?;
     let lib = &snapshot.voice;
-    let cache = voices.join(".work").join("refs");
     std::fs::create_dir_all(&cache).map_err(|e| format!("{}: {e}", cache.display()))?;
     let turn = if lib.card.rotate { take.saturating_sub(1) as usize } else { 0 };
     // the text and the word timings are in the key: a piece cut before they were edited or recognised again is stale

@@ -300,12 +300,14 @@ pub(super) fn drama_mode_key(base: &str, limit: u32, mode: Option<bool>) -> Stri
     }
 }
 
-pub(crate) fn drama_for_trial(models_root: &Path, mode: Option<bool>) -> Result<Tts, String> {
+pub(crate) fn drama_for_trial(models_root: &Path, trial: Option<&crate::speech::drama_ipa::runtime::Assets>) -> Result<Tts, String> {
+    let mode=trial.and_then(|a|a.mode.option());
     if DramaWorkerLease::is_stuck(&DRAMA_WORKERS) {
         return Err(drama_previous_call_error());
     }
     let limit = crate::engines::models::drama_vram_limit_mb(models_root);
-    let wanted = drama_mode_key(crate::engines::models::DRAMA_TTS, limit, mode);
+    let mut wanted = drama_mode_key(crate::engines::models::DRAMA_TTS, limit, mode);
+    if let Some(a)=trial { wanted.push_str(&format!(":checked:{}:{}",a.dll.tag,a.dll.path.display())); }
     load_model(wanted, || crate::engines::acpp::UnloadClass::Gpu, || {
         if DramaWorkerLease::is_stuck(&DRAMA_WORKERS) {
             return Err(drama_previous_call_error());
@@ -316,7 +318,7 @@ pub(crate) fn drama_for_trial(models_root: &Path, mode: Option<bool>) -> Result<
         if !crate::engines::models::drama_installed(models_root) {
             return Err(t!("render-drama-missing"));
         }
-        let dll = crate::engines::models::drama_dll(models_root);
+        let dll = trial.map(|a|a.dll.path.clone()).unwrap_or_else(||crate::engines::models::drama_dll(models_root));
         let tts = models_root.join(crate::engines::models::DRAMA_TTS);
         // Loading drama_engine.dll the instant the disk or device is busy can fail transiently (LoadLibraryExW returns
         // nothing with no error of its own); a couple of backed-off retries recover it (#21).
@@ -799,6 +801,7 @@ pub struct Request<'a> {
 
 /// One attempt at a phrase, owned by the guarded synthesis thread.
 struct Call {
+    trial_assets: Option<Arc<crate::speech::drama_ipa::runtime::Assets>>,
     policy: super::acpp::Attempts,
     text: String,
     lang: String,
@@ -834,7 +837,7 @@ fn run_guarded(engine: &Tts, call: Call, timeout: Duration, live: Option<Arc<cra
                 return;
             }
         }
-        let Call { policy, text: t, lang, ref_wav: rw, ref_text: rt, preset, instruct, opts: op, drama: dp, max_tokens, steps, speed, seed } = call;
+        let Call { trial_assets: _trial_assets, policy, text: t, lang, ref_wav: rw, ref_text: rt, preset, instruct, opts: op, drama: dp, max_tokens, steps, speed, seed } = call;
         // an engine that does not stream gives the window the whole take once it is done
         let mut streamed = false;
         let r = match (&eng, rw) {
@@ -1073,13 +1076,13 @@ pub(crate) fn synth_once(engine: &Tts, req: &Request) -> Result<Synth, String> {
 
 /// This path is only called after the difficult-phrase fixture verifies the exact
 /// source. Keep the spoken words for QC, duration guards and native frame budget.
-pub(crate) fn synth_trial(engine: &Tts, req: &Request, wire: &str, on: bool) -> Result<Synth, String> {
-    synth_bounded(engine, req, super::acpp::Attempts::Once, Some((wire, on)))
+pub(crate) fn synth_trial(engine: &Tts, req: &Request, wire: &str, assets: &Arc<crate::speech::drama_ipa::runtime::Assets>) -> Result<Synth, String> {
+    synth_bounded(engine, req, super::acpp::Attempts::Once, Some((wire, assets)))
 }
 
-fn synth_bounded(engine: &Tts, req: &Request, policy: super::acpp::Attempts, trial: Option<(&str, bool)>) -> Result<Synth, String> {
+fn synth_bounded(engine: &Tts, req: &Request, policy: super::acpp::Attempts, trial: Option<(&str, &Arc<crate::speech::drama_ipa::runtime::Assets>)>) -> Result<Synth, String> {
     match (engine, trial) {
-        (Tts::Drama(e), input) if e.ipa_mode() != input.map(|(_, on)| on) => return Err(t!("drama-ipa-scope")),
+        (Tts::Drama(e), input) if e.ipa_mode() != input.and_then(|(_, a)| a.mode.option()) => return Err(t!("drama-ipa-scope")),
         (_, Some(_)) if !matches!(engine, Tts::Drama(_)) || req.lang != "ru" || req.instruct.is_some() => return Err(t!("drama-ipa-scope")),
         _ => {}
     }
@@ -1117,6 +1120,7 @@ fn synth_bounded(engine: &Tts, req: &Request, policy: super::acpp::Attempts, tri
         })
         .to_string();
         let call = Call {
+            trial_assets: trial.map(|(_,a)|Arc::clone(a)),
             policy,
             text: prompt.clone(),
             lang: req.lang.to_string(),

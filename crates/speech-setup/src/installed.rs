@@ -4,6 +4,8 @@ use super::*;
 
 #[cfg(windows)]
 mod drama_status;
+#[cfg(windows)]
+pub use drama_status::windows_file_revision;
 
 /// Archive records must name the pinned hash and contain files of the recorded sizes.
 pub(super) fn archive_installed(repo_root: &Path, f: &FileSpec) -> bool {

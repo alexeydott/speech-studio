@@ -61,6 +61,12 @@ fn file_stamp(file: &File, size: u64) -> Option<FileStamp> {
     )
 }
 
+/// Cheap revision for an already-open file; not evidence of contents.
+pub fn windows_file_revision(file: &File) -> Option<String> {
+    let s = file_stamp(file,file.metadata().ok()?.len())?;
+    Some(format!("{:x}-{:x?}-{:x}-{:x}-{:x}-{:x}",s.volume,s.id,s.created,s.changed,s.written,s.size))
+}
+
 fn read_digest(file: &mut File) -> Option<String> {
     sha256_open_file(file, &|| false, &|_| {}).ok().flatten()
 }

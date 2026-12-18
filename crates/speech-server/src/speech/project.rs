@@ -1213,8 +1213,11 @@ fn synth_key_with_version<'p>(project: &'p SpeechProject, b: &Block, voice_tag: 
         h.update(part.as_bytes());
         h.update(b"\x1f");
     }
-    if let Some(mode) = project.settings.drama_ipa_trial.filter(|m| m.option().is_some()) {
-        h.update(b"drama-ipa-fixture:v1:");
+    if let Some(mode) = project.settings.drama_ipa_trial {
+        h.update(super::drama_ipa::WIRE_VERSION.as_bytes());
+        if let Some(f) = super::drama_ipa::CASES.iter().find(|f| f.text(super::drama_ipa::Mode::Plain,false) == b.text) {
+            h.update(f.text(mode,false).as_bytes());
+        }
         h.update(mode.id().as_bytes());
         h.update(b"\x1f");
     }

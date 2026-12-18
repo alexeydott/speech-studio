@@ -94,11 +94,13 @@ struct RenderModels {
     higgs: Option<String>,
     qwen: Option<String>,
     vox: Option<String>,
+    trial: Option<std::sync::Arc<super::drama_ipa::runtime::Assets>>,
 }
 
 impl RenderModels {
     fn capture(p: &SpeechPaths, engines: &[&str]) -> Self {
         Self {
+            trial: None,
             higgs: engines.contains(&"higgs").then(|| higgs_quant(p)),
             qwen: engines.iter().any(|id| crate::engines::qwen_tts::is_engine(id))
                 .then(|| crate::engines::models::qwen_quant(&p.models_root)),
@@ -108,7 +110,9 @@ impl RenderModels {
     }
 
     fn tag(&self, engine: &str) -> Option<String> {
-        if engine == "higgs" {
+        if engine == "drama3" {
+            self.trial.as_ref().map(|a| a.dll.tag.clone())
+        } else if engine == "higgs" {
             self.higgs.as_ref().map(|id| format!("{engine}:{id}"))
         } else if crate::engines::qwen_tts::is_engine(engine) {
             self.qwen.as_ref().map(|id| format!("{engine}:{id}"))
@@ -412,6 +416,9 @@ pub(crate) fn engine_tag(p: &SpeechPaths, project: &SpeechProject, engine: &str)
 
 // The provider voice selects dictionary rules independently of the local cast.
 fn engine_identity(p: &SpeechPaths, project: &SpeechProject, engine: &str) -> (String, Option<String>) {
+    if engine == "drama3" && project.settings.drama_ipa_trial.is_some() {
+        return (super::drama_ipa::runtime::projected_model(&p.models_root).unwrap_or_else(||"drama3:unverified".into()),None);
+    }
     if engine == "openrouter" {
         let (m, v) = crate::app::voice_synthesis::model_and_voice(&p.models_root, &project.settings.cloud_model, &project.settings.cloud_voice).unwrap_or_default();
         return (format!("openrouter:{m}:{v}"), Some(v));
@@ -692,8 +699,11 @@ fn synth_block_input(p: &SpeechPaths, pid: &str, project: &SpeechProject, b: &Bl
     // Never let a legacy batch or comparison silently ignore an acting binding.
     if sp::acting::binding(project, b).is_some() { return Err(acting::unsupported()); }
     let trial = project.settings.drama_ipa_trial;
-    let authored = super::drama_ipa::authored(trial, &b.text, project.engine_of(b), project.lang_of(b),
-        spoken.is_some() || matching.is_some() || b.match_previous || !b.direction.trim().is_empty())?;
+    let authored = super::drama_ipa::validate_render(project,b, spoken.is_some() || matching.is_some())?;
+    let pinned=models.and_then(|m| m.trial.as_ref());
+    if trial != pinned.map(|a|a.mode) || pinned.is_some_and(|a| project.voice_of(b).as_deref()!=Some(a.voice.as_str())
+        || project.params_of(b)!=&a.params || crate::speech::voice_tag(&p.voices_dir,Some(&a.voice))!=a.voice_revision) {return Err(t!("drama-ipa-scope"));}
+    if trial.is_some() { validate_trial_prep(p,project,b,compiled)?; }
     let linked = (b.match_previous && matching.is_none()).then(|| alignment::linked(p, pid, project, b)).transpose()?;
     let matching = matching.or(linked.as_ref());
     let own = project.engine_of(b);
@@ -734,18 +744,18 @@ fn synth_block_input(p: &SpeechPaths, pid: &str, project: &SpeechProject, b: &Bl
     let continues = manifest.as_ref().is_some_and(|m| m.continuation);
     let own_ref = own_ref_file.filter(|_| clones && matching.is_none());
     let continued = (own_ref.is_none() && clones && continues).then(|| usable_continuation(project, b, limit)).flatten();
-    if let (None, None, Some(v)) = (own_ref, &continued, voice.as_deref().filter(|_| clones && matching.is_none())) {
+    if let (None, None, Some(v)) = (own_ref, &continued, voice.as_deref().filter(|_| pinned.is_none() && clones && matching.is_none())) {
         let vp = crate::voices::VoicePaths { repo_root: p.repo_root.clone(), models_root: p.models_root.clone(), voices_dir: p.voices_dir.clone() };
         ensure_clone_transcript(&vp, v, project.lang_of(b))?;
         crate::voices::ensure_words(&vp, v, limit)?;
     }
-    let reference = match (matching, own_ref, continued, voice.as_deref().filter(|_| clones)) {
+    let reference = if let Some(a)=pinned { Some((a.wav.clone(),Some(a.transcript.clone()))) } else {match (matching, own_ref, continued, voice.as_deref().filter(|_| clones)) {
         (Some(m), _, _, _) => Some((m.wav.clone(), Some(m.spoken.clone()))),
         (None, Some(r), _, _) => Some(own_reference(&p.workspace.join(pid), r, limit)?),
         (None, None, Some((_, take)), _) => Some(continuation_ref(&takes_dir(p, pid), take, take.spoken.trim())?),
         (None, None, None, Some(v)) => Some(crate::voices::prepare_reference(&p.voices_dir, v, limit, n)?),
         (None, None, None, None) => None,
-    };
+    }};
     if drama && reference.as_ref().is_some_and(|(_, text)| text.as_deref().is_none_or(|t| t.trim().is_empty())) {
         return Err(match voice.as_deref().filter(|_| own_ref.is_none()) {
             Some(v) if crate::voices::read_transcript(&p.voices_dir, v).is_some() => t!("drama-voice-no-piece", name = v.to_string(), secs = format!("{limit:.0}")),
@@ -755,7 +765,7 @@ fn synth_block_input(p: &SpeechPaths, pid: &str, project: &SpeechProject, b: &Bl
     }
     crate::jobs::check_cancelled()?;
     let engine = if drama {
-        tts_host::drama_for_trial(&p.models_root, trial.and_then(|m| m.option()))?
+        tts_host::drama_for_trial(&p.models_root, pinned.map(|a|a.as_ref()))?
     } else if own == crate::engines::supertonic::ENGINE {
         tts_host::supertonic(&p.repo_root, &p.models_root)?
     } else if crate::engines::qwen_tts::is_engine(own) {
@@ -866,11 +876,8 @@ fn synth_block_input(p: &SpeechPaths, pid: &str, project: &SpeechProject, b: &Bl
                                 if cut.len() != 1 || phrase != &b.text {
                                     return Err(t!("drama-ipa-scope"));
                                 }
-                                if let Some(on) = mode.option() {
-                                    tts_host::synth_trial(&engine, &req, &fixture.text(mode, false), on)?
-                                } else {
-                                    tts_host::synth(&engine, &req)?
-                                }
+                                tts_host::synth_trial(&engine, &req, &fixture.text(mode, false),
+                                    pinned.ok_or_else(||t!("drama-ipa-scope"))?)?
                             }
                             _ => tts_host::synth(&engine, &req)?,
                         };
@@ -914,6 +921,7 @@ fn synth_block_input(p: &SpeechPaths, pid: &str, project: &SpeechProject, b: &Bl
         return Err(t!("speech-block-silent"));
     }
     let mut fitted = fit_to_cue(project, b, out)?;
+    if fitted.over && trial.is_some() { return Err(t!("drama-ipa-scope")); }
     if fitted.over {
         // the fitplan ladder of Dub: once more, faster while the engine's speed has room, else another seed
         let mut again = params.clone();
@@ -948,7 +956,7 @@ fn synth_block_input(p: &SpeechPaths, pid: &str, project: &SpeechProject, b: &Bl
         temperature,
         created: sp::now(),
         source: "synth".into(),
-        drama_ipa_request: authored.zip(trial).map(|(fixture, mode)| fixture.receipt(mode)),
+        drama_ipa_request: authored.zip(pinned).map(|(fixture,a)| fixture.receipt(a.mode,a.dll.sha,&a.audio_sha,&a.text_sha,seed)),
         synth_secs: secs,
         retried,
         duration: out.len() as f64 / SR as f64,
@@ -1253,6 +1261,14 @@ pub fn voicing(pid: &str) -> bool {
 thread_local! {
     /// Сид повтора «с теми же параметрами» для текущей задачи.
     static REPEAT_SEED: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+struct SeedScope(Option<u64>);
+impl SeedScope {
+    fn enter(seed:Option<u64>)->Self{Self(REPEAT_SEED.with(|s|s.replace(seed)))}
+}
+impl Drop for SeedScope {
+    fn drop(&mut self){REPEAT_SEED.with(|s|s.set(self.0));}
 }
 
 fn render_current(p: &SpeechPaths, fresh: &SpeechProject, source: &Block, key: &str) -> Result<bool, String> {
@@ -2466,15 +2482,71 @@ pub(crate) fn not_ready(p: &SpeechPaths, project: &SpeechProject, wanted: &[Stri
     None
 }
 
+#[cfg(test)]
+#[test]
+fn controlled_seed_is_not_inherited_after_nested_or_failed_work(){
+    assert!(REPEAT_SEED.with(|s|s.get()).is_none());
+    let task=|| -> Result<(),()>{
+        let _outer=SeedScope::enter(Some(123));
+        {let _inner=SeedScope::enter(None);assert!(REPEAT_SEED.with(|s|s.get()).is_none());}
+        assert_eq!(REPEAT_SEED.with(|s|s.get()),Some(123)); Err(())
+    };
+    assert!(task().is_err());assert!(REPEAT_SEED.with(|s|s.get()).is_none());
+}
+#[cfg(all(test,windows))]
+#[test]
+fn controlled_run_rejects_old_module_before_editing_an_untranscribed_library_voice(){
+    let root=tempfile::tempdir().unwrap();
+    let paths=SpeechPaths{repo_root:root.path().into(),workspace:root.path().join("work"),
+        voices_dir:root.path().join("voices"),models_root:root.path().join("models")};
+    let mut project=super::corpus::optional_project(super::drama_ipa::CORPUS,"Trial","Reader").unwrap();
+    project.settings.drama_ipa_trial=Some(super::drama_ipa::Mode::Compat);
+    project.settings.voice=Some("Local".into());
+    std::fs::create_dir_all(&paths.voices_dir).unwrap();
+    let voice=paths.voices_dir.join("Local.wav");
+    std::fs::write(&voice,b"unchanged (untranscribed) input").unwrap();
+    let path=crate::engines::models::drama_dll(&paths.models_root);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::File::create(&path).unwrap().set_len(32_099_328).unwrap();
+    crate::speech::save(&paths.workspace,"sample",&project).unwrap();
+    let scope=Scope{force:true,seed:None,ids:None,from:None};
+    assert_eq!(synth_scope(&paths,"sample",&scope,&|_|{}).unwrap_err(),t!("drama-ipa-unavailable"));
+    assert_eq!(std::fs::read_dir(&paths.voices_dir).unwrap().count(),1);
+    assert_eq!(std::fs::read(&voice).unwrap(),b"unchanged (untranscribed) input");
+    assert!(crate::speech::load(&paths.workspace,"sample").unwrap().blocks().all(|b|b.takes.is_empty() && b.error.is_none()));
+}
+fn validate_trial_prep(p:&SpeechPaths,project:&SpeechProject,b:&Block,compiled:&Compiled)->Result<(),String>{
+    let voice=project.voice_of(b);
+    let opts=prep_opts(p,project,"ru","drama3",voice.as_deref(),&[],false);
+    let prep=preparation::prepare_compiled(&b.text,&opts,compiled)?;
+    let lexical=stx::visible(&prep.engine_text);
+    super::drama_ipa::verify_prepared(&b.text,&prep.text,&lexical)
+}
 fn synth_scope(p: &SpeechPaths, pid: &str, scope: &Scope, progress: &dyn Fn(Value)) -> Result<Value, String> {
     crate::jobs::check_cancelled()?;
-    REPEAT_SEED.with(|s| s.set(scope.seed));
+    let _seed_scope=SeedScope::enter(scope.seed);
     let project = crate::speech::load(&p.workspace, pid)?;
     super::drama_ipa::validate(&project)?;
     let qc = project.settings.qc.clone();
     let random_seed = project.settings.params.seed_mode != "fixed";
     let ordered = wanted(&project, scope);
     let wanted: HashSet<_> = ordered.iter().collect();
+    let assets=if let Some(mode)=project.settings.drama_ipa_trial {
+        let params=&project.settings.params;
+        if scope.seed.is_some_and(|s|s!=params.seed) {return Err(t!("drama-ipa-scope"));}
+        let rules=pron_dict::compiled_with_global(&p.repo_root,&project.dictionary)?;
+        let mut voice=None;
+        for b in project.blocks().filter(|b|wanted.contains(&b.id)&&!b.hidden) {
+            validate_trial_prep(p,&project,b,&rules)?;
+            let selected=project.voice_of(b).ok_or_else(||t!("drama-ipa-ref"))?;
+            if voice.as_ref().is_some_and(|v|v!=&selected){return Err(t!("drama-ipa-scope"));}
+            voice=Some(selected);
+        }
+        match voice {
+            None=>None,
+            Some(v)=>Some(std::sync::Arc::new(super::drama_ipa::runtime::Assets::prepare(p,mode,&v,synth_ref_limit(p,"drama3"),params)?)),
+        }
+    } else {None};
     // Do not transcribe a managed x-vector voice or download components in the legacy path.
     for b in project.blocks().filter(|b| wanted.contains(&b.id) && !b.hidden && sp::acting::binding(&project, b).is_some()) {
         if should_render(&project, b, &block_key(p, &project, b)?, scope) { return Err(acting::unsupported()); }
@@ -2519,7 +2591,7 @@ fn synth_scope(p: &SpeechPaths, pid: &str, scope: &Scope, progress: &dyn Fn(Valu
     }
     // a library voice without its reference text is heard once here, before the takes' keys are made of that text
     let mut heard = HashSet::new();
-    for b in project.blocks().filter(|b| wanted.contains(&b.id) && !b.hidden && sp::acting::binding(&project,b).is_none() && !b.match_previous && b.own_ref.as_ref().is_none_or(|r| r.file.is_empty())) {
+    for b in project.blocks().filter(|b| project.settings.drama_ipa_trial.is_none() && wanted.contains(&b.id) && !b.hidden && sp::acting::binding(&project,b).is_none() && !b.match_previous && b.own_ref.as_ref().is_none_or(|r| r.file.is_empty())) {
         let Some(voice) = project.voice_of(b) else { continue };
         let clones = crate::engines::get(project.engine_of(b)).is_some_and(|e| e.clone != "none" && !e.presets.iter().any(|x| x.id == voice));
         if !clones || !heard.insert(voice.clone()) {
@@ -2560,7 +2632,8 @@ fn synth_scope(p: &SpeechPaths, pid: &str, scope: &Scope, progress: &dyn Fn(Valu
     let mut checked_early = HashSet::new();
     let mut qc_failed = Vec::new();
     let total = ordered.len();
-    let models = RenderModels::capture(p, &["higgs", crate::engines::qwen_tts::ENGINE, crate::engines::voxcpm::ENGINE]);
+    let mut models = RenderModels::capture(p, &["higgs", crate::engines::qwen_tts::ENGINE, crate::engines::voxcpm::ENGINE]);
+    models.trial = assets;
     let models = Some(&models);
     let mut pending = ordered.iter().enumerate().peekable();
     'render: while pending.peek().is_some() {

@@ -1368,3 +1368,5 @@ drama-ipa-mode = Choose plain text, original phonemes or compatibility in a new 
 drama-ipa-scope = This trial requires the unchanged Russian test phrases and the local Drama 3 engine. Use a regular project to edit the text or switch engines.
 drama-ipa-unavailable = This engine does not support the optional Russian phoneme trial. Choose plain text; nothing was rendered.
 drama-ipa-busy = Another render is using the current engine. Wait for it to finish before switching pronunciation modes.
+drama-ipa-runtime = This pronunciation trial needs one of the verified Windows Drama 3 builds. The installed engine has not been changed.
+drama-ipa-ref = Choose a library voice with a saved reference transcript and, for a long recording, saved word timings. The trial does not change the voice.

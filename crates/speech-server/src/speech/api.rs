@@ -3196,6 +3196,7 @@ mod route_tests {
             assert_eq!(view["requires_optional_export"],symbol);
             let (s, created) = send(&app, request("POST","/projects",json!({
                 "corpus":"ru_drama_ipa","drama_ipa_mode":mode,"key":mode}))).await;
+            if !cfg!(windows) { assert_eq!(s,StatusCode::BAD_REQUEST); continue; }
             assert_eq!(s,StatusCode::OK,"{created}");
             let p=&created["project"];
             assert_eq!(p["settings"]["engine"],"drama3");
@@ -3225,7 +3226,7 @@ mod route_tests {
         ] {
             assert_eq!(send(&app,request("POST","/projects",body)).await.0,StatusCode::BAD_REQUEST);
         }
-        assert_eq!(send(&app,request("POST","/projects",json!({"key":"compat","corpus":"ru_hard"}))).await.0,StatusCode::CONFLICT);
+        if cfg!(windows) { assert_eq!(send(&app,request("POST","/projects",json!({"key":"compat","corpus":"ru_hard"}))).await.0,StatusCode::CONFLICT); }
         let (s,plain)=send(&app,request("GET","/tools/drama-ipa/preview",json!({}))).await;
         assert_eq!(s,StatusCode::OK);
         assert_eq!(plain["mode"],"plain");

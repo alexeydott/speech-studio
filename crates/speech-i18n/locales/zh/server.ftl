@@ -1161,3 +1161,5 @@ drama-ipa-mode = 新建 Drama 3 发音测试时，请选择纯文本、原始音
 drama-ipa-scope = 此测试需要使用未修改的俄语测试句和本地 Drama 3 引擎。如需编辑文本或更换引擎，请使用普通项目。
 drama-ipa-unavailable = 此引擎不支持可选的俄语音素测试。请选择纯文本。本次未生成录音。
 drama-ipa-busy = 引擎正在生成另一段录音。请等待完成后再切换发音模式。
+drama-ipa-runtime = 此试验需要经过验证的 Windows 版 Drama 3。已安装的引擎未被更改。
+drama-ipa-ref = 请选择已保存参考文本的声音；较长录音还需要已保存的逐词时间标记。试验不会修改声音。

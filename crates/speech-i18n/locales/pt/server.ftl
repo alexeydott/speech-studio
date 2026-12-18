@@ -1362,3 +1362,5 @@ drama-ipa-mode = Escolha texto sem marcações, fonemas originais ou compatibili
 drama-ipa-scope = Este teste exige as frases russas sem alterações e o motor local Drama 3. Para editar o texto ou trocar o motor, use um projeto comum.
 drama-ipa-unavailable = Este motor não oferece o teste de fonemas russos. Escolha texto sem marcações; nenhuma tomada foi criada.
 drama-ipa-busy = O motor está a gerar outra tomada. Aguarde o fim antes de mudar de modo.
+drama-ipa-runtime = Este teste exige uma das versões verificadas do Drama 3 para Windows. O mecanismo instalado não foi alterado.
+drama-ipa-ref = Escolha uma voz com a transcrição salva e, para gravações longas, com os tempos das palavras. O teste não modifica a voz.

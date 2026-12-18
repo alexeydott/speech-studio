@@ -1362,3 +1362,5 @@ drama-ipa-mode = Choisissez le texte sans balises, les phonèmes d’origine ou 
 drama-ipa-scope = Ce test nécessite les phrases russes sans modification et le moteur local Drama 3. Pour modifier le texte ou changer de moteur, créez un projet ordinaire.
 drama-ipa-unavailable = Ce moteur ne prend pas en charge le test de phonèmes russes. Choisissez le texte sans balises. Aucune prise n’a été créée.
 drama-ipa-busy = Le moteur prépare une autre prise. Attendez la fin de celle-ci avant de changer de mode.
+drama-ipa-runtime = Cet essai nécessite une version vérifiée de Drama 3 pour Windows. Le moteur installé reste inchangé.
+drama-ipa-ref = Choisissez une voix avec une transcription enregistrée et, pour un enregistrement long, les minutages des mots. L’essai ne modifie pas la voix.

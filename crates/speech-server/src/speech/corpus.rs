@@ -164,6 +164,9 @@ pub(super) fn optional_project(id: &str, name: &str, narrator: &str) -> Option<c
         p.settings.auto_stress = false;
         p.settings.normalize = false;
         p.settings.engine = crate::engines::models::DRAMA_TTS.into();
+        p.settings.params.seed_mode = "fixed".into();
+        p.settings.params.seed = 74017;
+        p.settings.qc.takes = 1;
         p.settings.drama_ipa_trial = Some(super::drama_ipa::Mode::Plain);
     }
     p.settings.qc.asr_check = true;
