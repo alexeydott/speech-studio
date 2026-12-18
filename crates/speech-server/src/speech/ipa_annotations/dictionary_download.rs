@@ -127,6 +127,7 @@ impl From<Fault> for Failure {
             Fault::Missing | Fault::Unsafe => Self::Unsafe,
             Fault::Conflict => Self::Conflict,
             Fault::Io => Self::Io,
+            Fault::Cleanup => Self::Cleanup,
         }
     }
 }
@@ -258,7 +259,7 @@ fn disk_status(root: &Path, asset: &Asset, live: &dyn Fn() -> bool) -> AssetStat
             },
             Ok(None) | Err(Fault::Missing) => AssetStatus::Missing,
             Err(Fault::Unsafe | Fault::Conflict) => AssetStatus::Blocked,
-            Err(Fault::Io) => AssetStatus::Unavailable,
+            Err(Fault::Io | Fault::Cleanup) => AssetStatus::Unavailable,
         }
     }
     #[cfg(not(windows))]

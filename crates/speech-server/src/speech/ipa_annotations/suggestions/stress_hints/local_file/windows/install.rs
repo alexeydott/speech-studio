@@ -24,6 +24,7 @@ pub(in crate::speech::ipa_annotations) enum Fault {
     Unsafe,
     Conflict,
     Io,
+    Cleanup,
 }
 
 fn missing(status: i32) -> bool {
@@ -182,7 +183,10 @@ fn create(name: &[u16], parent: &File, directory: bool) -> Result<File, Fault> {
     let file = unsafe { File::from_raw_handle(handle) };
     if status != STATUS_SUCCESS || !plain_attributes(&file, directory) {
         if !directory {
-            let _ = delete_held(&file);
+            // We own the exact FILE_CREATE handle, even if validation
+            // rejected its attributes. Do not claim a clean stop if
+            // marking it for deletion failed.
+            delete_held(&file).map_err(|_| Fault::Cleanup)?;
         }
         return Err(Fault::Unsafe);
     }

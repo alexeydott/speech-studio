@@ -633,7 +633,9 @@ async fn cleanup_failure_never_reports_clean_pause_even_after_stop_request() {
     });
     drop(state);
     assert!(f.downloads.pause("cleanup-error-fixture"));
-    f.downloads.finish(Err(Failure::Cleanup));
+    let create_validation_cleanup = Failure::from(Fault::Cleanup);
+    assert_eq!(create_validation_cleanup, Failure::Cleanup);
+    f.downloads.finish(Err(create_validation_cleanup));
     let failed = f.settled().await;
     assert_eq!(failed.status, DownloadStatus::Failed);
     assert_eq!(failed.error_code.as_deref(), Some("io"));
