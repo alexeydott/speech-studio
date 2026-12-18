@@ -26,6 +26,21 @@ The engine update is separate from the Windows app update. If you have not insta
 
 ## Test an engine on hard phrases
 
+**Russian pronunciation in Drama 3 (experimental builds only).** Under **Speech → More → Phrase set**, choose
+**Russian pronunciation (Drama 3, experimental)**. **Plain text** is the control. The two phonetic modes
+use the same test sentences and the same hand-written IPA: **correction off** leaves that notation alone,
+while **correction on** adjusts one spelling of the Russian «ч» sound in the engine. Neither mode places
+stress for you or converts the `+` signs in a book. Expand a sentence to compare its original wording, the
+exact text the app will send, and (with the correction on) the **predicted**, not measured, internal text.
+
+Create a **separate test project** for each mode, choose the same voice with an accurately transcribed reference
+and the same fixed seed, then generate in the editor. Creating a project or opening the preview does not start
+synthesis or alter existing takes. Both phonetic modes require a local Windows Drama 3 engine with the optional
+Russian IPA function; the published `engine-0.1.3-dot.1` does **not** include it. A preview does not verify
+which DLL will load. If the function is missing, synthesis must fail explicitly; try the plain control instead.
+Listen to the whole sentence for the word itself («вечер» vs «ветер»), the stressed syllable, and any extra
+sounds. A correct word transcript does not establish correct stress.
+
 On the Speech project home, open **More**, choose a **Phrase set**, then select
 **Test the engine on hard phrases**. The default is **Hard phrases (Russian)**.
 The two optional **Delivery practice** sets contain Russian or Mandarin Chinese

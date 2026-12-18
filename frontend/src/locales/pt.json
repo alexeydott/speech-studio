@@ -1619,6 +1619,27 @@
     "transferPlaybackError": "Não foi possível reproduzir a prévia. Gere-a novamente.",
     "src_transfer": "Transferência de voz"
   },
+  "dramaIpa": {
+    "intro": "Crie um projeto de teste separado com frases russas predefinidas e a voz de sua escolha. Seu livro não muda.",
+    "mode": "O que comparar",
+    "modes": {
+      "plain": "Texto sem marcações (controle)",
+      "ipa": "Transcrição fonética (sem correção)",
+      "compat": "Transcrição fonética (com correção)"
+    },
+    "voiceHint": "Use a mesma voz em cada projeto e confira se a transcrição da gravação de referência está correta.",
+    "loading": "Preparando a prévia…",
+    "failed": "Esta versão não retornou uma prévia para o modo escolhido. Nenhum projeto foi criado.",
+    "retry": "Tentar a prévia novamente",
+    "previewHint": "Expanda uma frase para ver o texto exato que o aplicativo enviará ao Drama 3. A prévia não carrega o motor.",
+    "sent": "Texto enviado ao motor",
+    "expected": "Texto esperado dentro do motor (previsão, não gravação)",
+    "requiresDll": "Os dois modos fonéticos exigem um motor Drama 3 local compatível. Sem o recurso, a síntese informa um erro, em vez de mudar de modo. O texto sem marcações continua disponível.",
+    "scope": "A correção altera uma forma de representar o som russo «ч» nestes exemplos. Ela não determina a sílaba tônica.",
+    "listen": "Ouça separadamente a palavra, a sílaba tônica e os sons adicionais. Uma transcrição idêntica não confirma a tonicidade.",
+    "create": "Criar projeto de teste",
+    "help": "Em Speech → Mais, escolha o conjunto experimental de pronúncia russa para o Drama 3. Compare projetos separados com a mesma voz e semente. A prévia mostra o texto de entrada, não o som. Seus livros e tomadas não são alterados."
+  },
   "speech": {
     "playbackError": "Falha ao reproduzir o áudio (código {{code}}).",
     "referenceLanguageUnknown": "Idioma não informado",
@@ -2106,6 +2127,7 @@
     "corpus": "Testar o motor com frases difíceis",
     "corpusSet": "Conjunto de frases",
     "corpusSets": {
+      "ru_drama_ipa": "Pronúncia russa (Drama 3, experimental)",
       "ru_hard": "Frases difíceis (russo)",
       "ru_acting": "Prática de interpretação (russo)",
       "zh_acting": "Prática de interpretação (mandarim)",

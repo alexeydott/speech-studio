@@ -5,7 +5,7 @@ import ProjectsHome from "../src/components/speech/ProjectsHome";
 import ListeningHome from "../src/components/listening/ListeningHome";
 import * as appApi from "../src/lib/api";
 import { PROJECTS_CHANGED } from "../src/lib/mcpBridge";
-import { speechApi, type ProjectCard } from "../src/lib/speech";
+import { speechApi, type DramaIpaMode, type DramaIpaPreview, type ProjectCard } from "../src/lib/speech";
 import { act_ } from "./support/mount";
 import { speechProject } from "./support/factories";
 
@@ -73,7 +73,7 @@ it("keeps the existing hard-phrases action as the default without creating on se
     await act_(() => m.card("speech.way_more")!.click());
     const set = [...m.box.querySelectorAll("select")].find((el) => el.labels?.[0]?.textContent?.includes("speech.corpusSet"))!;
     expect(set.value).toBe("ru_hard");
-    expect([...set.options].map(({value}) => value)).toEqual(["ru_hard", "ru_acting", "zh_acting", "ru_prosody"]);
+    expect([...set.options].map(({value}) => value)).toEqual(["ru_hard", "ru_acting", "zh_acting", "ru_prosody", "ru_drama_ipa"]);
     expect(m.box.textContent).not.toContain("speech.corpusProsodyHint");
     expect(m.box.textContent).not.toContain("speech.corpusMandarinAsrHint");
     expect(document.getElementById(set.getAttribute("aria-describedby")!)?.textContent).toContain("speech.corpusCheckHint");
@@ -82,6 +82,84 @@ it("keeps the existing hard-phrases action as the default without creating on se
     await act_(() => m.card("speech.corpus")!.click());
     expect(create).toHaveBeenCalledExactlyOnceWith({text:"",corpus:"ru_hard",voice:null,engine:"higgs"});
     expect(m.onOpen).toHaveBeenCalledExactlyOnceWith("test");
+  } finally { await m.close(); }
+});
+
+function switchSelect(el: HTMLSelectElement, value: string) {
+  el.value = value; el.dispatchEvent(new Event("change", {bubbles: true}));
+}
+const previewFixture = (mode: DramaIpaMode): DramaIpaPreview => ({
+  mode, requires_optional_export: mode !== "plain",
+  cases:[{id:"one", source:"И вечер.", engine_text:mode === "plain" ? "И вечер." : "И <|phoneme_start|>X Y<|phoneme_end|>.",
+    expected_effective_text:mode === "compat" ? "И <|phoneme_start|>X Z<|phoneme_end|>." : "И вечер."}],
+});
+
+it("opts in explicitly, shows the server's exact input and prediction, and creates only a separate Drama project", async () => {
+  vi.spyOn(speechApi, "picker").mockResolvedValue({view:"picker",projects:cards});
+  const preview = vi.spyOn(speechApi, "dramaIpaPreview").mockImplementation(async mode => previewFixture(mode));
+  const create = vi.spyOn(speechApi, "create").mockResolvedValue({project_id:"probe",project:speechProject()});
+  const synth = vi.spyOn(speechApi, "synth");
+  const m = await mount();
+  try {
+    await act_(() => m.card("speech.way_more")!.click());
+    const set = m.box.querySelector("select")!;
+    expect(preview).not.toHaveBeenCalled();
+    await act_(() => switchSelect(set, "ru_drama_ipa"));
+    const mode = m.box.querySelectorAll("select")[1];
+    expect(mode.value).toBe("plain");
+    expect(m.box.textContent).not.toContain("dramaIpa.requiresDll");
+    await act_(() => switchSelect(mode, "ipa"));
+    expect(m.box.querySelector("dd")?.textContent).toBe(previewFixture("ipa").cases[0].engine_text);
+    expect(m.box.textContent).toContain("dramaIpa.requiresDll");
+    expect(m.box.textContent).not.toContain("dramaIpa.expected");
+    await act_(() => switchSelect(mode, "compat"));
+    expect([...m.box.querySelectorAll("dd")].map(el => el.textContent)).toEqual([
+      previewFixture("compat").cases[0].engine_text, previewFixture("compat").cases[0].expected_effective_text,
+    ]);
+    expect(m.box.textContent).toContain("dramaIpa.listen");
+    expect(create).not.toHaveBeenCalled();
+    await act_(() => m.card("Pick reference")!.click());
+    await act_(() => {m.card("dramaIpa.create")!.click(); m.card("dramaIpa.create")!.click();});
+    expect(create).toHaveBeenCalledExactlyOnceWith({
+      text:"", corpus:"ru_drama_ipa", engine:"drama3", lang:"ru", voice:"Explicit reference",
+      drama_ipa_mode:"compat", name:"speech.corpusSets.ru_drama_ipa · dramaIpa.modes.compat",
+    });
+    expect(m.onOpen).toHaveBeenCalledExactlyOnceWith("probe");
+    expect(synth).not.toHaveBeenCalled();
+    await act_(() => switchSelect(set,"ru_hard"));
+    await act_(() => m.card("speech.corpus")!.click());
+    expect(create).toHaveBeenLastCalledWith({text:"",corpus:"ru_hard",engine:"higgs",voice:null});
+    await act_(() => switchSelect(set,"ru_drama_ipa"));
+    expect(m.box.querySelectorAll("select")[1].value).toBe("plain");
+  } finally { await m.close(); }
+});
+
+it("never creates with a failed, stale or mismatched preview; allows retry with the current mode", async () => {
+  vi.spyOn(speechApi, "picker").mockResolvedValue({view:"picker",projects:cards});
+  const create = vi.spyOn(speechApi, "create");
+  let resolve!: (value: DramaIpaPreview) => void;
+  const preview = vi.spyOn(speechApi, "dramaIpaPreview")
+    .mockImplementationOnce(() => new Promise(done => {resolve=done;}))
+    .mockRejectedValueOnce(new Error("404"))
+    .mockResolvedValueOnce(previewFixture("plain"))
+    .mockResolvedValueOnce(previewFixture("compat"));
+  const m = await mount();
+  try {
+    await act_(() => m.card("speech.way_more")!.click());
+    await act_(() => switchSelect(m.box.querySelector("select")!,"ru_drama_ipa"));
+    expect(m.card("dramaIpa.create")?.disabled).toBe(true);
+    await act_(() => switchSelect(m.box.querySelectorAll("select")[1],"compat"));
+    expect(preview.mock.calls[0][1].aborted).toBe(true);
+    await act_(() => resolve(previewFixture("plain")));
+    expect(m.box.querySelector("details")).toBeNull();
+    expect(m.box.querySelector('[role="alert"]')?.textContent).toContain("dramaIpa.failed");
+    await act_(() => m.card("dramaIpa.retry")!.click());
+    expect(m.card("dramaIpa.create")?.disabled).toBe(true);
+    expect(m.box.querySelector("details")).toBeNull();
+    await act_(() => m.card("dramaIpa.retry")!.click());
+    expect(m.card("dramaIpa.create")?.disabled).toBe(false);
+    expect(preview.mock.calls.map(([value]) => value)).toEqual(["plain","compat","compat","compat"]);
+    expect(create).not.toHaveBeenCalled();
   } finally { await m.close(); }
 });
 

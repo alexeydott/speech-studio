@@ -1619,6 +1619,27 @@
     "transferPlaybackError": "Impossible de lire l’aperçu. Générez-le à nouveau.",
     "src_transfer": "Transfert de voix"
   },
+  "dramaIpa": {
+    "intro": "Créez un projet de test distinct avec des phrases russes prédéfinies et la voix de votre choix. Votre livre reste inchangé.",
+    "mode": "Élément à comparer",
+    "modes": {
+      "plain": "Texte sans marques (témoin)",
+      "ipa": "Transcription phonétique (sans correction)",
+      "compat": "Transcription phonétique (avec correction)"
+    },
+    "voiceHint": "Utilisez la même voix pour chaque projet et vérifiez que la transcription de son enregistrement de référence est exacte.",
+    "loading": "Préparation de l’aperçu…",
+    "failed": "Cette version n’a pas renvoyé d’aperçu pour le mode choisi. Aucun projet n’a été créé.",
+    "retry": "Réessayer l’aperçu",
+    "previewHint": "Dépliez une phrase pour voir le texte exact que l’application transmettra à Drama 3. L’aperçu ne charge pas le moteur.",
+    "sent": "Texte transmis au moteur",
+    "expected": "Texte prévu dans le moteur (prédiction, pas un enregistrement)",
+    "requiresDll": "Les deux modes phonétiques nécessitent un moteur Drama 3 local compatible. Si la fonction manque, la synthèse signale une erreur sans changer de mode. Le texte sans marques reste disponible.",
+    "scope": "La correction modifie une notation du son russe « ч » dans ces exemples. Elle ne place pas l’accent tonique.",
+    "listen": "Écoutez séparément le mot, la syllabe accentuée et les sons ajoutés. Une transcription exacte ne confirme pas l’accent tonique.",
+    "create": "Créer un projet de test",
+    "help": "Dans Speech → Plus, choisissez le jeu expérimental de prononciation russe pour Drama 3. Comparez des projets distincts avec la même voix et la même graine. L’aperçu montre l’entrée, pas le son. Vos livres et vos prises restent intacts."
+  },
   "speech": {
     "playbackError": "Échec de la lecture audio (code {{code}}).",
     "referenceLanguageUnknown": "Langue non renseignée",
@@ -2106,6 +2127,7 @@
     "corpus": "Tester le moteur sur des phrases difficiles",
     "corpusSet": "Jeu de phrases",
     "corpusSets": {
+      "ru_drama_ipa": "Prononciation russe (Drama 3, expérimental)",
       "ru_hard": "Phrases difficiles (russe)",
       "ru_acting": "Exercice d’interprétation (russe)",
       "zh_acting": "Exercice d’interprétation (mandarin)",

@@ -3,7 +3,8 @@ import { useTranslation } from "react-i18next";
 import { AudioLines, Captions, Files, FlaskConical, FolderDown, FolderOpen, Library, Loader2, Mic2, MoreHorizontal, Plus, Sparkles, Trash2, Type } from "lucide-react";
 import BookImport from "./BookImport";
 import PodcastWriter from "./PodcastWriter";
-import { speechApi, type BookPreview, type ProjectCard } from "../../lib/speech";
+import { speechApi, type BookPreview, type DramaIpaMode, type ProjectCard } from "../../lib/speech";
+import DramaIpaCorpus from "./DramaIpaCorpus";
 import { errorText } from "../../lib/voices";
 import { useRecentProjects } from "../../lib/useRecentProjects";
 import { named } from "../../lib/a11y";
@@ -33,7 +34,7 @@ const WAYS: { id: Way; icon: typeof Type }[] = [
   { id: "more", icon: MoreHorizontal },
 ];
 const WAY = "speech.start.way";
-const CORPORA = ["ru_hard", "ru_acting", "zh_acting", "ru_prosody"] as const;
+const CORPORA = ["ru_hard", "ru_acting", "zh_acting", "ru_prosody", "ru_drama_ipa"] as const;
 type Corpus = NonNullable<Parameters<typeof speechApi.create>[0]["corpus"]>;
 
 function savedWay(): Way {
@@ -191,14 +192,17 @@ export default function ProjectsHome({ onOpen }: { onOpen: (pid: string) => void
       onOpen(r.project_id);
     } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   };
-  const createCorpus = async () => {
-    if (busy || corpusRequest.current) return;
+  const createCorpus = async (drama?: { mode: DramaIpaMode; voice: string | null }) => {
+    if (busy || corpusRequest.current || (corpus === "ru_drama_ipa") !== !!drama) return;
     const request = Symbol();
     corpusRequest.current = request;
     setBusy(true);
     setError(null);
     try {
-      const r = await speechApi.create({
+      const r = await speechApi.create(drama ? {
+        text: "", corpus: "ru_drama_ipa", engine: "drama3", lang: "ru", voice: drama.voice,
+        drama_ipa_mode: drama.mode, name: `${t("speech.corpusSets.ru_drama_ipa")} · ${t(`dramaIpa.modes.${drama.mode}`)}`,
+      } : {
         text: "", corpus, voice, engine,
         ...(corpus === "ru_hard" ? {} : { name: t(`speech.corpusSets.${corpus}`) }),
       });
@@ -306,16 +310,18 @@ export default function ProjectsHome({ onOpen }: { onOpen: (pid: string) => void
                     </select>
                   </label>
                   <p id={corpusHintId} className="text-[11px] text-[var(--color-muted)]">
-                    {t("speech.corpusHint")} {t("speech.corpusCheckHint")}
+                    {corpus !== "ru_drama_ipa" && <>{t("speech.corpusHint")} </>}{t("speech.corpusCheckHint")}
                     {corpus === "ru_prosody" && <> {t("speech.corpusProsodyHint")}</>}
                     {corpus === "zh_acting" && <> {t("speech.corpusMandarinHint")} {t("speech.corpusMandarinAsrHint", {
                       settings: t("prefs.title"), models: t("prefs.sections.models"), asr: t("settings.roleAsr"),
                     })}</>}
                   </p>
+                  {corpus === "ru_drama_ipa" ? <DramaIpaCorpus initialVoice={engine === "drama3" ? voice : null} busy={busy}
+                    onCreate={(mode, selectedVoice) => void createCorpus({mode, voice: selectedVoice})} /> :
                   <button type="button" onClick={() => void createCorpus()} disabled={busy} aria-describedby={corpusHintId} className={`${start} w-full`}>
                     <FlaskConical aria-hidden="true" size={15} className="mt-0.5 shrink-0 text-[var(--color-accent)]" />
                     <span className="text-[13px] font-medium">{t("speech.corpus")}</span>
-                  </button>
+                  </button>}
                 </div>
               </div>
             )}

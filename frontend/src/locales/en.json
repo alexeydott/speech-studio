@@ -1619,6 +1619,27 @@
     "transferPlaybackError": "The preview could not be played. Generate it again.",
     "src_transfer": "Voice transfer"
   },
+  "dramaIpa": {
+    "intro": "Create a separate test project with fixed Russian lines and a voice of your choice. Nothing changes in your book.",
+    "mode": "What to compare",
+    "modes": {
+      "plain": "Plain text (control)",
+      "ipa": "Phonetic spelling (correction off)",
+      "compat": "Phonetic spelling (correction on)"
+    },
+    "voiceHint": "For listening, choose the same voice with an accurately transcribed reference recording in every project.",
+    "loading": "Preparing the text preview…",
+    "failed": "This version could not provide a matching preview. No project was created.",
+    "retry": "Retry preview",
+    "previewHint": "Open a line to see the exact text the app will pass to Drama 3. Preview does not load the engine.",
+    "sent": "Text sent to the engine",
+    "expected": "Expected text inside the engine (prediction, not a recording)",
+    "requiresDll": "Both phonetic modes require a compatible local Drama 3 engine. If that feature is missing, synthesis will report an error rather than switch modes. Plain text remains available.",
+    "scope": "The correction targets one spelling of the Russian ч sound in these samples. It does not place word stress.",
+    "listen": "Listen for the word, the stressed syllable and extra sounds separately. A matching transcript cannot confirm word stress.",
+    "create": "Create test project",
+    "help": "In Speech → More, choose the experimental Russian pronunciation set for Drama 3. Compare separate projects using the same voice and seed; the IPA preview predicts input, not the sound. Your books and takes are unchanged."
+  },
   "speech": {
     "playbackError": "Audio playback failed (code {{code}}).",
     "referenceLanguageUnknown": "Language unspecified",
@@ -2106,6 +2127,7 @@
     "corpus": "Test the engine on hard phrases",
     "corpusSet": "Phrase set",
     "corpusSets": {
+      "ru_drama_ipa": "Russian pronunciation (Drama 3, experimental)",
       "ru_hard": "Hard phrases (Russian)",
       "ru_acting": "Delivery practice (Russian)",
       "zh_acting": "Delivery practice (Mandarin Chinese)",

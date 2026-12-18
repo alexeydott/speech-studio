@@ -229,6 +229,13 @@ export type QualityLight = "green" | "amber" | "red" | "none";
 export type QualityTake = { block: string; chapter: string; speaker: string; take: number; text: string; heard: string; off?: WordOp[]; text_checked: boolean; wer: number; passed: boolean; issues: QcIssue[]; notes: QcNote[]; similarity: number | null; similar: boolean | null };
 export type QualityReport = { total: number; ready: number; checked: number; passed: number; failed: number; unchecked: string[]; light: QualityLight; green: number; amber: number; worst: QualityTake[] };
 
+export type DramaIpaMode = "plain" | "ipa" | "compat";
+export type DramaIpaPreview = {
+  mode: DramaIpaMode;
+  requires_optional_export: boolean;
+  cases: { id: string; source: string; engine_text: string; expected_effective_text: string }[];
+};
+
 export const speechApi = {
   list: () => getCoded<{ projects: ProjectCard[] }>("/projects"),
   picker: (signal: AbortSignal) => fetch(`${BASE}/projects?view=picker`, { signal }).then(coded<{ view?: "picker"; projects: ProjectCard[] }>),
@@ -238,7 +245,8 @@ export const speechApi = {
   enrich: (pid: string, ids: string[] | null, mode: "tags" | "punctuation" | "rewrite" = "tags", instruction?: string) => postCoded<{ job_id: string }>(`/projects/${pid}/enrich`, { ...(ids ? { ids } : {}), mode, instruction }),
   /** The director writes what comes next in the project's script; the job's result is the lines to add. */
   extend: (pid: string, minutes: number, direction: string) => postCoded<{ job_id: string }>(`/projects/${pid}/extend`, { minutes, direction }),
-  create: (body: { name?: string; text: string; corpus?: "ru_hard" | "ru_acting" | "zh_acting" | "ru_prosody"; voice?: string | null; lang?: string; split?: "paragraphs" | "lines" | "blank" | "markers"; files?: { name: string; text: string }[]; engine?: string; key?: string }) => postCoded<{ project_id: string; project: SpeechProject }>("/projects", body),
+  dramaIpaPreview: (mode: DramaIpaMode, signal: AbortSignal) => getCoded<DramaIpaPreview>(`/tools/drama-ipa/preview?mode=${mode}`, signal),
+  create: (body: { name?: string; text: string; corpus?: "ru_hard" | "ru_acting" | "zh_acting" | "ru_prosody" | "ru_drama_ipa"; drama_ipa_mode?: DramaIpaMode; voice?: string | null; lang?: string; split?: "paragraphs" | "lines" | "blank" | "markers"; files?: { name: string; text: string }[]; engine?: string; key?: string }) => postCoded<{ project_id: string; project: SpeechProject }>("/projects", body),
   get: (pid: string) => getCoded<SpeechProject>(`/projects/${pid}`),
   /** The project as the server holds it, read to decide what to play: it does not become the window's copy and does not
    * move the revision that copy is at. */

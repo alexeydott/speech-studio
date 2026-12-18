@@ -65,6 +65,10 @@ export default function HelpModal({ onClose }: { onClose: () => void }) {
           </div>
         </HelpSection>
 
+        <HelpSection title={t("speech.corpusSets.ru_drama_ipa")}>
+          <p className="text-[13px] leading-relaxed">{t("dramaIpa.help")}</p>
+        </HelpSection>
+
         <HelpSection title={t("help.featuresTitle")}>
           <ul className="grid sm:grid-cols-2 gap-x-4 gap-y-1.5">
             {features.map((f, i) => (
