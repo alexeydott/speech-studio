@@ -163,7 +163,7 @@ async fn actual_verified_drama_profile_allows_authoring_before_a_saved_take() {
     block.active = None;
     block.approved_take = None;
     block.takes.clear();
-    block.review = "draft".into();
+    block.review.clear();
     storage::save(&f.p.workspace, &f.pid, &project).unwrap();
     let installed = crate::engines::models::drama_dll(&f.p.models_root);
     std::fs::create_dir_all(installed.parent().unwrap()).unwrap();
