@@ -231,6 +231,12 @@ const CHECKED_UNAMBIGUOUS: &[&str] = &[
     "книга",
 ];
 
+/// Distinct independently audited spelling/stress pairs, for coverage checks
+/// by callers. This inventory is not a list of renderer capabilities.
+pub fn audited_readings() -> impl Iterator<Item = (&'static str, usize)> {
+    CHECKED.iter().map(|reading| (reading.word, reading.vowel))
+}
+
 fn ru_letter(c: char) -> bool {
     ('а'..='я').contains(&c) || c == 'ё'
 }
@@ -273,6 +279,16 @@ fn tokens(text: &str) -> (Vec<Range<usize>>, Vec<usize>) {
     }
     boundaries.push(text.len());
     (groups, boundaries)
+}
+
+/// A lexical boundary in the unmodified UTF-8 input, shared with the manual
+/// author editor. This does not claim that the token is supported by a profile.
+pub fn is_complete_token(original: &str, byte_span: Range<usize>) -> bool {
+    original.len() <= MAX_SOURCE_BYTES
+        && tokens(original)
+            .0
+            .into_iter()
+            .any(|token| token == byte_span)
 }
 
 fn wrapped_hyphen(text: &str, before: &Range<usize>, after: &Range<usize>) -> bool {

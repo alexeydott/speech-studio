@@ -14,8 +14,6 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use unicode_normalization::char::is_combining_mark;
-use unicode_segmentation::UnicodeSegmentation;
 use uuid::Uuid;
 
 use super::{
@@ -102,15 +100,6 @@ fn line_hash(text: &str) -> String {
     blake3::hash(text.as_bytes()).to_hex().to_string()
 }
 
-fn word_continuation(ch: char) -> bool {
-    ch.is_alphanumeric()
-        || is_combining_mark(ch)
-        || matches!(
-            ch,
-            '+' | '-' | '\u{2010}' | '\u{2011}' | '\u{200d}' | '\u{200c}'
-        )
-}
-
 /// Find a *whole* word in the unmodified UTF-8 source. Markup elsewhere is
 /// allowed in the author layer, but a target inside a directive is not speech.
 fn occurrence(text: &str, start: usize, end: usize, literal: &str) -> bool {
@@ -127,14 +116,7 @@ fn occurrence(text: &str, start: usize, end: usize, literal: &str) -> bool {
     let Some(b) = offsets.nth(end - start - 1) else {
         return false;
     };
-    if text.get(a..b) != Some(literal)
-        || text[..a].chars().next_back().is_some_and(word_continuation)
-        || text[b..].chars().next().is_some_and(word_continuation)
-    {
-        return false;
-    }
-    let boundary = |at| at == text.len() || text.grapheme_indices(true).any(|(i, _)| i == at);
-    if !boundary(a) || !boundary(b) {
+    if text.get(a..b) != Some(literal) || !speech_ipa_proposal::is_complete_token(text, a..b) {
         return false;
     }
     // Also fail closed inside a bracketed/angle directive not recognized by the
@@ -181,7 +163,7 @@ fn view(text: &str, notes: &[Annotation]) -> Vec<Value> {
         let vowel = note.current_vowel(text, &hash);
         json!({"id":note.id,"start":note.start,"end":note.end,"source":note.source,"ipa":note.ipa,
             "language":note.language,"notation":note.notation,"vowel":vowel,
-            "trial_eligible":vowel.is_some() && ipa_annotation_trial_shape(&note.source),
+            "trial_eligible":vowel.is_some() && ipa_annotation_trial_shape(&note.source,&note.ipa),
             "state":if vowel.is_some() {"current"} else {"needs_reanchor"}})
     }).collect()
 }
@@ -466,7 +448,9 @@ pub(crate) async fn preview(
         let (note,vowel) = authored(&project,block,Id(Uuid::nil()),(req.start,req.end),req.source,req.ipa,req.language,req.notation)?;
         let mut result = json!({"revision":revision,"source":note.source,"start":note.start,"end":note.end,
             "ipa":note.ipa,"vowel":vowel,"language":note.language,"notation":note.notation,"status":"linguistic_only"});
-        if project.engine_of(block) == crate::engines::models::DRAMA_TTS && project.lang_of(block) == "ru" {
+        if project.engine_of(block) == crate::engines::models::DRAMA_TTS && project.lang_of(block) == "ru"
+            && ipa_annotation_trial_shape(&note.source,&note.ipa)
+        {
             if let Some(take) = block.active {
                 // A draft must not change the existing A/B cache or reserve a job.
                 match ipa_annotation_preview(&p,scope.clone(),revision,take,(note.start,note.end,vowel),note.ipa,false) {
@@ -518,7 +502,7 @@ pub(crate) async fn trial(
             .ok_or(Error::Changed)?;
         if project.engine_of(block) != crate::engines::models::DRAMA_TTS
             || project.lang_of(block) != "ru"
-            || !ipa_annotation_trial_shape(&note.source)
+            || !ipa_annotation_trial_shape(&note.source, &note.ipa)
         {
             return Err(Error::Unsupported);
         }

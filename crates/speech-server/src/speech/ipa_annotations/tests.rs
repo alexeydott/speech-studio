@@ -625,6 +625,112 @@ async fn ipa_annotations_explicit_batch_is_atomic_and_undo_does_not_remove_an_ex
 }
 
 #[tokio::test]
+async fn ipa_annotations_roundtrip_every_audited_candidate_including_hard_l_without_admitting_it_to_drama(
+) {
+    let forms: Vec<_> = speech_ipa_proposal::audited_readings().collect();
+    assert!(forms.len() >= 24);
+    let mut held = Vec::new();
+    for group in forms.chunks(8) {
+        let words: Vec<String> = group
+            .iter()
+            .map(|(word, expected)| {
+                let mut index = 0;
+                let mut out = String::new();
+                for c in word.chars() {
+                    out.push(c);
+                    if "аеёиоуыэюя".contains(c) {
+                        if index == *expected && c != 'ё' {
+                            out.push('\u{0301}');
+                        }
+                        index += 1;
+                    }
+                }
+                out
+            })
+            .collect();
+        let line = words.join(", ") + ".";
+        let f = Fixture::new(&line, "drama3");
+        let r = f.load().1;
+        let (status, proposal) = f
+            .ipa(
+                "POST",
+                "/suggest",
+                json!({"revision":r,"selection":whole_selection(&line)}),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{proposal}");
+        let candidates: Vec<_> = proposal["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|piece| piece.get("ipa").is_some())
+            .collect();
+        assert_eq!(candidates.len(), words.len(), "{proposal}");
+        let marks=candidates.iter().map(|piece|json!({
+            "start":piece["start"],"end":piece["end"],"source":piece["source"],"ipa":piece["ipa"]
+        })).collect::<Vec<_>>();
+        let (status, result) = f.change(r, json!({"op":"set_batch","marks":marks})).await;
+        assert_eq!(status, StatusCode::OK, "{result}");
+        let (status, reopened) = f.ipa("GET", "", json!(null)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(reopened["source"], line);
+        let notes = reopened["annotations"].as_array().unwrap();
+        assert_eq!(notes.len(), words.len());
+        for (note, candidate) in notes.iter().zip(candidates) {
+            assert_eq!(note["ipa"], candidate["ipa"]);
+            assert_eq!(note["source"], candidate["source"]);
+            assert_eq!(note["state"], "current");
+            if note["ipa"].as_str().unwrap().contains('ɫ') {
+                held.push(note["source"].as_str().unwrap().to_owned());
+                assert_eq!(note["trial_eligible"], false);
+                let (status, trial) = f
+                    .ipa(
+                        "POST",
+                        "/trial",
+                        json!({"id":note["id"],"revision":reopened["revision"],"take":1}),
+                    )
+                    .await;
+                assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+                assert_eq!(trial["error"], "ipa_annotations_unsupported");
+                assert!(trial.get("wire").is_none());
+            }
+        }
+    }
+    for word in ["ёлка", "стол", "сло́во", "хло́пок", "хлопо́к"] {
+        assert!(held.contains(&word.to_owned()), "{held:?}");
+    }
+    // The linguistic allowlist did not widen the local Drama experiment.
+    assert!(ipa_annotation_trial_shape("слово", "ˈslovə"));
+    assert!(!ipa_annotation_trial_shape("слово", "ˈsɫovə"));
+}
+
+#[tokio::test]
+async fn ipa_annotations_manual_and_batch_share_whole_word_boundaries() {
+    for word in ["ма́ма_дом", "ма́ма'дом", "ма́ма’дом", "ма́ма\u{00ad}дом"]
+    {
+        let line = format!("Скажи {word}.");
+        let f = Fixture::new(&line, "supertonic");
+        let r = f.load().1;
+        let op = set(&line, "ма́ма", "ˈmamə");
+        assert_eq!(
+            f.change(r, op.clone()).await.0,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{word}"
+        );
+        let mut mark = op;
+        mark.as_object_mut().unwrap().remove("op");
+        assert_eq!(
+            f.change(r, json!({"op":"set_batch","marks":[mark]}))
+                .await
+                .0,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{word}"
+        );
+        assert_eq!(f.load().1, r);
+    }
+}
+
+#[tokio::test]
 async fn ipa_annotations_agent_proposal_is_scoped_and_private_over_real_streamable_http() {
     const CHILD: &str = "SPEECH_TEST_PROPOSAL_MCP_NESTED";
     if std::env::var_os(CHILD).is_none() {
@@ -719,6 +825,44 @@ async fn ipa_annotations_agent_proposal_is_scoped_and_private_over_real_streamab
     assert!(!permit.to_string().contains(request_id.as_str().unwrap()));
     let mut approve = local;
     approve["public_id"] = permit["requests"][0]["public_id"].clone();
+    // The server commits authorization even if the HTTP acknowledgement is lost.
+    let _lost_ack = f.ipa("POST", "/agent/allow", approve.clone()).await;
+    let recovered = f
+        .ipa(
+            "POST",
+            "/agent/pending",
+            json!({"revision":r,"selection":selected}),
+        )
+        .await
+        .1;
+    assert_eq!(recovered["requests"][0]["state"], "approved");
+    assert_eq!(recovered["requests"][0]["public_id"], approve["public_id"]);
+    let author_path = format!("/blocks/{}/ipa-annotations/agent", f.bid);
+    let other_window = Uuid::new_v4();
+    assert_eq!(
+        f.send(
+            "POST",
+            &format!("{author_path}/pending"),
+            json!({"revision":r,"selection":selected}),
+            other_window,
+            false
+        )
+        .await
+        .1["requests"],
+        json!([])
+    );
+    assert_eq!(
+        f.send(
+            "POST",
+            &format!("{author_path}/allow"),
+            approve.clone(),
+            other_window,
+            false
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
     assert_eq!(
         f.ipa("POST", "/agent/allow", approve.clone()).await.1,
         json!({"approved":true})
@@ -769,6 +913,37 @@ async fn ipa_annotations_agent_proposal_is_scoped_and_private_over_real_streamab
         true
     );
     assert_eq!(f.load(), original);
+    // A new request can also be withdrawn after an unknown allow response,
+    // without generating a result or receiving any owner acknowledgement.
+    let proposed = tool(
+        "block_ipa_suggest_request",
+        json!({"pid":f.pid,"bid":f.bid,"revision":r,"selection":selected}),
+    )
+    .await;
+    let cap = proposed["result"]["structuredContent"]["request_id"].clone();
+    let notes = f
+        .ipa(
+            "POST",
+            "/agent/pending",
+            json!({"revision":r,"selection":selected}),
+        )
+        .await
+        .1;
+    let withdrawal =
+        json!({"revision":r,"selection":selected,"public_id":notes["requests"][0]["public_id"]});
+    let _lost_ack = f.ipa("POST", "/agent/allow", withdrawal.clone()).await;
+    assert_eq!(
+        f.ipa("POST", "/agent/revoke", withdrawal).await.1,
+        json!({"revoked":true})
+    );
+    assert_eq!(
+        tool(
+            "block_ipa_suggest_status",
+            json!({"pid":f.pid,"bid":f.bid,"revision":r,"request_id":cap})
+        )
+        .await["result"]["isError"],
+        true
+    );
     let legal = client
         .get(format!("http://{address}/about/ipa-notices"))
         .send()

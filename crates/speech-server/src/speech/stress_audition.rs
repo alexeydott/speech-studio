@@ -623,10 +623,8 @@ pub(super) fn ipa_annotation_vowel(literal: &str, ipa: &str) -> Option<usize> {
     words::ipa_vowel(literal, ipa)
 }
 
-pub(super) fn ipa_annotation_trial_shape(literal: &str) -> bool {
-    words::words(literal).is_some_and(|words| {
-        words.len() == 1 && words[0].text == literal && words[0].eligible()
-    })
+pub(super) fn ipa_annotation_trial_shape(literal: &str, ipa: &str) -> bool {
+    words::ipa_note_has_admitted_trial(literal,ipa)
 }
 
 pub(super) fn ipa_annotation_capability(p: &SpeechPaths, project: &SpeechProject, block: &Block) -> bool {

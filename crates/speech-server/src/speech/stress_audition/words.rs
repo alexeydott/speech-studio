@@ -189,10 +189,15 @@ fn explicit(word: &Word, vowel: usize) -> Option<String> {
 }
 
 fn manual_ipa(value: &str, word: &Word, vowel: usize) -> Option<String> {
+    ipa_shape(value, word, vowel, "")?;
+    Some(format!("<|phoneme_start|>{value}<|phoneme_end|>"))
+}
+
+fn ipa_shape(value: &str, word: &Word, vowel: usize, extra_phones: &str) -> Option<()> {
     if value.len() > 96
         || value
             .chars()
-            .any(|c| !IPA_PHONES.contains(c) && !IPA_VOWELS.contains(c))
+            .any(|c| !IPA_PHONES.contains(c) && !IPA_VOWELS.contains(c) && !extra_phones.contains(c))
     {
         return None;
     }
@@ -204,6 +209,7 @@ fn manual_ipa(value: &str, word: &Word, vowel: usize) -> Option<String> {
         || count(value) != word.vowels.len()
         || !after.starts_with(|c| {
             IPA_VOWELS.contains(c) || IPA_PHONES.contains(c) && !matches!(c, 'ʲ' | 'ː' | '͡')
+                || extra_phones.contains(c)
         })
     {
         return None;
@@ -214,19 +220,26 @@ fn manual_ipa(value: &str, word: &Word, vowel: usize) -> Option<String> {
     {
         return None;
     }
-    Some(format!("<|phoneme_start|>{value}<|phoneme_end|>"))
+    Some(())
 }
 
-/// Reuse the local audition's restricted Russian IPA validation. This returns
-/// the requested vowel position, not a claim about how a model will say it.
+/// Linguistic note validation, not the stricter admitted Drama wire profile.
+/// The offline proposer writes the hard lateral ɫ, which is safe to preserve
+/// in a note but is not on the installed trial profile's allowlist.
 pub(super) fn ipa_vowel(literal: &str, ipa: &str) -> Option<usize> {
     let [word]: [Word; 1] = words(literal)?.try_into().ok()?;
     if word.text != literal || literal.contains(joiner) {
         return None;
     }
     let vowel = ipa.split_once('ˈ')?.0.chars().filter(|c| IPA_VOWELS.contains(*c)).count();
-    manual_ipa(ipa, &word, vowel)?;
+    ipa_shape(ipa, &word, vowel, "ɫ")?;
     Some(vowel)
+}
+
+pub(super) fn ipa_note_has_admitted_trial(literal: &str, ipa: &str) -> bool {
+    let Some(vowel)=ipa_vowel(literal,ipa) else {return false;};
+    words(literal).is_some_and(|words|words[0].eligible() &&
+        ipa_shape(ipa,&words[0],vowel,"").is_some())
 }
 
 /// All visibly written words, punctuation and spacing must survive preparation.

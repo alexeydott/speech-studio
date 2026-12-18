@@ -73,7 +73,7 @@ pub(crate) struct DraftRequest {
 }
 
 fn supported(project: &SpeechProject, block: &Block) -> bool {
-    project.lang_of(block) == "ru" && block.text.len() <= MAX_SOURCE_BYTES
+    project.lang_of(block) == "ru" && block.text.len() <= MAX_SOURCE_BYTES.min(MAX_LINE_BYTES)
 }
 
 pub(crate) fn capability(available: bool) -> Value {
@@ -234,19 +234,42 @@ fn proposal(
         })
         .collect::<Vec<_>>();
     let digest = line_hash(&block.text);
-    let mut protected = protected_markup(&block.text)
+    let mut ranges = protected_markup(&block.text)
         .into_iter()
-        .map(|(range, exact)| ProtectedSpan { range, exact })
+        .map(|(range, _)| range)
         .collect::<Vec<_>>();
-    protected.extend(
+    ranges.extend(
         notes(project, &block.id)
             .iter()
             .filter(|note| note.current_vowel(&block.text, &digest).is_some())
-            .map(|note| ProtectedSpan {
-                range: note.start..note.end,
-                exact: &note.source,
-            }),
+            .map(|note| note.start..note.end),
     );
+    ranges.retain(|range| range.start < selection.end && selection.start < range.end);
+    ranges.sort_unstable_by_key(|range| (range.start, range.end));
+    let mut joined: Vec<Range<usize>> = Vec::new();
+    for range in ranges {
+        if let Some(last) = joined.last_mut().filter(|last| range.start <= last.end) {
+            last.end = last.end.max(range.end);
+        } else {
+            joined.push(range);
+        }
+    }
+    let offsets: Vec<_> = block
+        .text
+        .char_indices()
+        .map(|(byte, _)| byte)
+        .chain([block.text.len()])
+        .collect();
+    let protected = joined
+        .into_iter()
+        .map(|range| {
+            let exact = block
+                .text
+                .get(offsets[range.start]..offsets[range.end])
+                .ok_or(Error::Selection)?;
+            Ok(ProtectedSpan { range, exact })
+        })
+        .collect::<ResultOf<Vec<_>>>()?;
     // No arbitrary actor can declare an engine-ready pronunciation, a parser
     // receipt, an accepted dictionary result or a model-scored stress choice.
     let result = suggest_with(
@@ -416,14 +439,24 @@ pub(crate) async fn pending(
         Err(e) => return e.into_response(),
     };
     work(move || {
-        let key=scope.project_block();
-        exact_source(&st.workspace,key,&req)?;
-        let entries=permits();
-        if crate::app::revision(key.0)!=req.revision {return Err(Error::Changed);}
-        Ok(json!({"requests":entries.iter().filter(|entry|
-            entry.matches(&st.workspace,key,&req)&&matches!(entry.phase,Phase::Pending))
-            .map(|entry|json!({"public_id":entry.public_id,"display_code":entry.display()})).collect::<Vec<_>>()}))
-    }).await.unwrap_or_else(IntoResponse::into_response)
+        let key = scope.project_block();
+        let hash = exact_source(&st.workspace, key, &req)?;
+        let entries = permits();
+        if crate::app::revision(key.0) != req.revision {
+            return Err(Error::Changed);
+        }
+        Ok(json!({"requests":entries.iter().filter_map(|entry| {
+            if !entry.matches(&st.workspace,key,&req) {return None;}
+            let state = match entry.phase.approved() {
+                None => "pending",
+                Some((owner,seen)) if owner == &scope && seen == hash => "approved",
+                _ => return None,
+            };
+            Some(json!({"public_id":entry.public_id,"display_code":entry.display(),"state":state}))
+        }).collect::<Vec<_>>()}))
+    })
+    .await
+    .unwrap_or_else(IntoResponse::into_response)
 }
 
 pub(crate) async fn allow(
@@ -453,16 +486,22 @@ pub(crate) async fn allow(
         let permit = entries
             .iter_mut()
             .find(|entry| {
-                entry.public_id == public_id
-                    && entry.matches(&st.workspace, key, &request)
-                    && matches!(entry.phase, Phase::Pending)
+                entry.public_id == public_id && entry.matches(&st.workspace, key, &request)
             })
             .ok_or(Error::Unavailable)?;
         if crate::app::revision(key.0) != revision {
             return Err(Error::Changed);
         }
-        permit.phase = Phase::Approved { owner: scope, hash };
-        permit.expires = Instant::now() + TTL;
+        if let Some((owner, stored)) = permit.phase.approved() {
+            // Recover a lost acknowledgement without extending or replaying
+            // an already used grant.
+            if owner != &scope || stored != hash {
+                return Err(Error::Unavailable);
+            }
+        } else {
+            permit.phase = Phase::Approved { owner: scope, hash };
+            permit.expires = Instant::now() + TTL;
+        }
         Ok(json!({"approved":true}))
     })
     .await
