@@ -7,7 +7,7 @@ export const IPA_DICTIONARY_SETTINGS_TARGET = `models:${IPA_DICTIONARY_SETTINGS_
 const PATH = "/setup/ipa-dictionaries";
 const statuses = ["missing", "installed", "blocked", "unavailable"] as const;
 const jobStatuses = ["downloading", "completed", "paused", "interrupted", "failed"] as const;
-const phases = ["", "waiting", "download", "verify"] as const;
+const phases = ["", "waiting", "download", "verify", "stopping"] as const;
 const errorCodes = ["busy", "unsafe_destination", "conflict", "redirect_refused", "http_status", "network", "size_mismatch", "hash_mismatch", "io"] as const;
 
 export type DownloadableIpaDictionary = {
@@ -50,6 +50,7 @@ function job(value: unknown, assets: readonly Pick<DownloadableIpaDictionary, "i
   if (!asset || !status || phase === undefined || value.total !== asset.size || !bounded(value.downloaded, asset.size) ||
       !bounded(value.speedBps) || !bounded(value.waitingS) || !bounded(value.startedAt) || !bounded(value.updatedAt) ||
       (status === "completed" && value.downloaded !== asset.size) ||
+      (phase === "stopping" && (status !== "downloading" || value.speedBps !== 0)) ||
       !Array.isArray(value.parts) || value.parts.length !== 1) return;
   const part: unknown = value.parts[0];
   if (!isObject(part) || part.id !== asset.id || part.done !== value.downloaded || part.total !== asset.size) return;

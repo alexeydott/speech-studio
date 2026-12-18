@@ -10,12 +10,14 @@ export default function DownloadProgress({ job, onPause, onResume, authorActions
   job: DownloadJob;
   onPause: () => void;
   onResume: (ids: string[]) => void;
-  authorActions?: { stop: string; stopped: string; retry: string; disabled?: boolean };
+  authorActions?: { stop: string; stopping: string; stopped: string; retry: string; disabled?: boolean };
 }) {
   const { t } = useTranslation();
   const errText = useDownloadErrorText();
   const running = job.status === "downloading";
-  const showBytes = job.total > 0 && (!authorActions || (job.status !== "paused" && job.status !== "interrupted"));
+  const stopTitle = running && job.phase === "stopping" ? authorActions?.stopping : undefined;
+  const stopping = stopTitle !== undefined;
+  const showBytes = job.total > 0 && (!authorActions || (!stopping && job.status !== "paused" && job.status !== "interrupted"));
   const pct = job.total > 0 ? Math.min(100, (job.downloaded / job.total) * 100) : 0;
   const phaseText: Record<string, string> = {
     waiting: t(authorActions ? "downloads.phaseStarting" : "downloads.phaseWaiting"),
@@ -24,12 +26,12 @@ export default function DownloadProgress({ job, onPause, onResume, authorActions
     extract: t("downloads.phaseExtract"),
     "": t("downloads.phaseStarting"),
   };
-  const title = running
+  const title = stopTitle ?? (running
     ? phaseText[job.phase] ?? t("downloads.phaseDownload")
     : job.status === "paused" ? authorActions?.stopped ?? t("downloads.paused")
     : job.status === "interrupted" ? authorActions?.stopped ?? t("downloads.interrupted")
     : job.status === "failed" ? errText(job.errorCode)
-    : t("downloads.completed");
+    : t("downloads.completed"));
   const tone = job.status === "failed" ? "text-[var(--color-warn)]" : running ? "text-[var(--color-text)]" : "text-[var(--color-muted)]";
   return (
     <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3.5 py-3" aria-live="polite">
@@ -37,8 +39,8 @@ export default function DownloadProgress({ job, onPause, onResume, authorActions
         {running && <Loader2 size={14} className="animate-spin text-[var(--color-accent)] shrink-0" />}
         <span className={`text-[13px] font-medium flex-1 min-w-0 truncate ${tone}`}>{title}</span>
         {running ? (
-          <button type="button" {...personOnly(!!authorActions)} disabled={authorActions?.disabled}
-            onClick={e => { if (!authorActions || byPerson(e)) onPause(); }}
+          <button type="button" {...personOnly(!!authorActions)} disabled={stopping || authorActions?.disabled}
+            onClick={e => { if (!stopping && (!authorActions || byPerson(e))) onPause(); }}
             className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[var(--color-border)] text-[12px] text-[var(--color-muted)] hover:text-[var(--color-text)] disabled:opacity-50">
             <Pause size={12} />{authorActions?.stop ?? t("downloads.pause")}
           </button>
@@ -57,8 +59,8 @@ export default function DownloadProgress({ job, onPause, onResume, authorActions
       )}
       <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 mono text-[11px] text-[var(--color-muted)]">
         {showBytes && <span>{t("downloads.progress", { done: fmtBytes(job.downloaded), total: fmtBytes(job.total) })}</span>}
-        {running && job.speedBps > 0 && <span>{t("downloads.speed", { speed: fmtBytes(job.speedBps) })}</span>}
-        {running && job.waitingS > 0 && <span className="text-[var(--color-warn)]">{t("downloads.waitingServer", { s: job.waitingS })}</span>}
+        {running && !stopping && job.speedBps > 0 && <span>{t("downloads.speed", { speed: fmtBytes(job.speedBps) })}</span>}
+        {running && !stopping && job.waitingS > 0 && <span className="text-[var(--color-warn)]">{t("downloads.waitingServer", { s: job.waitingS })}</span>}
       </div>
       {!authorActions && job.status === "failed" && job.error &&
         <div className="mt-1 mono text-[10.5px] text-[var(--color-muted)] break-words">{job.error}</div>}

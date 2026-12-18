@@ -111,7 +111,8 @@ export default function IpaDictionariesSection() {
   };
 
   const stop = (componentId: string, jobId: string) => {
-    if (!status?.canDownload || !running || status.active?.id !== jobId || status.active.ids[0] !== componentId) return;
+    if (!status?.canDownload || !running || status.active?.id !== jobId || status.active.ids[0] !== componentId ||
+        status.active.phase === "stopping") return;
     void transaction(componentId, async () => {
       if (!await ipaDictionaryDownload.cancel(jobId) && mounted.current) setError({ id: componentId, reason: unknown.stop });
     }, unknown.stop);
@@ -168,7 +169,8 @@ export default function IpaDictionariesSection() {
           <DownloadProgress job={job} onPause={() => stop(component.id, job.id)}
             onResume={() => { if (!writing.current && available(component)) setPending(component); }}
             authorActions={{
-              stop: t("ipaDictionary.stop"), stopped: t("ipaDictionary.stopped"), retry: t("ipaDictionary.retry", { name }),
+              stop: t("ipaDictionary.stop"), stopping: t("ipaDictionary.stopping"), stopped: t("ipaDictionary.stopped"),
+              retry: t("ipaDictionary.retry", { name }),
               disabled: job.status === "downloading" ? !status.canDownload || !!working : !available(component),
             }} />}
       </div>;

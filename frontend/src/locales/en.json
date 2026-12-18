@@ -3924,6 +3924,7 @@
     "sourceUrl": "Pinned download: {{url}}",
     "licenseUrl": "Data notices: {{url}}",
     "stop": "Stop download",
+    "stopping": "Stopping the download and clearing any incomplete file…",
     "stopped": "Stopped. The partial file is not used. A new download starts from the beginning.",
     "retry": "Download {{name}} again",
     "busy": "A dictionary download is still active. Check its status before trying again.",

@@ -273,7 +273,7 @@ export type SetupComponent = {
 };
 // Фоновая закачка (мимо GPU-очереди): её состояние приходит в /setup/status.active, опрос вместо SSE.
 export type DownloadStatus = "downloading" | "completed" | "paused" | "interrupted" | "failed";
-export type DownloadPhase = "" | "waiting" | "verify" | "download" | "extract";
+export type DownloadPhase = "" | "waiting" | "verify" | "download" | "extract" | "stopping";
 export type DownloadJob = {
   id: string; ids: string[]; status: DownloadStatus; phase: DownloadPhase;
   downloaded: number; total: number; speedBps: number; waitingS: number;

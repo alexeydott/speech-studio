@@ -3924,6 +3924,7 @@
     "sourceUrl": "Fichier de référence : {{url}}",
     "licenseUrl": "Mentions relatives aux données : {{url}}",
     "stop": "Arrêter le téléchargement",
+    "stopping": "Arrêt du téléchargement et suppression de tout fichier incomplet…",
     "stopped": "Téléchargement arrêté. Le fichier incomplet n’est pas utilisé. Le prochain téléchargement repartira de zéro.",
     "retry": "Retélécharger {{name}}",
     "busy": "Un téléchargement de dictionnaire est toujours en cours. Vérifiez son état avant de réessayer.",

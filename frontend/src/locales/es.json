@@ -3924,6 +3924,7 @@
     "sourceUrl": "Archivo fijado: {{url}}",
     "licenseUrl": "Avisos sobre los datos: {{url}}",
     "stop": "Detener la descarga",
+    "stopping": "Deteniendo la descarga y eliminando cualquier archivo incompleto…",
     "stopped": "Descarga detenida. El archivo parcial no se usa. La próxima descarga empezará desde cero.",
     "retry": "Volver a descargar {{name}}",
     "busy": "Aún hay una descarga de diccionario en curso. Comprueba el estado antes de volver a intentarlo.",

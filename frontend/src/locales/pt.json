@@ -3924,6 +3924,7 @@
     "sourceUrl": "Arquivo fixado: {{url}}",
     "licenseUrl": "Avisos sobre os dados: {{url}}",
     "stop": "Interromper download",
+    "stopping": "Interrompendo o download e removendo qualquer arquivo incompleto…",
     "stopped": "Download interrompido. O arquivo incompleto não é usado. O próximo download começará do zero.",
     "retry": "Baixar {{name}} novamente",
     "busy": "Ainda há um download de dicionário em andamento. Verifique o status antes de tentar novamente.",

@@ -69,6 +69,7 @@ function server(initial: DownloadableIpaDictionary = asset, desktop = true) {
   let loseAcknowledgment = false;
   let failRead = false;
   let rawActive: unknown;
+  let heldStop = false;
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = input instanceof Request ? input.url : String(input);
     const path = new URL(url, window.location.href).pathname;
@@ -90,7 +91,7 @@ function server(initial: DownloadableIpaDictionary = asset, desktop = true) {
       const args = JSON.parse(String(init.body));
       writes.push(args);
       if (state.active?.id !== args.id || state.active?.status !== "downloading") return Response.json({ paused: false });
-      state.active = { ...state.active, status: "paused", phase: "" };
+      state.active = { ...state.active, speedBps: 0, status: heldStop ? "downloading" : "paused", phase: heldStop ? "stopping" : "" };
       return Response.json({ paused: true });
     }
     if (path === "/mcp/window/result") {
@@ -107,7 +108,7 @@ function server(initial: DownloadableIpaDictionary = asset, desktop = true) {
   }));
   return {
     requests, writes, state, bridgeReplies, loseAck: () => { loseAcknowledgment = true; }, failRead: () => { failRead = true; },
-    overrideActive: (value: unknown) => { rawActive = value; },
+    overrideActive: (value: unknown) => { rawActive = value; }, holdStop: () => { heldStop = true; },
   };
 }
 
@@ -230,11 +231,28 @@ it("shows all three pinned rows and limits progress, errors and stop to the sele
     await personClick(findButton(row(yo), installYo)!);
     await personClick(findButton(card.querySelector('[role="alertdialog"]')!, installYo)!);
     expect(findButton(row(homographs), i18n.t("ipaDictionary.stop"))).toBeUndefined();
+    s.holdStop();
     await personClick(findButton(row(yo), i18n.t("ipaDictionary.stop"))!);
     expect(s.writes).toEqual([{ id: homographs.id }, { id: yo.id }, { id: "job-2" }]);
+    const reads = s.requests.filter(([url]) => url === PATH).length;
+    const retryYo = i18n.t("ipaDictionary.retry", { name: i18n.t("ipaDictionary.ruaccentYo") });
+    expect(row(yo).textContent).toContain(i18n.t("ipaDictionary.stopping"));
+    expect(row(yo).textContent).not.toContain(i18n.t("ipaDictionary.stopped"));
+    expect(row(yo).querySelector('[role="progressbar"]')).toBeNull();
+    expect(findButton(row(yo), i18n.t("ipaDictionary.stop"))?.disabled).toBe(true);
+    expect(findButton(row(asset), install())?.disabled).toBe(true);
+    expect(findButton(row(yo), retryYo)).toBeUndefined();
+    await settle(2000);
+    expect(s.requests.filter(([url]) => url === PATH)).toHaveLength(reads + 2);
+    expect(s.writes).toHaveLength(3);
+    expect(row(yo).textContent).toContain(i18n.t("ipaDictionary.stopping"));
+
+    s.state.active = { ...job("paused", "", 0, yo, "job-2"), speedBps: 0 };
+    await settle(1000);
     expect(row(yo).textContent).toContain(i18n.t("ipaDictionary.stopped"));
     expect(row(homographs).textContent).not.toContain(i18n.t("ipaDictionary.stopped"));
     expect(findButton(row(asset), install())?.disabled).toBe(false);
+    expect(findButton(row(yo), retryYo)?.disabled).toBe(false);
     expect(s.requests.some(([url, req]) => url.endsWith("/setup/download") && req?.method === "POST")).toBe(false);
   } finally { await m.close(); }
 });
@@ -304,6 +322,7 @@ it("does not authorize a confirmed download against untyped status, phase, progr
       { status: ["downloading"] }, { phase: ["download"] }, { phase: "extract" }, { downloaded: asset.size + 1 },
       { downloaded: 0.5 }, { speedBps: "123" }, { waitingS: -1 }, { total: asset.size - 1 },
       { parts: [{ id: "another-component", done: 0, total: asset.size }] }, { updatedAt: "now" },
+      { status: "paused", phase: "stopping", speedBps: 0 }, { phase: "stopping", speedBps: 20 },
     ]) {
       s.overrideActive({ ...base, ...patch });
       await act_(() => findButton(card, i18n.t("ipaDictionary.refresh"))!.click());
