@@ -352,6 +352,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
   const [ipaReceipt, setIpaReceipt] = useState<{bid:string; result:IpaChangeResult}>();
   const [ipaBatch,setIpaBatch] = useState<string[]>();
   const [ipaBatchError,setIpaBatchError] = useState(false);
+  const ipaBatchButton = useRef<HTMLButtonElement>(null);
   const commitIpa = async (bid:string,request:()=>Promise<IpaChangeResult>) => {
     let reply:IpaChangeResult|undefined;
     await replace(async()=>{reply=await request();return speechApi.get(pid);}, {
@@ -372,6 +373,12 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
 
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      if (ipaBatch) {
+        // Neither the book nor browser search should open under the pronunciation dialog. Its inputs keep native undo.
+        if (matches(e, "search")) e.preventDefault();
+        return;
+      }
       if (matches(e, "search")) { e.preventDefault(); setMenu(null); setSearching(true); return; }
       if (typingIn(e.target)) return;
       if (matches(e, "undo")) { e.preventDefault(); undo(); }
@@ -379,7 +386,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
-  }, [undo, redo]);
+  }, [undo, redo, ipaBatch]);
   // The menu is the newest window: Escape dismisses it before the bar or the dialog opened earlier, without pausing
   // the player a covering window would pause.
   useEscapeLayer(() => setMenu(null), menu !== null, false);
@@ -1929,12 +1936,12 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
           <button title={t("hint.hideSelected")} onClick={() => edit((p) => { const all = blockList(p).filter((b) => selected.includes(b.id)); const hide = all.some((b) => !b.hidden); all.forEach((b) => { b.hidden = hide; }); return p; })} className="px-2.5 py-1 rounded-md border border-[var(--color-border)] text-[12px] hover:border-[var(--color-accent)]">{t("speech.hideShow")}</button>
           <button title={t("hint.deleteSelected")} onClick={() => { edit((p) => { for (const c of p.chapters) c.blocks = c.blocks.filter((b) => !selected.includes(b.id)); if (!blockList(p).length) { if (!p.chapters.length) p.chapters.push({ id: newId(), title: "", blocks: [] }); p.chapters[0].blocks.push({ id: newId(), speaker: t("speech.narrator"), voice: null, text: "", direction: "", pause_ms: null, hidden: false, takes: [], active: null, pinned: null, error: null, note: "", marker: "", start: null, end: null }); } return p; }); setSelected([]); }} className="px-2.5 py-1 rounded-md border border-[var(--color-border)] text-[12px] hover:border-[var(--color-warn)] hover:text-[var(--color-warn)]">{t("speech.deleteSelected")}</button>
           <button title={t("hint.selectAllBlocks")} onClick={() => setSelected(blocks.map((b) => b.id))} className="px-2.5 py-1 rounded-md text-[12px] text-[var(--color-muted)] hover:text-[var(--color-text)]">{t("speech.selectAll")}</button>
-          {ipaProvider && <button type="button" {...PERSON_ONLY} className={bar} disabled={!canSuggestBatch} title={t("ipaSuggest.batchHint",{n:IPA_BATCH_BLOCKS})}
+          {ipaProvider && <button ref={ipaBatchButton} type="button" {...PERSON_ONLY} className={bar} disabled={!canSuggestBatch} title={t("ipaSuggest.batchHint",{n:IPA_BATCH_BLOCKS})}
             onClick={e=>{if(byPerson(e) && canSuggestBatch) {setIpaBatchError(false);setIpaBatch([...selected]);}}}>{t("ipaSuggest.title")}</button>}
           <button onClick={() => setSelected([])} className="ml-auto p-1 rounded text-[var(--color-muted)] hover:text-[var(--color-text)]" {...named(t("speech.selectNone"))}><X size={14} /></button>
         </div>
       )}
-      {ipaBatch && <IpaSuggestionsDialog onClose={()=>setIpaBatch(undefined)}>
+      {ipaBatch && <IpaSuggestionsDialog onClose={()=>setIpaBatch(undefined)} returnFocus={ipaBatchButton}>
         {ipaProvider && revision !== undefined && ipaTargets?.length === ipaBatch.length ? <>
           <IpaSuggestions pid={pid} limits={ipaProvider} revision={revision} targets={ipaTargets} isCurrent={()=>isAcknowledged(project)} commitSelection={batchChange} />
           {batchReceipt && (batchReceipt.result.undo_token || batchReceipt.result.redo_token) && <button type="button" {...PERSON_ONLY} className={`mt-2 ${bar}`}

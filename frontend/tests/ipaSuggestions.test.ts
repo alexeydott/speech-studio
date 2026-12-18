@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import IpaSuggestionAccess from "../src/components/speech/IpaSuggestionAccess";
 import IpaSuggestions, { type IpaSuggestionTarget } from "../src/components/speech/IpaSuggestions";
 import { ipaApi, ipaFullBlock, ipaSelectedRange, validateIpaSuggestions, type IpaAnnotation, type IpaProposalCapability,
-  type IpaSuggestionPiece, type IpaSuggestions as Proposal } from "../src/lib/ipaAnnotations";
+  type IpaStressChoice, type IpaSuggestionPiece, type IpaSuggestions as Proposal } from "../src/lib/ipaAnnotations";
 import * as person from "../src/lib/person";
 import { readPage } from "../src/lib/mcpBridge";
 import { act_ } from "./support/mount";
@@ -97,6 +97,100 @@ it("sends an explicit vowel decision back for the exact word, without trying to 
     expect(m.confirm).not.toHaveBeenCalled();
     expect(m.box.querySelector<HTMLInputElement>("input[type=text]")?.value).toBe("mʊˈku");
   }finally{await m.close();}
+});
+
+const ambiguous = "Тёплый замок и замок.";
+const firstCastle = {start:7,end:12,source:"замок"};
+const secondCastle = {start:15,end:20,source:"замок"};
+const warm = {start:0,end:6,source:"Тёплый"};
+const ambiguousTarget:IpaSuggestionTarget = {bid:"stress",n:1,source:ambiguous,selection:ipaFullBlock(ambiguous)};
+
+/** Stateless fixture with repeated words: a decision not present in this request is unresolved again. */
+function reviewWords(revision:number, choices:IpaStressChoice[] = [], changed=false):Proposal {
+  const castle = (anchor:typeof firstCastle):IpaSuggestionPiece => {
+    const choice = choices.find(c=>c.start === anchor.start && c.end === anchor.end && c.source === anchor.source);
+    return choice ? {...anchor,status:"candidate",ipa:choice.vowel === 0 ? "ˈzamək" : "zɐˈmok",vowel:choice.vowel} :
+      {...anchor,status:"needs_stress",choices:[0,1]};
+  };
+  return {...result(ambiguousTarget.selection),revision,pieces:[
+    {...warm,status:"candidate",ipa:changed ? "ˈtʲɵpɫɨj" : "ˈtʲɵplɨj",vowel:0},castle(firstCastle),castle(secondCastle),
+  ]};
+}
+const reviewRows = (box:HTMLElement) => [...box.querySelectorAll("ol li")];
+const reviewField = (box:HTMLElement, i:number) => reviewRows(box)[i].querySelector<HTMLInputElement>('input[type="text"]');
+const reviewCheck = (box:HTMLElement, i:number) => reviewRows(box)[i].querySelector<HTMLInputElement>('input[type="checkbox"]');
+
+it("sends both explicit occurrence choices and retains the unchanged reviewed IPA after each stateless recheck",async()=>{
+  vi.spyOn(person,"byPerson").mockReturnValue(true);
+  const ask=vi.spyOn(ipaApi,"suggest").mockImplementation(async(_pid,_bid,rev,_sel,_signal,choices)=>reviewWords(rev,choices));
+  const m=await mount([ambiguousTarget]);
+  try {
+    await m.click("generate");
+    await set(reviewField(m.box,0)!,"ˈtʲɵpɫɨj");
+    await toggle(reviewCheck(m.box,0)!);
+    await select(reviewRows(m.box)[1].querySelector("select")!,"0");
+    await m.click("recheck");
+    expect(reviewField(m.box,1)?.value).toBe("ˈzamək");
+    await toggle(reviewCheck(m.box,1)!);
+    await select(reviewRows(m.box)[2].querySelector("select")!,"1");
+    await m.click("recheck");
+    expect(ask.mock.calls.map(args=>args[5])).toEqual([
+      undefined,[{...firstCastle,vowel:0}],[{...firstCastle,vowel:0},{...secondCastle,vowel:1}],
+    ]);
+    expect(reviewField(m.box,0)?.value).toBe("ˈtʲɵpɫɨj");
+    expect(reviewCheck(m.box,0)?.checked).toBe(true);
+    expect(reviewField(m.box,1)?.value).toBe("ˈzamək");
+    expect(reviewCheck(m.box,1)?.checked).toBe(true);
+    expect(reviewField(m.box,2)?.value).toBe("zɐˈmok");
+    expect(reviewCheck(m.box,2)?.checked).toBe(false);
+    expect(m.confirm).not.toHaveBeenCalled();
+    await m.draw(7);
+    expect(button(m.box,"confirm")).toBeUndefined();
+    await m.click("generate");
+    expect(ask.mock.calls.at(-1)?.[5]).toBeUndefined();
+    expect(reviewCheck(m.box,0)?.checked).toBe(false);
+  } finally {await m.close();}
+});
+
+it("requires reconfirmation for a changed reading and never drops earlier vowel choices to fit the backend cap",async()=>{
+  vi.spyOn(person,"byPerson").mockReturnValue(true);
+  const ask=vi.spyOn(ipaApi,"suggest").mockImplementation(async(_pid,_bid,rev,_sel,_signal,choices)=>reviewWords(rev,choices,!!choices?.length));
+  const m=await mount([ambiguousTarget],{...limits,max_saved_per_block:1});
+  try {
+    await m.click("generate");
+    await set(reviewField(m.box,0)!,"ˈtʲɵpləj");
+    await toggle(reviewCheck(m.box,0)!);
+    await select(reviewRows(m.box)[1].querySelector("select")!,"0");
+    await m.click("recheck");
+    expect(reviewField(m.box,0)?.value).toBe("ˈtʲɵpɫɨj");
+    expect(reviewCheck(m.box,0)?.checked).toBe(false);
+    expect(m.box.textContent).toContain("ipaSuggest.recheckChanged");
+    await select(reviewRows(m.box)[2].querySelector("select")!,"1");
+    expect(m.box.textContent).toContain("ipaSuggest.choiceLimit");
+    expect(button(m.box,"recheck")?.disabled).toBe(true);
+    await m.click("recheck");
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(reviewField(m.box,1)?.value).toBe("ˈzamək");
+    expect(m.confirm).not.toHaveBeenCalled();
+  } finally {await m.close();}
+});
+
+it("does not report zero writes or retry automatically after the save acknowledgement is lost",async()=>{
+  vi.spyOn(person,"byPerson").mockReturnValue(true);
+  vi.spyOn(ipaApi,"suggest").mockResolvedValue(result());
+  const m=await mount();
+  m.confirm.mockRejectedValueOnce(new Error("lost write reply"));
+  try {
+    await m.click("generate");
+    await toggle(reviewCheck(m.box,1)!);
+    await m.click("confirm");
+    expect(m.confirm).toHaveBeenCalledOnce();
+    expect(m.box.textContent).toContain("ipaSuggest.saveUnknown");
+    expect(m.box.textContent).not.toContain("ipaSuggest.saveFailed");
+    await m.draw(7);
+    expect(button(m.box,"confirm")).toBeUndefined();
+    expect(m.confirm).toHaveBeenCalledOnce();
+  } finally {await m.close();}
 });
 
 it("resolves a shown conflict by explicit choice, not by an endless recheck or a hidden overwrite",async()=>{

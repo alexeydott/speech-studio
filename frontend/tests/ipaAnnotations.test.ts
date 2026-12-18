@@ -6,7 +6,7 @@ import IpaAnnotationsPanel, { type IpaEditorScope } from "../src/components/spee
 import StressAudition from "../src/components/speech/StressAudition";
 import BlockRow from "../src/components/speech/BlockRow";
 import { blockInputText, putBlockCaret, showBlockRow } from "../src/components/speech/blockRows";
-import { ipaApi, ipaProseSelection, ipaSelectedWord, projectIpaMarks, type IpaAnnotation, type IpaPreview, type IpaSnapshot, type IpaTrial } from "../src/lib/ipaAnnotations";
+import { ipaApi, ipaFullBlock, ipaProseSelection, ipaSelectedWord, projectIpaMarks, type IpaAnnotation, type IpaPreview, type IpaSnapshot, type IpaTrial } from "../src/lib/ipaAnnotations";
 import { PROJECT_CHANGED, readPage } from "../src/lib/mcpBridge";
 import { ApiError } from "../src/lib/api";
 import * as person from "../src/lib/person";
@@ -79,11 +79,12 @@ it("renders only the second word as ruby; selecting and copying the paragraph re
   } finally { await act_(() => root.unmount()); box.remove(); }
 });
 
-async function panel(engine="drama3") {
+async function panel(engine="drama3", script=source) {
   const box = document.createElement("div");
   const text = document.createElement("textarea");
-  text.value = source;
-  text.setSelectionRange(from, from + 4);
+  text.value = script;
+  const selected = script.lastIndexOf("муку");
+  if (selected >= 0) text.setSelectionRange(selected, selected + 4);
   document.body.append(text, box);
   const root = createRoot(box);
   const openTrial = vi.fn();
@@ -91,7 +92,7 @@ async function panel(engine="drama3") {
   const commit = vi.fn<IpaEditorScope["commit"]>().mockImplementation(async fn => {receipt=await fn(); return receipt;});
   const scope: IpaEditorScope = {revision:9, activity, isCurrent:() => true, refresh:vi.fn(), commit};
   const repaint = (p: Partial<IpaEditorScope> = {}, selectedEngine = engine) => act_(() => root.render(h(IpaAnnotationsPanel, {
-    pid:"book", bid:"b", source, engine:selectedEngine, scope:{...scope,receipt,...p}, input:{current:text}, openTrial, activeTake:2,
+    pid:"book", bid:"b", source:script, engine:selectedEngine, scope:{...scope,receipt,...p}, input:{current:text}, openTrial, activeTake:2,
   })));
   await repaint();
   const button = (key:string) => [...box.querySelectorAll("button")].find(el => el.textContent === `ipaLayer.${key}`);
@@ -291,6 +292,37 @@ it("offers a linguistic proposal independently of engine admission and captures 
     expect(m.box.textContent).toContain("ipaSuggest.preserved");
     expect(m.commit).not.toHaveBeenCalled();
   }finally{await m.unmount();}
+});
+
+it("keeps a nonempty selection inside a grapheme invalid until the author explicitly chooses the whole block",async()=>{
+  const script="🐻 Мука\u0301 рассыпалась, мы собрали муку.";
+  const whole=ipaFullBlock(script);
+  vi.spyOn(person,"byPerson").mockReturnValue(true);
+  vi.spyOn(ipaApi,"get").mockResolvedValue({...present,source:script,annotations:[],capability:{status:"unsupported"},proposal:{
+    available:true,language:"ru",notation:"ipa",max_selection_bytes:16384,max_words:256,max_saved_per_block:16,
+  }});
+  const suggest=vi.spyOn(ipaApi,"suggest").mockImplementation(async(_pid,_bid,revision,s)=>({
+    revision,start:s.start,end:s.end,language:"ru",notation:"ipa",status:"linguistic_only",provider:"test",pieces:[],
+  }));
+  const m=await panel("qwen3-tts-ru",script);
+  try {
+    const action=(key:string)=>[...m.box.querySelectorAll("button")].find(el=>el.textContent===`ipaSuggest.${key}`)!;
+    const inside=script.indexOf("\u0301");
+    m.text.setSelectionRange(inside,inside+1);
+    await act_(()=>action("title").click());
+    const scope=m.box.querySelector<HTMLSelectElement>("select")!;
+    expect(scope.value).toBe("invalid");
+    expect(m.box.textContent).toContain("ipaSuggest.selectionInvalidHint");
+    expect(action("generate").disabled).toBe(true);
+    await act_(()=>action("generate").click());
+    expect(suggest).not.toHaveBeenCalled();
+    await act_(()=>{scope.value="whole";scope.dispatchEvent(new Event("change",{bubbles:true}));});
+    expect(action("generate").disabled).toBe(false);
+    await act_(()=>action("generate").click());
+    expect(suggest.mock.calls[0].slice(0,4)).toEqual(["book","b",9,whole]);
+    expect(m.text.value).toBe(script);
+    expect(m.commit).not.toHaveBeenCalled();
+  } finally {await m.unmount();}
 });
 
 it("retains selected, edited suggestions on a same-revision atomic rejection",async()=>{

@@ -101,10 +101,11 @@ function IpaForm({ pid, bid, source, input, revision, epoch, enabled, isCurrent,
   const [proposal, setProposal] = useState<{id?: string; anchor: IpaAnchor; ipa: string}>();
   const [inspected, setPreview] = useState<{epoch:number; value:IpaPreview}>();
   const [hide, setHide] = useState(false);
-  const [suggest, setSuggest] = useState<{picked:IpaAnchor|null; whole:boolean; limits:IpaProposalCapability; saved:IpaSnapshot}>();
+  const [suggest, setSuggest] = useState<{picked:IpaAnchor|null; scope:"picked"|"whole"|"invalid"; limits:IpaProposalCapability; saved:IpaSnapshot}>();
   const task = useRef<AbortController | null>(null);
   const ipaInput = useRef<HTMLInputElement>(null);
   const msg = useId();
+  const scopeMsg = useId();
   const hasDraft = !!proposal;
   const snapshot = enabled && read?.epoch === epoch ? read.snapshot : undefined;
   const preview = enabled && inspected?.epoch === epoch ? inspected.value : undefined;
@@ -183,17 +184,24 @@ function IpaForm({ pid, bid, source, input, revision, epoch, enabled, isCurrent,
   const suggestionsReady = !!limits;
   // Keep the same preview component through a rejected same-revision save; hide it and block all actions until the
   // capability and exact line are acknowledged again. A different revision remounts IpaForm and drops the old draft.
-  const suggestView = suggest ? <div hidden={!suggestionsReady} className="space-y-1 border border-[var(--color-border)] rounded p-2">
+  const selectedRange = suggest?.scope === "whole" ? ipaFullBlock(source) : suggest?.scope === "picked" ? suggest.picked : null;
+  const suggestView = suggest ? <div {...MCP_PRIVATE} hidden={!suggestionsReady} className="space-y-1 border border-[var(--color-border)] rounded p-2">
     <label className="block">{t("ipaSuggest.scope")}
-      <select {...PERSON_ONLY} className="ml-1 rounded border border-[var(--color-border)]" value={suggest.whole ? "whole" : "picked"}
-        onChange={e=>{if(byPerson(e)) setSuggest({...suggest,whole:e.target.value === "whole"});}}>
+      <select {...PERSON_ONLY} className="ml-1 rounded border border-[var(--color-border)]" value={suggest.scope}
+        aria-describedby={suggest.scope === "invalid" ? scopeMsg : undefined}
+        onChange={e=>{
+          const scope=e.target.value;
+          if (byPerson(e) && (scope === "whole" || (scope === "picked" && suggest.picked))) setSuggest({...suggest,scope});
+        }}>
+        {suggest.scope === "invalid" && <option value="invalid" disabled>{t("ipaSuggest.selectionInvalid")}</option>}
         <option value="picked" disabled={!suggest.picked}>{t("ipaSuggest.selection")}</option>
         <option value="whole">{t("ipaSuggest.paragraph")}</option>
       </select>
     </label>
-    <IpaSuggestions pid={pid} revision={revision} limits={limits ?? suggest.limits}
+    {suggest.scope === "invalid" && <p id={scopeMsg} role="alert" className="text-[var(--color-warn)]">{t("ipaSuggest.selectionInvalidHint",{whole:t("ipaSuggest.paragraph")})}</p>}
+    <IpaSuggestions key={suggest.scope} pid={pid} revision={revision} limits={limits ?? suggest.limits}
       isCurrent={()=>suggestionsReady && isCurrent()}
-      targets={[{bid,n:1,source,selection:(!suggest.whole && suggest.picked) || ipaFullBlock(source),saved:snapshot ?? suggest.saved}]}
+      targets={selectedRange ? [{bid,n:1,source,selection:selectedRange,saved:snapshot ?? suggest.saved}] : []}
       commitSelection={(_bid,_revision,change)=>apply(change)} />
   </div> : null;
   if (!snapshot) return <>
@@ -218,7 +226,8 @@ function IpaForm({ pid, bid, source, input, revision, epoch, enabled, isCurrent,
             if (suggest) { setSuggest(undefined); return; }
             const el=input.current;
             const picked=el ? ipaSelectedRange(source,el.value,el.selectionStart,el.selectionEnd) : null;
-            setSuggest({picked,whole:!picked,limits:snapshot.proposal,saved:snapshot});
+            const scope=picked ? "picked" : el && el.selectionStart !== el.selectionEnd ? "invalid" : "whole";
+            setSuggest({picked,scope,limits:snapshot.proposal,saved:snapshot});
           }}>{t("ipaSuggest.title")}</button>}
         {hasMarks && <button type="button" className={button} aria-pressed={!hide} title={t("ipaLayer.showHint")}
           onClick={() => setHide(v => !v)}>{t(hide ? "ipaLayer.show" : "ipaLayer.hide")}</button>}
