@@ -3,6 +3,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
+use super::drama_ipa::{self, Mode};
 use super::jobs::{self, SpeechPaths};
 use super::project::SpeechProject;
 #[cfg(test)]
@@ -128,6 +129,30 @@ pub(crate) struct PrepareText {
     pub lang: Option<String>,
     /// Движок, для которого показывается подготовка: он решает, дойдут ли ударения и разметка до синтеза.
     pub engine: Option<String>,
+    pub expected_revision: Option<u64>,
+}
+
+#[derive(Debug)]
+pub(crate) enum PrepareError {
+    Changed,
+    Failed(String),
+}
+
+impl From<String> for PrepareError {
+    fn from(detail: String) -> Self {
+        Self::Failed(detail)
+    }
+}
+
+#[derive(Serialize)]
+struct DramaIpaTextPreview {
+    mode: Mode,
+    case_id: String,
+    source: String,
+    expected_effective_text: String,
+    wire_sha256: String,
+    requires_optional_export: bool,
+    revision: u64,
 }
 
 #[derive(Serialize)]
@@ -135,13 +160,24 @@ pub(crate) struct TextPreview {
     pub prepared: prep::Prepared,
     pub stress_applied: bool,
     pub stress_missing: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    drama_ipa: Option<DramaIpaTextPreview>,
 }
 
-pub(crate) fn prepare_text(p: &SpeechPaths, request: PrepareText) -> Result<TextPreview, String> {
-    let mut project = match &request.pid {
-        Some(pid) => crate::speech::load(&p.workspace, pid)?,
-        None => SpeechProject::default(),
+pub(crate) fn prepare_text(p: &SpeechPaths, request: PrepareText) -> Result<TextPreview, PrepareError> {
+    let (mut project, revision) = match &request.pid {
+        Some(pid) => {
+            let (project, revision) = crate::speech::load_with_revision(&p.workspace, pid)?;
+            (project, Some(revision))
+        }
+        None => (SpeechProject::default(), None),
     };
+    if request.expected_revision.is_some() && request.expected_revision != revision {
+        return Err(PrepareError::Changed);
+    }
+    if let Some(mode) = project.settings.drama_ipa_trial {
+        return prepare_drama_ipa_text(p, &request, &project, mode, revision.ok_or(PrepareError::Changed)?);
+    }
     if let Some(lang) = &request.lang {
         project.settings.lang = lang.clone();
     }
@@ -152,7 +188,7 @@ pub(crate) fn prepare_text(p: &SpeechPaths, request: PrepareText) -> Result<Text
     let engine = match request.engine {
         Some(engine) => {
             if crate::engines::get(&engine).is_none() {
-                return Err(t!("speech-engine-unknown", engine = engine));
+                return Err(t!("speech-engine-unknown", engine = engine).into());
             }
             engine
         }
@@ -168,6 +204,45 @@ pub(crate) fn prepare_text(p: &SpeechPaths, request: PrepareText) -> Result<Text
         prepared,
         stress_applied: stress,
         stress_missing: project.settings.auto_stress && russian && !stress,
+        drama_ipa: None,
+    })
+}
+
+fn prepare_drama_ipa_text(
+    p: &SpeechPaths,
+    request: &PrepareText,
+    project: &SpeechProject,
+    mode: Mode,
+    revision: u64,
+) -> Result<TextPreview, PrepareError> {
+    let scope = || t!("drama-ipa-scope");
+    let block = request.block.as_ref().and_then(|id| project.blocks().find(|b| &b.id == id)).ok_or_else(scope)?;
+    let engine = project.engine_of(block);
+    let lang = project.lang_of(block);
+    let changed_input = request.text != block.text
+        || request.lang.as_deref().is_some_and(|want| want != lang)
+        || request.engine.as_deref().is_some_and(|want| want != engine);
+    let fixture = drama_ipa::validate_render(project, block, changed_input)?.ok_or_else(scope)?;
+    let compiled = pron_dict::compiled_with_global(&p.repo_root, &project.dictionary)?;
+    let mut prepared = drama_ipa::prepare_block(p, project, block, &compiled)?;
+    if request.pid.as_deref().map(crate::app::revision) != Some(revision) {
+        return Err(PrepareError::Changed);
+    }
+    prepared.engine_text = fixture.text(mode, false);
+    let wire_sha256 = drama_ipa::sha256(&prepared.engine_text);
+    Ok(TextPreview {
+        prepared,
+        stress_applied: false,
+        stress_missing: false,
+        drama_ipa: Some(DramaIpaTextPreview {
+            mode,
+            case_id: fixture.id.to_owned(),
+            source: block.text.clone(),
+            expected_effective_text: fixture.text(mode, true),
+            wire_sha256,
+            requires_optional_export: mode.option().is_some(),
+            revision,
+        }),
     })
 }
 
@@ -286,6 +361,7 @@ mod tests {
                     block: None,
                     lang: Some("ru".into()),
                     engine: Some(engine.into()),
+                    expected_revision: None,
                 },
             )
             .unwrap()
@@ -313,10 +389,12 @@ mod tests {
                 block: None,
                 lang: Some("ru".into()),
                 engine: Some("supertonc".into()),
+                expected_revision: None,
             },
         ) {
             Ok(_) => panic!("an unknown engine must be an error"),
-            Err(error) => error,
+            Err(PrepareError::Failed(error)) => error,
+            Err(PrepareError::Changed) => panic!("a freestanding preview has no revision"),
         };
         assert!(error.contains("supertonc"), "the cause names the engine: {error}");
     }
@@ -333,6 +411,7 @@ mod tests {
                 block: None,
                 lang: None,
                 engine: None,
+                expected_revision: None,
             },
         )
         .unwrap();
@@ -361,6 +440,7 @@ mod tests {
                 block: Some(block_id),
                 lang: None,
                 engine: Some(crate::engines::supertonic::ENGINE.into()),
+                expected_revision: None,
             },
         )
         .unwrap();
@@ -396,6 +476,7 @@ mod tests {
                 block: Some(block_id),
                 lang: Some("fr".into()),
                 engine: None,
+                expected_revision: None,
             },
         )
         .unwrap();
@@ -410,6 +491,7 @@ mod tests {
                 block: Some("absent".into()),
                 lang: None,
                 engine: None,
+                expected_revision: None,
             },
         )
         .unwrap();

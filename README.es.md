@@ -257,7 +257,7 @@ El panel del primer inicio descarga todo esto con un botón. Detrás de un proxy
 
 En Windows, abre **Ajustes → Modelos → Voz · TTS** y elige **Actualizar motor** junto a Drama 3 cuando aparezca. Speech Studio comprobará los archivos y descargará solo los que falten o hayan cambiado. Los archivos verificados del modelo, los proyectos y las voces no se modifican. Si el motor está en uso, reinicia la aplicación y actualízalo antes de sintetizar.
 
-**Pronunciación rusa (Drama 3, experimental).** En Speech → Más, elige el conjunto experimental de pronunciación rusa para Drama 3. Compara proyectos separados con la misma voz y semilla; la vista previa muestra la entrada, no el sonido. No se modifican tus libros ni tomas. Ambos modos fonéticos requieren un motor experimental compatible; `engine-0.1.3-dot.1` no incluye esta función.
+**Pronunciación rusa (Drama 3, experimental, Windows).** En **Speech → Más**, elige la prueba de pronunciación rusa. Compara proyectos separados con la misma voz y el mismo número de semilla (**74017** de forma predeterminada). En las propiedades del bloque, **Cómo se leerá** muestra el texto de entrada guardado, no el sonido. Los modos fonéticos requieren una compilación experimental verificada; `engine-0.1.3-dot.1` solo permite el control de texto sin marcas. Comprueba el acento al escuchar: la marca puede llegar al modelo sin cambiar la pronunciación. No se modifican tus libros ni tomas.
 
 <!-- downloads:start -->
 | Componente | Necesidad | Archivos (enlaces directos) | Tamaño | Dónde ponerlo |

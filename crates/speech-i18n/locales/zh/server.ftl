@@ -1159,6 +1159,8 @@ setup-comp-asr-gguf-gigaam-multilingual-purpose = GigaAM Multilingual v2：21 �
 
 drama-ipa-mode = 新建 Drama 3 发音测试时，请选择纯文本、原始音素或兼容模式。
 drama-ipa-scope = 此测试需要使用未修改的俄语测试句和本地 Drama 3 引擎。如需编辑文本或更换引擎，请使用普通项目。
+drama-ipa-prepared-changed = 词典规则或其他预处理步骤修改了固定测试句。无法显示输入内容，请先检查应用到该句的规则。
+drama-ipa-preview-stale = 请求预览后项目已更改。请刷新已保存的片段后再试。
 drama-ipa-unavailable = 此引擎不支持可选的俄语音素测试。请选择纯文本。本次未生成录音。
 drama-ipa-busy = 引擎正在生成另一段录音。请等待完成后再切换发音模式。
 drama-ipa-runtime = 此试验需要经过验证的 Windows 版 Drama 3。已安装的引擎未被更改。

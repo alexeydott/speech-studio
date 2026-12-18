@@ -2034,6 +2034,9 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
                   const row = () => <BlockRow key={b.id} managedTakes={managedTakesByBlock.get(b.id)} pid={pid} engine={engineOf(project, b)} projectEngine={project.settings.engine} projectLang={project.settings.lang} speakerEngine={project.cast_engines?.[b.speaker] || null} voice={voiceOf(project, b)} block={b} index={index} state={stateOf(b)} fit={project.status?.[b.id]?.fit} rendering={rendering} playing={playing === b.id} playingTake={playing === b.id ? playingTake : null} playhead={playing === b.id ? audio : undefined} simple={simple} variants={variantsFor(b)} inheritedParams={(project.settings.one_voice ? undefined : project.cast_params?.[b.speaker]) ?? project.settings.params} tint={tintOf(b.speaker)}
                     stressing={!!stressing?.includes(b.id)} doubts={note && note.text === b.text ? note.words : []}
                     selected={selected.includes(b.id)} selecting={selected.length > 0} open={panel === b.id} side={wide ? side : null} a={actions(b)}
+                    dramaIpaScope={project.settings.drama_ipa_trial && panel === b.id ? {
+                      mode: project.settings.drama_ipa_trial, revision, activity: snapshotActivity, isCurrent: () => isAcknowledged(project), reload,
+                    } : undefined}
                     found={found.re} foundHere={found.current === b.id} />;
                   if (blocks.length < LAZY_FROM) return row();
                   return <LazyBlock key={b.id} id={b.id} drag={dragRows} chars={b.text.length} keep={panel === b.id || playing === b.id || found.current === b.id || keptIds.has(b.id)} label={t("speech.blockN", { n: index + 1 })}>{row}</LazyBlock>;

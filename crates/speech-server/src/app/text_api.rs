@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 use crate::text::{numerals, pron_dict};
 use crate::text::pron_dict::Entry;
-use crate::speech::{self, PrepareText, SpeechPaths};
+use crate::speech::{self, PrepareError, PrepareText, SpeechPaths};
 use crate::AppState;
 
 pub(crate) fn router() -> Router<AppState> {
@@ -298,6 +298,8 @@ struct PrepareBody {
     /// Движок, для которого показывается подготовка: ударения и разметка доходят не до каждого.
     #[serde(default)]
     engine: Option<String>,
+    #[serde(default)]
+    expected_revision: Option<u64>,
 }
 
 /// POST /text/prepare — что синтез сделает с текстом: итог, шаги по слоям, нераспознанное, что движок проигнорирует.
@@ -313,6 +315,7 @@ async fn prepare(State(st): State<AppState>, Json(body): Json<PrepareBody>) -> R
                     block: body.block,
                     lang: body.lang,
                     engine: body.engine,
+                    expected_revision: body.expected_revision,
                 },
             )
         })
@@ -320,7 +323,8 @@ async fn prepare(State(st): State<AppState>, Json(body): Json<PrepareBody>) -> R
     );
     match done {
         Ok(Ok(v)) => Json(v).into_response(),
-        Ok(Err(e)) => refuse(StatusCode::BAD_REQUEST, "prepare-failed", e),
+        Ok(Err(PrepareError::Changed)) => refuse(StatusCode::CONFLICT, crate::app::PROJECT_CHANGED, t!("drama-ipa-preview-stale")),
+        Ok(Err(PrepareError::Failed(e))) => refuse(StatusCode::BAD_REQUEST, "prepare-failed", e),
         Err(r) => r,
     }
 }
@@ -501,6 +505,113 @@ mod tests {
             assert_eq!(error["error"], code);
             assert!(!error["detail"].as_str().unwrap().is_empty());
         }
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn saved_drama_ipa_preview_matches_fixture_and_refuses_stale_or_changed_input() {
+        let root = tempfile::tempdir().unwrap();
+        let state = AppState::new(root.path());
+        let workspace = state.workspace.clone();
+        let app = crate::build_router(state);
+        let local = |method: &str, uri: &str, body: Value| {
+            let mut request = request(method, uri, body);
+            request.headers_mut().insert(header::HOST, "127.0.0.1:8797".parse().unwrap());
+            request
+        };
+        for mode in ["plain", "ipa", "compat"] {
+            let (status, catalog) = send(&app, local("GET", &format!("/tools/drama-ipa/preview?mode={mode}"), Value::Null)).await;
+            assert_eq!(status, StatusCode::OK);
+            let (status, created) = send(&app, local("POST", "/projects", json!({"corpus":"ru_drama_ipa","drama_ipa_mode":mode}))).await;
+            assert_eq!(status, StatusCode::OK, "{created}");
+            let pid = created["project_id"].as_str().unwrap();
+            let (status, reopened) = send(&app, local("GET", &format!("/projects/{pid}"), Value::Null)).await;
+            assert_eq!(status, StatusCode::OK);
+            let block = &reopened["chapters"][0]["blocks"][3];
+            let case = &catalog["cases"][3];
+            let before = crate::speech::load_with_revision(&workspace, pid).unwrap();
+            let revision = before.1;
+            assert_eq!(before.0.settings.params.seed, 74017);
+            assert_eq!(block["text"], case["source"]);
+            let args = json!({"pid":pid,"block":block["id"],"text":block["text"],"expected_revision":revision});
+            let (status, preview) = send(&app, local("POST", "/text/prepare", args.clone())).await;
+            assert_eq!(status, StatusCode::OK, "{preview}");
+            assert_eq!(preview["prepared"]["text"], case["source"]);
+            assert_eq!(preview["prepared"]["engine_text"], case["engine_text"]);
+            assert_eq!(preview["drama_ipa"], json!({
+                "mode":mode, "case_id":case["id"],"source":case["source"],
+                "expected_effective_text":case["expected_effective_text"], "wire_sha256":case["wire_sha256"],
+                "requires_optional_export":mode != "plain","revision":revision,
+            }));
+            let mut wrong_source = args.clone();
+            wrong_source["text"] = json!("edited");
+            let mut wrong_engine = args.clone();
+            wrong_engine["engine"] = json!("higgs");
+            let mut no_block = args.clone();
+            no_block.as_object_mut().unwrap().remove("block");
+            for wrong in [wrong_source, wrong_engine, no_block] {
+                let (status, error) = send(&app, local("POST", "/text/prepare", wrong)).await;
+                assert_eq!(status, StatusCode::BAD_REQUEST);
+                assert!(error.get("prepared").is_none());
+            }
+            assert_eq!(crate::speech::load_with_revision(&workspace, pid).unwrap(), before, "preview does not write");
+            if mode != "compat" { continue; }
+            let local_dict = format!("/projects/{pid}/dictionary");
+            let changed = json!({"entries":[{"id":"word","find":"вечер","say":"ночь"}]});
+            assert_eq!(send(&app, local("PUT", &local_dict, changed)).await.0, StatusCode::OK);
+            let (status, conflict) = send(&app, local("POST", "/text/prepare", args.clone())).await;
+            assert_eq!(status, StatusCode::CONFLICT);
+            assert_eq!(conflict["error"], "project_changed");
+            let mut fresh = args;
+            fresh["expected_revision"] = json!(crate::app::revision(pid));
+            let (status, error) = send(&app, local("POST", "/text/prepare", fresh.clone())).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert!(error.get("prepared").is_none());
+            assert_eq!(error["detail"], t!("drama-ipa-prepared-changed"));
+            assert_eq!(send(&app, local("PUT", &local_dict, json!({"entries":[]}))).await.0, StatusCode::OK);
+            let global = json!({"entries":[{"id":"timing","find":"вечер","say":"[pause 300ms] вечер"}]});
+            assert_eq!(send(&app, local("PUT", "/dictionary", global)).await.0, StatusCode::OK);
+            fresh["expected_revision"] = json!(crate::app::revision(pid));
+            let (status, error) = send(&app, local("POST", "/text/prepare", fresh)).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert!(error.get("prepared").is_none());
+            assert_eq!(error["detail"], t!("drama-ipa-prepared-changed"), "hidden timing markup cannot be bypassed");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_saved_global_dictionary_invalidates_preview_in_each_window_without_sending_text() {
+        let root = tempfile::tempdir().unwrap();
+        let app = crate::build_router(AppState::new(root.path()));
+        let mut one = crate::app::events::subscribe();
+        let mut two = crate::app::events::subscribe();
+        let artist = "drama-ipa-preview-editor";
+        let save = |entries: Value| {
+            let mut r = request("PUT", "/dictionary", json!({"entries":entries}));
+            r.headers_mut().insert(header::HOST, "127.0.0.1:8797".parse().unwrap());
+            r.headers_mut().insert("x-speech-window", artist.parse().unwrap());
+            r
+        };
+        let notices = |rx: &mut tokio::sync::broadcast::Receiver<String>| {
+            let mut result = Vec::new();
+            loop {
+                match rx.try_recv() {
+                    Ok(raw) => {
+                        let e: Value = serde_json::from_str(&raw).unwrap();
+                        if e["by"] == format!("window:{artist}") { result.push(e); }
+                    }
+                    Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => continue,
+                    Err(_) => break,
+                }
+            }
+            result
+        };
+        assert_eq!(send(&app, save(json!([{"id":"sample","find":"x","say":"y"}]))).await.0, StatusCode::OK);
+        let event = json!({"changed":"dictionary","pid":null,"by":format!("window:{artist}")});
+        assert_eq!(notices(&mut one), [event.clone()]);
+        assert_eq!(notices(&mut two), [event]);
+        assert_eq!(send(&app, save(json!([{"id":"same","find":"x"},{"id":"same","find":"x"}]))).await.0, StatusCode::BAD_REQUEST);
+        assert!(notices(&mut one).is_empty() && notices(&mut two).is_empty());
     }
 
     #[tokio::test]

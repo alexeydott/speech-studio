@@ -36,6 +36,18 @@ fn drama_ipa_preview_is_read_only_and_does_not_interpolate_unknown_input() {
 }
 
 #[test]
+fn text_prepare_forwards_the_saved_block_snapshot_without_mutating_it() {
+    let tool = tools().iter().find(|t| t.name == "text_prepare").unwrap();
+    assert_eq!(annotations(tool.name)["readOnlyHint"], true);
+    assert_eq!((tool.schema)()["properties"]["expected_revision"]["type"], "integer");
+    let args = json!({"pid":"test","block":"example","text":"Проверка.","expected_revision":427});
+    let call = (tool.call)(&args).unwrap();
+    assert_eq!(call.path, "/text/prepare");
+    assert_eq!(call.method, Method::POST);
+    assert!(matches!(call.payload, Payload::Json(body) if body == args));
+}
+
+#[test]
 fn engine_check_corpora_are_exposed_by_mcp_and_use_the_project_route() {
     let tool = tools().iter().find(|tool| tool.name == "project_create").unwrap();
     let schema = (tool.schema)();

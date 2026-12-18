@@ -89,9 +89,28 @@ function switchSelect(el: HTMLSelectElement, value: string) {
   el.value = value; el.dispatchEvent(new Event("change", {bubbles: true}));
 }
 const previewFixture = (mode: DramaIpaMode): DramaIpaPreview => ({
-  mode, requires_optional_export: mode !== "plain",
+  mode, supported_platform: true, requires_optional_export: mode !== "plain",
   cases:[{id:"one", source:"И вечер.", engine_text:mode === "plain" ? "И вечер." : "И <|phoneme_start|>X Y<|phoneme_end|>.",
     expected_effective_text:mode === "compat" ? "И <|phoneme_start|>X Z<|phoneme_end|>." : "И вечер."}],
+});
+
+it("explains that the Drama test cannot be created on a non-Windows server", async () => {
+  vi.spyOn(speechApi, "picker").mockResolvedValue({view:"picker",projects:cards});
+  vi.spyOn(speechApi, "dramaIpaPreview").mockImplementation(async mode => ({ ...previewFixture(mode), supported_platform: false }));
+  const create = vi.spyOn(speechApi, "create");
+  const m = await mount();
+  try {
+    await act_(() => m.card("speech.way_more")!.click());
+    await act_(() => switchSelect(m.box.querySelector("select")!, "ru_drama_ipa"));
+    expect(m.box.textContent).toContain("dramaIpa.windowsOnly");
+    expect(m.box.querySelector("details")).not.toBeNull();
+    expect(m.card("dramaIpa.create")?.disabled).toBe(true);
+    await act_(() => switchSelect(m.box.querySelectorAll("select")[1], "compat"));
+    expect(m.card("dramaIpa.create")?.disabled).toBe(true);
+    expect(m.box.textContent).not.toContain("dramaIpa.requiresDll");
+    await act_(() => m.card("dramaIpa.create")!.click());
+    expect(create).not.toHaveBeenCalled();
+  } finally { await m.close(); }
 });
 
 it("opts in explicitly, shows the server's exact input and prediction, and creates only a separate Drama project", async () => {

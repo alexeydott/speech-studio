@@ -440,6 +440,15 @@ engine; the POST answers when that job is done, and a failed keep answers `bad_r
 | POST | /text/direct-speech | router.rs |
 | POST | /text/prepare | text_api.rs |
 | POST | /text/stress | router.rs |
+| GET | /tools/drama-ipa/preview | text_api.rs |
+
+`POST /text/prepare` still previews draft text for ordinary projects. The Windows Russian Drama 3 experiment
+requires `pid`, the saved `block`, and its exact `text`, with no language or engine override. To pin a saved
+project snapshot, include `expected_revision`; a mismatch returns **409 `project_changed`**. A refusal (including
+rules that change a stock phrase) contains no substituted preview. A successful response names that revision in
+`drama_ipa.revision`, gives the request in `prepared.engine_text` and a predicted internal text in
+`drama_ipa.expected_effective_text`. For the fixture-only preview, use `mode=plain`, `mode=ipa` or `mode=compat`.
+The fixture and saved-block previews do not load or attest a DLL.
 
 ### timings
 

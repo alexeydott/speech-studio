@@ -6,6 +6,10 @@ release notes on GitHub are taken from the release's section.
 
 ## Unreleased
 
+### Added
+
+- **Experimental Russian pronunciation check in Drama 3** adds a plain-text control and two explicit phonetic modes to the Windows difficult-phrase test. In a separate test project, the block properties show the exact input for the saved block and distinguish it from a predicted rewrite. The phonetic modes require a verified experimental engine; stress still needs listening. Ordinary projects and the default hard-phrase test are unchanged.
+
 ### Changed
 
 - **Drama 3 engine updates on Windows** use the [build from our Drama engine fork](https://github.com/alexeydott/drama-rs/releases/tag/engine-0.1.3-dot.1) and appear under **Settings → Models** when the engine can be updated. Speech Studio keeps the current engine until the replacement passes verification and reuses model files that already match. Drama 3 remains optional.

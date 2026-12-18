@@ -96,6 +96,7 @@ export type EngineCaps = {
 export type Loudness = "off" | "video" | "podcast" | "acx";
 export type SpeechSettings = {
   lang: string; engine: string; params: SpeechParams; voice: string | null;
+  drama_ipa_trial?: DramaIpaMode | null;
   pause_same_ms: number; pause_switch_ms: number; loudness: Loudness; qc: QcSettings; auto_stress: boolean; normalize: boolean;
   /** Groups of the normalizer left as written: numbers, dates, time, money, phones, web, codes, roman. */
   normalize_off: string[];
@@ -120,6 +121,20 @@ export type Prepared = {
   text: string; engine_text: string; steps: PrepStep[]; unknown: string[];
   ignored: { accent: boolean; phonemes: boolean; stress: boolean; unknown_tags: string[] };
   ignored_phonemes: string[]; broken: [string, string][];
+};
+export type TextPreview = {
+  prepared: Prepared;
+  stress_applied: boolean;
+  stress_missing: boolean;
+  drama_ipa?: {
+    mode: DramaIpaMode;
+    case_id: string;
+    source: string;
+    expected_effective_text: string;
+    wire_sha256: string;
+    requires_optional_export: boolean;
+    revision: number;
+  };
 };
 export type UnknownWord = { word: string; count: number; why: "unread" | "no_stress" };
 export type BlockState = "pending" | "ready" | "stale" | "failed" | "skipped";
@@ -232,6 +247,7 @@ export type QualityReport = { total: number; ready: number; checked: number; pas
 export type DramaIpaMode = "plain" | "ipa" | "compat";
 export type DramaIpaPreview = {
   mode: DramaIpaMode;
+  supported_platform: boolean;
   requires_optional_export: boolean;
   cases: { id: string; source: string; engine_text: string; expected_effective_text: string }[];
 };
@@ -359,7 +375,8 @@ export const speechApi = {
   spellNumerals: (locale: string, blocks: { text: string; lang: string; engine: string }[]) =>
     postCoded<{ blocks: (string | null)[] }>("/text/spell-numerals", { locale, blocks }),
   directSpeech: (text: string) => postCoded<{ parts: { speech: boolean; text: string }[]; speaker: string }>("/text/direct-speech", { text }),
-  prepare: (text: string, pid?: string, block?: string, engine?: string) => postCoded<{ prepared: Prepared; stress_applied: boolean; stress_missing: boolean }>("/text/prepare", { text, pid, block, engine }),
+  prepare: (text: string, pid?: string, block?: string, engine?: string, expected_revision?: number, signal?: AbortSignal) =>
+    postCoded<TextPreview>("/text/prepare", { text, pid, block, engine, expected_revision }, signal),
   dictionary: () => getCoded<{ entries: DictEntry[] }>("/dictionary"),
   /** The global dictionary, the content token its answer named and whether the list could be read at all. */
   dictionaryWithRev: async () => {

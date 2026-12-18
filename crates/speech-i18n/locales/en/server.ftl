@@ -1366,6 +1366,8 @@ setup-comp-asr-gguf-gigaam-multilingual-purpose = GigaAM Multilingual v2: 21 lan
 
 drama-ipa-mode = Choose plain text, original phonemes or compatibility in a new Drama 3 pronunciation test.
 drama-ipa-scope = This trial requires the unchanged Russian test phrases and the local Drama 3 engine. Use a regular project to edit the text or switch engines.
+drama-ipa-prepared-changed = A dictionary rule or another preparation step changed the fixed test phrase. The input is not available; check which rules apply before retrying.
+drama-ipa-preview-stale = The project changed after this preview was requested. Refresh the saved block and try again.
 drama-ipa-unavailable = This engine does not support the optional Russian phoneme trial. Choose plain text; nothing was rendered.
 drama-ipa-busy = Another render is using the current engine. Wait for it to finish before switching pronunciation modes.
 drama-ipa-runtime = This pronunciation trial needs one of the verified Windows Drama 3 builds. The installed engine has not been changed.

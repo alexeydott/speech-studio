@@ -37,24 +37,35 @@ Call `settings_set` with `{"key":"higgs_model","value":"D:/voices/Demo"}`, subst
 
 ## Compare pronunciation on Drama 3
 
-**Experimental Russian IPA diagnosis (not part of the dot.1 engine).** Use `drama_ipa_preview`
+**Experimental Russian pronunciation check (Windows).** Use `drama_ipa_preview`
 with `mode: "plain" | "ipa" | "compat"` to inspect the **stock test set** without loading a model.
 `source` is the displayed sentence, `engine_text` is the input the app will send, and
 `expected_effective_text` predicts the optional engine-side rewrite; it is not observed output.
-`requires_optional_export` is a requirement, not a detection result. For each desired mode create
-a distinct test project with `project_create`:
+`wire_sha256` hashes the UTF-8 input without a trailing NUL. `supported_platform` reports whether the
+server runs on Windows, not whether the right DLL is installed; `requires_optional_export` is a
+requirement, not a detection result. On Windows create a distinct test project for each mode with
+`project_create`:
 
 ~~~json
-{"corpus":"ru_drama_ipa","engine":"drama3","lang":"ru","drama_ipa_mode":"plain"}
+{"corpus":"ru_drama_ipa","engine":"drama3","lang":"ru","drama_ipa_mode":"plain","seed":74017}
 ~~~
 
-Use the same explicit library voice with a transcribed reference and a fixed seed for comparable
-`project_synth` runs. The two other modes both require the optional Russian IPA function, even with its
-rewrite disabled (`"ipa"`); `"compat"` enables only a narrow correction to the spelling of the sound «ч».
-Never silently retry in another mode. Leave the normal `ru_hard` check and the author's project untouched.
-`project_quality` reports word checks and audio warnings, not lexical stress. Blind listening should score
-the word, the stressed syllable, and added sounds separately. This tool neither transcribes arbitrary text
-nor applies a global `+ → IPA` conversion.
+Use the same explicit library voice with a transcribed Russian reference and the same seed (default
+`74017`) for comparable `project_synth` runs. For a saved or reopened test block get the block's exact
+words from `project_get` and its saved `rev` from `project_dictionary_get`. Call `text_prepare` with
+`pid`, `block`, `text`, and `expected_revision` equal to that `rev`, without language or engine
+overrides. Read `prepared.engine_text` for the exact input in that preview. In `drama_ipa`, `revision`
+names the saved project snapshot and `expected_effective_text` is a prediction only. On `project_changed`,
+reread the project and try again. If current pronunciation rules changed the fixture, the preview stops and
+explains the conflict; do not change a dictionary or retry with different rules without the author's instruction.
+
+The two phonetic modes require a verified experimental Windows Drama 3 build. The standard
+`engine-0.1.3-dot.1` runs the plain-text control only. `"ipa"` requests no rewrite; `"compat"` asks only
+for the narrow correction to the spelling of «ч». Never silently retry in another mode. Leave the normal
+`ru_hard` check and the author's project untouched. The stress marker may reach the model without moving
+the stress; changing a vowel may affect some recordings but is not an automatic rule. `project_quality`
+reports word checks and audio warnings, not lexical stress. Listen blind and score the word, the stressed
+syllable, and any extra sounds separately. The tool neither transcribes arbitrary text nor converts `+` to IPA.
 
 ## Ground rules
 

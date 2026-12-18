@@ -262,8 +262,8 @@ pub(super) fn tools() -> Vec<Tool> {
         // ---------------------------------------------------------------- text preparation
         Tool {
             name: "text_prepare",
-            description: "How a text will be read: the pronunciation dictionary, Russian normalisation (numbers, dates, time, money, phones, e-mail and sites, codes, Roman numerals in words with their cases) and stress marks with ё, each step traced, and the text the engine gets. With a project's pid its dictionary, engine and settings apply (normalize, normalize_off, auto_stress; a block's id adds its voice); lang overrides the project's language.",
-            schema: || object(json!({ "text": { "type": "string" }, "pid": pid(), "block": { "type": "string" }, "lang": { "type": "string" } }), &["text"]),
+            description: "Read-only text preparation: dictionary, Russian normalisation and stress marks, each step traced, and the text the engine gets. For an ordinary project, its dictionary and settings apply; give a block id for its voice and optional lang/engine for a preview. For the Windows Drama 3 pronunciation test, give pid, the saved block id and its exact text, with no language or engine override. Use expected_revision from the saved project (the rev of project_dictionary_get) when inspecting a specific snapshot. A changed revision returns project_changed. prepared.engine_text is the exact requested input in that preview; drama_ipa.expected_effective_text is only a prediction inside the engine. A rule that changes a fixed phrase is reported, not bypassed. The preview neither checks the installed engine nor confirms spoken stress.",
+            schema: || object(json!({ "text": { "type": "string" }, "pid": pid(), "block": { "type": "string" }, "lang": { "type": "string" }, "engine": { "type": "string" }, "expected_revision": { "type": "integer", "minimum": 0, "maximum": 9007199254740991u64 } }), &["text"]),
             call: |args| post("/text/prepare".into(), args.clone()),
         },
         Tool {

@@ -519,6 +519,7 @@ const LOOKING = new Set(["read_page", "console", "editor_state", "player_state"]
 
 export const PROJECT_CHANGED = "speech:project-changed";
 export const PROJECTS_CHANGED = "speech:projects-changed";
+export const DICTIONARY_CHANGED = "speech:dictionary-changed";
 export const SETTINGS_CHANGED = "speech:settings-changed";
 export const VOICES_CHANGED = "speech:voices-changed";
 export const JOBS_CHANGED = "speech:jobs-changed";
@@ -547,6 +548,7 @@ export function useChanged(event: string, handler: (notice: ChangeNotice) => voi
 
 const EVENTS: Record<string, string[]> = {
   project: [PROJECT_CHANGED],
+  dictionary: [DICTIONARY_CHANGED],
   projects: [PROJECTS_CHANGED],
   settings: [SETTINGS_CHANGED],
   voices: [VOICES_CHANGED],
@@ -559,7 +561,7 @@ const EVERYTHING = [PROJECT_CHANGED, PROJECTS_CHANGED, SETTINGS_CHANGED, VOICES_
 
 function changed(notice: ChangeNotice): void {
   // a job this window started is followed by the window itself; its own list and settings changes it already shows
-  if (isMine(notice) && notice.changed !== "project") return;
+  if (isMine(notice) && notice.changed !== "project" && notice.changed !== "dictionary") return;
   for (const name of EVENTS[notice.changed] ?? EVERYTHING) window.dispatchEvent(new CustomEvent(name, { detail: notice }));
 }
 

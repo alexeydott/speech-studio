@@ -43,20 +43,26 @@ words the recognizer heard separately from audio warnings and manual approvals.
 Even a green summary does not verify stress, tones, accent, or whether the
 pauses and delivery suit the line. Listen to the clips for those qualities.
 
-**Russian pronunciation in Drama 3 (experimental builds only).** Under **Speech → More → Phrase set**, choose
+**Russian pronunciation in Drama 3 (experimental, Windows).** Under **Speech → More → Phrase set**, choose
 **Russian pronunciation (Drama 3, experimental)**. **Plain text** is the control. The two phonetic modes
 use the same test sentences and the same hand-written IPA: **correction off** leaves that notation alone,
 while **correction on** adjusts one spelling of the Russian «ч» sound in the engine. Neither mode places
 stress for you or converts the `+` signs in a book. Expand a sentence to compare its original wording, the
 exact text the app will send, and (with the correction on) the **predicted**, not measured, internal text.
 
-Create a **separate test project** for each mode, choose the same voice with an accurately transcribed reference
-and the same fixed seed, then generate in the editor. Creating a project or opening the preview does not start
-synthesis or alter existing takes. Both phonetic modes require a local Windows Drama 3 engine with the optional
-Russian IPA function; the published `engine-0.1.3-dot.1` does **not** include it. A preview does not verify
-which DLL will load. If the function is missing, synthesis must fail explicitly; try the plain control instead.
-Listen to the whole sentence for the word itself («вечер» vs «ветер»), the stressed syllable, and any extra
-sounds. A correct word transcript does not establish correct stress.
+On Windows, create a **separate test project** for each mode. Use the same library voice with an
+accurately transcribed Russian recording. The test projects start with the same fixed seed (**74017**);
+if you change that number, use the same one in all compared projects. In the editor, open a test block's
+properties and expand **How it will be read** to check the saved wording and the exact input for that
+preview. If a dictionary rule changes a fixed phrase, the app reports the conflict rather than silently
+skipping the rule. Refresh the panel if the project changed. It does not show the audio of a previous take.
+
+Both phonetic modes require a verified experimental Windows Drama 3 build. The published
+`engine-0.1.3-dot.1` runs the plain-text control only. A preview does not check the installed engine, start
+synthesis, or alter existing takes. An unsupported mode produces an error; it is never retried as plain text.
+Tests have shown the stress mark reaching the model without moving the audible stress; results with vowel
+changes do not establish a general rule. Listen to the whole sentence for the word itself («вечер» vs «ветер»),
+the stressed syllable, and any extra sounds. A correct transcript does not confirm stress.
 
 In the quality report, open **Compare recognized text** to find saved
 substitutions in current takes that passed the ordinary word check. For example,

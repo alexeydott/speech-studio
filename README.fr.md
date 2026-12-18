@@ -257,7 +257,7 @@ Le panneau du premier lancement récupère tout ceci d’un clic. Derrière un p
 
 Sous Windows, ouvrez **Paramètres → Modèles → Voix · TTS** et choisissez **Mettre à jour le moteur** à côté de Drama 3 si le bouton apparaît. Speech Studio vérifie les fichiers et télécharge uniquement ceux qui manquent ou ont changé. Les fichiers vérifiés du modèle, les projets et les voix restent en place. Si le moteur est utilisé, redémarrez l’application et mettez à jour avant la synthèse.
 
-**Prononciation russe (Drama 3, expérimental).** Dans Speech → Plus, choisissez le jeu expérimental de prononciation russe pour Drama 3. Comparez des projets distincts avec la même voix et la même graine. L’aperçu montre l’entrée, pas le son. Vos livres et vos prises restent intacts. Les deux modes phonétiques nécessitent un moteur expérimental compatible ; `engine-0.1.3-dot.1` ne comporte pas cette fonction.
+**Prononciation russe (Drama 3, expérimental, Windows).** Dans **Speech → Plus**, choisissez le test de prononciation russe. Comparez des projets distincts avec la même voix et la même valeur de graine (**74017** par défaut). Dans les propriétés du bloc, **Comment ce sera lu** montre le texte transmis pour le bloc enregistré, pas le son. Les deux modes phonétiques nécessitent une version expérimentale vérifiée ; `engine-0.1.3-dot.1` ne permet que le test en texte brut. Vérifiez l’accent à l’écoute : la marque peut parvenir au modèle sans changer la prononciation. Vos livres et vos prises restent intacts.
 
 <!-- downloads:start -->
 | Composant | Besoin | Fichiers (liens directs) | Taille | Où le placer |

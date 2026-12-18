@@ -1360,6 +1360,8 @@ setup-comp-asr-gguf-gigaam-multilingual-purpose = GigaAM Multilingual v2: 21 idi
 
 drama-ipa-mode = Escolha texto sem marcações, fonemas originais ou compatibilidade ao criar um teste do Drama 3.
 drama-ipa-scope = Este teste exige as frases russas sem alterações e o motor local Drama 3. Para editar o texto ou trocar o motor, use um projeto comum.
+drama-ipa-prepared-changed = Uma regra de dicionário ou outra etapa de preparação mudou a frase fixa de teste. O texto de entrada não está disponível; confira as regras aplicadas antes de tentar novamente.
+drama-ipa-preview-stale = O projeto mudou após o pedido de prévia. Atualize o bloco salvo e tente de novo.
 drama-ipa-unavailable = Este motor não oferece o teste de fonemas russos. Escolha texto sem marcações; nenhuma tomada foi criada.
 drama-ipa-busy = O motor está a gerar outra tomada. Aguarde o fim antes de mudar de modo.
 drama-ipa-runtime = Este teste exige uma das versões verificadas do Drama 3 para Windows. O mecanismo instalado não foi alterado.

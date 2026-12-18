@@ -21,7 +21,7 @@ import EngineSelect from "./EngineSelect";
 import TagPalette from "./TagPalette";
 import BlockVoiceFx from "./BlockVoiceFx";
 import { useEngines } from "../../lib/engines";
-import PrepareView from "./PrepareView";
+import PrepareView, { type DramaIpaBlockScope } from "./PrepareView";
 import RefTrim from "../voices/RefTrim";
 import HeardDiff from "./HeardDiff";
 import { cues, spans, withoutCue, type Cue } from "../../lib/prosody";
@@ -219,7 +219,7 @@ function RetakeNote({ take, busy, onRun }: { take: Take; busy: boolean; onRun: (
   );
 }
 
-export default function BlockRow({ pid, engine, projectEngine, projectLang, speakerEngine, voice, block, index, state, fit, rendering, playing, playingTake, playhead, simple, variants, inheritedParams, tint, stressing, doubts, selected, selecting, open, side, managedTakes, a, found = null, foundHere = false }: {
+export default function BlockRow({ pid, engine, projectEngine, projectLang, speakerEngine, voice, block, index, state, fit, rendering, playing, playingTake, playhead, simple, variants, inheritedParams, tint, stressing, doubts, selected, selecting, open, side, managedTakes, dramaIpaScope, a, found = null, foundHere = false }: {
   /** The project search's pattern, highlighted in the text; foundHere: the block the search last went to. */
   found?: RegExp | null;
   foundHere?: boolean;
@@ -240,6 +240,7 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
   side: HTMLElement | null;
   fit?: "fits" | "tight" | "impossible";
   block: Block;
+  dramaIpaScope?: DramaIpaBlockScope;
   managedTakes?: ReadonlySet<number>;
   stressing: boolean;
   doubts: StressWord[];
@@ -416,15 +417,15 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
           </div>
         </details>
       )}
-      <details open={howRead} onToggle={(e) => setHowRead(e.currentTarget.open)} className="rounded-md border border-[var(--color-border)] px-2 py-1.5">
+      </>}
+      {(!simple || dramaIpaScope) && <details open={howRead} onToggle={(e) => setHowRead(e.currentTarget.open)} className="rounded-md border border-[var(--color-border)] px-2 py-1.5">
         <summary className="cursor-pointer text-[11px] text-[var(--color-muted)]">{t("speech.howRead")} <Hint text={t("hint.howRead")} /></summary>
-        {howRead && <div className="mt-2"><PrepareView pid={pid} block={block.id} text={block.text} engine={engine} /></div>}
-      </details>
-      <details className="rounded-md border border-[var(--color-border)] px-2 py-1.5">
+        {howRead && <div className="mt-2"><PrepareView pid={pid} block={block.id} text={block.text} engine={engine} trial={dramaIpaScope} /></div>}
+      </details>}
+      {!simple && <details className="rounded-md border border-[var(--color-border)] px-2 py-1.5">
         <summary className="cursor-pointer text-[11px] text-[var(--color-muted)]">{t("speech.tagsTitle")} <Hint text={t("hint.tags")} /></summary>
         <div className="mt-2"><TagPalette engine={engine} input={text} onChange={a.setText} /></div>
-      </details>
-      </>}
+      </details>}
       <div className="flex flex-wrap gap-1">
         <button onClick={() => a.split(text.current?.selectionStart ?? block.text.length)} className={icon + " inline-flex items-center gap-1 text-[11px]"}><Scissors size={12} />{t("speech.split")}</button>
         <button onClick={a.mergeNext} className={icon + " inline-flex items-center gap-1 text-[11px]"}><Combine size={12} />{t("speech.mergeNext")}</button>

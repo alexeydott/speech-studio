@@ -262,7 +262,7 @@ The first-run panel fetches all of this with a button. Behind a proxy, or where 
 
 On Windows, open **Settings → Models → Voice · TTS** and choose **Update engine** next to Drama 3 when it is offered. Speech Studio checks the files and downloads only missing or changed files. Verified model files, projects and voices stay in place. If the engine is in use, restart the app and update before starting synthesis.
 
-**Russian pronunciation (Drama 3, experimental).** In Speech → More, choose the experimental Russian pronunciation set for Drama 3. Compare separate projects using the same voice and seed; the IPA preview predicts input, not the sound. Your books and takes are unchanged. The two phonetic modes need a compatible experimental build; `engine-0.1.3-dot.1` does not provide them.
+**Russian pronunciation (Drama 3, experimental, Windows).** In **Speech → More**, select the Russian pronunciation test. Use separate test projects with the same voice and starting seed (**74017** by default). In each block's properties, **How it will be read** shows the input for the saved block, not the sound. The two phonetic modes require a verified experimental build; `engine-0.1.3-dot.1` runs the plain control only. Listen for stress: the mark may reach the model without changing pronunciation. Your books and takes are unchanged.
 
 <!-- downloads:start -->
 | Component | Need | Files (direct links) | Size | Put it in |

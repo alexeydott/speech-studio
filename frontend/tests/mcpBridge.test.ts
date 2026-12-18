@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { WINDOW_ID, acceptDictionaryRevision, getCoded, projectRev } from "../src/lib/api";
-import { PROJECT_CHANGED, SETTINGS_CHANGED, maskSecret, readPage, showChosenOptions, startBridge, takeArgs } from "../src/lib/mcpBridge";
+import { DICTIONARY_CHANGED, PROJECT_CHANGED, SETTINGS_CHANGED, maskSecret, readPage, showChosenOptions, startBridge, takeArgs } from "../src/lib/mcpBridge";
 
 /** The stream the studio opens to the page, driven by the test. */
 class FakeStream {
@@ -117,6 +117,24 @@ describe("the page's side of the bridge", () => {
     await stream.send({ changed: "settings", by: "agent" });
     expect(projects).toEqual([{ changed: "project", pid: "p1", rev: 3, by: "agent" }]);
     expect(settings).toEqual([{ changed: "settings", by: "agent" }]);
+  });
+
+  it("invalidates a saved-block preview when the global dictionary is saved here or in another window", async () => {
+    const seen = vi.fn();
+    const unchanged = vi.fn();
+    window.addEventListener(DICTIONARY_CHANGED, seen);
+    window.addEventListener(PROJECT_CHANGED, unchanged);
+    try {
+      const mine = { changed: "dictionary", pid: null, by: `window:${WINDOW_ID}` };
+      const another = { ...mine, by: "window:other" };
+      await FakeStream.last!.send(mine);
+      await FakeStream.last!.send(another);
+      expect(seen.mock.calls.map(([event]) => (event as CustomEvent).detail)).toEqual([mine, another]);
+      expect(unchanged).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener(DICTIONARY_CHANGED, seen);
+      window.removeEventListener(PROJECT_CHANGED, unchanged);
+    }
   });
 });
 

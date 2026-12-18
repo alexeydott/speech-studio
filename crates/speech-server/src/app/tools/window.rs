@@ -368,6 +368,7 @@ async fn announce_route(method: &Method, path: &str, pid: Option<&str>, actor: &
         ("POST", ["projects", _, "casting"]) => Some("casting"),
         ("POST", ["projects", _, "casting", "library"]) | ("DELETE", ["casting", "library", _]) => Some("casting_library"),
         ("POST", ["voices", "get" | "rename" | "delete"]) | ("POST", ["projects", _, "speaker-voice"]) | ("POST", ["record", "stop"]) => Some("voices"),
+        ("PUT", ["dictionary"]) => Some("dictionary"),
         (_, ["engine", "select" | "preset" | "opts"])
         | (_, ["engine", "openrouter" | "proxy", "settings"])
         | (_, ["engine", "server", "key"])

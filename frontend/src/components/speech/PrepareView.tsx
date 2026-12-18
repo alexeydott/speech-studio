@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { Loader2 } from "lucide-react";
-import { speechApi, type Prepared, type PrepLayer } from "../../lib/speech";
+import { speechApi, type DramaIpaMode, type PrepLayer, type TextPreview } from "../../lib/speech";
+import { DICTIONARY_CHANGED, PROJECT_CHANGED, useChanged } from "../../lib/mcpBridge";
+import type { ProjectSnapshotActivity } from "../../lib/useSpeechProject";
 import { errorText } from "../../lib/voices";
 
 const LAYER_TINT: Record<PrepLayer, string> = {
@@ -12,10 +14,85 @@ const LAYER_TINT: Record<PrepLayer, string> = {
   engine: "text-[var(--color-muted)] border-[var(--color-border)]",
 };
 
-/** What synthesis will say for a block: the text the engine gets and every change of each layer, live as the text changes. */
-export default function PrepareView({ pid, block, text, engine }: { pid: string; block: string; text: string; engine?: string }) {
+type Input = { pid: string; block: string; text: string; engine?: string };
+
+export type DramaIpaBlockScope = {
+  mode: DramaIpaMode;
+  revision?: number;
+  activity: ProjectSnapshotActivity;
+  isCurrent: () => boolean;
+  reload: () => unknown;
+};
+
+export default function PrepareView({ trial, ...input }: Input & { trial?: DramaIpaBlockScope }) {
+  return trial ? <SavedTrialView key={input.pid} input={input} trial={trial} /> : <PlainView {...input} />;
+}
+
+function SavedTrialView({ input, trial }: { input: Input; trial: DramaIpaBlockScope }) {
   const { t } = useTranslation();
-  const [result, setResult] = useState<{ prepared: Prepared; stress_missing: boolean } | null>(null);
+  const { revision, mode, activity } = trial;
+  const { busy } = useSyncExternalStore(activity.subscribe, activity.read, activity.read);
+  const [request, setRequest] = useState(0);
+  const [latestRevision, setLatestRevision] = useState<number>();
+  useChanged(DICTIONARY_CHANGED, () => setRequest(n => n + 1));
+  useChanged(PROJECT_CHANGED, n => {
+    if (n.changed === "everything") {
+      setLatestRevision(undefined);
+      setRequest(r => r + 1);
+    } else if (n.pid === input.pid && n.rev !== undefined) {
+      const fresh = n.rev;
+      setLatestRevision(old => Math.max(old ?? fresh, fresh));
+    }
+  });
+  const retry = () => { setRequest(n => n + 1); void trial.reload(); };
+  const current = revision !== undefined && (latestRevision === undefined || revision >= latestRevision) && !busy && trial.isCurrent();
+  return <>
+    {current ? <SavedTrialRequest key={JSON.stringify([input.block, input.text, input.engine, mode, revision, request])}
+      input={input} revision={revision} mode={mode} /> :
+      <p className="text-[11px] text-[var(--color-muted)]" role="status">{t("dramaIpa.savedBlockNeeded")}</p>}
+    <button type="button" className="mt-1 text-[11px] text-[var(--color-accent)] underline" onClick={retry}>{t("dramaIpa.refreshBlock")}</button>
+  </>;
+}
+
+function SavedTrialRequest({ input: { pid, block, text, engine }, mode, revision }: { input: Input; mode: DramaIpaMode; revision: number }) {
+  const { t } = useTranslation();
+  const [result, setResult] = useState<TextPreview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    const request = new AbortController();
+    speechApi.prepare(text, pid, block, engine, revision, request.signal).then(r => {
+      if (request.signal.aborted) return;
+      const trial = r?.drama_ipa;
+      if (!trial || trial.revision !== revision || trial.mode !== mode || trial.source !== text ||
+          typeof trial.expected_effective_text !== "string" || trial.requires_optional_export !== (mode !== "plain") ||
+          !r.prepared?.engine_text || typeof r.prepared.engine_text !== "string") {
+        setError("");
+      } else {
+        setResult(r);
+      }
+    }, (e: unknown) => { if (!request.signal.aborted) setError(errorText(e)); });
+    return () => request.abort();
+  }, [pid, block, text, engine, revision, mode]);
+  if (error !== null) return <p role="alert" className="text-[11px] text-[var(--color-warn)] break-words">{error || t("dramaIpa.savedBlockNeeded")}</p>;
+  if (!result?.drama_ipa) return <p className="text-[11px] text-[var(--color-muted)]" role="status">{t("dramaIpa.loading")}</p>;
+  const trial = result.drama_ipa;
+  return <div className="space-y-1.5 text-[12px]">
+    <p className="text-[11px] text-[var(--color-muted)]">{t("dramaIpa.savedPreviewHint")}</p>
+    <dl className="space-y-1">
+      <dt>{t("dramaIpa.savedSource")}</dt><dd className="whitespace-pre-wrap break-words">{trial.source}</dd>
+      <dt>{t("dramaIpa.sent")}</dt><dd className="whitespace-pre-wrap break-words font-mono">{result.prepared.engine_text}</dd>
+      {trial.mode === "compat" && <><dt>{t("dramaIpa.expected")}</dt><dd className="whitespace-pre-wrap break-words font-mono">{trial.expected_effective_text}</dd></>}
+    </dl>
+    {trial.requires_optional_export && <p className="text-[11px] text-[var(--color-muted)]">{t("dramaIpa.requiresDll")}</p>}
+    {trial.mode === "compat" && <p className="text-[11px] text-[var(--color-muted)]">{t("dramaIpa.scope")}</p>}
+    <p className="text-[11px] text-[var(--color-muted)]">{t("dramaIpa.listen")}</p>
+  </div>;
+}
+
+/** Ordinary projects still preview editable drafts, with each layer's changes. */
+function PlainView({ pid, block, text, engine }: Input) {
+  const { t } = useTranslation();
+  const [result, setResult] = useState<TextPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(true);
   useEffect(() => {

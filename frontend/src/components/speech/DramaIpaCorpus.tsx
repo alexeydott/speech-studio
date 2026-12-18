@@ -47,7 +47,7 @@ function Preview({ mode, busy, onCreate }: { mode: DramaIpaMode; busy: boolean; 
     const request = new AbortController();
     speechApi.dramaIpaPreview(mode, request.signal).then(data => {
       if (request.signal.aborted) return;
-      if (!data || data.mode !== mode || data.requires_optional_export !== (mode !== "plain") || !Array.isArray(data.cases)
+      if (!data || data.mode !== mode || typeof data.supported_platform !== "boolean" || data.requires_optional_export !== (mode !== "plain") || !Array.isArray(data.cases)
         || !data.cases.length || data.cases.some(row => !row || [row.id, row.source, row.engine_text, row.expected_effective_text].some(v => typeof v !== "string"))) {
         setError(""); // The old or incompatible reply is not a usable preview.
         return;
@@ -74,11 +74,12 @@ function Preview({ mode, busy, onCreate }: { mode: DramaIpaMode; busy: boolean; 
       </div>
     </>}
     <p id={notes} className="space-y-1 text-[11px] text-[var(--color-muted)]">
-      {preview?.requires_optional_export && <span className="block">{t("dramaIpa.requiresDll")}</span>}
+      {preview?.supported_platform === false && <span className="block">{t("dramaIpa.windowsOnly")}</span>}
+      {preview?.supported_platform && preview.requires_optional_export && <span className="block">{t("dramaIpa.requiresDll")}</span>}
       {mode === "compat" && <span className="block">{t("dramaIpa.scope")}</span>}
       <span className="block">{t("dramaIpa.listen")}</span>
     </p>
-    <button type="button" className={action} disabled={!preview || busy} onClick={onCreate} aria-describedby={notes}>
+    <button type="button" className={action} disabled={!preview?.supported_platform || busy} onClick={onCreate} aria-describedby={notes}>
       <FlaskConical size={15} aria-hidden="true" />{t("dramaIpa.create")}
     </button>
   </>;

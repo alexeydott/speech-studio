@@ -37,7 +37,7 @@ mod tracks;
 
 pub(crate) use creation::from_transcript;
 pub(crate) use jobs::{ref_limit, rename_voice, SpeechPaths};
-pub(crate) use preparation::{dictionary_counts, prepare_text, unknown_words, PrepareText};
+pub(crate) use preparation::{dictionary_counts, prepare_text, unknown_words, PrepareError, PrepareText};
 
 mod naming;
 pub(crate) mod storage;

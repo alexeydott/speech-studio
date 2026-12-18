@@ -448,8 +448,8 @@ export const getCodedWithRev = async <T>(path: string): Promise<{ body: T; rev: 
 };
 /** `getCoded` for a read the window makes by itself (see `POLLED`). */
 export const getCodedPolled = <T>(path: string): Promise<T> => fetch(`${BASE}${path}`, { headers: POLLED }).then(coded<T>);
-export const postCoded = <T>(path: string, body: unknown): Promise<T> =>
-  fetch(`${BASE}${path}`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) }).then(coded<T>);
+export const postCoded = <T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> =>
+  fetch(`${BASE}${path}`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body), ...(signal ? { signal } : {}) }).then(coded<T>);
 
 /** A line of the journal: an agent's change (verb, kind, target) or a message the window showed (text). */
 export type JournalLine = { id: number; at: number; source: "agent" | "studio"; tone: "work" | "done" | "error" | "agent"; verb: string; kind: string; target: string; text: string };
