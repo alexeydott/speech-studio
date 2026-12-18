@@ -1635,7 +1635,7 @@
     "sent": "Texto enviado ao motor",
     "expected": "Texto esperado dentro do motor (previsão, não gravação)",
     "requiresDll": "Os dois modos fonéticos exigem um motor Drama 3 local compatível. Sem o recurso, a síntese informa um erro, em vez de mudar de modo. O texto sem marcações continua disponível.",
-    "scope": "A correção altera uma forma de representar o som russo «{{sound}}» nestes exemplos. Ela não determina a sílaba tônica.",
+    "scope": "A correção altera uma forma de representar o som russo «t͡ɕ» nestes exemplos. Ela não determina a sílaba tônica.",
     "listen": "Ouça separadamente a palavra, a sílaba tônica e os sons adicionais. Uma transcrição idêntica não confirma a tonicidade.",
     "create": "Criar projeto de teste",
     "help": "Em Speech → Mais, escolha o conjunto experimental de pronúncia russa para o Drama 3. Compare projetos separados com a mesma voz e semente. A prévia mostra o texto de entrada, não o som. Seus livros e tomadas não são alterados."

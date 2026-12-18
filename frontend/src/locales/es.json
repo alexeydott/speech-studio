@@ -1635,7 +1635,7 @@
     "sent": "Texto enviado al motor",
     "expected": "Texto previsto dentro del motor (predicción, no grabación)",
     "requiresDll": "Los dos modos fonéticos necesitan un motor Drama 3 local compatible. Si falta la función, la síntesis indicará un error sin cambiar de modo. El texto sin marcas sigue disponible.",
-    "scope": "La corrección cambia una forma de escribir el sonido ruso «{{sound}}» en estos ejemplos. No asigna el acento léxico.",
+    "scope": "La corrección cambia una forma de escribir el sonido ruso «t͡ɕ» en estos ejemplos. No asigna el acento léxico.",
     "listen": "Escucha por separado la palabra, la sílaba tónica y cualquier sonido añadido. Una transcripción coincidente no confirma la acentuación.",
     "create": "Crear proyecto de prueba",
     "help": "En Speech → Más, elige el conjunto experimental de pronunciación rusa para Drama 3. Compara proyectos separados con la misma voz y semilla; la vista previa muestra la entrada, no el sonido. No se modifican tus libros ni tomas."
