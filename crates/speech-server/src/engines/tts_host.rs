@@ -197,7 +197,7 @@ fn load_model(wanted: String, memory: impl FnOnce() -> crate::engines::acpp::Unl
     // Do not allocate a second copy while a render of another trial mode still owns
     // the outgoing handle. Its profile is immutable even during cancellation.
     if host().as_ref().is_some_and(|(key, model)| {
-        (wanted.contains(":ru-ipa-") || key.contains(":ru-ipa-")) && model.in_use()
+        trial_switch_busy(key, &wanted, model.in_use())
     }) {
         return Err(t!("drama-ipa-busy"));
     }
@@ -293,11 +293,18 @@ pub fn drama(models_root: &Path) -> Result<Tts, String> {
     drama_for_trial(models_root, None)
 }
 
-pub(super) fn drama_mode_key(base: &str, limit: u32, mode: Option<bool>) -> String {
-    match mode {
-        None => format!("{base}:{limit}"),
-        Some(on) => format!("{base}:{limit}:ru-ipa-{}", u8::from(on)),
+// A distinct namespace covers *all* experiment arms, including the plain
+// control with its own verified handle. Other TTS cache keys are untouched.
+const CHECKED_DRAMA_PREFIX: &str = "trial/drama3/";
+fn drama_host_key(limit:u32, checked:Option<(crate::speech::drama_ipa::Mode,&str,&Path)>) -> String {
+    match checked {
+        None => format!("{}:{limit}",crate::engines::models::DRAMA_TTS),
+        Some((mode,revision,path)) => format!("{CHECKED_DRAMA_PREFIX}{}:{limit}:{revision}:{}",mode.id(),path.display()),
     }
+}
+
+fn trial_switch_busy(current:&str,wanted:&str,in_use:bool)->bool {
+    in_use && current != wanted && (current.starts_with(CHECKED_DRAMA_PREFIX) || wanted.starts_with(CHECKED_DRAMA_PREFIX))
 }
 
 pub(crate) fn drama_for_trial(models_root: &Path, trial: Option<&crate::speech::drama_ipa::runtime::Assets>) -> Result<Tts, String> {
@@ -306,8 +313,7 @@ pub(crate) fn drama_for_trial(models_root: &Path, trial: Option<&crate::speech::
         return Err(drama_previous_call_error());
     }
     let limit = crate::engines::models::drama_vram_limit_mb(models_root);
-    let mut wanted = drama_mode_key(crate::engines::models::DRAMA_TTS, limit, mode);
-    if let Some(a)=trial { wanted.push_str(&format!(":checked:{}:{}",a.dll.tag,a.dll.path.display())); }
+    let wanted=drama_host_key(limit,trial.map(|a|(a.mode,a.dll.tag.as_str(),a.dll.path.as_path())));
     load_model(wanted, || crate::engines::acpp::UnloadClass::Gpu, || {
         if DramaWorkerLease::is_stuck(&DRAMA_WORKERS) {
             return Err(drama_previous_call_error());
@@ -1210,10 +1216,25 @@ mod tests {
 
     #[test]
     fn drama_ipa_handles_cannot_share_an_ordinary_or_opposite_mode_cache_key() {
-        assert_eq!(drama_mode_key("drama3", 4096, None), "drama3:4096");
-        let keys: std::collections::HashSet<String> = [None,Some(false),Some(true)].into_iter()
-            .flat_map(|mode| [4096,8192].map(|limit| drama_mode_key("drama3",limit,mode))).collect();
-        assert_eq!(keys.len(),6);
+        use crate::speech::drama_ipa::Mode;
+        let normal=drama_host_key(4096,None);
+        assert_eq!(normal,"drama3:4096");
+        let checked=|limit,m|drama_host_key(limit,Some((m,"hash",Path::new("dll"))));
+        let mut keys=std::collections::HashSet::new();
+        for mode in [Mode::Plain,Mode::Ipa,Mode::Compat] {
+            for limit in [4096,8192] {
+                let trial=checked(limit,mode);
+                assert!(keys.insert(trial.clone()));
+                for ordinary in [&*normal,"higgs:q8"] {
+                    assert!(trial_switch_busy(&trial,ordinary,true));
+                    assert!(trial_switch_busy(ordinary,&trial,true));
+                    assert!(!trial_switch_busy(ordinary,&trial,false));
+                }
+                assert!(!trial_switch_busy(&trial,&trial,true));
+            }
+        }
+        assert!(trial_switch_busy(&checked(4096,Mode::Plain),&checked(4096,Mode::Compat),true));
+        assert!(!trial_switch_busy("higgs:q8","qwen:q4",true));
     }
 
     #[test]
