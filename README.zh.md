@@ -8,7 +8,7 @@
 
 [![License](https://img.shields.io/github/license/timoncool/speech-studio?style=flat-square)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/timoncool/speech-studio?style=flat-square)](https://github.com/timoncool/speech-studio/stargazers)
-[![Windows 预览版](https://img.shields.io/github/v/release/alexeydott/speech-studio?include_prereleases&label=Windows%20fork&style=flat-square)](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.9)
+[![Windows 预览版](https://img.shields.io/github/v/release/alexeydott/speech-studio?include_prereleases&label=Windows%20fork&style=flat-square)](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.10)
 [![Upstream release](https://img.shields.io/github/v/release/timoncool/speech-studio?include_prereleases&label=upstream%20release&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Upstream downloads](https://img.shields.io/github/downloads/timoncool/speech-studio/total?label=upstream%20downloads&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Last commit](https://img.shields.io/github/last-commit/alexeydott/speech-studio?style=flat-square)](https://github.com/alexeydott/speech-studio/commits)
@@ -222,7 +222,7 @@ Live——与 AI 智能体语音对话：你说了什么、它回答了什么，
 ## 快速开始
 
 <!-- fork-release:start -->
-**Windows 分支预览版: [v0.6.1-preview.9](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.9).** 表演编辑器是需要手动启用的预览功能。Windows 单文件程序内置界面和运行库 DLL，模型及引擎组件按需下载。
+**Windows 分支预览版: [v0.6.1-preview.10](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.10).** 可用单独的试读检查俄语重音，在表演编辑器中编辑 IPA，并按需下载重音词典。Windows 上的 Drama 3 使用经过验证的分支构建。选择中日语参考片段时会考虑句子边界。
 
 表演编辑器仍需手动启用。比较录制的表达方式和停顿有助于试听不同版本，但不会转换声音。难句测试新增俄语和普通话练习；质检报告中的**核对识别文字**显示已保存的识别差异，不会重新检查或批准录音。
 
@@ -230,7 +230,7 @@ Live——与 AI 智能体语音对话：你说了什么、它回答了什么，
 2. 更新前请备份数据并关闭 Speech Studio。安装到原有位置即可保留现有数据。首次运行时，按需选择要下载的模型和引擎。
 3. 粘贴文本并选择**创建**，或切换到 **Listening** 并拖入录音。
 
-[Windows 预览版](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.9) · [Windows 更新源](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [从源代码构建](desktop/src-tauri/STAGING.md)
+[Windows 预览版](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.10) · [Windows 更新源](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [从源代码构建](desktop/src-tauri/STAGING.md)
 <!-- fork-release:end -->
 
 ## 为单个文本块设置种子

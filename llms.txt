@@ -19,7 +19,7 @@ For an agent given this repository: install the Windows fork from its download p
 - [Stress audition](docs/STRESS-AUDITION.md) (development builds): exact trial input, separate A/B takes and manual approval; also `studio://guide/stress-audition` in builds that serve it.
 - [Saved pronunciations and partial Russian IPA suggestions](docs/IPA-ANNOTATIONS.md) (development builds); also `studio://guide/ipa-annotations` in builds that serve it.
 - [README](https://github.com/alexeydott/speech-studio#readme): what the studio does, what it needs, how it works
-- [Windows fork v0.6.1-preview.9](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.9): standalone EXE, NSIS installer with Tauri updater signature, and portable archive
+- [Windows fork v0.6.1-preview.10](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.10): standalone EXE, NSIS installer with Tauri updater signature, and portable archive
 - [Upstream releases](https://github.com/timoncool/speech-studio/releases): separate upstream builds
 - [Site](https://timoncool.github.io/speech-studio/): examples of every engine and the engines measured on an RTX 4090
 
@@ -53,7 +53,7 @@ For an agent given this repository: install the Windows fork from its download p
 
 ## Russian pronunciation
 
-- Read the [Russian voiceover FAQ](docs/RUSSIAN-VOICEOVER-FAQ.md) for advice that applies to any voice. Follow the [Russian pronunciation workflow](docs/mcp-skill.md#russian-pronunciation-from-source-to-take). Preserve source spelling and prior takes. Correct unambiguous **ё** explicitly; verify number normalization before editing the source. Use scoped, revision-checked project dictionary rules for pronunciation exceptions.
+- Read the [Russian voiceover FAQ](docs/RUSSIAN-VOICEOVER-FAQ.md) for advice that applies to any voice. In an installed app read `studio://guide/russian-voiceover` or call `studio_guide` with topic `russian-voiceover`. Follow the [Russian pronunciation workflow](docs/mcp-skill.md#russian-pronunciation-from-source-to-take). Preserve source spelling and prior takes. Correct unambiguous **ё** explicitly; verify number normalization before editing the source. Use scoped, revision-checked project dictionary rules for pronunciation exceptions.
 - Check `text_prepare` → `prepared.engine_text` and ignored marks. The block row shows source text; **How it will be read** shows prepared input. Compare that with the saved take's `spoken`, ASR `qc.heard`, and the audible result. ASR and WER cannot establish Russian stress or vowel length (e.g. `ООН` may be transcribed as `ON` or `Own`). Listen and let the author choose; do not auto-approve or retry solely because of spelling.
 
 ## Director review

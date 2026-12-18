@@ -1,5 +1,26 @@
 [
   {
+    "id": "speech-studio-0-6-1-preview-10",
+    "date": "2026-12-19",
+    "release": "https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.10",
+    "title": {
+      "en": "Speech Studio 0.6.1-preview.10",
+      "ru": "Speech Studio 0.6.1-preview.10",
+      "es": "Speech Studio 0.6.1-preview.10",
+      "fr": "Speech Studio 0.6.1-preview.10",
+      "pt": "Speech Studio 0.6.1-preview.10",
+      "zh": "Speech Studio 0.6.1-preview.10"
+    },
+    "body": {
+      "en": "Review Russian stress in a separate take, edit IPA in the delivery editor, and download optional stress dictionaries. Windows Drama 3 uses the verified fork build. Chinese and Japanese reference selection respects sentence boundaries.",
+      "ru": "Проверяйте русские ударения на отдельном дубле, редактируйте IPA в окне подачи и при необходимости скачивайте словари ударений. Drama 3 на Windows использует проверенную сборку форка. Подбор фрагментов китайских и японских образцов учитывает границы предложений.",
+      "es": "Comprueba la acentuación rusa con una toma de prueba, edita IPA en la ventana de interpretación y descarga diccionarios opcionales. Drama 3 para Windows utiliza la compilación verificada del fork. La selección de referencias en chino y japonés respeta los límites de las oraciones.",
+      "fr": "Comparez une prise d’essai pour l’accent tonique russe, modifiez l’API dans l’éditeur d’interprétation et téléchargez les dictionnaires facultatifs. Drama 3 sous Windows utilise la version vérifiée du fork. La sélection des références chinoises et japonaises respecte les limites des phrases.",
+      "pt": "Confira a acentuação do russo em uma tomada de teste, edite IPA na janela de interpretação e baixe dicionários opcionais. O Drama 3 no Windows usa a compilação verificada do fork. A seleção de referências chinesas e japonesas respeita os limites das frases.",
+      "zh": "可用单独的试读检查俄语重音，在表演编辑器中编辑 IPA，并按需下载重音词典。Windows 上的 Drama 3 使用经过验证的分支构建。选择中日语参考片段时会考虑句子边界。"
+    }
+  },
+  {
     "id": "speech-studio-0-6-1-preview-9",
     "date": "2026-12-17",
     "release": "https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.9",

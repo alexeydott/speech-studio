@@ -7,7 +7,7 @@ export const STRINGS = {
   en: {
     forkPreviewTitle: "Windows fork preview",
     forkVoiceGuide: "Merge Higgs LoRA in Studio, with the CLI or via MCP",
-    forkPreviewNote: "Windows x64: single-file speech-studio.exe, NSIS installer, and portable ZIP. This preview is published by the fork; the upstream downloads above are separate. Optional acting tools and Russian and Mandarin listening checks are available. Recognition results do not verify pronunciation or delivery.",
+    forkPreviewNote: "Windows x64: single-file speech-studio.exe, NSIS installer, and portable ZIP. This preview is published by the fork; the upstream downloads above are separate. Optional acting tools and Russian and Mandarin listening checks are available. Recognition results do not verify pronunciation or delivery. Review Russian stress in a separate take, edit IPA in the delivery editor, and download optional stress dictionaries. Windows Drama 3 uses the verified fork build. Chinese and Japanese reference selection respects sentence boundaries.",
     forkDramaUpdateNote: "On Windows, open Settings → Models → Voice · TTS and choose Update engine next to Drama 3 when it is offered. Speech Studio checks the files and downloads only missing or changed files. Verified model files, projects and voices stay in place. If the engine is in use, restart the app and update before starting synthesis.",
     label: 'English',
     title: 'Speech Studio — free offline AI voice studio: text to speech, voice cloning, transcription',
@@ -108,7 +108,7 @@ export const STRINGS = {
   ru: {
     forkPreviewTitle: "Предварительный выпуск форка для Windows",
     forkVoiceGuide: "Слияние LoRA с Higgs в Студии, командной строке и через MCP",
-    forkPreviewNote: "Windows x64: отдельный speech-studio.exe, установщик NSIS и портативный ZIP. Это предварительный выпуск форка; ссылки выше ведут на сборки исходного проекта. Доступны экспериментальные актёрские инструменты и задания для прослушивания на русском и путунхуа. Распознавание не подтверждает произношение или подачу.",
+    forkPreviewNote: "Windows x64: отдельный speech-studio.exe, установщик NSIS и портативный ZIP. Это предварительный выпуск форка; ссылки выше ведут на сборки исходного проекта. Доступны экспериментальные актёрские инструменты и задания для прослушивания на русском и путунхуа. Распознавание не подтверждает произношение или подачу. Проверяйте русские ударения на отдельном дубле, редактируйте IPA в окне подачи и при необходимости скачивайте словари ударений. Drama 3 на Windows использует проверенную сборку форка. Подбор фрагментов китайских и японских образцов учитывает границы предложений.",
     forkDramaUpdateNote: "В Windows откройте Настройки → Модели → Озвучка · TTS и нажмите Обновить движок рядом с Drama 3, если появилась эта кнопка. Speech Studio проверит файлы и скачает только недостающие или изменённые. Проверенные файлы модели, проекты и голоса останутся на месте. Если движок занят, перезапустите программу и обновите его до запуска озвучки.",
     label: 'Русский',
     title: 'Speech Studio — бесплатная офлайн-студия озвучки: синтез речи, клонирование голоса, распознавание',
@@ -209,7 +209,7 @@ export const STRINGS = {
   es: {
     forkPreviewTitle: "Versión preliminar del fork para Windows",
     forkVoiceGuide: "Integrar una LoRA en Higgs desde Studio, la línea de comandos o MCP",
-    forkPreviewNote: "Windows x64: archivo único speech-studio.exe, instalador NSIS y ZIP portátil. Esta versión preliminar pertenece al fork; las descargas de arriba son del proyecto original. Hay herramientas de interpretación opcionales y ejercicios de escucha en ruso y mandarín. El reconocimiento no confirma la pronunciación ni la interpretación.",
+    forkPreviewNote: "Windows x64: archivo único speech-studio.exe, instalador NSIS y ZIP portátil. Esta versión preliminar pertenece al fork; las descargas de arriba son del proyecto original. Hay herramientas de interpretación opcionales y ejercicios de escucha en ruso y mandarín. El reconocimiento no confirma la pronunciación ni la interpretación. Comprueba la acentuación rusa con una toma de prueba, edita IPA en la ventana de interpretación y descarga diccionarios opcionales. Drama 3 para Windows utiliza la compilación verificada del fork. La selección de referencias en chino y japonés respeta los límites de las oraciones.",
     forkDramaUpdateNote: "En Windows, abre Ajustes → Modelos → Voz · TTS y elige Actualizar motor junto a Drama 3 cuando aparezca. Speech Studio comprobará los archivos y descargará solo los que falten o hayan cambiado. Los archivos verificados del modelo, los proyectos y las voces no se modifican. Si el motor está en uso, reinicia la aplicación y actualízalo antes de sintetizar.",
     label: 'Español',
     title: 'Speech Studio — estudio de voz con IA gratuito y sin conexión: texto a voz, clonación de voz, transcripción',
@@ -310,7 +310,7 @@ export const STRINGS = {
   fr: {
     forkPreviewTitle: "Version préliminaire Windows du fork",
     forkVoiceGuide: "Fusionner une LoRA avec Higgs dans Studio, en ligne de commande ou via MCP",
-    forkPreviewNote: "Windows x64 : exécutable autonome speech-studio.exe, installeur NSIS et ZIP portable. Cette préversion provient du fork ; les téléchargements ci-dessus viennent du projet d’origine. Les outils de jeu vocal sont facultatifs. Les exercices d’écoute sont proposés en russe et en mandarin. La reconnaissance ne valide ni la prononciation ni le jeu.",
+    forkPreviewNote: "Windows x64 : exécutable autonome speech-studio.exe, installeur NSIS et ZIP portable. Cette préversion provient du fork ; les téléchargements ci-dessus viennent du projet d’origine. Les outils de jeu vocal sont facultatifs. Les exercices d’écoute sont proposés en russe et en mandarin. La reconnaissance ne valide ni la prononciation ni le jeu. Comparez une prise d’essai pour l’accent tonique russe, modifiez l’API dans l’éditeur d’interprétation et téléchargez les dictionnaires facultatifs. Drama 3 sous Windows utilise la version vérifiée du fork. La sélection des références chinoises et japonaises respecte les limites des phrases.",
     forkDramaUpdateNote: "Sous Windows, ouvrez Paramètres → Modèles → Voix · TTS et choisissez Mettre à jour le moteur à côté de Drama 3 si le bouton apparaît. Speech Studio vérifie les fichiers et télécharge uniquement ceux qui manquent ou ont changé. Les fichiers vérifiés du modèle, les projets et les voix restent en place. Si le moteur est utilisé, redémarrez l’application et mettez à jour avant la synthèse.",
     label: 'Français',
     title: 'Speech Studio — studio vocal IA gratuit et hors ligne : synthèse vocale, clonage de voix, transcription',
@@ -411,7 +411,7 @@ export const STRINGS = {
   pt: {
     forkPreviewTitle: "Versão prévia do fork para Windows",
     forkVoiceGuide: "Incorporar uma LoRA ao Higgs no Studio, na linha de comando ou via MCP",
-    forkPreviewNote: "Windows x64: executável único speech-studio.exe, instalador NSIS e ZIP portátil. Esta prévia é do fork; os downloads acima são do projeto original. Há ferramentas opcionais de interpretação e exercícios de escuta em russo e mandarim. O reconhecimento não confirma a pronúncia nem a interpretação.",
+    forkPreviewNote: "Windows x64: executável único speech-studio.exe, instalador NSIS e ZIP portátil. Esta prévia é do fork; os downloads acima são do projeto original. Há ferramentas opcionais de interpretação e exercícios de escuta em russo e mandarim. O reconhecimento não confirma a pronúncia nem a interpretação. Confira a acentuação do russo em uma tomada de teste, edite IPA na janela de interpretação e baixe dicionários opcionais. O Drama 3 no Windows usa a compilação verificada do fork. A seleção de referências chinesas e japonesas respeita os limites das frases.",
     forkDramaUpdateNote: "No Windows, abra Configurações → Modelos → Voz · TTS e escolha Atualizar o motor ao lado de Drama 3, se o botão estiver disponível. O Speech Studio verifica os arquivos e baixa somente os ausentes ou alterados. Os arquivos verificados do modelo, os projetos e as vozes ficam intactos. Se o motor estiver em uso, reinicie o aplicativo e atualize antes de iniciar a síntese.",
     label: 'Português',
     title: 'Speech Studio — estúdio de voz com IA gratuito e offline: texto para fala, clonagem de voz, transcrição',
@@ -512,7 +512,7 @@ export const STRINGS = {
   zh: {
     forkPreviewTitle: "Windows 分支预览版",
     forkVoiceGuide: "在 Studio 中、通过命令行或 MCP 将 LoRA 合并到 Higgs",
-    forkPreviewNote: "Windows x64：提供单文件 speech-studio.exe、NSIS 安装程序和便携 ZIP。此预览版由分支发布，上方下载链接属于原项目。 提供可选的表演工具以及俄语和普通话试听练习。语音识别结果不能验证发音或表达方式。",
+    forkPreviewNote: "Windows x64：提供单文件 speech-studio.exe、NSIS 安装程序和便携 ZIP。此预览版由分支发布，上方下载链接属于原项目。 提供可选的表演工具以及俄语和普通话试听练习。语音识别结果不能验证发音或表达方式。 可用单独的试读检查俄语重音，在表演编辑器中编辑 IPA，并按需下载重音词典。Windows 上的 Drama 3 使用经过验证的分支构建。选择中日语参考片段时会考虑句子边界。",
     forkDramaUpdateNote: "在 Windows 上，打开设置 → 模型 → 配音 · TTS。如果 Drama 3 旁显示更新引擎，请选择它。Speech Studio 会校验文件，只下载缺失或已更改的文件。已通过校验的模型文件、项目和声音保持不变。如果引擎正在使用，请重启应用并在开始合成之前更新。",
     label: '中文',
     title: 'Speech Studio — 免费离线 AI 语音工作室：文本转语音、声音克隆、语音识别',

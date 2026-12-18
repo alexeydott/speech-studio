@@ -6,6 +6,19 @@ release notes on GitHub are taken from the release's section.
 
 ## Unreleased
 
+## 0.6.1-preview.10 — 2026-12-19
+
+### Added
+
+- **Russian pronunciation notes** in the block’s delivery editor: annotate an exact word, request optional offline IPA suggestions, and see the notes above words in the book. Suggestions and notes do not silently alter ordinary synthesis.
+- **Per-block seed value** in the existing custom generation parameters. The project seed mode still applies; a missing or invalid override leaves the project behavior in place.
+- **Russian voiceover FAQ** and agent guidance cover homographs, ё, abbreviations, number normalization, and why recognition does not verify stress or vowel length.
+
+### Fixed
+
+- **Block duplication** retains independently editable pronunciation notes without sharing the old take history.
+- **Chinese and Japanese voice reference selection** recognizes sentence punctuation and keeps complete timed words within the reference limit when possible. It verifies the audio and text together before applying a proposed cut.
+
 ### Added
 
 - **Optional Russian stress dictionaries** can be downloaded individually from the fork under **Settings → Models → Text preparation · stress**. The Windows app checks each file size and SHA-256 before installing it. Installation does not enable dictionary hints or change projects or takes.

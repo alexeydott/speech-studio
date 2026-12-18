@@ -8,7 +8,7 @@
 
 [![License](https://img.shields.io/github/license/timoncool/speech-studio?style=flat-square)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/timoncool/speech-studio?style=flat-square)](https://github.com/timoncool/speech-studio/stargazers)
-[![Version Windows](https://img.shields.io/github/v/release/alexeydott/speech-studio?include_prereleases&label=Windows%20fork&style=flat-square)](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.9)
+[![Version Windows](https://img.shields.io/github/v/release/alexeydott/speech-studio?include_prereleases&label=Windows%20fork&style=flat-square)](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.10)
 [![Upstream release](https://img.shields.io/github/v/release/timoncool/speech-studio?include_prereleases&label=upstream%20release&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Upstream downloads](https://img.shields.io/github/downloads/timoncool/speech-studio/total?label=upstream%20downloads&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Last commit](https://img.shields.io/github/last-commit/alexeydott/speech-studio?style=flat-square)](https://github.com/alexeydott/speech-studio/commits)
@@ -222,7 +222,7 @@ Sur une machine NVIDIA, la seule chose à installer à la main est un **[pilote 
 ## Démarrage rapide
 
 <!-- fork-release:start -->
-**Version préliminaire Windows du fork: [v0.6.1-preview.9](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.9).** L’éditeur de jeu vocal est une fonction expérimentale à activer explicitement. L’exécutable Windows unique contient l’interface et les DLL d’exécution ; les modèles et les moteurs se téléchargent au besoin.
+**Version préliminaire Windows du fork: [v0.6.1-preview.10](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.10).** Comparez une prise d’essai pour l’accent tonique russe, modifiez l’API dans l’éditeur d’interprétation et téléchargez les dictionnaires facultatifs. Drama 3 sous Windows utilise la version vérifiée du fork. La sélection des références chinoises et japonaises respecte les limites des phrases.
 
 L’éditeur de jeu vocal reste facultatif. Comparer le jeu enregistré et les pauses aide à écouter les variantes, sans convertir la voix. Le test de phrases difficiles ajoute des exercices en russe et en mandarin. Dans le rapport de qualité, **Comparer le texte reconnu** affiche les écarts enregistrés sans relancer la vérification ni valider la prise.
 
@@ -230,7 +230,7 @@ L’éditeur de jeu vocal reste facultatif. Comparer le jeu enregistré et les p
 2. Avant la mise à jour, sauvegardez les données et fermez Speech Studio. Installez la nouvelle version au même emplacement pour conserver les données existantes. Au premier lancement, choisissez les modèles et moteurs à télécharger.
 3. Collez le texte et choisissez **Créer**, ou passez à **Listening** et déposez un enregistrement.
 
-[Version Windows](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.9) · [Canal de mise à jour Windows](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [Compiler depuis les sources](desktop/src-tauri/STAGING.md)
+[Version Windows](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.10) · [Canal de mise à jour Windows](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [Compiler depuis les sources](desktop/src-tauri/STAGING.md)
 <!-- fork-release:end -->
 
 ## Graine pour un bloc
