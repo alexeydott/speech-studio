@@ -4,8 +4,11 @@ import { afterEach, expect, it, vi } from "vitest";
 import IpaReadingText from "../src/components/speech/IpaReadingText";
 import IpaAnnotationsPanel, { type IpaEditorScope } from "../src/components/speech/IpaAnnotationsPanel";
 import StressAudition from "../src/components/speech/StressAudition";
+import BlockRow from "../src/components/speech/BlockRow";
+import { putBlockCaret, showBlockRow } from "../src/components/speech/blockRows";
 import { ipaApi, ipaProseSelection, ipaSelectedWord, projectIpaMarks, type IpaAnnotation, type IpaPreview, type IpaSnapshot, type IpaTrial } from "../src/lib/ipaAnnotations";
-import { PROJECT_CHANGED } from "../src/lib/mcpBridge";
+import { PROJECT_CHANGED, readPage } from "../src/lib/mcpBridge";
+import { ApiError } from "../src/lib/api";
 import * as person from "../src/lib/person";
 import { editableSpeech, mergeSpeechRead, type SpeechProject } from "../src/lib/speech";
 import { act_ } from "./support/mount";
@@ -84,14 +87,16 @@ async function panel(engine="drama3") {
   document.body.append(text, box);
   const root = createRoot(box);
   const openTrial = vi.fn();
-  const commit = vi.fn<IpaEditorScope["commit"]>().mockImplementation(fn => fn());
+  let receipt:IpaEditorScope["receipt"];
+  const commit = vi.fn<IpaEditorScope["commit"]>().mockImplementation(async fn => {receipt=await fn(); return receipt;});
   const scope: IpaEditorScope = {revision:9, activity, isCurrent:() => true, refresh:vi.fn(), commit};
   const repaint = (p: Partial<IpaEditorScope> = {}, selectedEngine = engine) => act_(() => root.render(h(IpaAnnotationsPanel, {
-    pid:"book", bid:"b", source, engine:selectedEngine, scope:{...scope,...p}, input:{current:text}, openTrial, activeTake:2,
+    pid:"book", bid:"b", source, engine:selectedEngine, scope:{...scope,receipt,...p}, input:{current:text}, openTrial, activeTake:2,
   })));
   await repaint();
   const button = (key:string) => [...box.querySelectorAll("button")].find(el => el.textContent === `ipaLayer.${key}`);
-  return {box, repaint, button, openTrial, commit, text, unmount: async () => { await act_(() => root.unmount()); text.remove(); box.remove(); }};
+  return {box, repaint, button, openTrial, commit, text, hide:()=>act_(()=>root.render(null)),
+    unmount: async () => { await act_(() => root.unmount()); text.remove(); box.remove(); }};
 }
 
 it("requires a person, exact selection, preview and explicit confirmation before a manual save", async () => {
@@ -121,7 +126,94 @@ it("requires a person, exact selection, preview and explicit confirmation before
     expect(m.text.value).toBe(source);
     await m.repaint({revision:10});
     expect(m.button("undo")).toBeDefined();
+    await m.hide();
+    await m.repaint({revision:10});
+    expect(m.button("undo")).toBeDefined();
+    await m.repaint({revision:11});
+    expect(m.button("undo")).toBeUndefined();
   } finally { await m.unmount(); }
+});
+
+it("keeps an entered IPA after a rejected write at the same revision, but never transfers it to a new revision", async () => {
+  vi.spyOn(person,"byPerson").mockReturnValue(true);
+  const get=vi.spyOn(ipaApi,"get").mockResolvedValue({...present,annotations:[]});
+  vi.spyOn(ipaApi,"preview").mockResolvedValue(preview);
+  const change=vi.spyOn(ipaApi,"change").mockRejectedValue(new ApiError("ipa_annotations_selection","validation test"));
+  const m=await panel();
+  try {
+    await act_(()=>m.button("insert")!.click());
+    const field=m.box.querySelector<HTMLInputElement>("input")!;
+    await act_(()=>{
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(field,note.ipa);
+      field.dispatchEvent(new Event("input",{bubbles:true}));
+    });
+    await act_(()=>m.button("preview")!.click());
+    await act_(()=>m.button("save")!.click());
+    expect(change).toHaveBeenCalledOnce();
+    expect(m.box.textContent).toContain("ipaLayer.changeFailed");
+    expect(m.box.querySelector<HTMLInputElement>("input")?.value).toBe(note.ipa);
+    expect(m.button("save")).toBeUndefined(); // A retry needs a new exact preview, not a stale confirmation.
+    get.mockResolvedValue({...present,revision:10,annotations:[]});
+    await m.repaint({revision:10});
+    expect(m.box.querySelector("input")).toBeNull();
+  } finally { await m.unmount(); }
+});
+
+it("reveals the actual source editor from outside an annotated row and safely places the reading caret", async () => {
+  const box=document.createElement("ul");
+  document.body.append(box);
+  const root=createRoot(box);
+  const a = new Proxy({}, {get:()=>vi.fn()}) as Parameters<typeof BlockRow>[0]["a"];
+  const block={id:"focused-ipa",speaker:"Reader",text:source,voice:null,direction:"",pause_ms:null,hidden:false,takes:[],active:null,
+    pinned:null,error:null,note:"",marker:"" as const,start:null,end:null};
+  const frames:FrameRequestCallback[]=[];
+  vi.stubGlobal("requestAnimationFrame",(fn:FrameRequestCallback)=>{frames.push(fn); return frames.length;});
+  vi.stubGlobal("cancelAnimationFrame",()=>undefined);
+  try {
+    await act_(()=>root.render(h(BlockRow,{pid:"book",engine:"drama3",projectEngine:"drama3",projectLang:"ru",speakerEngine:null,voice:null,block,
+      index:1,state:"pending",rendering:false,playing:false,playingTake:null,simple:false,variants:null,inheritedParams:{} as Parameters<typeof BlockRow>[0]["inheritedParams"],
+      tint:"blue",stressing:false,doubts:[],selected:false,selecting:false,open:false,side:null,ipaProjection:present,a})));
+    const input=box.querySelector("textarea[data-block-source]") as HTMLTextAreaElement;
+    expect(input.hidden).toBe(true);
+    showBlockRow(block.id,{smooth:true,focus:true,selection:{from,to:from+4,expected:source}});
+    await act_(()=>{for(const cb of frames.splice(0)) cb(0);});
+    expect(input.hidden).toBe(false);
+    expect(document.activeElement).toBe(input);
+    expect(input.value.slice(input.selectionStart,input.selectionEnd)).toBe("муку");
+    expect(box.querySelector("ruby")).toBeNull();
+  } finally { await act_(()=>root.unmount()); box.remove(); vi.unstubAllGlobals(); }
+});
+
+it("normalizes raw CRLF offsets only at the text field boundary, leaving copying and source identity intact", async () => {
+  const sentence="Они нашли муку.\r\nПотом отдали муку.";
+  const at=sentence.lastIndexOf("муку");
+  const textarea=document.createElement("textarea");
+  textarea.value=sentence.replaceAll("\r\n","\n");
+  putBlockCaret(textarea,{selection:{from:at,to:at+4,expected:sentence}});
+  expect(textarea.value.slice(textarea.selectionStart,textarea.selectionEnd)).toBe("муку");
+  textarea.setSelectionRange(1,2);
+  putBlockCaret(textarea,{selection:{from:at,to:at+4,expected:"Different edition"}});
+  expect([textarea.selectionStart,textarea.selectionEnd]).toEqual([1,2]);
+});
+
+it("keeps the same ordinary prose excerpt in bridge read while leaving the IPA private", async () => {
+  const box=document.createElement("li");
+  document.body.append(box);
+  const line="Тестировать каждое русское слово на длинной предварительно сохранённой строке: потом вернули муку, а не сахар.";
+  const offset=line.indexOf("муку");
+  box.setAttribute("data-mcp-row",line.slice(0,60));
+  const root=createRoot(box);
+  vi.spyOn(Element.prototype,"getBoundingClientRect").mockImplementation(function(this:Element){
+    return this.hasAttribute("hidden") ? new DOMRect() : new DOMRect(0,0,100,20);
+  });
+  try {
+    await act_(()=>root.render(h("div",{},h("button",{},"Edit source"),h(IpaReadingText,{text:line,marks:[{from:offset,to:offset+4,ipa:note.ipa}],shareSource:true}))));
+    const result=readPage();
+    expect(result).toContain(line);
+    expect(result).toContain("Edit source");
+    expect(result).not.toContain(note.ipa);
+    expect(box.querySelector(".ipa-prose")?.hasAttribute("data-mcp-ref")).toBe(false);
+  } finally { await act_(()=>root.unmount()); box.remove(); }
 });
 
 it("on a different engine the mark remains visible, but there is no engine-ready insertion or A/B", async () => {

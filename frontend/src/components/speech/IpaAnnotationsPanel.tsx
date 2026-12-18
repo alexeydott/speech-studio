@@ -15,6 +15,7 @@ export type IpaEditorScope = {
   activity: ProjectSnapshotActivity;
   isCurrent: () => boolean;
   refresh: () => void;
+  receipt?: IpaChangeResult;
   commit: (request: () => Promise<IpaChangeResult>) => Promise<IpaChangeResult>;
 };
 
@@ -39,7 +40,6 @@ export default function IpaAnnotationsPanel({ pid, bid, source, engine, input, s
   const { busy } = useSyncExternalStore(activity.subscribe, activity.read, activity.read);
   const [epoch, setEpoch] = useState(0);
   const [latest, setLatest] = useState<number>();
-  const [receipt, setReceipt] = useState<IpaChangeResult>();
   const [fault, setFault] = useState<Fault>();
   const [writing, setWriting] = useState(false);
   const write = useRef(false);
@@ -61,8 +61,7 @@ export default function IpaAnnotationsPanel({ pid, bid, source, engine, input, s
     setWriting(true);
     setFault(undefined);
     try {
-      const saved = await scope.commit(() => ipaApi.change(pid, bid, revision, change));
-      setReceipt(saved);
+      await scope.commit(() => ipaApi.change(pid, bid, revision, change));
       again();
     } catch (error) {
       setFault(error instanceof ApiError && error.code === "ipa_annotations_changed" ? errors.stale : errors.change);
@@ -72,8 +71,8 @@ export default function IpaAnnotationsPanel({ pid, bid, source, engine, input, s
       setWriting(false);
     }
   };
-  const undo = current && receipt?.revision === revision ? receipt?.undo_token : undefined;
-  const redo = current && receipt?.revision === revision ? receipt?.redo_token : undefined;
+  const undo = current && scope.receipt?.revision === revision ? scope.receipt?.undo_token : undefined;
+  const redo = current && scope.receipt?.revision === revision ? scope.receipt?.redo_token : undefined;
   return <div className="space-y-2 text-[11px]">
     <p className="text-[var(--color-muted)]">{t("ipaLayer.hint")}</p>
     {fault && <p role="alert" className="text-[var(--color-warn)]">{t(fault)}</p>}
@@ -86,38 +85,39 @@ export default function IpaAnnotationsPanel({ pid, bid, source, engine, input, s
       {redo && <button type="button" {...PERSON_ONLY} className={button} disabled={writing}
         onClick={e => { if (byPerson(e)) void apply({op: "redo", token: redo}); }}>{t("ipaLayer.redo")}</button>}
     </div>
-    {current && !writing && <IpaForm key={JSON.stringify([pid, bid, revision, engine, source, activeTake, epoch])} pid={pid} bid={bid} source={source}
-      input={input} revision={revision} isCurrent={scope.isCurrent} apply={apply} activeTake={activeTake} openTrial={openTrial} />}
+    {revision !== undefined && <IpaForm key={JSON.stringify([pid,bid,revision,engine,source,activeTake])} pid={pid} bid={bid} source={source}
+      input={input} revision={revision} epoch={epoch} enabled={current && !writing} isCurrent={scope.isCurrent} apply={apply} activeTake={activeTake} openTrial={openTrial} />}
   </div>;
 }
 
-function IpaForm({ pid, bid, source, input, revision, isCurrent, apply, activeTake, openTrial }: Pick<Props, "pid" | "bid" | "source" | "input" | "activeTake" | "openTrial"> & {
-  revision: number; isCurrent: () => boolean; apply: (change: IpaChange) => Promise<void>;
+function IpaForm({ pid, bid, source, input, revision, epoch, enabled, isCurrent, apply, activeTake, openTrial }: Pick<Props, "pid" | "bid" | "source" | "input" | "activeTake" | "openTrial"> & {
+  revision: number; epoch:number; enabled:boolean; isCurrent: () => boolean; apply: (change: IpaChange) => Promise<void>;
 }) {
   const { t } = useTranslation();
-  const [snapshot, setSnapshot] = useState<IpaSnapshot>();
-  const [opened, setOpened] = useState(false);
+  const [read, setRead] = useState<{epoch:number; snapshot?:IpaSnapshot; error?:Fault}>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Fault>();
   const [proposal, setProposal] = useState<{id?: string; anchor: IpaAnchor; ipa: string}>();
-  const [preview, setPreview] = useState<IpaPreview>();
+  const [inspected, setPreview] = useState<{epoch:number; value:IpaPreview}>();
   const [hide, setHide] = useState(false);
   const task = useRef<AbortController | null>(null);
   const ipaInput = useRef<HTMLInputElement>(null);
   const msg = useId();
   const hasDraft = !!proposal;
-  useLayoutEffect(() => { if (hasDraft) ipaInput.current?.focus({preventScroll:true}); }, [hasDraft]);
+  const snapshot = enabled && read?.epoch === epoch ? read.snapshot : undefined;
+  const preview = enabled && inspected?.epoch === epoch ? inspected.value : undefined;
+  useLayoutEffect(() => { if (hasDraft && snapshot) ipaInput.current?.focus({preventScroll:true}); }, [hasDraft,snapshot]);
 
   useEffect(() => {
+    if (!enabled) return;
     const req = new AbortController();
     ipaApi.get(pid, bid, req.signal).then(s => {
       if (req.signal.aborted) return;
-      if (s?.revision === revision && s.source === source && Array.isArray(s.annotations) && s.capability) setSnapshot(s);
-      else setError(errors.stale);
-      setOpened(true);
-    }, () => { if (!req.signal.aborted) { setOpened(true); setError(errors.read); } });
+      if (s?.revision === revision && s.source === source && Array.isArray(s.annotations) && s.capability) setRead({epoch,snapshot:s});
+      else setRead({epoch,error:errors.stale});
+    }, () => { if (!req.signal.aborted) setRead({epoch,error:errors.read}); });
     return () => { req.abort(); task.current?.abort(); };
-  }, [pid, bid, revision, source]);
+  }, [pid, bid, revision, source, epoch, enabled]);
 
   const take = () => {
     const el = input.current;
@@ -152,11 +152,11 @@ function IpaForm({ pid, bid, source, input, revision, isCurrent, apply, activeTa
       if (p?.revision !== revision || p.start !== draft.start || p.end !== draft.end || p.source !== draft.source || p.ipa !== draft.ipa ||
           p.language !== "ru" || p.notation !== "ipa" || !Number.isSafeInteger(p.vowel) ||
           (p.status !== "experimental_trial" && p.status !== "linguistic_only")) setError(errors.preview);
-      else setPreview(p);
+      else setPreview({epoch,value:p});
     } catch (e) {
       if (!request.signal.aborted) setError(e instanceof ApiError && e.code === "ipa_annotations_changed" ? errors.stale : errors.preview);
     } finally {
-      if (!request.signal.aborted) { task.current = null; setBusy(false); }
+      if (task.current === request) { task.current = null; setBusy(false); }
     }
   };
   const trial = async (a: IpaAnnotation) => {
@@ -173,12 +173,13 @@ function IpaForm({ pid, bid, source, input, revision, isCurrent, apply, activeTa
     } catch (e) {
       if (!request.signal.aborted) setError(e instanceof ApiError && e.code === "ipa_annotations_changed" ? errors.stale : errors.trial);
     } finally {
-      if (!request.signal.aborted) { task.current = null; setBusy(false); }
+      if (task.current === request) { task.current = null; setBusy(false); }
     }
   };
 
-  if (!opened) return <p role="status" className="text-[var(--color-muted)]">{t("ipaLayer.loading")}</p>;
-  if (!snapshot) return <p role="alert" className="text-[var(--color-warn)]">{t(error ?? "ipaLayer.readFailed")}</p>;
+  if (!enabled) return null;
+  if (read?.epoch !== epoch) return <p role="status" className="text-[var(--color-muted)]">{t("ipaLayer.loading")}</p>;
+  if (!snapshot) return <p role="alert" className="text-[var(--color-warn)]">{t(read.error ?? "ipaLayer.readFailed")}</p>;
   const supported = snapshot.capability.status === "experimental_trial";
   const hasMarks = snapshot.annotations.length > 0;
   const draftMarks = preview ? projectIpaMarks(source, { source, annotations: [{

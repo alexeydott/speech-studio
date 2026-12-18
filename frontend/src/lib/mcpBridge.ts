@@ -195,6 +195,16 @@ function textOf(element: Element): string {
   return parts.join(" ");
 }
 
+/** The same excerpt length as a textarea, without giving an interactive ref to reading-mode prose. */
+function proseOf(element: Element): string {
+  let result = "";
+  const walker = document.createTreeWalker(element,NodeFilter.SHOW_TEXT);
+  for (let node=walker.nextNode(); node && result.length < 160; node=walker.nextNode()) {
+    if (!inPrivateScope(node.parentElement)) result += (node.textContent ?? "").slice(0,160-result.length);
+  }
+  return result;
+}
+
 /** A <label>'s own words, without the text of the fields it wraps (a list's options, a field's value). */
 function labelText(tag: HTMLLabelElement): string {
   if (inPrivateScope(tag)) return "";
@@ -311,6 +321,8 @@ export function readPage(): string {
         if (!rows.has(context)) {
           rows.set(context, row);
           lines.push("");
+          const prose=holder?.getAttribute("data-mcp-row") ? holder.querySelector("[data-mcp-prose]") : null;
+          if (prose && !inPrivateScope(prose) && visible(prose)) row.parts.push(`text ${JSON.stringify(proseOf(prose))}`);
         }
         const value = valueOf(element);
         const name = element.hasAttribute("data-mcp-context") ? "open" : label(element) || kind;

@@ -52,7 +52,7 @@ import LazyBlock from "./LazyBlock";
 
 /** Where the settings mend what keeps voicing from starting, by the studio's code for it. */
 const NOT_READY_SETTINGS: Record<string, string> = { no_key: "cloud:key", model_missing: "models", no_device: "models" };
-import { LAZY_FROM, rowId, showBlockRow } from "./blockRows";
+import { LAZY_FROM, rowId, showBlockRow, type ShowBlockRowOptions } from "./blockRows";
 import { createDragNeighborhood, dragNeighborhood } from "./dragNeighborhood";
 import { applyBlockDrop, currentPointerDrop } from "./blockDrop";
 import { playableOrder, timelineOf, pauseAfter, pausePosition, seekProject } from "../../lib/transportTimeline";
@@ -347,6 +347,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
   const [paused, setPaused] = useState(false);
   const [panel, setPanel] = useState<string | null>(null);
   const [showIpa, setShowIpa] = useState(true);
+  const [ipaReceipt, setIpaReceipt] = useState<{bid:string; result:IpaChangeResult}>();
   const [side, setSide] = useState<HTMLElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const menuReturn = useRef<HTMLElement | null>(null);
@@ -677,22 +678,22 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
   // A jump asked for from outside the list — the search bar, the quality report, the timeline, another window — must
   // reach a block the filter hides: the filters that hide it are cleared, and the row is shown once the list has it.
   const [revealNonce, setRevealNonce] = useState(0);
-  const revealWant = useRef<{ id: string; focus?: boolean } | null>(null);
-  const revealBlock = useCallback((id: string, how: { smooth?: boolean; focus?: boolean } = {}) => {
+  const revealWant = useRef<{ id: string; how: ShowBlockRowOptions } | null>(null);
+  const revealBlock = useCallback((id: string, how: ShowBlockRowOptions = {}) => {
     if (!shownIds.has(id)) {
       setShownState("all");
       setShownReview("all");
       setFilterQuery("");
       setMatchAt(0);
     }
-    revealWant.current = { id, focus: how.focus };
+    revealWant.current = { id, how };
     setRevealNonce((n) => n + 1);
   }, [shownIds]);
   useEffect(() => {
     const want = revealWant.current;
     if (!want || !shownIds.has(want.id)) return;
     revealWant.current = null;
-    showBlockRow(want.id, { smooth: true, focus: want.focus });
+    showBlockRow(want.id, { smooth: true, ...want.how });
   }, [revealNonce, shownIds]);
   // dnd-kit keeps its sortable items by the identity of the array: one walk per project or filter, not per list render.
   const chapterItemIds = useMemo(
@@ -845,21 +846,9 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     const take = b.takes.find((tk) => tk.n === playingTake) ?? activeTake(b);
     const word = take && (!take.text || take.text === b.text) ? wordAt(wordTimes(b.text, take.duration, take.qc?.timed), audio.current?.currentTime ?? 0) : null;
     pauseAudio();
-    // The row can be filtered out or lazily unrendered: the edit reveals it first, then takes the caret to the sentence
-    // being read once the row exists.
-    const open = (tries: number) => {
-      const field = document.getElementById(`block-${b.id}`)?.querySelector<HTMLTextAreaElement>("textarea");
-      if (!field) {
-        if (tries <= 0) return;
-        if (tries === 12) revealBlock(b.id);
-        window.setTimeout(() => open(tries - 1), 50);
-        return;
-      }
-      field.scrollIntoView({ block: "center" });
-      field.focus();
-      if (word) field.setSelectionRange(...sentenceAt(b.text, word[0]));
-    };
-    open(12);
+    const sentence = word ? sentenceAt(b.text,word[0]) : null;
+    keepRow(b.id);
+    revealBlock(b.id,{smooth:false,focus:true,selection:sentence ? {from:sentence[0],to:sentence[1],expected:b.text} : undefined});
   };
   const changeRate = (r: number) => {
     const wait = gapWait.current;
@@ -2049,6 +2038,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
                     ipaScope={!project.settings.drama_ipa_trial && panel === b.id && !b.hidden &&
                       (reviewLanguage(project, b) === "ru" || !!project.ipa_annotations?.[b.id]) ? {
                         revision, activity: snapshotActivity, isCurrent: () => isAcknowledged(project), refresh: reload,
+                        receipt: ipaReceipt?.bid === b.id ? ipaReceipt.result : undefined,
                         commit: async (request) => {
                           let reply: IpaChangeResult | undefined;
                           await replace(async () => { reply = await request(); return speechApi.get(pid); }, {
@@ -2059,6 +2049,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
                             rejected: error => error instanceof ApiError && error.code.startsWith("ipa_annotations_") && error.code !== "ipa_annotations_error",
                           });
                           if (!reply) throw new Error(t("ipaLayer.changeFailed"));
+                          setIpaReceipt({bid:b.id,result:reply});
                           return reply;
                         },
                     } : undefined}

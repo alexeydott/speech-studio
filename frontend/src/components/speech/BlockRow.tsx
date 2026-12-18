@@ -31,6 +31,7 @@ import { wordAt, wordTimes } from "../../lib/readAlong";
 import { ipaProseSelection, projectIpaMarks, type IpaMark, type IpaProjection, type IpaTrial } from "../../lib/ipaAnnotations";
 import IpaReadingText from "./IpaReadingText";
 import IpaAnnotationsPanel, { type IpaEditorScope } from "./IpaAnnotationsPanel";
+import { focusBlockSource, putBlockCaret, registerSourceEditor, type BlockTextFocus } from "./blockRows";
 import Hint, { Tip } from "../Hint";
 
 /** A click that lands on one of these belongs to the control, not to the row's empty space: the row only moves its
@@ -175,7 +176,7 @@ function AutoText({ value, onCommit, label, inputRef, stale, locked, reading, fo
   ], [draft, value, reading, found]);
   const staleStyle = stale ? "underline decoration-dotted decoration-[var(--color-warn)] underline-offset-4" : "";
   const area = (
-    <textarea ref={inputRef} value={draft} rows={1} aria-label={label} spellCheck readOnly={locked} hidden={showIpa}
+    <textarea ref={inputRef} value={draft} rows={1} aria-label={label} spellCheck readOnly={locked} hidden={showIpa} data-block-source=""
       onChange={(e) => setDraft(e.target.value)} onBlur={(e) => { const typed = e.currentTarget.value; if (typed !== value) onCommit(typed); }}
       className={`relative ${showIpa ? "hidden" : "block"} w-full resize-none overflow-hidden bg-transparent text-[14px] leading-relaxed focus:outline-none placeholder:text-[var(--color-muted)] ${staleStyle}`} />
   );
@@ -197,7 +198,7 @@ function AutoText({ value, onCommit, label, inputRef, stale, locked, reading, fo
   return (
     <div className="relative">
       {showIpa && ipa ? <IpaReadingText readingRef={readingRef} text={draft} marks={ipa}
-        className={`text-[14px] leading-relaxed ${staleStyle}`} piece={(from, to) => paint(draft.slice(from, to), from, to)} /> :
+        shareSource className={`text-[14px] leading-relaxed ${staleStyle}`} piece={(from, to) => paint(draft.slice(from, to), from, to)} /> :
         marks.length > 0 && <div aria-hidden className="absolute inset-0 pointer-events-none whitespace-pre-wrap [overflow-wrap:break-word] text-[14px] leading-relaxed text-transparent">
         {paint(draft, 0, draft.length)}
         {"​"}
@@ -314,7 +315,7 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
   const prepSummary = useRef<HTMLElement>(null);
   const text = useRef<HTMLTextAreaElement>(null);
   const prose = useRef<HTMLDivElement>(null);
-  const focusSource = useRef<{from?:number; to?:number} | null>(null);
+  const focusSource = useRef<BlockTextFocus|null>(null);
   const marks = useMemo(() => projectIpaMarks(block.text, ipaProjection), [block.text, ipaProjection]);
   const annotate = showIpa && !open && !editSource && !!marks.length;
   const staleIpa = (ipaProjection?.annotations.length ?? 0) > marks.length;
@@ -323,23 +324,20 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
     setIpaTrial(trial); setHowRead(true); setIpaOpen(false);
     prepSummary.current?.focus({ preventScroll:true });
   };
-  const moveFocus = (el: HTMLTextAreaElement, from?:number, to?:number) => {
-    el.focus({ preventScroll:true });
-    if (from !== undefined && to !== undefined) el.setSelectionRange(from, to);
-  };
-  const selectSource = (from?:number, to?:number) => {
+  const revealSource = useCallback((intent:BlockTextFocus) => {
+    focusSource.current=intent;
+    setEditSource(true);
+  },[]);
+  useLayoutEffect(()=> text.current ? registerSourceEditor(text.current,revealSource) : undefined,[revealSource]);
+  const selectSource = (from?:number, to?:number, expected?:string) => {
     const el = text.current;
-    if (el && !el.hidden) moveFocus(el, from, to);
-    else {
-      focusSource.current = {from, to};
-      setEditSource(true);
-    }
+    if (el) focusBlockSource(el,{preventScroll:true,selection:from !== undefined && to !== undefined ? {from,to,expected} : undefined});
   };
   useLayoutEffect(() => {
     const el = text.current, pending = focusSource.current;
     if (!el || annotate || !pending) return;
     focusSource.current = null;
-    moveFocus(el, pending.from, pending.to);
+    putBlockCaret(el,pending);
   }, [annotate]);
   // The panel is portaled to `side` on a wide screen: its controls are still this row's, and its focus boundary is the
   // row's too. The editor checks that boundary when it gives a row up, so the panel's element is registered with it.
@@ -598,7 +596,7 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
               onClick={() => {
                 if (editSource) { setEditSource(false); return; }
                 const selection = prose.current && ipaProseSelection(prose.current, window.getSelection());
-                selectSource(selection?.from, selection?.to);
+                selectSource(selection?.from, selection?.to, block.text);
               }} {...named(t(editSource ? "ipaLayer.show" : "ipaLayer.editSource"))}>{editSource ? <Eye size={13} /> : <PenLine size={13} />}</button>}
           </div>
           <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 sm:pl-[2.125rem] text-[10px] text-[var(--color-muted)]">
