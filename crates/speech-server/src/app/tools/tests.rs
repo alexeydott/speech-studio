@@ -109,7 +109,20 @@ fn router_routes() -> Vec<(String, String)> {
         .split("\n}\n")
         .next()
         .unwrap();
-    let body = body.replace(".merge(dict_api::router())", text_routes);
+    let dictionary_source = include_str!("../../speech/ipa_annotations/dictionary_download.rs").replace("\r\n", "\n");
+    let dictionary_routes = dictionary_source
+        .split("pub(crate) fn routes(")
+        .nth(1)
+        .expect("optional dictionary router")
+        .split("\n}\n")
+        .next()
+        .unwrap();
+    let body = body
+        .replace(".merge(dict_api::router())", text_routes)
+        .replace(
+            ".merge(crate::speech::ipa_annotations::dictionary_download::routes())",
+            dictionary_routes,
+        );
     let code: String = body
         .lines()
         .map(|line| line.split("//").next().unwrap_or_default())
@@ -180,6 +193,8 @@ const NOT_TOOLS: &[(&str, &str, &str)] = &[
     ("POST", "/projects/{pid}/blocks/{bid}/ipa-annotations/agent/allow", "only the author can authorize this exact linguistic proposal"),
     ("POST", "/projects/{pid}/blocks/{bid}/ipa-annotations/agent/revoke", "the editor may withdraw the exact request or permission"),
     ("GET", "/about/ipa-notices", "the desktop links to the embedded third-party pronunciation notices"),
+    ("POST", "/setup/ipa-dictionaries/download", "the desktop author explicitly confirms the named optional dictionary download"),
+    ("POST", "/setup/ipa-dictionaries/cancel", "only the desktop author can stop their exact optional dictionary download"),
     ("POST", "/audio-tools/fish/batch", "the audio tool streams WAV payloads directly to the window for playback and saving"),
     ("POST", "/audio-tools/jev", "the audio tool accepts an audio upload and streams decisions to the window"),
     (
