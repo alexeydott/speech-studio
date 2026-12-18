@@ -12,6 +12,7 @@ import { ApiError } from "../src/lib/api";
 import * as person from "../src/lib/person";
 import { editableSpeech, mergeSpeechRead, type SpeechProject } from "../src/lib/speech";
 import { act_ } from "./support/mount";
+import { speechProject } from "./support/factories";
 
 vi.mock("react-i18next", async original => ({
   ...await original<typeof import("react-i18next")>(),
@@ -20,6 +21,7 @@ vi.mock("react-i18next", async original => ({
 afterEach(() => vi.restoreAllMocks());
 
 const source = "🐻 муку отдали, муку вернули.";
+const projectParams = speechProject().settings.params;
 const from = source.lastIndexOf("муку");
 const anchor = ipaSelectedWord(source, source, from, from + 4)!;
 const note: IpaAnnotation = {id:"muku", ...anchor, ipa:"ˈmukʊ", vowel:0, language:"ru", notation:"ipa", trial_eligible:true, state:"current"};
@@ -238,7 +240,7 @@ it("reveals the actual source editor from outside an annotated row and safely pl
   vi.stubGlobal("cancelAnimationFrame",()=>undefined);
   try {
     await act_(()=>root.render(h(BlockRow,{pid:"book",engine:"drama3",projectEngine:"drama3",projectLang:"ru",speakerEngine:null,voice:null,block,
-      index:1,state:"pending",rendering:false,playing:false,playingTake:null,simple:false,variants:null,inheritedParams:{} as Parameters<typeof BlockRow>[0]["inheritedParams"],
+      index:1,state:"pending",rendering:false,playing:false,playingTake:null,simple:false,variants:null,inheritedParams:projectParams,projectParams,oneVoice:false,
       tint:"blue",stressing:false,doubts:[],selected:false,selecting:false,open:false,side:null,ipaProjection:present,a})));
     const input=box.querySelector("textarea[data-block-source]") as HTMLTextAreaElement;
     expect(input.hidden).toBe(true);
@@ -276,7 +278,7 @@ it.each([false,true])("opening/closing CRLF source does not autosave (approved=%
     pinned:null,error:null,note:"",marker:"" as const,start:null,end:null,review:locked ? "approved" as const : undefined};
   try {
     await act_(()=>root.render(h(BlockRow,{pid:"book",engine:"drama3",projectEngine:"drama3",projectLang:"ru",speakerEngine:null,voice:null,block,
-      index:1,state:"pending",rendering:false,playing:false,playingTake:null,simple:false,variants:null,inheritedParams:{} as Parameters<typeof BlockRow>[0]["inheritedParams"],
+      index:1,state:"pending",rendering:false,playing:false,playingTake:null,simple:false,variants:null,inheritedParams:projectParams,projectParams,oneVoice:false,
       tint:"blue",stressing:false,doubts:[],selected:false,selecting:false,open:false,side:null,ipaProjection:{source:text,annotations:[{...note,...exact}]},a})));
     const input=box.querySelector("textarea[data-block-source]") as HTMLTextAreaElement;
     const native=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!;
