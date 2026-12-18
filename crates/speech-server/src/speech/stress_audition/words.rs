@@ -217,6 +217,18 @@ fn manual_ipa(value: &str, word: &Word, vowel: usize) -> Option<String> {
     Some(format!("<|phoneme_start|>{value}<|phoneme_end|>"))
 }
 
+/// Reuse the local audition's restricted Russian IPA validation. This returns
+/// the requested vowel position, not a claim about how a model will say it.
+pub(super) fn ipa_vowel(literal: &str, ipa: &str) -> Option<usize> {
+    let [word]: [Word; 1] = words(literal)?.try_into().ok()?;
+    if word.text != literal || literal.contains(joiner) {
+        return None;
+    }
+    let vowel = ipa.split_once('ˈ')?.0.chars().filter(|c| IPA_VOWELS.contains(*c)).count();
+    manual_ipa(ipa, &word, vowel)?;
+    Some(vowel)
+}
+
 /// All visibly written words, punctuation and spacing must survive preparation.
 /// Never apply a raw offset to a normalized result or guess by searching text.
 pub(super) fn overlay(

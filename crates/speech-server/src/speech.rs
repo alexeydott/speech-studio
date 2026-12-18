@@ -16,6 +16,7 @@ pub(crate) mod director_annotations;
 pub(crate) mod director_baseline;
 pub(crate) mod director_review;
 pub(crate) mod stress_audition;
+pub(crate) mod ipa_annotations;
 mod floor;
 mod jobs;
 mod live;

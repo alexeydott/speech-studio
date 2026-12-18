@@ -451,6 +451,11 @@ fn pack_with_limits(
     }
     super::acting::strip_timing_proofs(&mut project);
     super::drama_ipa_provenance::strip(&mut project);
+    if mcp {
+        project.pronunciation_annotations.clear();
+    } else {
+        super::ipa_annotations::retain_existing(&mut project);
+    }
     files.push(("project.json".into(), bounded_json(&project, "project.json", limits.project)?));
     let manifest = Manifest {
         format: FORMAT.into(),

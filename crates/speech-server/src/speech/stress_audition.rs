@@ -43,7 +43,7 @@ const READY_TTL: Duration = Duration::from_secs(10 * 60);
 const MAX_SLOTS: usize = 8;
 
 #[derive(Debug)]
-pub(crate) struct Error(StatusCode, &'static str, String);
+pub(crate) struct Error(pub(super) StatusCode, &'static str, String);
 type Result<T> = std::result::Result<T, Error>;
 
 impl Error {
@@ -113,7 +113,7 @@ impl IntoResponse for Error {
 }
 
 #[derive(Clone, PartialEq, Eq)]
-struct Scope {
+pub(super) struct Scope {
     workspace: PathBuf,
     window: Uuid,
     pid: String,
@@ -121,7 +121,11 @@ struct Scope {
 }
 
 impl Scope {
-    fn from_http(
+    pub(super) fn project_block(&self) -> (&str, &str) {
+        (&self.pid, &self.bid)
+    }
+
+    pub(super) fn from_http(
         st: &AppState,
         headers: &HeaderMap,
         agent: Option<Extension<McpCall>>,
@@ -539,10 +543,13 @@ fn one_phrase(value: &str, engine: &str, lang: &str) -> Result<String> {
     Ok(phrase)
 }
 
-fn preview(p: &SpeechPaths, scope: Scope, req: Preview) -> Result<Value> {
-    let project = read_project(p, &scope, req.snapshot)?;
-    let (block, take) = find(&project, &scope, req.snapshot)?;
+fn prepare_preview(p: &SpeechPaths, scope: &Scope, req: Preview, drama_only: bool) -> Result<Plan> {
+    let project = read_project(p, scope, req.snapshot)?;
+    let (block, take) = find(&project, scope, req.snapshot)?;
     let id = identity(p, &project, block, take)?;
+    if drama_only && id.method != Method::DramaIpa {
+        return Err(Error::unavailable());
+    }
     if id.method == Method::DramaIpa
         && runtime::Dll::verify(&p.models_root, Mode::Ipa)
             .map_err(Error::detail)?
@@ -564,14 +571,11 @@ fn preview(p: &SpeechPaths, scope: Scope, req: Preview) -> Result<Value> {
     if exact == baseline {
         return Err(Error::selection());
     }
-    let original_sha = blake3::hash(&original(p, &scope, take)?);
+    let original_sha = blake3::hash(&original(p, scope, take)?);
     if crate::app::revision(&scope.pid) != req.snapshot.revision {
         return Err(Error::stale());
     }
-    let token = Uuid::new_v4();
-    let response = json!({"token":token.to_string(),"current_preparation":baseline,"wire":exact,"original_audio_origin":"saved_take","mode":id.method,
-        "seed":id.params.seed,"voice":id.voice,"revision":req.snapshot.revision,"take":req.snapshot.take});
-    let plan = Plan {
+    Ok(Plan {
         snapshot: req.snapshot,
         source: block.text.clone(),
         original_sha,
@@ -581,7 +585,13 @@ fn preview(p: &SpeechPaths, scope: Scope, req: Preview) -> Result<Value> {
         identity: id,
         listening: words::listening_target(&block.text, &req.selection).ok_or_else(Error::selection)?,
         selection: req.selection,
-    };
+    })
+}
+
+fn store_prepared_preview(scope: Scope, plan: Plan) -> Result<Value> {
+    let token = Uuid::new_v4();
+    let response = json!({"token":token.to_string(),"current_preparation":plan.baseline,"wire":plan.exact,"original_audio_origin":"saved_take","mode":plan.identity.method,
+        "seed":plan.identity.params.seed,"voice":plan.identity.voice,"revision":plan.snapshot.revision,"take":plan.snapshot.take});
     let mut entries = cache()?;
     store_preview(
         &mut entries,
@@ -598,6 +608,63 @@ fn preview(p: &SpeechPaths, scope: Scope, req: Preview) -> Result<Value> {
         },
     )?;
     Ok(response)
+}
+
+fn preview(p: &SpeechPaths, scope: Scope, req: Preview) -> Result<Value> {
+    let plan = prepare_preview(p, &scope, req, false)?;
+    store_prepared_preview(scope, plan)
+}
+
+pub(super) fn ipa_annotation_vowel(literal: &str, ipa: &str) -> Option<usize> {
+    words::ipa_vowel(literal, ipa)
+}
+
+pub(super) fn ipa_annotation_trial_shape(literal: &str) -> bool {
+    words::words(literal).is_some_and(|words| {
+        words.len() == 1 && words[0].text == literal && words[0].eligible()
+    })
+}
+
+pub(super) fn ipa_annotation_capability(p: &SpeechPaths, project: &SpeechProject, block: &Block) -> bool {
+    if project.engine_of(block) != engines::models::DRAMA_TTS || project.lang_of(block) != "ru" {
+        return false;
+    }
+    let Some(take) = block.active.and_then(|n| block.takes.iter().find(|take| take.n == n)) else {
+        return false;
+    };
+    if block.text != take.text || !take.flawed.is_empty() {
+        return false;
+    }
+    let Ok(id) = identity(p, project, block, take) else { return false; };
+    if id.method != Method::DramaIpa || !runtime::Dll::verify(&p.models_root, Mode::Ipa).is_ok_and(|dll| dll.tag == id.model) {
+        return false;
+    }
+    baseline_of(p, project, block, &id).is_ok_and(|(_, baseline)| {
+        words::compatible(&block.text, &baseline)
+            && words::words(&block.text).is_some_and(|list| list.iter().any(words::Word::eligible))
+    })
+}
+
+pub(super) fn ipa_annotation_preview(
+    p: &SpeechPaths,
+    scope: Scope,
+    revision: u64,
+    take: u32,
+    (start, end, vowel): (usize, usize, usize),
+    ipa: String,
+    create_plan: bool,
+) -> Result<Value> {
+    let req = Preview {
+        snapshot: Snapshot { revision, take },
+        selection: words::Selection { start, end, vowel, ipa: Some(ipa.clone()) },
+    };
+    let plan = prepare_preview(p, &scope, req, true)?;
+    if !create_plan {
+        return Ok(json!({"wire":plan.exact,"current_preparation":plan.baseline}));
+    }
+    let mut view = store_prepared_preview(scope, plan)?;
+    view["selection"] = json!({"start":start,"end":end,"vowel":vowel,"ipa":ipa});
+    Ok(view)
 }
 
 fn baseline_of(p: &SpeechPaths, project: &SpeechProject, block: &Block, id: &Identity) -> Result<(String, String)> {

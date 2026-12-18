@@ -170,6 +170,10 @@ const NOT_TOOLS: &[(&str, &str, &str)] = &[
     ("POST", "/projects/{pid}/blocks/{bid}/stress-audition/agent/revoke", "the author revokes an agent's access to the exact audition"),
     ("POST", "/projects/{pid}/blocks/{bid}/stress-audition/agent/owner-state", "the author checks when their delegated A/B is ready to play"),
     ("POST", "/projects/{pid}/blocks/{bid}/stress-audition/adopt", "only the author explicitly selects an audition for the project in the editor"),
+    ("GET", "/projects/{pid}/blocks/{bid}/ipa-annotations", "only the editor reads the author's saved IPA layer"),
+    ("POST", "/projects/{pid}/blocks/{bid}/ipa-annotations/preview", "only the editor previews an author-entered IPA draft and its exact verified engine input"),
+    ("POST", "/projects/{pid}/blocks/{bid}/ipa-annotations/change", "only the author adds, removes or undoes a manual IPA mark"),
+    ("POST", "/projects/{pid}/blocks/{bid}/ipa-annotations/trial", "only the author sends a saved IPA mark to the existing scoped stress trial"),
     ("POST", "/audio-tools/fish/batch", "the audio tool streams WAV payloads directly to the window for playback and saving"),
     ("POST", "/audio-tools/jev", "the audio tool accepts an audio upload and streams decisions to the window"),
     (

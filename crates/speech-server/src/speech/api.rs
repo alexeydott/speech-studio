@@ -54,6 +54,7 @@ fn shown(p: &SpeechPaths, pid: &str, project: &SpeechProject) -> Value {
     thin.dictionary = Vec::new();
     thin.director_baselines.clear();
     thin.director_annotations = Default::default();
+    thin.pronunciation_annotations.clear();
     if thin.settings.drama_ipa_trial.is_some() {
         super::drama_ipa_provenance::prune(&mut thin, pid, Some(&speech_jobs::takes_dir(p, pid)));
         for take in thin.chapters.iter_mut().flat_map(|c| &mut c.blocks).flat_map(|b| &mut b.takes) {
@@ -86,6 +87,8 @@ fn shown_to(p: &SpeechPaths, pid: &str, project: &SpeechProject, agent: bool) ->
             v.remove("reading_revisions");
             v.remove("readingRevisions");
         }
+    } else if let Some(layer) = super::ipa_annotations::editor_projection(project) {
+        out["ipa_annotations"] = layer;
     }
     out
 }
@@ -597,10 +600,14 @@ mod get_kind_tests {
 }
 
 /// PUT /projects/{pid} — проект Speech целиком (окно, undo, агент). Состояние, снятое до чужого сохранения, — 409.
-pub async fn put(State(st): State<AppState>, AxPath(pid): AxPath<String>, agent: Option<axum::Extension<crate::app::McpCall>>, Json(body): Json<Value>) -> Response {
+pub async fn put(State(st): State<AppState>, AxPath(pid): AxPath<String>, agent: Option<axum::Extension<crate::app::McpCall>>, Json(mut body): Json<Value>) -> Response {
     let agent = agent.is_some();
     if agent && ["performance", "reading_revisions", "readingRevisions"].iter().any(|k| body.get(*k).is_some()) {
         return refuse(StatusCode::FORBIDDEN, "acting_forbidden", "Use the editor to change acting metadata");
+    }
+    if let Some(fields) = body.as_object_mut() {
+        fields.remove("ipa_annotations");
+        fields.remove("pronunciation_annotations");
     }
     let p = paths(&st);
     let parsed: SpeechProject = match serde_json::from_value(body) {
@@ -642,6 +649,8 @@ pub async fn put(State(st): State<AppState>, AxPath(pid): AxPath<String>, agent:
             }
             project.director_baselines = std::mem::take(&mut was.director_baselines);
             project.director_annotations = std::mem::take(&mut was.director_annotations);
+            project.pronunciation_annotations = std::mem::take(&mut was.pronunciation_annotations);
+            super::ipa_annotations::retain_existing(&mut project);
             project.kind = sp::KIND.into();
             *was = project;
             Ok(shown_to(&p, &pid, was, agent))
