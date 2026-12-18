@@ -1,13 +1,14 @@
 //! Optional, read-only orthographic evidence for one saved Russian selection.
 //! Neither dictionary is a Russian IPA renderer or a context model.
 
+mod local_file;
+
 use super::*;
 use flate2::read::GzDecoder;
 use sha2::{Digest, Sha256};
 use speech_ipa_proposal::stress_ru::{self, Reading, StressRu};
 use std::{
     collections::{BTreeMap, HashMap},
-    fs::{self, File},
     io::{Read, Take},
     path::Path,
     sync::{
@@ -106,10 +107,7 @@ fn bounded(mut reader: Take<impl Read>, capacity: usize, lease: &Lease<'_>) -> O
 }
 
 fn verified(path: &Path, spec: &Pin, lease: &Lease<'_>) -> Option<Vec<u8>> {
-    if !lease.live() || !fs::symlink_metadata(path).ok()?.is_file() {
-        return None;
-    }
-    let file = File::open(path).ok()?;
+    let file = local_file::open(path, &|| lease.live())?;
     let meta = file.metadata().ok()?;
     if !meta.is_file() || meta.len() != spec.bytes {
         return None;
@@ -439,6 +437,8 @@ pub(super) fn hint(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    use std::fs;
 
     #[test]
     fn read_only_specs_match_installed_ruaccent_registry() {
@@ -459,6 +459,7 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
     #[test]
     fn pins_refuse_bad_size_digest_and_cancel_before_parsing() {
         let t = tempfile::tempdir().unwrap();
@@ -546,6 +547,7 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
     #[test]
     #[ignore = "read only the three already installed, pinned data packs; requires exact explicitly allowed paths"]
     fn optional_real_verified_local_packs_return_unranked_evidence() {

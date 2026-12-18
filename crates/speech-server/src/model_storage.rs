@@ -54,6 +54,11 @@ fn make_link(target: &Path, link: &Path) -> std::io::Result<()> {
     }
 }
 
+#[cfg(all(test, windows))]
+pub(crate) fn test_make_junction(target: &Path, link: &Path) -> std::io::Result<()> {
+    make_link(target, link)
+}
+
 #[cfg(windows)]
 mod junction {
     use std::os::windows::ffi::OsStrExt;

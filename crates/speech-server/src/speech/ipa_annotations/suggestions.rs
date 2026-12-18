@@ -83,7 +83,7 @@ fn supported(project: &SpeechProject, block: &Block) -> bool {
 pub(crate) fn capability(available: bool) -> Value {
     json!({"available":available,"language":"ru","notation":"ipa","provider":PROVENANCE,
         "max_selection_bytes":MAX_SELECTION_BYTES,"max_words":MAX_WORDS,"max_saved_per_block":PER_BLOCK,
-        "local_stress_hints":true})
+        "local_stress_hints":cfg!(windows)})
 }
 
 pub(super) fn availability(project: &SpeechProject, block: &Block) -> Value {
