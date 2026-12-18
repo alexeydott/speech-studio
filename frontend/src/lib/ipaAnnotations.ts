@@ -26,7 +26,7 @@ export function ipaSelectedWord(text: string, value: string, left: number, right
   // Match the surrounding token punctuation used by speech-ipa-proposal. The server rechecks the exact range.
   const joins = (at: number) => {
     const ch = chars[at] ?? "";
-    return /[\p{L}\p{M}\p{N}_+'’\u00ad\u2010\u2011\u200c\u200d-]/u.test(ch);
+    return /[\p{L}\p{M}\p{N}_+'’\u00ad\u2010\u2011-]/u.test(ch) || ch === "\u200c" || ch === "\u200d";
   };
   return joins(anchor.start - 1) || joins(anchor.end) ? null : anchor;
 }
