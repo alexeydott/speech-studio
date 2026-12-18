@@ -1,7 +1,7 @@
 import { BASE, coded, postCoded, sendCoded, sendCodedWithRev, getCoded, getCodedPeek, getCodedWithRev, getCodedPolled, type VoiceAge, type VoiceGender } from "./api";
 import { mergeRead } from "./mergeRead";
 import i18n from "./i18n";
-import type { IpaProjection } from "./ipaAnnotations";
+import type { IpaProjection, IpaProposalCapability } from "./ipaAnnotations";
 
 export type Take = {
   n: number; file: string; duration: number; seed: number; temperature: number; key: string; created: number;
@@ -153,6 +153,7 @@ export type SpeechProject = {
   status?: Record<string, { state: BlockState; key: string; review_lang?: string; fit?: "fits" | "tight" | "impossible"; drama_ipa_evidence?: DramaIpaEvidence }>;
   /** Server-owned editor projection; never sent back through the generic book save. */
   ipa_annotations?: Record<string, IpaProjection>;
+  ipa_proposal?: IpaProposalCapability;
   /** The book's or the play's own tracks beside the voices, mixed into the export. */
   tracks?: Track[];
   performance?: import("./performance/types").Performance;
@@ -500,12 +501,13 @@ export function cueTime(t: number): string {
 /** A read merged into the edited project, with references and approvals reconciled to the merged takes: a take the server
  * removed cannot stay selected, and an approval stays with the audio of the take it was given to. */
 export function mergeSpeechRead(before: SpeechProject, cur: SpeechProject, read: SpeechProject): SpeechProject {
-  const {ipa_annotations:oldIpa, ...old} = before;
-  const {ipa_annotations:localIpa, ...local} = cur;
-  const {ipa_annotations:servedIpa, ...servedBook} = read;
-  void oldIpa; void localIpa;
+  const {ipa_annotations:oldIpa, ipa_proposal:oldProposal, ...old} = before;
+  const {ipa_annotations:localIpa, ipa_proposal:localProposal, ...local} = cur;
+  const {ipa_annotations:servedIpa, ipa_proposal:servedProposal, ...servedBook} = read;
+  void oldIpa; void oldProposal; void localIpa; void localProposal;
   const merged: SpeechProject = mergeRead(old, local, servedBook);
   if (servedIpa) merged.ipa_annotations = servedIpa;
+  if (servedProposal) merged.ipa_proposal = servedProposal;
   const blocks = (project: SpeechProject) => new Map<Block["id"], Block>(project.chapters.flatMap((c) => c.blocks.map((b) => [b.id, b] as const)));
   const was = blocks(before), now = blocks(cur), served = blocks(read);
   const approvedAudio = (block: Block | undefined) => {
@@ -532,9 +534,9 @@ export function mergeSpeechRead(before: SpeechProject, cur: SpeechProject, read:
 }
 
 /** The persisted book is independent of read-only take and IPA projections. */
-export function editableSpeech(project: SpeechProject): Omit<SpeechProject, "status" | "ipa_annotations"> {
-  const { status, ipa_annotations, ...body } = project;
-  void status; void ipa_annotations;
+export function editableSpeech(project: SpeechProject): Omit<SpeechProject, "status" | "ipa_annotations" | "ipa_proposal"> {
+  const { status, ipa_annotations, ipa_proposal, ...body } = project;
+  void status; void ipa_annotations; void ipa_proposal;
   return body;
 }
 

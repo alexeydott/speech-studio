@@ -271,6 +271,55 @@ it("on a different engine the mark remains visible, but there is no engine-ready
   } finally { await m.unmount(); }
 });
 
+it("offers a linguistic proposal independently of engine admission and captures only the highlighted word",async()=>{
+  vi.spyOn(person,"byPerson").mockReturnValue(true);
+  vi.spyOn(ipaApi,"get").mockResolvedValue({...present,capability:{status:"unsupported"},proposal:{
+    available:true,language:"ru",notation:"ipa",max_selection_bytes:16384,max_words:256,max_saved_per_block:16,
+  }});
+  const generate=vi.spyOn(ipaApi,"suggest").mockResolvedValue({revision:9,start:anchor.start,end:anchor.end,language:"ru",notation:"ipa",
+    status:"linguistic_only",provider:"test",pieces:[{...anchor,status:"preserved"}]});
+  const m=await panel("qwen3-tts-ru");
+  try{
+    const suggestion=(key:string)=>[...m.box.querySelectorAll("button")].find(el=>el.textContent===`ipaSuggest.${key}`)!;
+    expect(m.button("insert")?.disabled).toBe(true);
+    expect(m.button("trial")).toBeUndefined();
+    await act_(()=>suggestion("title").click());
+    expect(generate).not.toHaveBeenCalled();
+    await act_(()=>suggestion("generate").click());
+    expect(generate.mock.calls[0].slice(0,4)).toEqual(["book","b",9,anchor]);
+    expect(m.box.textContent).toContain("ipaSuggest.linguistic");
+    expect(m.box.textContent).toContain("ipaSuggest.preserved");
+    expect(m.commit).not.toHaveBeenCalled();
+  }finally{await m.unmount();}
+});
+
+it("retains selected, edited suggestions on a same-revision atomic rejection",async()=>{
+  vi.spyOn(person,"byPerson").mockReturnValue(true);
+  vi.spyOn(ipaApi,"get").mockResolvedValue({...present,annotations:[],capability:{status:"unsupported"},proposal:{
+    available:true,language:"ru",notation:"ipa",max_selection_bytes:16384,max_words:256,max_saved_per_block:16,
+  }});
+  vi.spyOn(ipaApi,"suggest").mockResolvedValue({revision:9,start:anchor.start,end:anchor.end,language:"ru",notation:"ipa",
+    status:"linguistic_only",provider:"test",pieces:[{...anchor,status:"candidate",ipa:note.ipa,vowel:0}]});
+  const change=vi.spyOn(ipaApi,"change").mockRejectedValue(new ApiError("ipa_annotations_selection","reject"));
+  const m=await panel("qwen3-tts-ru");
+  try{
+    const action=(key:string)=>[...m.box.querySelectorAll("button")].find(el=>el.textContent===`ipaSuggest.${key}`)!;
+    await act_(()=>action("title").click());
+    await act_(()=>action("generate").click());
+    await act_(()=>m.box.querySelector<HTMLInputElement>("input[type=checkbox]")!.click());
+    const field=m.box.querySelector<HTMLInputElement>("input[type=text]")!;
+    await act_(()=>{
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(field,"mʊˈku");
+      field.dispatchEvent(new Event("input",{bubbles:true}));
+    });
+    await act_(()=>action("confirm").click());
+    expect(change).toHaveBeenCalledExactlyOnceWith("book","b",9,{op:"set_batch",marks:[{...anchor,ipa:"mʊˈku"}]});
+    expect(m.box.querySelector<HTMLInputElement>("input[type=text]")?.value).toBe("mʊˈku");
+    expect(m.box.querySelector<HTMLInputElement>("input[type=checkbox]")?.checked).toBe(true);
+    expect(m.box.textContent).toContain("ipaLayer.changeFailed");
+  }finally{await m.unmount();}
+});
+
 it("invalidates the plan on another window's revision even while a read is in flight", async () => {
   let deliver!: (s:IpaSnapshot) => void;
   const get = vi.spyOn(ipaApi,"get").mockImplementationOnce(() => new Promise(resolve => { deliver = resolve; }));

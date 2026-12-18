@@ -1,14 +1,15 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  ipaApi, ipaSelectedWord, projectIpaMarks,
-  type IpaAnchor, type IpaAnnotation, type IpaChange, type IpaChangeResult, type IpaDraft, type IpaPreview, type IpaSnapshot, type IpaTrial,
+  ipaApi, ipaFullBlock, ipaProviderAvailable, ipaSelectedRange, ipaSelectedWord, projectIpaMarks,
+  type IpaAnchor, type IpaAnnotation, type IpaChange, type IpaChangeResult, type IpaDraft, type IpaPreview, type IpaProposalCapability, type IpaSnapshot, type IpaTrial,
 } from "../../lib/ipaAnnotations";
 import { DICTIONARY_CHANGED, MCP_PRIVATE, PROJECT_CHANGED, SETTINGS_CHANGED, VOICES_CHANGED, useChanged } from "../../lib/mcpBridge";
 import { byPerson, PERSON_ONLY } from "../../lib/person";
 import type { ProjectSnapshotActivity } from "../../lib/useSpeechProject";
 import { ApiError } from "../../lib/api";
 import IpaReadingText from "./IpaReadingText";
+import IpaSuggestions from "./IpaSuggestions";
 
 export type IpaEditorScope = {
   revision?: number;
@@ -100,6 +101,7 @@ function IpaForm({ pid, bid, source, input, revision, epoch, enabled, isCurrent,
   const [proposal, setProposal] = useState<{id?: string; anchor: IpaAnchor; ipa: string}>();
   const [inspected, setPreview] = useState<{epoch:number; value:IpaPreview}>();
   const [hide, setHide] = useState(false);
+  const [suggest, setSuggest] = useState<{picked:IpaAnchor|null; whole:boolean; limits:IpaProposalCapability; saved:IpaSnapshot}>();
   const task = useRef<AbortController | null>(null);
   const ipaInput = useRef<HTMLInputElement>(null);
   const msg = useId();
@@ -177,22 +179,52 @@ function IpaForm({ pid, bid, source, input, revision, epoch, enabled, isCurrent,
     }
   };
 
-  if (!enabled) return null;
-  if (read?.epoch !== epoch) return <p role="status" className="text-[var(--color-muted)]">{t("ipaLayer.loading")}</p>;
-  if (!snapshot) return <p role="alert" className="text-[var(--color-warn)]">{t(read.error ?? "ipaLayer.readFailed")}</p>;
+  const limits = ipaProviderAvailable(snapshot?.proposal) ? snapshot.proposal : undefined;
+  const suggestionsReady = !!limits;
+  // Keep the same preview component through a rejected same-revision save; hide it and block all actions until the
+  // capability and exact line are acknowledged again. A different revision remounts IpaForm and drops the old draft.
+  const suggestView = suggest ? <div hidden={!suggestionsReady} className="space-y-1 border border-[var(--color-border)] rounded p-2">
+    <label className="block">{t("ipaSuggest.scope")}
+      <select {...PERSON_ONLY} className="ml-1 rounded border border-[var(--color-border)]" value={suggest.whole ? "whole" : "picked"}
+        onChange={e=>{if(byPerson(e)) setSuggest({...suggest,whole:e.target.value === "whole"});}}>
+        <option value="picked" disabled={!suggest.picked}>{t("ipaSuggest.selection")}</option>
+        <option value="whole">{t("ipaSuggest.paragraph")}</option>
+      </select>
+    </label>
+    <IpaSuggestions pid={pid} revision={revision} limits={limits ?? suggest.limits}
+      isCurrent={()=>suggestionsReady && isCurrent()}
+      targets={[{bid,n:1,source,selection:(!suggest.whole && suggest.picked) || ipaFullBlock(source),saved:snapshot ?? suggest.saved}]}
+      commitSelection={(_bid,_revision,change)=>apply(change)} />
+  </div> : null;
+  if (!snapshot) return <>
+    {enabled ? read?.epoch !== epoch ? <p role="status" className="text-[var(--color-muted)]">{t("ipaLayer.loading")}</p>
+      : <p role="alert" className="text-[var(--color-warn)]">{t(read.error ?? "ipaLayer.readFailed")}</p> : null}
+    {suggestView}
+  </>;
   const supported = snapshot.capability.status === "experimental_trial";
   const hasMarks = snapshot.annotations.length > 0;
   const draftMarks = preview ? projectIpaMarks(source, { source, annotations: [{
     ...preview, id:"preview", trial_eligible:false, state:"current",
   }]}) : [];
   return <>
-    <p id={msg} role="status" className="text-[var(--color-muted)]">{t(supported ? "ipaLayer.experimental" : "ipaLayer.unsupported")}</p>
-    <div className="flex flex-wrap gap-1">
-      <button type="button" {...PERSON_ONLY} className={button} aria-describedby={msg} title={t("ipaLayer.insertHint")}
-        disabled={!supported || busy} onClick={e => { if (byPerson(e)) manual(); }}>{t("ipaLayer.insert")}</button>
-      {hasMarks && <button type="button" className={button} aria-pressed={!hide} title={t("ipaLayer.showHint")}
-        onClick={() => setHide(v => !v)}>{t(hide ? "ipaLayer.show" : "ipaLayer.hide")}</button>}
-    </div>
+    <>
+      <p id={msg} role="status" className="text-[var(--color-muted)]">{t(supported ? "ipaLayer.experimental" : "ipaLayer.unsupported")}</p>
+      <div className="flex flex-wrap gap-1">
+        <button type="button" {...PERSON_ONLY} className={button} aria-describedby={msg} title={t("ipaLayer.insertHint")}
+          disabled={!supported || busy} onClick={e => { if (byPerson(e)) manual(); }}>{t("ipaLayer.insert")}</button>
+        {suggestionsReady && <button type="button" {...PERSON_ONLY} className={button} aria-expanded={!!suggest}
+          title={t("ipaSuggest.hintButton")} disabled={busy} onClick={e => {
+            if (!byPerson(e) || !ipaProviderAvailable(snapshot.proposal)) return;
+            if (suggest) { setSuggest(undefined); return; }
+            const el=input.current;
+            const picked=el ? ipaSelectedRange(source,el.value,el.selectionStart,el.selectionEnd) : null;
+            setSuggest({picked,whole:!picked,limits:snapshot.proposal,saved:snapshot});
+          }}>{t("ipaSuggest.title")}</button>}
+        {hasMarks && <button type="button" className={button} aria-pressed={!hide} title={t("ipaLayer.showHint")}
+          onClick={() => setHide(v => !v)}>{t(hide ? "ipaLayer.show" : "ipaLayer.hide")}</button>}
+      </div>
+    </>
+    {suggestView}
     {error && <p role="alert" className="text-[var(--color-warn)]">{t(error)}</p>}
     {hasMarks && <div {...MCP_PRIVATE} className="space-y-1">
       {!hide && <IpaReadingText text={source} marks={projectIpaMarks(source, snapshot)} className="text-[14px] leading-relaxed" />}

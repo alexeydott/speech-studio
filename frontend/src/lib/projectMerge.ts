@@ -477,7 +477,7 @@ function mergeDictionary(base: DictEntry[], local: DictEntry[], server: DictEntr
 export function rebaseProject(base: SpeechProject, local: SpeechProject, server: SpeechProject): SpeechProject {
   const out: SpeechProject = { ...server };
   for (const key of Object.keys(local) as (keyof SpeechProject)[]) {
-    if (key === "chapters" || key === "settings" || key === "status" || key === "dictionary" || key === "tracks" || key === "ipa_annotations") continue;
+    if (key === "chapters" || key === "settings" || key === "status" || key === "dictionary" || key === "tracks" || key === "ipa_annotations" || key === "ipa_proposal") continue;
     if ((KEYED_BY_SPEAKER as readonly string[]).includes(key)) continue;
     if (!same(local[key], base[key])) (out as Record<string, unknown>)[key] = local[key];
   }

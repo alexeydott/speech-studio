@@ -11,19 +11,24 @@ export type IpaProjection = { source: string; annotations: IpaAnnotation[] };
 export type IpaMark = { from: number; to: number; ipa: string };
 
 /** Match the textarea's actual edition (including HTML newline normalization), never infer an occurrence. */
-export function ipaSelectedWord(text: string, value: string, left: number, right: number): IpaAnchor | null {
+export function ipaSelectedRange(text: string, value: string, left: number, right: number): IpaAnchor | null {
   try {
     const {from: start, to: end, expected: source} = readingSelection(text, value, left, right);
-    // Allow literal existing + / combining acute as part of the selected word. Never translate them into IPA.
-    if (!/^(?:\+?[аеёиоуыэюя]\u0301?|[бвгджзйклмнпрстфхцчшщъь])+$/iu.test(source.normalize("NFC"))) return null;
-    const chars = [...text];
-    // Preview on the server will check its own whole-word boundary and notation rules again.
-    const joins = (at: number) => {
-      const ch = chars[at] ?? "";
-      return /[\p{L}\p{M}\p{N}+\u2010\u2011-]/u.test(ch) || ch === "\u200c" || ch === "\u200d";
-    };
-    return joins(start - 1) || joins(end) ? null : { start, end, source };
+    return {start,end,source};
   } catch { return null; }
+}
+
+export function ipaSelectedWord(text: string, value: string, left: number, right: number): IpaAnchor | null {
+  const anchor = ipaSelectedRange(text, value, left, right);
+  // Allow literal existing + / combining acute as part of the selected word. Never translate them into IPA.
+  if (!anchor || !/^(?:\+?[аеёиоуыэюя]\u0301?|[бвгджзйклмнпрстфхцчшщъь])+$/iu.test(anchor.source.normalize("NFC"))) return null;
+  const chars = [...text];
+  // Preview on the server will check its own whole-word boundary and notation rules again.
+  const joins = (at: number) => {
+    const ch = chars[at] ?? "";
+    return /[\p{L}\p{M}\p{N}+\u2010\u2011-]/u.test(ch) || ch === "\u200c" || ch === "\u200d";
+  };
+  return joins(anchor.start - 1) || joins(anchor.end) ? null : anchor;
 }
 
 /** A DOM Range's text contains the prose only: IPA stays outside text nodes even in reflowed ruby. */
@@ -52,14 +57,42 @@ export function projectIpaMarks(text: string, projection?: IpaProjection): IpaMa
 }
 
 export type IpaCapability = { status: "experimental_trial" | "unsupported"; profile?: string | null };
-export type IpaSnapshot = IpaProjection & { revision: number; capability: IpaCapability };
+export type IpaProposalCapability = { available: boolean; language: "ru"; notation: "ipa";
+  max_selection_bytes: number; max_words: number; max_saved_per_block: number };
+export type IpaSnapshot = IpaProjection & { revision: number; capability: IpaCapability; proposal?: IpaProposalCapability };
 export type IpaDraft = IpaAnchor & { ipa: string };
 export type IpaPreview = IpaDraft & { revision: number; language: "ru"; notation: "ipa"; vowel: number; status: "experimental_trial" | "linguistic_only"; wire?: string };
-export type IpaChange = ({ op: "set"; id?: string } & IpaDraft) | { op: "remove"; id: string } | { op: "undo" | "redo"; token: string };
-export type IpaChangeResult = Omit<IpaSnapshot, "capability"> & { undo_token?: string; redo_token?: string };
+export type IpaChange = ({ op: "set"; id?: string } & IpaDraft) | { op: "set_batch"; marks: IpaDraft[] } | { op: "remove"; id: string } | { op: "undo" | "redo"; token: string };
+export type IpaChangeResult = Omit<IpaSnapshot, "capability" | "proposal"> & { undo_token?: string; redo_token?: string };
 export type StressPreview = { token: string; current_preparation: string; wire: string; original_audio_origin: "saved_take";
   mode: "stress" | "drama_ipa"; seed: number; voice: string; revision: number; take: number };
 export type IpaTrial = StressPreview & { mode: "drama_ipa"; selection: Pick<IpaAnnotation, "start" | "end" | "ipa"> & {vowel:number} };
+
+export type IpaStressChoice = IpaAnchor & { vowel: number };
+export type IpaPieceState = "candidate" | "lexical_option" | "context_option" | "conflict" | "needs_stress" | "unsupported" | "preserved" | "gap";
+export type IpaSuggestionPiece = IpaAnchor & { status: IpaPieceState; ipa?: string; vowel?: number; origin?: string; choices?: number[];
+  options?: {ipa:string; vowel:number; origin:string}[]; reason?: string };
+export type IpaSuggestions = {revision:number; start:number; end:number; status:"linguistic_only"; language:"ru"; notation:"ipa";
+  provider:string; pieces:IpaSuggestionPiece[] };
+export type IpaAgentOffer = {public_id:string; display_code:string; state?:"pending"|"approved"};
+
+export const ipaProviderAvailable = (cap?: IpaProposalCapability): cap is IpaProposalCapability => cap?.available === true && cap.language === "ru" &&
+  cap.notation === "ipa" && [cap.max_selection_bytes, cap.max_words, cap.max_saved_per_block].every(value => Number.isSafeInteger(value) && value > 0);
+
+export function ipaFullBlock(source:string): IpaAnchor { return {start:0,end:[...source].length,source}; }
+
+export function validateIpaSuggestions(result:IpaSuggestions, source:string, selection:IpaAnchor, revision:number): boolean {
+  if (result?.revision !== revision || result.language !== "ru" || result.notation !== "ipa" || result.status !== "linguistic_only" ||
+      result.start !== selection.start || result.end !== selection.end || !Array.isArray(result.pieces)) return false;
+  const scalars = [...source];
+  let at = selection.start;
+  for (const piece of result.pieces) {
+    if (!Number.isSafeInteger(piece.start) || !Number.isSafeInteger(piece.end) || piece.start < at || piece.end <= piece.start || piece.end > selection.end ||
+        scalars.slice(piece.start,piece.end).join("") !== piece.source) return false;
+    at = piece.end;
+  }
+  return true;
+}
 
 const blockPath = (pid: string, bid: string) => `/projects/${encodeURIComponent(pid)}/blocks/${encodeURIComponent(bid)}/ipa-annotations`;
 export const ipaApi = {
@@ -70,4 +103,12 @@ export const ipaApi = {
     postCoded<IpaChangeResult>(`${blockPath(pid, bid)}/change`, { revision, change }),
   trial: (pid: string, bid: string, revision: number, id: string, take: number, signal: AbortSignal) =>
     postCoded<IpaTrial>(`${blockPath(pid, bid)}/trial`, { revision, id, take }, signal),
+  suggest: (pid:string, bid:string, revision:number, selection:IpaAnchor, signal:AbortSignal, choices?:IpaStressChoice[]) =>
+    postCoded<IpaSuggestions>(`${blockPath(pid, bid)}/suggest`, {revision,selection,...(choices?.length ? {choices} : {})},signal),
+  pending: (pid:string,bid:string,revision:number,selection:IpaAnchor,signal:AbortSignal) =>
+    postCoded<{requests:IpaAgentOffer[]}>(`${blockPath(pid,bid)}/agent/pending`,{revision,selection},signal),
+  allow: (pid:string,bid:string,revision:number,selection:IpaAnchor,public_id:string) =>
+    postCoded<{approved:boolean}>(`${blockPath(pid,bid)}/agent/allow`,{revision,selection,public_id}),
+  revoke: (pid:string,bid:string,revision:number,selection:IpaAnchor,public_id:string) =>
+    postCoded<{revoked:boolean}>(`${blockPath(pid,bid)}/agent/revoke`,{revision,selection,public_id},undefined,true),
 };

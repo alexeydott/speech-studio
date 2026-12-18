@@ -5,6 +5,7 @@ import { DONATE } from "../../lib/links";
 import { named } from "../../lib/a11y";
 import { useEscapeLayer } from "../../lib/escape";
 import EngineTable from "./EngineTable";
+import { BASE } from "../../lib/api";
 
 function HelpSection({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -82,6 +83,8 @@ export default function HelpModal({ onClose }: { onClose: () => void }) {
             <p>{t("ipaLayer.helpManual")}</p>
             <p>{t("ipaLayer.helpReading")}</p>
             <p>{t("ipaLayer.helpEngine")}</p>
+            <p>{t("ipaSuggest.help")}</p>
+            <a className="text-[var(--color-accent)] underline" href={`${BASE}/about/ipa-notices`} target="_blank" rel="noreferrer">{t("ipaSuggest.notices")}</a>
           </div>
         </HelpSection>
 
