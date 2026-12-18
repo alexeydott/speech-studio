@@ -40,6 +40,30 @@ pub(super) fn cjk_timed_reference(words: &[Word]) -> bool {
     words.iter().any(|w| cjk_sentence_end(&w.word))
 }
 
+fn valid_span(word: &Word, total: f64) -> bool {
+    word.start >= 0.0 && word.end > word.start && word.end <= total
+}
+
+/// Return only whole timed units, refusing an invalid interval or a cut through
+/// a unit. Used for revision-bound CJK candidates (manual trimming keeps its own policy).
+pub(super) fn whole_words_in(words: &[Word], total: f64, start: f64, end: f64) -> Option<Vec<&Word>> {
+    let mut inside = Vec::new();
+    for word in words.iter().filter(|w| !w.word.trim().is_empty()) {
+        if !valid_span(word, total) {
+            return None;
+        }
+        if word.end <= start || word.start >= end {
+            continue;
+        }
+        if word.start < start || word.end > end {
+            return None;
+        }
+        inside.push(word);
+    }
+    inside.sort_by(|a, b| a.start.total_cmp(&b.start));
+    (!inside.is_empty()).then_some(inside)
+}
+
 fn frame_rms(samples: &[f32], sr: u32, start: f64, end: f64) -> Vec<f64> {
     let frame = ((sr as f64) * FRAME_SECS).max(1.0) as usize;
     let a = ((start.max(0.0) * sr as f64) as usize).min(samples.len());
@@ -86,14 +110,16 @@ fn find_candidates(words: &[Word], samples: &[f32], sr: u32, min_len: f64, max_l
         return Vec::new();
     }
     let total = samples.len() as f64 / sr as f64;
-    let mut words: Vec<_> = words.iter().filter(|word| {
-        word.start >= 0.0 && word.end > word.start && word.end <= total && !word.word.trim().is_empty()
-    }).collect();
+    let cjk = cjk_timed_reference(words);
+    if cjk && words.iter().any(|w| !w.word.trim().is_empty() && !valid_span(w, total)) {
+        // Dropping a malformed nonempty interval could create a cut through it.
+        return Vec::new();
+    }
+    let mut words: Vec<_> = words.iter().filter(|word| valid_span(word, total) && !word.word.trim().is_empty()).collect();
     words.sort_by(|a, b| a.start.total_cmp(&b.start));
     let n = words.len();
     let gap_before = |i: usize| if i == 0 { words[0].start } else { (words[i].start - words[i - 1].end).max(0.0) };
     let gap_after = |j: usize| if j + 1 == n { (total - words[j].end).max(0.0) } else { (words[j + 1].start - words[j].end).max(0.0) };
-    let cjk = words.iter().any(|w| cjk_sentence_end(&w.word));
     // For newly handled CJK timing, a preceding long/overlapping unit can own
     // either edge even when the immediately adjacent timestamps don't overlap.
     let safe_ends = if cjk {
@@ -247,6 +273,31 @@ mod tests {
             assert!(candidates(&words, &samples, sr, 4.8, 12.0, 5).is_empty());
             assert!(bounded_candidates(&words, &samples, sr, 4.8, 12.0, 5).is_empty());
         }
+    }
+
+    #[test]
+    fn invalid_nonempty_cjk_timing_does_not_create_an_artificial_seam() {
+        let sr = 1_000;
+        let samples = vec![0.1; 14_000];
+        for invalid in [w("夹层", 5.9, 14.01), w("夹层", f64::NAN, 9.0), w("夹层", 9.0, 5.9)] {
+            let words = [w("一句。", 0.2, 6.0), invalid, w("后句", 6.08, 13.5)];
+            assert!(candidates(&words, &samples, sr, 4.8, 12.0, 5).is_empty());
+            assert!(bounded_candidates(&words, &samples, sr, 4.8, 12.0, 5).is_empty());
+            assert!(whole_words_in(&words, 14.0, 0.1, 6.01).is_none());
+        }
+        let words = [w("First.", 0.2, 6.0), w("Old invalid", 5.9, 14.01), w("Last", 6.08, 13.5)];
+        assert_eq!(candidates(&words, &samples, sr, 4.8, 12.0, 5).len(), 2);
+    }
+
+    #[test]
+    fn cjk_exact_window_refuses_partial_units_and_ignores_outside_words() {
+        let words = [w("一句。", 0.2, 6.0), w("短", 6.01, 6.04), w("后句。", 6.06, 13.6)];
+        let strict = whole_words_in(&words, 14.0, 0.1, 6.005).unwrap();
+        assert_eq!(strict, [&words[0]]);
+        assert!(whole_words_in(&words, 14.0, 0.1, 6.03).is_none());
+        assert!(whole_words_in(&words, 14.0, 0.21, 6.005).is_none());
+        assert!(whole_words_in(&words, 14.0, 6.04, 6.06).is_none());
+        assert_eq!(words_within(&words, 0.1, 6.005).len(), 2, "legacy fuzzy behavior is separate");
     }
 
     #[test]
