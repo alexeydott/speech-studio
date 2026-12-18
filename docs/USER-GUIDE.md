@@ -245,8 +245,9 @@ Recognition can help spot changed words, not confirm stress. Read the [audition 
 and [agent guide](mcp-skill.md) for the installed workflow.
 
 **Save a Russian pronunciation without editing the text (development builds).** In a saved
-Russian block, select one whole occurrence, then open **Pronunciation notes (IPA) → Insert IPA**.
-Preview the note and save it. You can display it above that word without including it when you
+Russian block with a verified compatible local Drama 3 profile, select one whole occurrence,
+then open **Pronunciation notes (IPA) → Insert IPA**. Preview the note and save it; a first take
+is not required. You can display it above that word without including it when you
 copy the script. If the saved line changes, select the word again to reattach the note. **Suggest
 transcription** offers partial offline drafts for a selection or block explicitly set to Russian.
 Unknown words may be left unmarked. Review and save only the notes you want; the text, dictionary,

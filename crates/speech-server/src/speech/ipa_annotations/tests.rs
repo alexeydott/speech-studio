@@ -141,6 +141,71 @@ fn set(text: &str, word: &str, ipa: &str) -> Value {
 }
 
 #[tokio::test]
+async fn an_unverified_engine_does_not_advertise_manual_annotation() {
+    let text = "Я увидел новый замок.";
+    let f = Fixture::new(text, crate::engines::models::DRAMA_TTS);
+    let (status, info) = f.ipa("GET", "", json!(null)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(info["capability"]["manual_annotation"], false);
+    assert_eq!(info["capability"]["status"], "unsupported");
+    assert!(info["capability"]["profile"].is_null());
+    assert_eq!(info["proposal"]["available"], true);
+}
+
+#[cfg(windows)]
+#[tokio::test]
+#[ignore = "requires a separately verified local experimental Drama IPC DLL; never loads the DLL"]
+async fn actual_verified_drama_profile_allows_authoring_before_a_saved_take() {
+    let text = "Я увидел новый замок.";
+    let f = Fixture::new(text, crate::engines::models::DRAMA_TTS);
+    let (mut project, _) = f.load();
+    let block = &mut project.chapters[0].blocks[0];
+    block.active = None;
+    block.approved_take = None;
+    block.takes.clear();
+    block.review = "draft".into();
+    storage::save(&f.p.workspace, &f.pid, &project).unwrap();
+    let installed = crate::engines::models::drama_dll(&f.p.models_root);
+    std::fs::create_dir_all(installed.parent().unwrap()).unwrap();
+    let verified = std::env::var_os("SPEECH_TEST_VERIFIED_DRAMA_DLL")
+        .expect("provide the exact locally verified experimental DLL");
+    std::fs::copy(verified, installed).unwrap();
+    let revision = f.load().1;
+    let (status, info) = f.ipa("GET", "", json!(null)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(info["capability"]["manual_annotation"], true);
+    assert_eq!(info["capability"]["status"], "unsupported");
+    assert_eq!(info["capability"]["profile"], PROFILE);
+
+    let mut draft = set(text, "замок", "zɐˈmok");
+    draft.as_object_mut().unwrap().remove("op");
+    draft["revision"] = json!(revision);
+    let (status, preview) = f.ipa("POST", "/preview", draft).await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["status"], "linguistic_only");
+    assert!(preview.get("wire").is_none() && preview.get("token").is_none());
+    let (status, note) = f.change(revision, set(text, "замок", "zɐˈmok")).await;
+    assert_eq!(status, StatusCode::OK, "{note}");
+    let id = &note["annotations"][0]["id"];
+    let revision = note["revision"].as_u64().unwrap();
+    let (mut saved, saved_revision) = f.load();
+    assert_eq!(revision, saved_revision);
+    let block = only_block(&saved, &f.bid).unwrap();
+    assert_eq!(block.text, text);
+    assert!(block.active.is_none() && block.approved_take.is_none() && block.takes.is_empty());
+    let (status, unavailable) = f.ipa("POST", "/trial", json!({"revision": revision,"take":1,"id":id})).await;
+    assert!(!status.is_success());
+    assert!(unavailable.get("wire").is_none() && unavailable.get("token").is_none());
+    saved.settings.engine = "supertonic".into();
+    storage::save(&f.p.workspace, &f.pid, &saved).unwrap();
+    let (status, info) = f.ipa("GET", "", json!(null)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(info["capability"]["manual_annotation"], false);
+    assert_eq!(&info["annotations"][0]["id"], id);
+    assert_eq!(info["source"], text);
+}
+
+#[tokio::test]
 async fn saved_layer_survives_editor_copy_without_changing_script_take_or_ordinary_prose() {
     let source = "Свежая мука, [pause 400 ms] а потом настоящую муку.";
     let f = Fixture::new(source, "supertonic");

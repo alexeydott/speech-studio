@@ -346,9 +346,10 @@ fn current_project(
 }
 
 fn capability(p: &SpeechPaths, project: &SpeechProject, block: &Block) -> Value {
-    let enabled = ipa_annotation_capability(p, project, block);
-    json!({"status":if enabled {"experimental_trial"} else {"unsupported"},
-        "profile":enabled.then_some(PROFILE),"language":Language::Ru,"notation":Notation::Ipa})
+    let capability = ipa_annotation_capability(p, project, block);
+    json!({"status":if capability.trial {"experimental_trial"} else {"unsupported"},
+        "manual_annotation":capability.manual_annotation,
+        "profile":capability.manual_annotation.then_some(PROFILE),"language":Language::Ru,"notation":Notation::Ipa})
 }
 
 fn snapshot(project: &SpeechProject, block: &Block, revision: u64) -> Value {

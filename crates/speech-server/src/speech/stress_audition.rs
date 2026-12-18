@@ -627,24 +627,41 @@ pub(super) fn ipa_annotation_trial_shape(literal: &str, ipa: &str) -> bool {
     words::ipa_note_has_admitted_trial(literal,ipa)
 }
 
-pub(super) fn ipa_annotation_capability(p: &SpeechPaths, project: &SpeechProject, block: &Block) -> bool {
+#[derive(Default)]
+pub(super) struct IpaAnnotationCapability {
+    pub(super) manual_annotation: bool,
+    pub(super) trial: bool,
+}
+
+pub(super) fn ipa_annotation_capability(
+    p: &SpeechPaths,
+    project: &SpeechProject,
+    block: &Block,
+) -> IpaAnnotationCapability {
     if project.engine_of(block) != engines::models::DRAMA_TTS || project.lang_of(block) != "ru" {
-        return false;
+        return IpaAnnotationCapability::default();
     }
+    // A note belongs to the script, not a historical take. Verify the actual
+    // local profile once here (an explicit pane read, never a writer or list).
+    let Ok(dll) = runtime::Dll::verify(&p.models_root, Mode::Ipa) else {
+        return IpaAnnotationCapability::default();
+    };
+    let mut capability = IpaAnnotationCapability { manual_annotation: true, trial: false };
     let Some(take) = block.active.and_then(|n| block.takes.iter().find(|take| take.n == n)) else {
-        return false;
+        return capability;
     };
     if block.text != take.text || !take.flawed.is_empty() {
-        return false;
+        return capability;
     }
-    let Ok(id) = identity(p, project, block, take) else { return false; };
-    if id.method != Method::DramaIpa || !runtime::Dll::verify(&p.models_root, Mode::Ipa).is_ok_and(|dll| dll.tag == id.model) {
-        return false;
+    let Ok(id) = identity(p, project, block, take) else { return capability; };
+    if id.method != Method::DramaIpa || dll.tag != id.model {
+        return capability;
     }
-    baseline_of(p, project, block, &id).is_ok_and(|(_, baseline)| {
+    capability.trial = baseline_of(p, project, block, &id).is_ok_and(|(_, baseline)| {
         words::compatible(&block.text, &baseline)
             && words::words(&block.text).is_some_and(|list| list.iter().any(words::Word::eligible))
-    })
+    });
+    capability
 }
 
 pub(super) fn ipa_annotation_preview(
