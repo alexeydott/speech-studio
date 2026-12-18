@@ -797,6 +797,7 @@ fn synth_block_input(p: &SpeechPaths, pid: &str, project: &SpeechProject, b: &Bl
             (text, stx::visible(&stx::for_engine(text, lang, own).0))
         }
     };
+    if trial.is_some() { super::drama_ipa::verify_prepared(&b.text, text, &spoken)?; }
     let max_chars = manifest.as_ref().map_or(usize::MAX, |m| m.max_chars.max(1));
     let speeds = manifest.as_ref().is_some_and(|m| m.params.iter().any(|s| s.key == "speed"));
     if let Some(ahead) = tempo_ahead(project, b).filter(|_| speeds) {
@@ -862,7 +863,7 @@ fn synth_block_input(p: &SpeechPaths, pid: &str, project: &SpeechProject, b: &Bl
                             (Some(fixture), Some(mode)) => {
                                 // Never undo the author's dictionary or silently render a
                                 // partial/modified phrase instead of the previewed case.
-                                if cut.len() != 1 || phrase != &b.text || spoken != b.text {
+                                if cut.len() != 1 || phrase != &b.text {
                                     return Err(t!("drama-ipa-scope"));
                                 }
                                 if let Some(on) = mode.option() {

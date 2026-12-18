@@ -22,7 +22,12 @@ impl Mode {
     pub(crate) fn parse(input: Option<&Value>) -> Result<Self, String> {
         match input {
             None => Ok(Self::Plain),
-            Some(v) => serde_json::from_value(v.clone()).map_err(|_| t!("drama-ipa-mode")),
+            Some(v) => match v.as_str() {
+                Some("plain") => Ok(Self::Plain),
+                Some("ipa") => Ok(Self::Ipa),
+                Some("compat") => Ok(Self::Compat),
+                _ => Err(t!("drama-ipa-mode")),
+            },
         }
     }
 
@@ -115,6 +120,11 @@ pub(super) fn authored(mode: Option<Mode>, source: &str, engine: &str, lang: &st
     Ok(Some(fixture))
 }
 
+/// A dictionary may insert a timing tag which vanishes from the visible projection.
+pub(super) fn verify_prepared(source: &str, synthesis: &str, lexical: &str) -> Result<(), String> {
+    if source == synthesis && source == lexical { Ok(()) } else { Err(t!("drama-ipa-scope")) }
+}
+
 pub(super) fn validate(p: &super::project::SpeechProject) -> Result<(), String> {
     if p.settings.drama_ipa_trial.is_some() {
         if p.settings.engine != "drama3" || p.settings.lang != "ru" { return Err(t!("drama-ipa-scope")); }
@@ -144,6 +154,15 @@ mod tests {
             assert!(!a["source"].as_str().unwrap().contains(START));
         }
     }
+    #[test]
+    fn trial_cannot_smuggle_a_pause_or_rate_through_an_unchanged_transcript() {
+        let source = CASES[2].text(Mode::Plain, false);
+        assert!(verify_prepared(&source, &source, &source).is_ok());
+        assert!(verify_prepared(&source, &format!("[pause 300ms] {source}"), &source).is_err());
+        assert!(verify_prepared(&source, &format!("[rate:1.2] {source}"), &source).is_err());
+        assert!(verify_prepared(&source, &source, "Иное чтение.").is_err());
+    }
+
     #[test]
     fn distinct_trials_do_not_adopt_another_modes_take() {
         let mut p = super::super::corpus::optional_project(CORPUS, "Test", "Narrator").unwrap();
