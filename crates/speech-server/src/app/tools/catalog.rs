@@ -56,6 +56,12 @@ pub(super) fn tools() -> &'static [Tool] {
                 call: |_| get("/setup/status".into()),
             },
             Tool {
+                name: "ipa_dictionary_status",
+                description: "List local optional Russian IPA dictionary data, its pinned fork sources and installation status. Read-only; only the desktop author can start or stop a download. The dictionary does not enable suggestions or change synthesis.",
+                schema: || object(json!({}), &[]),
+                call: |_| get("/setup/ipa-dictionaries".into()),
+            },
+            Tool {
                 name: "models_download",
                 description: "Download components by id (from models_status): models, their quantisations, engines and runtimes. It runs in the background beside the jobs, not as a job: studio_wait until download waits for it, models_status shows it. Resumes what is partly there; every file is checked against its pinned SHA-256.",
                 schema: || object(json!({ "ids": ids("component ids from models_status") }), &["ids"]),
@@ -695,6 +701,7 @@ pub(crate) fn annotations(name: &str) -> Value {
         "block_stress_words",
         "block_stress_agent_status",
         "block_ipa_suggest_status",
+        "ipa_dictionary_status",
         "text_prepare",
         "book_chapter",
         "project_take_file",

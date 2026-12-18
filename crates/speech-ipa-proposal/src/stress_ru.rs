@@ -2,6 +2,7 @@
 //! call the phonemizer or its implicit pack/download logic for these hints.
 
 pub const SOURCE: &str = "uccharan_stress_ru";
+pub const MODELS_REL: &str = "uccharan/stress-ru.ucd";
 pub const VERSION: &str = "1.2.2";
 pub const SHA256: &str = "20eb24d983ce75ffe6bef09a872d777ae74a4f3ec5987ae241e750e512530daa";
 pub const LICENSE: &str = "CC-BY-SA-4.0";

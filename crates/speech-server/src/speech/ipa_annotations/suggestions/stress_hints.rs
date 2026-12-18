@@ -1,7 +1,7 @@
 //! Optional, read-only orthographic evidence for one saved Russian selection.
 //! Neither dictionary is a Russian IPA renderer or a context model.
 
-mod local_file;
+pub(in crate::speech::ipa_annotations) mod local_file;
 
 use super::*;
 use flate2::read::GzDecoder;
@@ -26,7 +26,7 @@ const MAX_EXPANDED: u64 = 4 * 1024 * 1024;
 const WINDOW: Duration = Duration::from_secs(3);
 const CHECK_CANCEL: Duration = Duration::from_millis(25);
 const RUACCENT_VERSION: &str = "b78ae5ea1e62beaf138bed1865cd8c3b0b5ca855";
-const RUACCENT_HOMO: Pin = Pin {
+pub(in crate::speech::ipa_annotations) const RUACCENT_HOMO: Pin = Pin {
     id: "ruaccent_homographs",
     relative: "ruaccent/dictionary/omographs.json.gz",
     version: RUACCENT_VERSION,
@@ -34,7 +34,7 @@ const RUACCENT_HOMO: Pin = Pin {
     bytes: 219_047,
     license: "MIT",
 };
-const RUACCENT_YO: Pin = Pin {
+pub(in crate::speech::ipa_annotations) const RUACCENT_YO: Pin = Pin {
     id: "ruaccent_yo_homographs",
     relative: "ruaccent/dictionary/yo_homographs.json.gz",
     version: RUACCENT_VERSION,
@@ -44,20 +44,20 @@ const RUACCENT_YO: Pin = Pin {
 };
 const STRESS_RU: Pin = Pin {
     id: stress_ru::SOURCE,
-    relative: "uccharan/stress-ru.ucd",
+    relative: stress_ru::MODELS_REL,
     version: stress_ru::VERSION,
     sha256: stress_ru::SHA256,
     bytes: stress_ru::BYTES as u64,
     license: stress_ru::LICENSE,
 };
 
-struct Pin {
+pub(in crate::speech::ipa_annotations) struct Pin {
     id: &'static str,
-    relative: &'static str,
+    pub(in crate::speech::ipa_annotations) relative: &'static str,
     version: &'static str,
-    sha256: &'static str,
-    bytes: u64,
-    license: &'static str,
+    pub(in crate::speech::ipa_annotations) sha256: &'static str,
+    pub(in crate::speech::ipa_annotations) bytes: u64,
+    pub(in crate::speech::ipa_annotations) license: &'static str,
 }
 
 impl Pin {
@@ -234,6 +234,20 @@ fn read_optional<T: Send + 'static>(
             Err(RecvTimeoutError::Timeout) => {}
             _ => return ReadResult::Unavailable,
         }
+    }
+}
+
+/// Optional settings audits share the reader budget rather than introducing
+/// a second unbounded native lookup if the local disk itself is stalled.
+pub(in crate::speech::ipa_annotations) fn bounded_disk<T: Send + 'static>(
+    read: impl FnOnce(&dyn Fn() -> bool) -> T + Send + 'static,
+) -> Option<T> {
+    if !cfg!(windows) {
+        return None;
+    }
+    match read_optional(&LOAD, WINDOW, &|| true, move |lease| read(&|| lease.live())) {
+        ReadResult::Available(value) => Some(value),
+        _ => None,
     }
 }
 

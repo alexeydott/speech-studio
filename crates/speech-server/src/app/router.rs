@@ -38,6 +38,7 @@ pub fn build_router(state: AppState) -> Router {
     let api = Router::new()
         .merge(crate::speech::acting_api::routes(state.acting_at_startup))
         .merge(super::acting_settings::routes())
+        .merge(crate::speech::ipa_annotations::dictionary_download::routes())
         .route("/health", get(service::health))
         .route("/audio-tools/fish/batch", post(audio_tools::fish))
         .route("/audio-tools/jev", post(audio_tools::jev).layer(axum::extract::DefaultBodyLimit::max(audio_tools::MAX_UPLOAD)))

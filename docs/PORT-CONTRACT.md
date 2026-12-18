@@ -415,6 +415,41 @@ engine; the POST answers when that job is done, and a failed keep answers `bad_r
 | POST | /setup/open-models | router.rs |
 | POST | /setup/remove | router.rs |
 | GET | /setup/status | router.rs |
+| GET | /setup/ipa-dictionaries | ipa_annotations/dictionary_download.rs |
+| POST | /setup/ipa-dictionaries/download | ipa_annotations/dictionary_download.rs |
+| POST | /setup/ipa-dictionaries/cancel | ipa_annotations/dictionary_download.rs |
+
+On Windows **Settings → Models → Text preparation · stress** exposes the optional
+data-only dictionary catalog. `GET /setup/ipa-dictionaries` (MCP
+`ipa_dictionary_status`) returns `{canDownload,components,active}`: each component
+has `id,name,size,sha256,source,sourceUrl,license,licenseUrl,status`
+(`missing|installed|blocked|unavailable`); `active` is the existing download
+job shape or null. This GET never contacts the source, does not disclose the
+models path, and returns `canDownload:false` to MCP.
+
+Only the trusted desktop window may `POST /setup/ipa-dictionaries/download`
+with `{id}`, or `POST /setup/ipa-dictionaries/cancel` with `{id:download.id}`.
+Both require the private per-launch desktop credential and exact origin.
+Download replies with `{download}`, cancel with `{paused}`. The accepted IDs are:
+
+- `ipa-stress-ru`: uccharan stress dictionary data (CC-BY-SA-4.0), no separate
+  CLI, DLL or model.
+- `ipa-ruaccent-homographs`: RUAccent homograph dictionary (MIT).
+- `ipa-ruaccent-yo-homographs`: RUAccent е/ё variants dictionary (MIT).
+
+All three are individually optional and use only immutable URLs in the
+`alexeydott/uccharan` fork. The files retain their normal paths under
+`models/uccharan` and `models/ruaccent/dictionary` respectively. The RUAccent
+rows do not install a full RUAccent model or alter the generic RUAccent
+installer's behavior. The job is independent of `/setup/download`; it never
+resumes a partial file or starts from launch, catalog refresh, a render, a
+project or an MCP tool. Downloading data never enables suggestions or changes
+existing text. No mirrors, model proxies or redirected URLs are used. After
+checking the exact length and SHA-256, the unpublished file is atomically moved
+within the pinned local models directory without replacing any existing file.
+An already verified copy needs no transfer; an incompatible existing file or
+unsafe destination is refused. After publication is claimed, cancellation is
+no longer possible.
 
 `GET /setup/status` includes `downloadDependencies` for Supertonic 3 and Qwen3-TTS. The map lists the components for the configured voicing device and, for the Russian stress adapter, the active Qwen talker quantization. `POST /setup/download` includes missing dependencies in the background job. If the request also names a Qwen talker quantization, that explicit choice takes precedence. Model status, completed files, resumable downloads and selection use `SPEECH_STUDIO_MODELS_ROOT` when set. ONNX Runtime, CUDA/cuDNN, and bundled VC++ libraries remain in the application installation. The setup form installs and checks these runtime components at the same paths the loader uses.
 

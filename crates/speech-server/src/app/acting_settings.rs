@@ -127,7 +127,7 @@ impl DesktopActingSettings {
         )
     }
 
-    fn permits(&self, headers: &HeaderMap) -> bool {
+    pub(crate) fn permits(&self, headers: &HeaderMap) -> bool {
         let equal_one = |name, expected: &[u8]| {
             let all = headers.get_all(name);
             let mut values = all.iter();
