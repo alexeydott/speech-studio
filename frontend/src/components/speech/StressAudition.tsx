@@ -6,13 +6,13 @@ import { DICTIONARY_CHANGED, MCP_PRIVATE, PROJECT_CHANGED, SETTINGS_CHANGED, VOI
 import type { ProjectSnapshotActivity } from "../../lib/useSpeechProject";
 import { errorText } from "../../lib/voices";
 import { byPerson, PERSON_ONLY } from "../../lib/person";
+import type { IpaTrial, StressPreview as Preview } from "../../lib/ipaAnnotations";
 import StressAuditionReview from "./StressAuditionReview";
 
 type Method = "stress" | "drama_ipa";
 type Snapshot = { revision: number; take: number };
 type Word = { start: number; end: number; text: string; vowels: string[] };
 type Options = Snapshot & { source: string; mode: Method; words: Word[] };
-type Preview = Snapshot & { token: string; current_preparation: string; wire: string; original_audio_origin: "saved_take"; mode: Method; seed: number; voice: string };
 type Pair = { original: string; candidate: string };
 type AgentGrant = {token: string; public_id: string};
 
@@ -53,9 +53,9 @@ function HighlightedLine({text, word}: {text: string; word: Word}) {
   </p>;
 }
 
-export default function StressAudition({ pid, bid, text, scope, engine }: Props & {engine?: string}) {
+export default function StressAudition({ pid, bid, text, scope, engine, initialTrial }: Props & {engine?: string; initialTrial?: IpaTrial}) {
   const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(!!initialTrial);
   const [epoch, setEpoch] = useState(0);
   const [latest, setLatest] = useState<number>();
   const [selected, setSelected] = useState(false);
@@ -94,6 +94,8 @@ export default function StressAudition({ pid, bid, text, scope, engine }: Props 
   }, [drama, current, key, pid, bid, text, revision, take]);
   const checked = current && verification?.key === key ? verification : undefined;
   const prepared = checked?.options;
+  // Only reuse the saved annotation's token for the still-current block and take. Never render automatically.
+  const passedTrial = epoch === 0 && initialTrial?.revision === revision && initialTrial?.take === take ? initialTrial : undefined;
   if (drama && !selected && (!prepared || !prepared.words.length)) {
     const message = !current ? t("stressAudition.needsTake") : !checked ? t("stressAudition.dramaChecking")
       : prepared ? t("stressAudition.noWords") : t("stressAudition.dramaUnavailable");
@@ -106,18 +108,23 @@ export default function StressAudition({ pid, bid, text, scope, engine }: Props 
     {selected && <p role="status">{t("stressAudition.selected")}</p>}
     {open && (!current ? <p role="status" className="text-[11px]">{t("stressAudition.needsTake")}</p>
       : (!drama || prepared) && <AuditionForm key={key} initial={prepared}
-          pid={pid} bid={bid} text={text} snapshot={{revision, take}} scope={scope} onSelected={() => setSelected(true)} />)}
+          initialTrial={passedTrial} pid={pid} bid={bid} text={text} snapshot={{revision, take}} scope={scope} onSelected={() => setSelected(true)} />)}
   </div>;
 }
 
-function AuditionForm({pid, bid, text, snapshot, scope, onSelected, initial}: Props & {snapshot: Snapshot; onSelected: () => void; initial?: Options}) {
+function AuditionForm({pid, bid, text, snapshot, scope, onSelected, initial, initialTrial}: Props & {
+  snapshot: Snapshot; onSelected: () => void; initial?: Options; initialTrial?: IpaTrial;
+}) {
   const { t, i18n } = useTranslation();
   const root = "/projects/" + encodeURIComponent(pid) + "/blocks/" + encodeURIComponent(bid) + "/stress-audition";
   const [list, setList] = useState<Options | undefined>(initial);
-  const [wordIndex, setWord] = useState("");
-  const [vowelIndex, setVowel] = useState("");
-  const [ipa, setIpa] = useState("");
-  const [preview, setPreview] = useState<Preview>();
+  const admittedWord = initialTrial && initial?.mode === "drama_ipa" ? initial.words.findIndex(w =>
+    w.start === initialTrial.selection.start && w.end === initialTrial.selection.end && w.vowels[initialTrial.selection.vowel] !== undefined) : -1;
+  const prefill = admittedWord >= 0 ? initialTrial : undefined;
+  const [wordIndex, setWord] = useState(prefill ? String(admittedWord) : "");
+  const [vowelIndex, setVowel] = useState(prefill ? String(prefill.selection.vowel) : "");
+  const [ipa, setIpa] = useState(prefill?.selection.ipa ?? "");
+  const [preview, setPreview] = useState<Preview | undefined>(prefill);
   const [pair, setPair] = useState<Pair>();
   const [mediaReady, setMediaReady] = useState({original: false, candidate: false});
   const [mediaError, setMediaError] = useState(false);

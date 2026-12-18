@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { WINDOW_ID, acceptDictionaryRevision, getCoded, projectRev } from "../src/lib/api";
-import { DICTIONARY_CHANGED, PROJECT_CHANGED, SETTINGS_CHANGED, maskSecret, readPage, showChosenOptions, startBridge, takeArgs } from "../src/lib/mcpBridge";
+import { DICTIONARY_CHANGED, PROJECT_CHANGED, SETTINGS_CHANGED, MCP_PRIVATE_RUBY, maskSecret, readPage, showChosenOptions, startBridge, takeArgs } from "../src/lib/mcpBridge";
 
 const screenshot = vi.hoisted(() => vi.fn(async () => "data:image/jpeg;base64,abc"));
 vi.mock("modern-screenshot", () => ({domToJpeg: screenshot}));
@@ -131,6 +131,43 @@ describe("the page's side of the bridge", () => {
     text = JSON.stringify(await result("screenshot"));
     expect(text).toContain('"image":"abc"');
     expect(screenshot).toHaveBeenCalledOnce();
+  });
+
+  it("excludes an empty inline IPA ruby note from bridge text and capture without hiding the written word", async () => {
+    const stream = FakeStream.last!;
+    const marker = Object.keys(MCP_PRIVATE_RUBY).join(" ");
+    document.body.innerHTML = `<h2>Current book</h2><div data-mcp-row="The saved original phrase"><button>Play block</button></div>
+      <button>Ordinary control: <ruby>муку<rt ${marker} data-mcp-ref="old-ruby" aria-label="Private IPA label" data-ipa="ˈmukʊ"></rt></ruby></button>`;
+    const request = async (command:string, args = {}) => {
+      await stream.send({id:"ruby-test",window:7,command,args});
+      return posted.at(-1)!.body;
+    };
+    const text = JSON.stringify(await request("read_page"));
+    expect(text).toContain("The saved original phrase");
+    expect(text).toContain("муку");
+    for (const value of ["ˈmukʊ","Private IPA label","old-ruby"]) expect(text).not.toContain(value);
+    expect((await request("click",{ref:"old-ruby"})).error).toContain("private comparison");
+    let copied: Node | undefined;
+    screenshot.mockClear();
+    screenshot.mockImplementationOnce(async (...args: unknown[]) => {
+      const [root, options] = args as [Element,{filter:(node: Node) => boolean}];
+      const clone = (node: Node): Node => {
+        const out = node.cloneNode(false);
+        for (const child of Array.from(node.childNodes)) if (options.filter(child)) out.appendChild(clone(child));
+        return out;
+      };
+      copied = clone(root);
+      return "data:image/jpeg;base64,abc";
+    });
+    expect(JSON.stringify(await request("screenshot"))).toContain('"image":"abc"');
+    expect((copied as Element)?.querySelector("ruby")?.textContent).toBe("муку");
+    expect((copied as Element)?.querySelector("rt")).toBeNull();
+    expect((copied as Element)?.outerHTML).not.toContain("ˈmukʊ");
+    // A nonempty or misplaced 'redactable ruby' is not an allowed capture leaf.
+    document.querySelector("rt")!.append("private content");
+    expect((await request("screenshot")).error).toContain("private comparison");
+    expect(screenshot).toHaveBeenCalledOnce();
+    document.body.innerHTML = "";
   });
 
   it("clicks a control by its label and reports it", async () => {

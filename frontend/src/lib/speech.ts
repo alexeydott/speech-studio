@@ -1,6 +1,7 @@
 import { BASE, coded, postCoded, sendCoded, sendCodedWithRev, getCoded, getCodedPeek, getCodedWithRev, getCodedPolled, type VoiceAge, type VoiceGender } from "./api";
 import { mergeRead } from "./mergeRead";
 import i18n from "./i18n";
+import type { IpaProjection } from "./ipaAnnotations";
 
 export type Take = {
   n: number; file: string; duration: number; seed: number; temperature: number; key: string; created: number;
@@ -150,6 +151,8 @@ export type SpeechProject = {
   /** A project made from a book: its title, author and cover file. */
   book?: { title: string; author: string; cover: string | null } | null;
   status?: Record<string, { state: BlockState; key: string; review_lang?: string; fit?: "fits" | "tight" | "impossible"; drama_ipa_evidence?: DramaIpaEvidence }>;
+  /** Server-owned editor projection; never sent back through the generic book save. */
+  ipa_annotations?: Record<string, IpaProjection>;
   /** The book's or the play's own tracks beside the voices, mixed into the export. */
   tracks?: Track[];
   performance?: import("./performance/types").Performance;
@@ -274,14 +277,12 @@ export const speechApi = {
     return { project: body, rev };
   },
   put: (pid: string, project: SpeechProject, base?: number) => {
-    const { status: _status, ...body } = project;
-    void _status;
+    const body = editableSpeech(project);
     return sendCoded<SpeechProject>("PUT", `/projects/${pid}`, body, base === undefined ? undefined : { "x-project-rev": String(base) });
   },
   /** The saved project and the revision its own answer named, for the same reason. */
   putWithRev: async (pid: string, project: SpeechProject, base?: number) => {
-    const { status: _status, ...body } = project;
-    void _status;
+    const body = editableSpeech(project);
     const { body: saved, rev } = await sendCodedWithRev<SpeechProject>("PUT", `/projects/${pid}`, body, base === undefined ? undefined : { "x-project-rev": String(base) });
     return { project: saved, rev };
   },
@@ -499,7 +500,12 @@ export function cueTime(t: number): string {
 /** A read merged into the edited project, with references and approvals reconciled to the merged takes: a take the server
  * removed cannot stay selected, and an approval stays with the audio of the take it was given to. */
 export function mergeSpeechRead(before: SpeechProject, cur: SpeechProject, read: SpeechProject): SpeechProject {
-  const merged = mergeRead(before, cur, read);
+  const {ipa_annotations:oldIpa, ...old} = before;
+  const {ipa_annotations:localIpa, ...local} = cur;
+  const {ipa_annotations:servedIpa, ...servedBook} = read;
+  void oldIpa; void localIpa;
+  const merged: SpeechProject = mergeRead(old, local, servedBook);
+  if (servedIpa) merged.ipa_annotations = servedIpa;
   const blocks = (project: SpeechProject) => new Map<Block["id"], Block>(project.chapters.flatMap((c) => c.blocks.map((b) => [b.id, b] as const)));
   const was = blocks(before), now = blocks(cur), served = blocks(read);
   const approvedAudio = (block: Block | undefined) => {
@@ -523,6 +529,13 @@ export function mergeSpeechRead(before: SpeechProject, cur: SpeechProject, read:
     }
   }
   return merged;
+}
+
+/** The persisted book is independent of read-only take and IPA projections. */
+export function editableSpeech(project: SpeechProject): Omit<SpeechProject, "status" | "ipa_annotations"> {
+  const { status, ipa_annotations, ...body } = project;
+  void status; void ipa_annotations;
+  return body;
 }
 
 function sameAudio(a: { file: string; cut: [number, number] | null }, b: { file: string; cut: [number, number] | null } | undefined): boolean {

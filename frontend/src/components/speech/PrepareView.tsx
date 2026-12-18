@@ -6,6 +6,7 @@ import { DICTIONARY_CHANGED, PROJECT_CHANGED, useChanged } from "../../lib/mcpBr
 import type { ProjectSnapshotActivity } from "../../lib/useSpeechProject";
 import { errorText } from "../../lib/voices";
 import StressAudition, { type StressAuditionScope } from "./StressAudition";
+import type { IpaTrial } from "../../lib/ipaAnnotations";
 
 const LAYER_TINT: Record<PrepLayer, string> = {
   ssml: "text-[#8fc8ff] border-[#8fc8ff]/40",
@@ -25,10 +26,13 @@ export type DramaIpaBlockScope = {
   reload: () => unknown;
 };
 
-export default function PrepareView({ trial, stressAudition, ...input }: Input & { trial?: DramaIpaBlockScope; stressAudition?: StressAuditionScope }) {
+export default function PrepareView({ trial, stressAudition, initialIpaTrial, ...input }: Input & {
+  trial?: DramaIpaBlockScope; stressAudition?: StressAuditionScope; initialIpaTrial?: IpaTrial;
+}) {
   return trial ? <SavedTrialView key={input.pid} input={input} trial={trial} /> : <>
     <PlainView {...input} />
-    {stressAudition && <StressAudition pid={input.pid} bid={input.block} text={input.text} scope={stressAudition} engine={input.engine} />}
+    {stressAudition && <StressAudition key={initialIpaTrial?.token ?? "manual"} pid={input.pid} bid={input.block} text={input.text}
+      scope={stressAudition} engine={input.engine} initialTrial={initialIpaTrial} />}
   </>;
 }
 

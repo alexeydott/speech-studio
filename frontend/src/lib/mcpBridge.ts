@@ -143,8 +143,13 @@ const INTERACTIVE = 'button, a[href], input, textarea, select, summary, [role="b
 const PRIVATE_SCOPE = "[data-mcp-private]";
 /** The author can see and operate this part of the editor; generic MCP UI tools cannot. */
 export const MCP_PRIVATE = { "data-mcp-private": "" } as const;
+/** An empty ruby annotation whose generated label can be excluded without hiding its public base text. */
+export const MCP_PRIVATE_RUBY = { ...MCP_PRIVATE, "data-mcp-private-ruby": "" } as const;
 
 const inPrivateScope = (element: Element | null | undefined): boolean => !!element?.closest(PRIVATE_SCOPE);
+const blocksScreenshot = () => Array.from(document.querySelectorAll(PRIVATE_SCOPE)).some(el =>
+  // Any private region other than this exact leaf shape fails closed. The screenshot clone never visits the leaf.
+  el.localName !== "rt" || el.parentElement?.localName !== "ruby" || !el.hasAttribute("data-mcp-private-ruby") || el.hasChildNodes());
 
 function visible(element: Element): boolean {
   // a closed <details> keeps a box for its content, though nothing but its summary is drawn
@@ -424,14 +429,14 @@ export function frameText(seconds: number, width: number, height: number): strin
 const builtIn: Record<string, Handler> = {
   async screenshot(args) {
     takeArgs("ui_screenshot", args, ["max_width"]);
-    if (document.querySelector(PRIVATE_SCOPE)) throw bridgeError("private_comparison");
+    if (blocksScreenshot()) throw bridgeError("private_comparison");
     // a window that is minimised or covered draws no frames, and the copy waits for one
     if (document.visibilityState === "hidden") throw bridgeError("hidden");
     const scale = Math.min(1, (numberArg("ui_screenshot", args, "max_width") ?? 1600) / window.innerWidth);
     const data = await domToJpeg(document.documentElement, { scale, quality: 0.9, width: window.innerWidth, height: window.innerHeight, backgroundColor: getComputedStyle(document.body).backgroundColor,
       filter: node => !inPrivateScope(node instanceof Element ? node : node.parentElement),
       onCloneEachNode: maskSecret, onCloneNode: showChosenOptions });
-    if (document.querySelector(PRIVATE_SCOPE)) throw bridgeError("private_comparison");
+    if (blocksScreenshot()) throw bridgeError("private_comparison");
     return { image: data.replace(/^data:image\/jpeg;base64,/, ""), mime: "image/jpeg", text: `${window.innerWidth}x${window.innerHeight} window` };
   },
   read_page: (args) => {

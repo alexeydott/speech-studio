@@ -3,10 +3,11 @@ import { useTranslation } from "react-i18next";
 import { ArrowLeft, AudioLines, BookOpen, BookUp, ChartGantt, Check, CopyPlus, Download, Drama, FileText, History, ListOrdered, Loader2, MessagesSquare, PenLine, Play, Redo2, Search, Settings2, Sparkles, SpellCheck, Square, Trash2, Undo2, Users, Wand2, Wrench, X, ListChecks, Scale } from "lucide-react";
 import { api, ApiError, BASE, JobCancelledError, type JobSnapshot } from "../../lib/api";
 import type { VoiceAge, VoiceGender } from "../../lib/api";
-import { activeTake, previousForMatch, reviewLanguage, engineOf, fxOf, newId, VOICE_FX, spliceChars, SPEAKER_TINTS, speechApi, stressDoubts, voiceOf, type Block, type BlockState, type SpeechProject, type QueuedSynth, type StressWord, type BookPreview } from "../../lib/speech";
+import { activeTake, editableSpeech, previousForMatch, reviewLanguage, engineOf, fxOf, newId, VOICE_FX, spliceChars, SPEAKER_TINTS, speechApi, stressDoubts, voiceOf, type Block, type BlockState, type SpeechProject, type QueuedSynth, type StressWord, type BookPreview } from "../../lib/speech";
 import { openSettings } from "../../lib/settingsNav";
 import { useSpeechProject } from "../../lib/useSpeechProject";
 import { afterStressAdoption } from "../../lib/projectMerge";
+import type { IpaChangeResult } from "../../lib/ipaAnnotations";
 import BookImport from "./BookImport";
 import { sentenceAt, wordAt, wordTimes } from "../../lib/readAlong";
 import { stopLivePlayback, useLivePlayback } from "../../lib/livePlayback";
@@ -345,6 +346,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
   const [speed, setSpeed] = useState(1);
   const [paused, setPaused] = useState(false);
   const [panel, setPanel] = useState<string | null>(null);
+  const [showIpa, setShowIpa] = useState(true);
   const [side, setSide] = useState<HTMLElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const menuReturn = useRef<HTMLElement | null>(null);
@@ -1803,6 +1805,8 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
           {!simple && <button onClick={() => { setDirectorOpen((v) => !v); setTimelineOpen(true); }} aria-pressed={directorOpen} className={`${bar} max-md:hidden`} {...named(t("directorReview.title"))} title={t("hint.directorOpen")}><Scale size={13} /><span className="hidden min-[1700px]:inline">{t("directorReview.title")}</span></button>}
         <button onClick={undo} disabled={!canUndo} className="hidden sm:grid place-items-center w-8 h-8 rounded-md text-[var(--color-muted)] hover:text-[var(--color-text)] disabled:opacity-30" {...named(t("speech.undo"))}><Undo2 size={15} /></button>
         <button onClick={redo} disabled={!canRedo} className="hidden sm:grid place-items-center w-8 h-8 rounded-md text-[var(--color-muted)] hover:text-[var(--color-text)] disabled:opacity-30" {...named(t("speech.redo"))}><Redo2 size={15} /></button>
+        {project.ipa_annotations && Object.keys(project.ipa_annotations).length > 0 && <button type="button" className={bar} aria-pressed={showIpa}
+          title={t("ipaLayer.showHint")} onClick={() => setShowIpa(v => !v)}>{t(showIpa ? "ipaLayer.hideBook" : "ipaLayer.showBook")}</button>}
         <div className="flex items-center gap-1.5 w-full md:w-auto md:shrink-0 max-md:order-last">
           {job && synthQueue.length > 0 && (
             <div className="relative">
@@ -2041,6 +2045,23 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
                       mode: project.settings.drama_ipa_trial, revision, activity: snapshotActivity, isCurrent: () => isAcknowledged(project), reload,
                     } : undefined}
                     dramaIpaEvidence={project.settings.drama_ipa_trial ? project.status?.[b.id]?.drama_ipa_evidence : undefined}
+                    ipaProjection={project.ipa_annotations?.[b.id]} showIpa={showIpa}
+                    ipaScope={!project.settings.drama_ipa_trial && panel === b.id && !b.hidden &&
+                      (reviewLanguage(project, b) === "ru" || !!project.ipa_annotations?.[b.id]) ? {
+                        revision, activity: snapshotActivity, isCurrent: () => isAcknowledged(project), refresh: reload,
+                        commit: async (request) => {
+                          let reply: IpaChangeResult | undefined;
+                          await replace(async () => { reply = await request(); return speechApi.get(pid); }, {
+                            // An annotation is not a prose Undo entry. Preserve the book's own history only
+                            // if no independent edit came back with this response; the projection is always server-owned.
+                            rebase: (before, current) => JSON.stringify(editableSpeech(before)) === JSON.stringify(editableSpeech(current)) ?
+                              step => ({...step, ipa_annotations: current.ipa_annotations}) : null,
+                            rejected: error => error instanceof ApiError && error.code.startsWith("ipa_annotations_") && error.code !== "ipa_annotations_error",
+                          });
+                          if (!reply) throw new Error(t("ipaLayer.changeFailed"));
+                          return reply;
+                        },
+                    } : undefined}
                     stressAuditionScope={!project.settings.drama_ipa_trial && panel === b.id && !b.hidden ? {
                       revision, take: b.active, activity: snapshotActivity, isCurrent: () => isAcknowledged(project),
                       adopt: async (request) => {

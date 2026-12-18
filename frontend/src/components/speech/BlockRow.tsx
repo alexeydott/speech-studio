@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { ArrowDown, ArrowUp, AudioLines, ChevronDown, Combine, Eye, EyeOff, GripVertical, Loader2, Pause, Pin, Play, Plus, RefreshCw, Scale, Scissors, SlidersHorizontal, SpellCheck, Square, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, AudioLines, ChevronDown, Combine, Eye, EyeOff, GripVertical, Loader2, Pause, PenLine, Pin, Play, Plus, RefreshCw, Scale, Scissors, SlidersHorizontal, SpellCheck, Square, Trash2, X } from "lucide-react";
 import { activeTake, cueTime, MARKERS, speechApi, withCase, type Block, type BlockState, type DramaIpaEvidence, type Marker, type QcCheck, type SpeechParams, type StressWord, type Take } from "../../lib/speech";
 import { askCloneTerms } from "../../lib/cloudConsent";
 import { named } from "../../lib/a11y";
@@ -28,6 +28,9 @@ import RefTrim from "../voices/RefTrim";
 import HeardDiff from "./HeardDiff";
 import { cues, spans, withoutCue, type Cue } from "../../lib/prosody";
 import { wordAt, wordTimes } from "../../lib/readAlong";
+import { ipaProseSelection, projectIpaMarks, type IpaMark, type IpaProjection, type IpaTrial } from "../../lib/ipaAnnotations";
+import IpaReadingText from "./IpaReadingText";
+import IpaAnnotationsPanel, { type IpaEditorScope } from "./IpaAnnotationsPanel";
 import Hint, { Tip } from "../Hint";
 
 /** A click that lands on one of these belongs to the control, not to the row's empty space: the row only moves its
@@ -127,20 +130,35 @@ function useSpokenWord(audio: React.RefObject<HTMLAudioElement | null> | undefin
   return active && audio && times.length ? word : null;
 }
 
-function AutoText({ value, onCommit, label, inputRef, stale, locked, reading, found, foundHere }: { value: string; onCommit: (v: string) => void; label: string; inputRef: React.RefObject<HTMLTextAreaElement | null>; stale: boolean; locked: boolean; reading: [number, number] | null; found: RegExp | null; foundHere: boolean }) {
+function AutoText({ value, onCommit, label, inputRef, stale, locked, reading, found, foundHere, ipa, readingRef }: {
+  value: string; onCommit: (v: string) => void; label: string; inputRef: React.RefObject<HTMLTextAreaElement | null>;
+  stale: boolean; locked: boolean; reading: [number, number] | null; found: RegExp | null; foundHere: boolean;
+  ipa?: readonly IpaMark[]; readingRef: React.RefObject<HTMLDivElement | null>;
+}) {
   const [draft, setDraft] = useState(value);
   const [seen, setSeen] = useState(value);
   if (value !== seen) { setSeen(value); setDraft(value); }
+  const showIpa = !!ipa?.length && draft === value;
   useLayoutEffect(() => {
     const el = inputRef.current;
-    if (!el) return;
+    if (!el || showIpa) return;
     const fit = () => { el.style.height = "auto"; el.style.height = `${el.scrollHeight}px`; };
     fit();
     let width = el.clientWidth;
-    const watch = new ResizeObserver(() => { if (el.clientWidth !== width) { width = el.clientWidth; fit(); } });
+    let nextFrame: number | undefined;
+    const watch = new ResizeObserver(() => {
+      if (!el.isConnected || el.hidden || el.clientWidth === width) return;
+      width = el.clientWidth;
+      if (nextFrame !== undefined) cancelAnimationFrame(nextFrame);
+      // Changing height in the same ResizeObserver delivery can feed back into the block scroller's width.
+      nextFrame = requestAnimationFrame(() => { nextFrame = undefined; fit(); });
+    });
     watch.observe(el);
-    return () => watch.disconnect();
-  }, [draft, inputRef]);
+    return () => {
+      watch.disconnect();
+      if (nextFrame !== undefined) cancelAnimationFrame(nextFrame);
+    };
+  }, [draft, inputRef, showIpa]);
   // The row is redrawn while a listen plays, and the commit callback changes with every draw: the debounce reads the
   // newest one through a ref, or a redraw would keep moving the commit past the typing it is waiting for.
   const commit = useRef(onCommit);
@@ -155,22 +173,33 @@ function AutoText({ value, onCommit, label, inputRef, stale, locked, reading, fo
     ...(reading && draft === value ? [{ kind: "read" as const, from: reading[0], to: reading[1] }] : []),
     ...(found ? [...draft.matchAll(found)].filter((m) => m[0].length > 0).map((m) => ({ kind: "found" as const, from: m.index ?? 0, to: (m.index ?? 0) + m[0].length })) : []),
   ], [draft, value, reading, found]);
+  const staleStyle = stale ? "underline decoration-dotted decoration-[var(--color-warn)] underline-offset-4" : "";
   const area = (
-    <textarea ref={inputRef} value={draft} rows={1} aria-label={label} spellCheck readOnly={locked}
+    <textarea ref={inputRef} value={draft} rows={1} aria-label={label} spellCheck readOnly={locked} hidden={showIpa}
       onChange={(e) => setDraft(e.target.value)} onBlur={(e) => { const typed = e.currentTarget.value; if (typed !== value) onCommit(typed); }}
-      className={`relative block w-full resize-none overflow-hidden bg-transparent text-[14px] leading-relaxed focus:outline-none placeholder:text-[var(--color-muted)] ${stale ? "underline decoration-dotted decoration-[var(--color-warn)] underline-offset-4" : ""}`} />
+      className={`relative ${showIpa ? "hidden" : "block"} w-full resize-none overflow-hidden bg-transparent text-[14px] leading-relaxed focus:outline-none placeholder:text-[var(--color-muted)] ${staleStyle}`} />
   );
+  const paint = (text: string, from: number, to: number) => {
+    if (!marks.length || from === to) return text;
+    const local = (from === 0 && to === draft.length) ? marks : marks
+      .filter(m => m.from < to && m.to > from)
+      .map(m => ({...m, from:Math.max(from, m.from) - from, to:Math.min(to, m.to) - from}));
+    if (!local.length) return text;
+    return spans(text, local).map((s, k) => {
+      if (s.kinds.includes("read")) return <span key={k} className="rounded-sm" style={{ background: "color-mix(in srgb, var(--color-accent) 35%, transparent)" }}>{s.text}</span>;
+      if (s.kinds.includes("found")) return <span key={k} className={`rounded-sm ${foundHere ? "bg-[color-mix(in_oklab,var(--color-warn)_45%,transparent)]" : "bg-[color-mix(in_oklab,var(--color-warn)_20%,transparent)]"}`}>{s.text}</span>;
+      const kind = s.kinds[s.kinds.length - 1];
+      return kind
+        ? <span key={k} className="rounded-sm underline decoration-2 underline-offset-[5px]" style={{ textDecorationColor: `var(--color-cue-${kind})`, background: `color-mix(in srgb, var(--color-cue-${kind}) 20%, transparent)` }}>{s.text}</span>
+        : s.text;
+    });
+  };
   return (
     <div className="relative">
-      {marks.length > 0 && <div aria-hidden className="absolute inset-0 pointer-events-none whitespace-pre-wrap [overflow-wrap:break-word] text-[14px] leading-relaxed text-transparent">
-        {spans(draft, marks).map((s, k) => {
-          if (s.kinds.includes("read")) return <span key={k} className="rounded-sm" style={{ background: "color-mix(in srgb, var(--color-accent) 35%, transparent)" }}>{s.text}</span>;
-          if (s.kinds.includes("found")) return <span key={k} className={`rounded-sm ${foundHere ? "bg-[color-mix(in_oklab,var(--color-warn)_45%,transparent)]" : "bg-[color-mix(in_oklab,var(--color-warn)_20%,transparent)]"}`}>{s.text}</span>;
-          const kind = s.kinds[s.kinds.length - 1];
-          return kind
-            ? <span key={k} className="rounded-sm underline decoration-2 underline-offset-[5px]" style={{ textDecorationColor: `var(--color-cue-${kind})`, background: `color-mix(in srgb, var(--color-cue-${kind}) 20%, transparent)` }}>{s.text}</span>
-            : s.text;
-        })}
+      {showIpa && ipa ? <IpaReadingText readingRef={readingRef} text={draft} marks={ipa}
+        className={`text-[14px] leading-relaxed ${staleStyle}`} piece={(from, to) => paint(draft.slice(from, to), from, to)} /> :
+        marks.length > 0 && <div aria-hidden className="absolute inset-0 pointer-events-none whitespace-pre-wrap [overflow-wrap:break-word] text-[14px] leading-relaxed text-transparent">
+        {paint(draft, 0, draft.length)}
         {"​"}
       </div>}
       {area}
@@ -179,7 +208,9 @@ function AutoText({ value, onCommit, label, inputRef, stale, locked, reading, fo
 }
 
 /** The block's prosody cues under its text, coloured as in the text: a click selects what a cue covers, × takes it off. */
-function CueList({ text, value, locked, onChange }: { text: React.RefObject<HTMLTextAreaElement | null>; value: string; locked: boolean; onChange: (v: string) => void }) {
+function CueList({ text, value, locked, onChange, selectSource }: {
+  text: React.RefObject<HTMLTextAreaElement | null>; value: string; locked: boolean; onChange: (v: string) => void; selectSource: (from: number, to: number) => void;
+}) {
   const { t } = useTranslation();
   const list = useMemo(() => cues(value), [value]);
   if (!list.length) return null;
@@ -192,7 +223,7 @@ function CueList({ text, value, locked, onChange }: { text: React.RefObject<HTML
       {list.map((c, k) => (
         <li key={`${c.kind}-${c.from}-${k}`} className="inline-flex items-center gap-1 rounded-md border border-[var(--color-border)] pl-1.5 pr-0.5 py-0.5">
           <span className="w-2 h-2 rounded-sm shrink-0" style={{ background: `var(--color-cue-${c.kind})` }} />
-          <button onClick={() => { const el = text.current; if (el && el.value === value) { el.focus(); el.setSelectionRange(c.from, c.to); } }} className="text-left hover:text-[var(--color-accent)]">
+          <button onClick={() => { if (text.current?.value === value) selectSource(c.from, c.to); }} className="text-left hover:text-[var(--color-accent)]">
             {t(`prosody.${c.key}`, { value: c.value })}{c.kind !== "pause" && excerpt(c) ? ` «${excerpt(c)}»` : ""}
           </button>
           {!locked && <button onClick={() => onChange(withoutCue(value, c))} className="p-0.5 rounded text-[var(--color-muted)] hover:text-[var(--color-warn)]" {...named(t("prosody.remove"))}><X size={11} /></button>}
@@ -225,7 +256,7 @@ function supportsStressAudition(engine: string, lang: string): boolean {
   return ["", "auto", "ru"].includes(lang) && ["drama3", "supertonic"].includes(engine);
 }
 
-export default function BlockRow({ pid, engine, projectEngine, projectLang, speakerEngine, voice, block, index, state, fit, rendering, playing, playingTake, playhead, simple, variants, inheritedParams, tint, stressing, doubts, selected, selecting, open, side, managedTakes, dramaIpaScope, dramaIpaEvidence, stressAuditionScope, a, found = null, foundHere = false }: {
+export default function BlockRow({ pid, engine, projectEngine, projectLang, speakerEngine, voice, block, index, state, fit, rendering, playing, playingTake, playhead, simple, variants, inheritedParams, tint, stressing, doubts, selected, selecting, open, side, managedTakes, dramaIpaScope, dramaIpaEvidence, stressAuditionScope, ipaProjection, ipaScope, showIpa = true, a, found = null, foundHere = false }: {
   /** The project search's pattern, highlighted in the text; foundHere: the block the search last went to. */
   found?: RegExp | null;
   foundHere?: boolean;
@@ -249,6 +280,9 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
   dramaIpaScope?: DramaIpaBlockScope;
   dramaIpaEvidence?: DramaIpaEvidence;
   stressAuditionScope?: StressAuditionScope;
+  ipaProjection?: IpaProjection;
+  ipaScope?: IpaEditorScope;
+  showIpa?: boolean;
   managedTakes?: ReadonlySet<number>;
   stressing: boolean;
   doubts: StressWord[];
@@ -274,7 +308,39 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
   const acting = useActing(pid, block.id);
   const actingHelp = useActingHelp("source", "style");
   const [howRead, setHowRead] = useState(false);
+  const [ipaOpen, setIpaOpen] = useState(false);
+  const [ipaTrial, setIpaTrial] = useState<IpaTrial>();
+  const [editSource, setEditSource] = useState(false);
+  const prepSummary = useRef<HTMLElement>(null);
   const text = useRef<HTMLTextAreaElement>(null);
+  const prose = useRef<HTMLDivElement>(null);
+  const focusSource = useRef<{from?:number; to?:number} | null>(null);
+  const marks = useMemo(() => projectIpaMarks(block.text, ipaProjection), [block.text, ipaProjection]);
+  const annotate = showIpa && !open && !editSource && !!marks.length;
+  const staleIpa = (ipaProjection?.annotations.length ?? 0) > marks.length;
+  const admittedTrial = ipaTrial?.revision === stressAuditionScope?.revision && ipaTrial?.take === stressAuditionScope?.take ? ipaTrial : undefined;
+  const openIpaTrial = (trial: IpaTrial) => {
+    setIpaTrial(trial); setHowRead(true); setIpaOpen(false);
+    prepSummary.current?.focus({ preventScroll:true });
+  };
+  const moveFocus = (el: HTMLTextAreaElement, from?:number, to?:number) => {
+    el.focus({ preventScroll:true });
+    if (from !== undefined && to !== undefined) el.setSelectionRange(from, to);
+  };
+  const selectSource = (from?:number, to?:number) => {
+    const el = text.current;
+    if (el && !el.hidden) moveFocus(el, from, to);
+    else {
+      focusSource.current = {from, to};
+      setEditSource(true);
+    }
+  };
+  useLayoutEffect(() => {
+    const el = text.current, pending = focusSource.current;
+    if (!el || annotate || !pending) return;
+    focusSource.current = null;
+    moveFocus(el, pending.from, pending.to);
+  }, [annotate]);
   // The panel is portaled to `side` on a wide screen: its controls are still this row's, and its focus boundary is the
   // row's too. The editor checks that boundary when it gives a row up, so the panel's element is registered with it.
   const panelEl = useRef<HTMLDivElement | null>(null);
@@ -426,10 +492,19 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
         </details>
       )}
       </>}
-      {(!simple || dramaIpaScope || (stressAuditionScope && supportsStressAudition(engine, block.lang || projectLang))) && <details open={howRead} onToggle={(e) => setHowRead(e.currentTarget.open)} className="rounded-md border border-[var(--color-border)] px-2 py-1.5">
-        <summary className="cursor-pointer text-[11px] text-[var(--color-muted)]">{t("speech.howRead")} <Hint text={t("hint.howRead")} /></summary>
+      {(!simple || dramaIpaScope || (stressAuditionScope && supportsStressAudition(engine, block.lang || projectLang))) && <details open={howRead} onToggle={(e) => {
+        setHowRead(e.currentTarget.open);
+        if (!e.currentTarget.open) setIpaTrial(undefined);
+      }} className="rounded-md border border-[var(--color-border)] px-2 py-1.5">
+        <summary ref={prepSummary} className="cursor-pointer text-[11px] text-[var(--color-muted)]">{t("speech.howRead")} <Hint text={t("hint.howRead")} /></summary>
         {howRead && <div className="mt-2"><PrepareView pid={pid} block={block.id} text={block.text} engine={engine}
-          trial={dramaIpaScope} stressAudition={supportsStressAudition(engine, block.lang || projectLang) ? stressAuditionScope : undefined} /></div>}
+          trial={dramaIpaScope} stressAudition={supportsStressAudition(engine, block.lang || projectLang) ? stressAuditionScope : undefined}
+          initialIpaTrial={admittedTrial} /></div>}
+      </details>}
+      {ipaScope && <details open={ipaOpen} onToggle={e => setIpaOpen(e.currentTarget.open)} className="rounded-md border border-[var(--color-border)] px-2 py-1.5">
+        <summary className="cursor-pointer text-[11px] text-[var(--color-muted)]">{t("ipaLayer.title")} <Hint text={t("ipaLayer.hint")} /></summary>
+        {ipaOpen && <div className="mt-2"><IpaAnnotationsPanel pid={pid} bid={block.id} source={block.text} engine={engine} input={text} scope={ipaScope}
+          activeTake={block.active} openTrial={openIpaTrial} /></div>}
       </details>}
       {!simple && <details className="rounded-md border border-[var(--color-border)] px-2 py-1.5">
         <summary className="cursor-pointer text-[11px] text-[var(--color-muted)]">{t("speech.tagsTitle")} <Hint text={t("hint.tags")} /></summary>
@@ -518,6 +593,13 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
             <span aria-hidden className="w-7 shrink-0 text-right text-[12px] mono tabnum text-[var(--color-muted)]">{index + 1}</span>
             <input list="speech-speakers" value={block.speaker} onChange={(e) => a.patch({ speaker: e.target.value })} aria-label={t("speech.speaker")}
               className="min-w-0 w-32 sm:w-full bg-transparent text-[12px] font-semibold truncate focus:outline-none rounded px-1 -mx-1 focus:bg-[var(--color-surface-2)]" style={{ color: tint }} />
+            {showIpa && !!marks.length && !open && <button type="button" className={`${icon} shrink-0`}
+              onMouseDown={e => { if (annotate) e.preventDefault(); }}
+              onClick={() => {
+                if (editSource) { setEditSource(false); return; }
+                const selection = prose.current && ipaProseSelection(prose.current, window.getSelection());
+                selectSource(selection?.from, selection?.to);
+              }} {...named(t(editSource ? "ipaLayer.show" : "ipaLayer.editSource"))}>{editSource ? <Eye size={13} /> : <PenLine size={13} />}</button>}
           </div>
           <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 sm:pl-[2.125rem] text-[10px] text-[var(--color-muted)]">
             <span className={`w-2 h-2 rounded-full shrink-0 ${STATE_DOT[shown]}`} title={t(`speech.state_${shown}`)} />
@@ -539,8 +621,10 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
           )}
         </div>
         <div className="col-span-3 order-last min-w-0 sm:order-none sm:flex-1">
-          <AutoText value={block.text} onCommit={a.setText} label={t("speech.blockText", { n: index + 1 })} inputRef={text} stale={state === "stale"} locked={block.review === "approved"} reading={reading} found={found} foundHere={foundHere} />
-          <CueList text={text} value={block.text} locked={block.review === "approved"} onChange={a.setText} />
+          <AutoText value={block.text} onCommit={a.setText} label={t("speech.blockText", { n: index + 1 })} inputRef={text} stale={state === "stale"} locked={block.review === "approved"} reading={reading} found={found} foundHere={foundHere} ipa={annotate ? marks : undefined} readingRef={prose} />
+          <CueList text={text} value={block.text} locked={block.review === "approved"} onChange={a.setText} selectSource={selectSource} />
+          {staleIpa && <p className="mt-0.5 text-[11px] text-[var(--color-warn)]">{t("ipaLayer.staleInline")}</p>}
+          {!!marks.length && engine !== "drama3" && <p className="mt-0.5 text-[11px] text-[var(--color-muted)]">{t("ipaLayer.notSent")}</p>}
           {dramaIpaEvidence && <DramaIpaBlockNote evidence={dramaIpaEvidence} />}
           {doubts.length > 0 && (
             <div className="mt-1 flex flex-wrap items-center gap-1 text-[11px]">
@@ -592,7 +676,7 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
               {block.word_notes!.map((w, k) => (
                 <li key={k} className="inline-flex items-center gap-1 rounded-md border border-[var(--color-border)] pl-1.5 pr-0.5 py-0.5">
                   {w.marker && <span className="w-2 h-2 rounded-sm shrink-0" style={{ background: MARKERS[w.marker] }} />}
-                  <button onClick={() => { const el = text.current; const at = el ? el.value.indexOf(w.quote) : -1; if (el && at >= 0) { el.focus(); el.setSelectionRange(at, at + w.quote.length); } }}
+                  <button onClick={() => { const at = text.current?.value.indexOf(w.quote) ?? -1; if (at >= 0) selectSource(at, at + w.quote.length); }}
                     className="text-left hover:text-[var(--color-accent)]">«{w.quote}» {w.note}</button>
                   <button onClick={() => a.patch({ word_notes: block.word_notes!.filter((_, i) => i !== k) })} className="p-0.5 rounded text-[var(--color-muted)] hover:text-[var(--color-warn)]" {...named(t("speech.wordNoteRemove"))}><X size={11} /></button>
                 </li>

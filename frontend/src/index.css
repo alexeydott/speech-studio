@@ -53,6 +53,25 @@ html.talk-widget, html.talk-widget body { background: transparent; color-scheme:
 html.talk-widget body::after { display: none; }
 ::selection { background: color-mix(in oklab, var(--color-accent) 35%, transparent); color: var(--color-text); }
 
+/* Ruby stays in normal text flow (no overlay). Generated annotation content is not part of copied prose. */
+.ipa-prose ruby { ruby-position: over; ruby-align: center; }
+.ipa-prose rt {
+  color: var(--color-accent);
+  font-size: 0.72em;
+  line-height: 1.15;
+  user-select: none;
+  pointer-events: none;
+}
+.ipa-prose rt::before {
+  content: attr(data-ipa);
+  display: inline-block;
+  max-inline-size: min(24ch, 28vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
 /* faint grain overlay for studio texture (very subtle) */
 body::after {
   content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 9999; opacity: 0.025;
