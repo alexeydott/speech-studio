@@ -65,7 +65,7 @@ import { changedBlocks, editsAfter, withLiveBlocks } from "../../lib/autoplaySna
 import { QUEUE_POLL_MS, audibleHead, dropSkipped, handlePlaybackFailure, pauseLeftNow, playableState, queueMove, startPause, type PauseWait } from "../../lib/playbackQueue";
 import { playbackOrder, readContinuous, writeContinuous } from "../../lib/continuousPlayback";
 import { STATUS_FILTERS, visibleBlocks, type ReviewFilter, type StatusFilter } from "../../lib/blockFilter";
-import { chapterVoiceEngine, chapterVoiceOf, duplicateBlocks, insertBlock, removeBlocks, setChapterVoice } from "../../lib/blockEdits";
+import { chapterVoiceEngine, chapterVoiceOf, insertBlock, removeBlocks, setChapterVoice } from "../../lib/blockEdits";
 import { cancelRowRelease, retainedAlive, rowContainsFocus, scheduleRowRelease, watchRowRelease } from "../../lib/rowRetention";
 import VoicePicker from "./VoicePicker";
 import ProjectSettings from "./ProjectSettings";
@@ -1555,14 +1555,42 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     setAnchor(id);
     setMenu({ id, ...menuPlacement(x, y, window.innerWidth, window.innerHeight, currentUiZoom()) });
   };
-  const cloneChosen = (ids: string[]) => {
-    let made: string[] = [];
-    edit((p) => { made = duplicateBlocks(p, ids, newId); return p; });
+  const cloneChosen = async (ids: string[]) => {
+    const wanted = new Set(ids);
+    const selectedText = new Map(blocks.filter(b => wanted.has(b.id)).map(b => [b.id, b.text]));
+    if (!ids.length || selectedText.size !== ids.length) return;
+    let result: Awaited<ReturnType<typeof speechApi.duplicateBlocks>> | undefined;
+    try {
+      await replace(async (saved) => {
+        // Settling pre-existing edits must not clone a different line than
+        // the author selected (another window can have changed this block).
+        const snapshot = saved?.project.chapters.flatMap(c => c.blocks).filter(b => wanted.has(b.id));
+        if (saved?.rev === undefined || snapshot?.length !== wanted.size || snapshot.some(b => b.text !== selectedText.get(b.id))) {
+          throw new ApiError("block_clone_changed", t("speech.changedElsewhere"));
+        }
+        result = await speechApi.duplicateBlocks(pid, ids, saved.rev);
+        return result.project;
+      }, {
+        recordEdit: true,
+        writtenRevision: () => result?.rev,
+        stale: error => error instanceof ApiError && error.code === "block_clone_changed",
+        rebase: () => step => step,
+        rejected: error => error instanceof ApiError &&
+          ["block_clone_changed", "block_clone_selection", "block_clone_notes", "block_clone_limit", "stress_audition_window"].includes(error.code),
+      });
+    } catch {
+      // Definitive refusals and uncertain replies are displayed by replace.
+      return;
+    }
+    const made = result?.ids ?? [];
     setSelected(made);
-    // The copies have no status of their own, so a status or review filter can hide them: the batch is revealed through
-    // the filters rather than kept as a set of stray exemptions that no focus would release. The first copy is the range
-    // anchor, as with an inserted block, since it is what the selection was replaced with.
-    if (made[0]) { setAnchor(made[0]); revealBlock(made[0], { focus: true }); }
+    if (made[0]) {
+      setAnchor(made[0]);
+      // Keep the just-copied notes visible instead of opening the plain
+      // source editor as a side effect of focusing an annotated row.
+      const hasCurrentIpa = showIpa && result?.project.ipa_annotations?.[made[0]]?.annotations.some(note => note.state === "current");
+      revealBlock(made[0], { focus: !hasCurrentIpa });
+    }
   };
   const addNear = (target: string, where: "above" | "below") => {
     let id: string | null = null;
@@ -2294,7 +2322,11 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
                 <Sparkles size={13} />{t("speech.voiceBlock")}
               </button>
               <div className="my-1 border-t border-[var(--color-border)]" />
-              <button role="menuitem" className={menuItem} onClick={() => { setMenu(null); cloneChosen(menuIdList); }}>
+              <button role="menuitem" className={menuItem} {...PERSON_ONLY} title={t("ipaLayer.cloneHint")} onClick={e => {
+                if (!byPerson(e)) return;
+                setMenu(null);
+                void cloneChosen(menuIdList);
+              }}>
                 <CopyPlus size={13} />{t("speech.cloneBlock")}
               </button>
               <button role="menuitem" className={menuItem} onClick={() => { setMenu(null); addNear(menu.id, "above"); }}>

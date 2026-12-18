@@ -3839,6 +3839,7 @@
     }
   },
   "ipaLayer": {
+    "cloneHint": "Copies the block and its saved pronunciation notes, without its existing takes.",
     "title": "Pronunciation notes (IPA)",
     "hint": "Select one whole Russian word in the original text. A phonetic note stays with that occurrence, without editing the text or changing an existing take.",
     "experimental": "The verified Drama 3 build can use IPA in an audition. Normal voicing does not use these notes; compare the audition by ear.",

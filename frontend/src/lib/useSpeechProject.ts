@@ -13,7 +13,14 @@ const SAVE_DELAY = 500;
 const HISTORY = 100;
 
 type Snapshot<T> = { project: T; rev?: number };
+type ReplacementObservation = { newest?: number; unversioned: boolean; foreign: boolean; deleted: boolean };
 type ReplacementHistory<T> = {
+  /** An acknowledged, revision-bound structural author action is one new Undo step. */
+  recordEdit?: boolean;
+  /** A definitive stale refusal still needs a fresh base before another edit. */
+  stale?: (error: unknown) => boolean;
+  /** The revision carried with this write's response, never with a speculative read. */
+  writtenRevision?: () => number | undefined;
   rebase: (before: T, current: T) => ((savedStep: T) => T | null) | null;
   rejected: (error: unknown) => boolean;
 };
@@ -169,6 +176,8 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
   /** A whole-document request in flight (a text replaced as a whole): a save queued while it is on its way waits for its
    * answer, and the install of the answer drops it - it carries the state that request replaced. */
   const replacing = useRef<Promise<void> | null>(null);
+  const replacementRefresh = useRef<Promise<void> | null>(null);
+  const exactReplacement = useRef<ReplacementObservation | null>(null);
   /** Edits made while a whole-document request is in flight: they are not about the text it replaces, so they are applied
    * to its answer instead of being dropped with the old state. */
   const deferred = useRef<((p: T) => T)[]>([]);
@@ -299,6 +308,8 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
     rebaseWanted.current = false;
     rebase.current = true;
     rebaseReading.current = true;
+    const recoveringReplacement = unknown.current;
+    if (recoveringReplacement) { missed.current = false; externalMissed.current = false; }
     const at = epoch.current;
     const observedRead = snapshotReadGeneration.current;
     const before = lastSaved.current;
@@ -312,11 +323,13 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
         // answer installs the older local state and its save writes the newer edit away
         const current = latest.current;
         // another job of this window saved while this read was on its way: its take is not in this answer, read again
-        if (mergeMissed.current) {
+        if (mergeMissed.current || (recoveringReplacement &&
+            (missed.current || externalMissed.current || observedRead !== snapshotReadGeneration.current))) {
           reloadRef.current();
           return;
         }
-        const outcome = current && before ? doc.merge(before, current, p) : { project: p };
+        const needsSave = !!current && (!recoveringReplacement || current !== before);
+        const outcome = needsSave && current && before ? doc.merge(before, current, p) : { project: p };
         latest.current = outcome.project;
         setProject(outcome.project);
         if (outcome.conflict) {
@@ -342,8 +355,14 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
         baseRev.current = rev;
         // the acknowledged base is what the server answered; the merged local part is not saved yet
         rememberSaved(p, observedRead);
+        unknown.current = false;
         // the server's part is in the merged state; the local edits may not be on the server yet
-        if (current && (!disposed.current || finalFlush.current)) persist.current();
+        if (needsSave && (!disposed.current || finalFlush.current)) persist.current();
+        else {
+          rebase.current = false;
+          failed.current = false;
+          failure.current = null;
+        }
         past.current = [];
         future.current = [];
         counted();
@@ -675,17 +694,43 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
    * running, and the saves queued while the request is on its way wait for its answer and are dropped by the install -
    * otherwise one of them would write the replaced text back after it. The edits made meanwhile are applied to the
    * answer, which the studio made before it saw them. */
-  const replace = useCallback((request: () => Promise<T>, historyMode?: ReplacementHistory<T>): Promise<T> => snapshotActivity.track("replace", async () => {
-    await settle();
+  const replace = useCallback((request: (base: Snapshot<T> | null) => Promise<T>, historyMode?: ReplacementHistory<T>): Promise<T> => snapshotActivity.track("replace", async () => {
+    for (;;) {
+      const outstanding = replacing.current ?? replacementRefresh.current;
+      if (outstanding) await outstanding;
+      await settle();
+      if (!replacing.current && !replacementRefresh.current) break;
+    }
     const previous = lastSaved.current;
-    const installAnswer = (fresh: T, rev?: number) => {
+    const revision = baseRev.current;
+    const initialUndo = past.current;
+    const observed: ReplacementObservation | null = historyMode?.recordEdit
+      ? { unversioned: false, foreign: false, deleted: false } : null;
+    exactReplacement.current = observed;
+    let reconcile = false;
+    let refusal: string | undefined;
+    const requestFresh = () => {
+      // The current editor already has all deferred edits. Withdraw the queued
+      // stale snapshots, then merge those edits onto a read of the committed book.
+      if (timer.current) { window.clearTimeout(timer.current); timer.current = null; }
+      epoch.current += 1;
+      unknown.current = true;
+      missed.current = false;
+      deferred.current = [];
+      past.current = []; future.current = []; counted();
+      reconcile = true;
+    };
+    const installAnswer = (fresh: T, rev?: number, confirmed = false) => {
       const rebase = previous && historyMode ? historyMode.rebase(previous, fresh) : null;
       const keep = (steps: T[]) => rebase ? steps.flatMap(step => {
         const updated = rebase(step);
         return updated === null ? [] : [updated];
       }) : [];
-      const undo = keep(past.current);
-      const redo = keep(future.current);
+      const canUndoEdit = confirmed && previous && previous === lastSaved.current && !externalMissed.current && !observed?.foreign;
+      const undo = historyMode?.recordEdit
+        ? (canUndoEdit ? [...keep(initialUndo), previous].slice(-HISTORY) : [])
+        : keep(past.current);
+      const redo = historyMode?.recordEdit ? [] : keep(future.current);
       install(fresh, rev);
       past.current = undo;
       future.current = redo;
@@ -694,13 +739,29 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
     let release!: () => void;
     replacing.current = new Promise<void>((resolve) => { release = resolve; });
     try {
-      const fresh = await request();
+      const fresh = await request(previous ? { project: previous, rev: revision } : null);
+      const written = historyMode?.writtenRevision?.();
+      if (observed && (observed.deleted || disposed.current)) return fresh;
+      if (observed && (written === undefined || observed.unversioned ||
+          (observed.newest !== undefined && observed.newest > written) ||
+          (baseRev.current !== undefined && baseRev.current > written))) {
+        // A delayed successful response cannot regress the acknowledged book
+        // or resurrect its older whole-document Undo steps.
+        requestFresh();
+        return fresh;
+      }
       const made = deferred.current;
       deferred.current = [];
-      installAnswer(fresh);
+      installAnswer(fresh, written, true);
       applyDeferred(made);
       return fresh;
     } catch (e) {
+      if (observed?.deleted || (observed && disposed.current)) throw e;
+      if (observed && (historyMode?.stale?.(e) || !historyMode?.rejected(e) || observed.unversioned || observed.newest !== undefined)) {
+        refusal = errorText(e);
+        requestFresh();
+        throw e;
+      }
       if (historyMode?.rejected(e)) {
         // A refused precondition made no server write. These edits already
         // live in the editor and its queued saves; replay would apply them twice.
@@ -738,12 +799,27 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
       throw e;
     } finally {
       replacing.current = null;
+      exactReplacement.current = null;
       release();
+      if (reconcile && !disposed.current) {
+        const refresh = (async () => {
+          await pending.current;
+          if (latest.current === null) return; // deleted while the request finished
+          // Use the merge/retry path even if there is no edit yet: a draft
+          // may arrive while the recovery read is in flight or retrying.
+          await reloadMerged();
+          if (refusal && !failure.current && !unknown.current) setError(refusal);
+        })();
+        replacementRefresh.current = refresh;
+        try { await refresh; }
+        finally { if (replacementRefresh.current === refresh) replacementRefresh.current = null; }
+      }
     }
-  }), [settle, install, applyDeferred, doc, pid, load, snapshotActivity]);
+  }), [settle, install, applyDeferred, doc, pid, load, reloadMerged, snapshotActivity]);
 
   useChanged(PROJECT_CHANGED, (n) => {
     if (n.changed === "everything") {
+      if (exactReplacement.current) exactReplacement.current.unversioned = true;
       // Keep the editor's existing reconnect behavior: invalidate advisory evidence without fetching anything here.
       snapshotReadGeneration.current += 1;
       snapshotUnverified.current = true;
@@ -752,6 +828,10 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
     }
     if (n.pid !== pid) return;
     if (n.deleted) {
+      if (exactReplacement.current) exactReplacement.current.deleted = true;
+      // A read already in flight is no longer allowed to install this book.
+      epoch.current += 1;
+      past.current = []; future.current = []; deferred.current = []; counted();
       if (timer.current) { window.clearTimeout(timer.current); timer.current = null; }
       latest.current = null;
       rebase.current = false;
@@ -766,6 +846,19 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
       return;
     }
     if (isMine(n) && !n.job) return;
+    const replacingExactly = exactReplacement.current;
+    if (replacingExactly) {
+      // The native write may already have committed. Wait for its response
+      // before reading a later revision, but remember the event even if the
+      // first response or an older read is delayed.
+      if (n.rev === undefined) replacingExactly.unversioned = true;
+      else replacingExactly.newest = Math.max(replacingExactly.newest ?? n.rev, n.rev);
+      if (!isMine(n)) {
+        replacingExactly.foreign = true;
+        past.current = []; future.current = []; counted();
+      }
+      return;
+    }
     if (isMine(n) && n.job && (timer.current || busy.current > 0 || failed.current || rebase.current || rebaseWanted.current)) {
       // the job's save is newer than any save queued before it: those snapshots would write the job's take away over the
       // same author's revision, so they are dropped and the job's answer is merged into the edited state instead

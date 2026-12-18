@@ -3839,6 +3839,7 @@
     }
   },
   "ipaLayer": {
+    "cloneHint": "Copie le bloc et ses notes de prononciation enregistrées, sans ses prises existantes.",
     "title": "Notes de prononciation (API)",
     "hint": "Sélectionnez un mot russe entier dans le texte original. La note ne vise que cette occurrence et ne modifie ni le texte ni les prises.",
     "experimental": "La version vérifiée de Drama 3 peut utiliser l’API dans un essai. La synthèse ordinaire n’utilise pas ces notes ; comparez le résultat à l’oreille.",

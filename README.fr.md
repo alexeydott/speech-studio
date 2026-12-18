@@ -243,7 +243,7 @@ Choisissez la voix dans **Distribution**, puis vérifiez les réglages propres a
 
 **Versions de développement uniquement :** l’[essai d’accent tonique](docs/STRESS-AUDITION.md) compare une prise enregistrée à un essai sur une occurrence précise. L’entrée exacte affichée avant la synthèse n’est pas celle de l’ancienne prise. Le [jeu de phrases fixe de Drama 3](docs/USER-GUIDE.md#test-an-engine-on-hard-phrases) est un test distinct, sans conversion automatique de `+` en IPA. Si Jev est disponible, ses remarques aident à l’écoute. L’agent doit obtenir l’autorisation pour cet essai ; l’auteur écoute et choisit dans l’éditeur.
 
-**API russe dans les versions de développement :** les [notes de prononciation](docs/IPA-ANNOTATIONS.md) s’attachent à une occurrence précise sans modifier le texte ni la synthèse habituelle. Les suggestions partielles sont produites hors ligne et seules celles validées par l’auteur sont enregistrées.
+**API russe dans les versions de développement :** les [notes de prononciation](docs/IPA-ANNOTATIONS.md) s’attachent à une occurrence précise sans modifier le texte ni la synthèse habituelle. Les suggestions partielles sont produites hors ligne et seules celles validées par l’auteur sont enregistrées. Dupliquer un bloc dans l’éditeur conserve ses notes de prononciation, mais pas les prises précédentes.
 
 ## Outils expérimentaux de jeu vocal
 

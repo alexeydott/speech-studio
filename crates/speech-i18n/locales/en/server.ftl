@@ -1384,3 +1384,8 @@ stress-audition-busy = Another pronunciation trial is running, or all audition s
 stress-audition-linked = The next visible block uses Match previous. Unlink it before choosing a trial for this source block.
 speech-block-seed-invalid = Block {$id}: a seed needs own block settings and a whole number from 0 to {$max}.
 speech-block-seed-legacy-editor = Use Undo in the editor to restore a block’s old seed settings.
+
+speech-clone-notes = These blocks cannot be copied with their pronunciation notes; the project was not changed.
+speech-clone-error = Could not save the copied blocks.
+speech-clone-selection = Choose distinct existing blocks to copy.
+speech-clone-limit = Copy at most 4,096 blocks at a time.

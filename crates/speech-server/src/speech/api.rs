@@ -85,7 +85,7 @@ fn shown(p: &SpeechPaths, pid: &str, project: &SpeechProject) -> Value {
     view
 }
 
-fn shown_to(p: &SpeechPaths, pid: &str, project: &SpeechProject, agent: bool) -> Value {
+pub(super) fn shown_to(p: &SpeechPaths, pid: &str, project: &SpeechProject, agent: bool) -> Value {
     let mut out = shown(p, pid, project);
     if agent {
         if let Some(v) = out.as_object_mut() {

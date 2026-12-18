@@ -96,6 +96,12 @@ pub(crate) struct Annotation {
 
 pub(crate) type Layer = BTreeMap<String, Vec<Annotation>>;
 
+/// Independent owner notes for an exact block copy. Keep the original line
+/// hash and character offsets: stale notes stay stale, even on a repeat word.
+pub(super) fn duplicate_notes(notes: &[Annotation]) -> Vec<Annotation> {
+    notes.iter().map(|note| Annotation { id: Id(Uuid::new_v4()), ..note.clone() }).collect()
+}
+
 fn line_hash(text: &str) -> String {
     blake3::hash(text.as_bytes()).to_hex().to_string()
 }

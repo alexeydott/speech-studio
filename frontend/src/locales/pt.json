@@ -3839,6 +3839,7 @@
     }
   },
   "ipaLayer": {
+    "cloneHint": "Copia o bloco e as notas de pronúncia salvas, mas não as tomadas.",
     "title": "Notas de pronúncia (IPA)",
     "hint": "Selecione uma palavra russa inteira no original. A nota fonética fica ligada à ocorrência sem editar o texto nem alterar uma tomada existente.",
     "experimental": "A versão verificada do Drama 3 pode usar IPA em um teste. A síntese normal não usa essas notas; compare o resultado de ouvido.",

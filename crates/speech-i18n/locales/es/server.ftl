@@ -1378,3 +1378,8 @@ stress-audition-busy = Se está ejecutando otra prueba o no quedan plazas. Termi
 stress-audition-linked = El siguiente bloque visible usa Ajustar al anterior. Desvincúlalo antes de elegir una prueba para este bloque de origen.
 speech-block-seed-invalid = Bloque {$id}: para usar una semilla propia, activa los ajustes del bloque e introduce un entero entre 0 y {$max}.
 speech-block-seed-legacy-editor = Usa Deshacer en el editor para restaurar la configuración anterior de la semilla del bloque.
+
+speech-clone-notes = No se pueden copiar estos bloques con sus notas de pronunciación. El proyecto no cambió.
+speech-clone-error = No se pudieron guardar los bloques copiados.
+speech-clone-selection = Selecciona bloques distintos que ya existan.
+speech-clone-limit = Copia hasta 4096 bloques por vez.
