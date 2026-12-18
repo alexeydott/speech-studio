@@ -639,7 +639,7 @@ async fn ipa_annotations_roundtrip_every_audited_candidate_including_hard_l_with
                 for c in word.chars() {
                     out.push(c);
                     if "аеёиоуыэюя".contains(c) {
-                        if index == *expected && c != 'ё' {
+                        if index == *expected {
                             out.push('\u{0301}');
                         }
                         index += 1;
@@ -696,7 +696,7 @@ async fn ipa_annotations_roundtrip_every_audited_candidate_including_hard_l_with
             }
         }
     }
-    for word in ["ёлка", "стол", "сло́во", "хло́пок", "хлопо́к"] {
+    for word in ["ё́лка", "сто́л", "сло́во", "хло́пок", "хлопо́к"] {
         assert!(held.contains(&word.to_owned()), "{held:?}");
     }
     // The linguistic allowlist did not widen the local Drama experiment.
