@@ -67,6 +67,11 @@ the stress; changing a vowel may affect some recordings but is not an automatic 
 reports word checks and audio warnings, not lexical stress. Listen blind and score the word, the stressed
 syllable, and any extra sounds separately. The tool neither transcribes arbitrary text nor converts `+` to IPA.
 
+If an audio export's recipe includes `drama_ipa_source_sha256`, it identifies the locally verified source
+take's original FLAC, **not** a hash of the final WAV. A portable project archive can carry the included
+audio but does not transfer the local proof of the synthesis request; do not present imported audio as a
+new verified test take.
+
 ## Ground rules
 
 - **Start with `studio_status`**: what runs now, what finished last, whether the required models are there.

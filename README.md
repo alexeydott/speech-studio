@@ -264,6 +264,8 @@ On Windows, open **Settings → Models → Voice · TTS** and choose **Update en
 
 **Russian pronunciation (Drama 3, experimental, Windows).** In **Speech → More**, select the Russian pronunciation test. Use separate test projects with the same voice and starting seed (**74017** by default). In each block's properties, **How it will be read** shows the input for the saved block, not the sound. The two phonetic modes require a verified experimental build; `engine-0.1.3-dot.1` runs the plain control only. Listen for stress: the mark may reach the model without changing pronunciation. Your books and takes are unchanged.
 
+A portable project keeps the audio you include, but not the local record of how the test take was made. In the audio export report, the source take's checksum identifies the original FLAC, not the exported WAV.
+
 <!-- downloads:start -->
 | Component | Need | Files (direct links) | Size | Put it in |
 |---|---|---|---|---|

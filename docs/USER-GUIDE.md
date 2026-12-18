@@ -64,6 +64,10 @@ Tests have shown the stress mark reaching the model without moving the audible s
 changes do not establish a general rule. Listen to the whole sentence for the word itself («вечер» vs «ветер»),
 the stressed syllable, and any extra sounds. A correct transcript does not confirm stress.
 
+A portable project keeps the audio you include but not the local record that confirms how the test take
+was made. In an audio export report, the source take's checksum identifies the original FLAC, not the
+exported WAV. Moving the project does not turn imported audio into a verified new take.
+
 In the quality report, open **Compare recognized text** to find saved
 substitutions in current takes that passed the ordinary word check. For example,
 the recognizer might return 买 where the line says 卖 even though the take passes.

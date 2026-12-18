@@ -259,6 +259,8 @@ En Windows, abre **Ajustes → Modelos → Voz · TTS** y elige **Actualizar mot
 
 **Pronunciación rusa (Drama 3, experimental, Windows).** En **Speech → Más**, elige la prueba de pronunciación rusa. Compara proyectos separados con la misma voz y el mismo número de semilla (**74017** de forma predeterminada). En las propiedades del bloque, **Cómo se leerá** muestra el texto de entrada guardado, no el sonido. Los modos fonéticos requieren una compilación experimental verificada; `engine-0.1.3-dot.1` solo permite el control de texto sin marcas. Comprueba el acento al escuchar: la marca puede llegar al modelo sin cambiar la pronunciación. No se modifican tus libros ni tomas.
 
+Un proyecto portátil conserva el audio incluido, pero no el registro local de cómo se generó la toma de prueba. En el informe de exportación, la suma de verificación de la toma de origen identifica el FLAC original, no el WAV exportado.
+
 <!-- downloads:start -->
 | Componente | Necesidad | Archivos (enlaces directos) | Tamaño | Dónde ponerlo |
 |---|---|---|---|---|
