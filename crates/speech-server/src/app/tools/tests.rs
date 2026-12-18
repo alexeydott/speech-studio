@@ -26,10 +26,18 @@ fn models_status_keeps_optional_engine_update_and_download_result_in_compact_mod
 }
 
 #[test]
+fn drama_ipa_preview_is_read_only_and_does_not_interpolate_unknown_input() {
+    let t=tools().iter().find(|t| t.name=="drama_ipa_preview").unwrap();
+    assert_eq!((t.call)(&json!({})).unwrap().path,"/tools/drama-ipa/preview?mode=plain");
+    assert_eq!((t.call)(&json!({"mode":"compat"})).unwrap().method,Method::GET);
+    for v in [json!(true),json!("bad&query"),json!(null)] { assert!((t.call)(&json!({"mode":v})).is_err()); }
+}
+
+#[test]
 fn engine_check_corpora_are_exposed_by_mcp_and_use_the_project_route() {
     let tool = tools().iter().find(|tool| tool.name == "project_create").unwrap();
     let schema = (tool.schema)();
-    let choices = ["ru_hard", "ru_acting", "zh_acting", "ru_prosody"];
+    let choices = ["ru_hard", "ru_acting", "zh_acting", "ru_prosody", "ru_drama_ipa"];
     assert_eq!(schema["properties"]["corpus"]["enum"], json!(choices));
     for corpus in choices {
         let args = json!({"corpus": corpus, "engine": "qwen3-tts", "voice": "vivian"});

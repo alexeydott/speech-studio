@@ -39,6 +39,8 @@ pub const BLOCK_CHARS: usize = 400;
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
 pub struct Take {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) drama_ipa_request: Option<super::drama_ipa::Transport>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub alignment: Option<Alignment>,
     pub n: u32,
@@ -309,6 +311,9 @@ impl Default for QcSettings {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct Settings {
+    /// Fixed author-selected Drama test corpus; absent on all ordinary projects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) drama_ipa_trial: Option<super::drama_ipa::Mode>,
     pub lang: String,
     pub engine: String,
     pub params: Params,
@@ -364,7 +369,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { lang: "auto".into(), engine: "higgs".into(), params: Params::default(), voice: None, pause_same_ms: 300, pause_switch_ms: 600, loudness: "video".into(), qc: QcSettings::default(), auto_stress: true, normalize: true, normalize_off: Vec::new(), timeline: false, max_stretch: 1.25, lead_into_silence: true, room_tone: false, breaths: false, continuation: false, tidy_pauses: true, level_pieces: true, autoplay: false, export_name: String::new(), clip_name: String::new(), cloud_model: String::new(), cloud_voice: String::new(), cloud_values: serde_json::Map::new(), lang_voices: BTreeMap::new(), one_voice: false }
+        Settings { drama_ipa_trial: None, lang: "auto".into(), engine: "higgs".into(), params: Params::default(), voice: None, pause_same_ms: 300, pause_switch_ms: 600, loudness: "video".into(), qc: QcSettings::default(), auto_stress: true, normalize: true, normalize_off: Vec::new(), timeline: false, max_stretch: 1.25, lead_into_silence: true, room_tone: false, breaths: false, continuation: false, tidy_pauses: true, level_pieces: true, autoplay: false, export_name: String::new(), clip_name: String::new(), cloud_model: String::new(), cloud_voice: String::new(), cloud_values: serde_json::Map::new(), lang_voices: BTreeMap::new(), one_voice: false }
     }
 }
 
@@ -1206,6 +1211,11 @@ fn synth_key_with_version<'p>(project: &'p SpeechProject, b: &Block, voice_tag: 
         project.lang_of(b),
     ] {
         h.update(part.as_bytes());
+        h.update(b"\x1f");
+    }
+    if let Some(mode) = project.settings.drama_ipa_trial.filter(|m| m.option().is_some()) {
+        h.update(b"drama-ipa-fixture:v1:");
+        h.update(mode.id().as_bytes());
         h.update(b"\x1f");
     }
     // Preserve existing keys for standard settings. Only the engine that consumes an option keys it.

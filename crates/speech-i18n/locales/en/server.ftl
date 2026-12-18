@@ -1363,3 +1363,8 @@ voice-transfer-name-taken = A voice named “{ $name }” already exists. Choose
 setup-comp-asr-gguf-gigaam-v4-purpose = GigaAM v4: Russian with punctuation, the most accurate on Russian speech (Sber)
 
 setup-comp-asr-gguf-gigaam-multilingual-purpose = GigaAM Multilingual v2: 21 languages with punctuation, Russian, the languages of Central Asia and the Caucasus among them (Sber)
+
+drama-ipa-mode = Choose plain text, original phonemes or compatibility in a new Drama 3 pronunciation test.
+drama-ipa-scope = This trial requires the unchanged Russian test phrases and the local Drama 3 engine. Use a regular project to edit the text or switch engines.
+drama-ipa-unavailable = This engine does not support the optional Russian phoneme trial. Choose plain text; nothing was rendered.
+drama-ipa-busy = Another render is using the current engine. Wait for it to finish before switching pronunciation modes.

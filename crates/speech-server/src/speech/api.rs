@@ -289,9 +289,16 @@ pub async fn create(State(st): State<AppState>, Json(body): Json<Value>) -> Resp
     if let Some(c) = corpus.as_deref().filter(|c| !crate::speech::corpus::ids().contains(c)) {
         return refuse(StatusCode::BAD_REQUEST, "bad_project", t!("speech-corpus-unknown", corpus = c.to_string()));
     }
+    let trial = match super::drama_ipa::create_mode(&body) {
+        Ok(mode) => mode,
+        Err(e) => return refuse(StatusCode::BAD_REQUEST, "bad_project", e),
+    };
     let named = body.get("name").and_then(Value::as_str).is_some_and(|n| !n.trim().is_empty());
     if !key.is_empty() {
         if let Some((pid, project)) = keyed_project(&p.workspace, &key) {
+            if project.settings.drama_ipa_trial != trial {
+                return refuse(StatusCode::CONFLICT, "project_changed", t!("drama-ipa-scope"));
+            }
             return Json(json!({ "project_id": pid, "project": shown(&p, &project), "existing": true })).into_response();
         }
     }
@@ -325,6 +332,8 @@ pub async fn create(State(st): State<AppState>, Json(body): Json<Value>) -> Resp
         if let Some(l) = lang {
             project.settings.lang = l;
         }
+        let engine = engine.or_else(|| trial.map(|_| crate::engines::models::DRAMA_TTS.to_string()));
+        project.settings.drama_ipa_trial = trial;
         if let Some(e) = engine {
             // the setup component's id names the same engine
             let e = if e == crate::engines::supertonic::DIR { crate::engines::supertonic::ENGINE.to_string() } else { e };
@@ -334,7 +343,7 @@ pub async fn create(State(st): State<AppState>, Json(body): Json<Value>) -> Resp
             project.settings.params.engine_defaults(&manifest);
             project.settings.engine = e;
         }
-        if let Some(seed) = seed {
+        if let Some(seed) = seed.or_else(|| trial.map(|_| 74017)) {
             project.settings.params.seed_mode = "fixed".into();
             project.settings.params.seed = seed % crate::engines::tts_host::SEED_RANGE;
         }
@@ -582,6 +591,9 @@ pub async fn put(State(st): State<AppState>, AxPath(pid): AxPath<String>, agent:
             if agent {
                 project.performance = was.performance.clone();
                 project.reading_revisions = was.reading_revisions.clone();
+            }
+            if project.settings.drama_ipa_trial != was.settings.drama_ipa_trial {
+                return Err(t!("drama-ipa-mode"));
             }
             // A take whose edges moved is checked anew: its old verdict covered different audio.
             sp::reset_moved_checks(&mut project, was);
@@ -3171,6 +3183,53 @@ mod route_tests {
         let status = response.status();
         let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         (status, serde_json::from_slice(&bytes).unwrap())
+    }
+
+    #[tokio::test]
+    async fn drama_ipa_corpus_is_explicit_persistent_and_scoped() {
+        let root = tempfile::tempdir().unwrap();
+        let app = crate::build_router(crate::AppState::new(root.path()));
+        for (mode, symbol) in [("plain",false),("ipa",true),("compat",true)] {
+            let url = format!("/tools/drama-ipa/preview?mode={mode}");
+            let (s, view) = send(&app, request("GET",&url,json!({}))).await;
+            assert_eq!(s,StatusCode::OK);
+            assert_eq!(view["requires_optional_export"],symbol);
+            let (s, created) = send(&app, request("POST","/projects",json!({
+                "corpus":"ru_drama_ipa","drama_ipa_mode":mode,"key":mode}))).await;
+            assert_eq!(s,StatusCode::OK,"{created}");
+            let p=&created["project"];
+            assert_eq!(p["settings"]["engine"],"drama3");
+            assert_eq!(p["settings"]["lang"],"ru");
+            assert_eq!(p["settings"]["auto_stress"],false);
+            assert_eq!(p["settings"]["params"]["seed"],74017);
+            assert!(p["settings"]["voice"].is_null());
+            for (b,c) in p["chapters"][0]["blocks"].as_array().unwrap().iter().zip(view["cases"].as_array().unwrap()) {
+                assert_eq!(b["text"],c["source"]);
+                assert!(!b["text"].as_str().unwrap().contains("<|"));
+            }
+            let path = format!("/projects/{}",created["project_id"].as_str().unwrap());
+            let (s, saved) = send(&app, request("GET",&path,json!({}))).await;
+            assert_eq!(s,StatusCode::OK);
+            assert_eq!(saved["settings"]["drama_ipa_trial"],mode);
+            let mut changed = saved;
+            changed["settings"]["drama_ipa_trial"] = serde_json::Value::Null;
+            let (s, _) = send(&app, request("PUT",&path,changed)).await;
+            assert_eq!(s,StatusCode::BAD_REQUEST);
+        }
+        for body in [json!({"corpus":"ru_hard","drama_ipa_mode":"ipa"}),
+                json!({"corpus":"ru_drama_ipa","drama_ipa_mode":"other"}),
+                json!({"corpus":"ru_drama_ipa","drama_ipa_mode":true}),
+                json!({"corpus":"ru_drama_ipa","engine":"openrouter"}),
+                json!({"corpus":"ru_drama_ipa","lang":"zh"}),
+                json!({"corpus":"ru_drama_ipa","direction":"pretend"}),
+        ] {
+            assert_eq!(send(&app,request("POST","/projects",body)).await.0,StatusCode::BAD_REQUEST);
+        }
+        assert_eq!(send(&app,request("POST","/projects",json!({"key":"compat","corpus":"ru_hard"}))).await.0,StatusCode::CONFLICT);
+        let (s,plain)=send(&app,request("GET","/tools/drama-ipa/preview",json!({}))).await;
+        assert_eq!(s,StatusCode::OK);
+        assert_eq!(plain["mode"],"plain");
+        assert_eq!(send(&app,request("GET","/tools/drama-ipa/preview?mode=outside",json!({}))).await.0,StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]

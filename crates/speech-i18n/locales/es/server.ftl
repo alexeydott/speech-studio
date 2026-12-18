@@ -1357,3 +1357,8 @@ voice-transfer-name-taken = Ya existe una voz llamada «{ $name }». Elige otro 
 setup-comp-asr-gguf-gigaam-v4-purpose = GigaAM v4: ruso con puntuación, el más preciso en habla rusa (Sber)
 
 setup-comp-asr-gguf-gigaam-multilingual-purpose = GigaAM Multilingual v2: 21 idiomas con puntuación, entre ellos ruso y los de Asia Central y el Cáucaso (Sber)
+
+drama-ipa-mode = Elige texto sin marcas, fonemas originales o compatibilidad al crear una prueba de Drama 3.
+drama-ipa-scope = Esta prueba requiere las frases rusas sin modificar y el motor local Drama 3. Usa un proyecto normal para editar el texto o cambiar de motor.
+drama-ipa-unavailable = Este motor no admite la prueba de fonemas rusos. Elige texto sin marcas; no se ha generado audio.
+drama-ipa-busy = El motor se está usando para otra toma. Espera a que termine antes de cambiar de modo.

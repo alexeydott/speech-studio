@@ -26,7 +26,7 @@ dub-captions = { git = "https://github.com/timoncool/dub-studio", rev = "7abecbd
 dub-sep = { git = "https://github.com/timoncool/dub-studio", rev = "7abecbd2af248395c2e968c978eb64ead89c3b30" }
 dub-faces = { git = "https://github.com/timoncool/dub-studio", rev = "7abecbd2af248395c2e968c978eb64ead89c3b30" }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
-drama = { git = "https://github.com/timoncool/dub-studio", rev = "7abecbd2af248395c2e968c978eb64ead89c3b30" }
+drama = { path = "../drama" }
 hound = "3"
 axum = { version = "0.8", features = ["multipart"] }
 tower = { version = "0.5", features = ["util"] }

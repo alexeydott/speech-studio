@@ -1156,3 +1156,8 @@ voice-transfer-name-taken = 声音库已有「{ $name }」，请换一个名称�
 setup-comp-asr-gguf-gigaam-v4-purpose = GigaAM v4：带标点的俄语，俄语语音最准确（Sber）
 
 setup-comp-asr-gguf-gigaam-multilingual-purpose = GigaAM Multilingual v2：21 种带标点的语言，包括俄语以及中亚和高加索的语言（Sber）
+
+drama-ipa-mode = 新建 Drama 3 发音测试时，请选择纯文本、原始音素或兼容模式。
+drama-ipa-scope = 此测试需要使用未修改的俄语测试句和本地 Drama 3 引擎。如需编辑文本或更换引擎，请使用普通项目。
+drama-ipa-unavailable = 此引擎不支持可选的俄语音素测试。请选择纯文本。本次未生成录音。
+drama-ipa-busy = 引擎正在生成另一段录音。请等待完成后再切换发音模式。

@@ -7,6 +7,7 @@ mod book_import;
 pub(crate) mod book_operations;
 mod book_rebuild;
 pub(crate) mod corpus;
+pub(crate) mod drama_ipa;
 mod creation;
 mod director;
 mod director_api;

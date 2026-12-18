@@ -691,6 +691,9 @@ fn synth_block(p: &SpeechPaths, pid: &str, project: &SpeechProject, b: &Block, n
 fn synth_block_input(p: &SpeechPaths, pid: &str, project: &SpeechProject, b: &Block, n: u32, compiled: &Compiled, spoken: Option<&str>, matching: Option<&alignment::Reference>, models: Option<&RenderModels>) -> Result<(Vec<f32>, Value, Take), String> {
     // Never let a legacy batch or comparison silently ignore an acting binding.
     if sp::acting::binding(project, b).is_some() { return Err(acting::unsupported()); }
+    let trial = project.settings.drama_ipa_trial;
+    let authored = super::drama_ipa::authored(trial, &b.text, project.engine_of(b), project.lang_of(b),
+        spoken.is_some() || matching.is_some() || b.match_previous || !b.direction.trim().is_empty())?;
     let linked = (b.match_previous && matching.is_none()).then(|| alignment::linked(p, pid, project, b)).transpose()?;
     let matching = matching.or(linked.as_ref());
     let own = project.engine_of(b);
@@ -752,7 +755,7 @@ fn synth_block_input(p: &SpeechPaths, pid: &str, project: &SpeechProject, b: &Bl
     }
     crate::jobs::check_cancelled()?;
     let engine = if drama {
-        tts_host::drama(&p.models_root)?
+        tts_host::drama_for_trial(&p.models_root, trial.and_then(|m| m.option()))?
     } else if own == crate::engines::supertonic::ENGINE {
         tts_host::supertonic(&p.repo_root, &p.models_root)?
     } else if crate::engines::qwen_tts::is_engine(own) {
@@ -855,7 +858,21 @@ fn synth_block_input(p: &SpeechPaths, pid: &str, project: &SpeechProject, b: &Bl
                             phrase_index: j + 1,
                             phrase_count: cut.len(),
                         };
-                        let s = tts_host::synth(&engine, &req)?;
+                        let s = match (authored, trial) {
+                            (Some(fixture), Some(mode)) => {
+                                // Never undo the author's dictionary or silently render a
+                                // partial/modified phrase instead of the previewed case.
+                                if cut.len() != 1 || phrase != &b.text || spoken != b.text {
+                                    return Err(t!("drama-ipa-scope"));
+                                }
+                                if let Some(on) = mode.option() {
+                                    tts_host::synth_trial(&engine, &req, &fixture.text(mode, false), on)?
+                                } else {
+                                    tts_host::synth(&engine, &req)?
+                                }
+                            }
+                            _ => tts_host::synth(&engine, &req)?,
+                        };
                         if (k == 0 && j == 0) || seed == 0 {
                             seed = s.seed;
                             temperature = s.temperature;
@@ -930,6 +947,7 @@ fn synth_block_input(p: &SpeechPaths, pid: &str, project: &SpeechProject, b: &Bl
         temperature,
         created: sp::now(),
         source: "synth".into(),
+        drama_ipa_request: authored.zip(trial).map(|(fixture, mode)| fixture.receipt(mode)),
         synth_secs: secs,
         retried,
         duration: out.len() as f64 / SR as f64,
@@ -1756,6 +1774,7 @@ fn commit_patch(p: &SpeechPaths, pid: &str, id: &str, source: &PatchSource, out:
         take.bytes = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
         take.key = key;
         take.source = "patch".into();
+        take.drama_ipa_request = None;
         take.created = sp::now();
         take.qc = None;
         take.cut = None;
@@ -2450,6 +2469,7 @@ fn synth_scope(p: &SpeechPaths, pid: &str, scope: &Scope, progress: &dyn Fn(Valu
     crate::jobs::check_cancelled()?;
     REPEAT_SEED.with(|s| s.set(scope.seed));
     let project = crate::speech::load(&p.workspace, pid)?;
+    super::drama_ipa::validate(&project)?;
     let qc = project.settings.qc.clone();
     let random_seed = project.settings.params.seed_mode != "fixed";
     let ordered = wanted(&project, scope);
@@ -3654,6 +3674,7 @@ fn add_take(fresh: &mut SpeechProject, p: &SpeechPaths, pid: &str, id: &str, old
     let path = takes_dir(p, pid).join(&file);
     write_flac(out, &path)?;
     let mut take = old.clone();
+    take.drama_ipa_request = None;
     take.n = n;
     take.file = file;
     take.duration = out.len() as f64 / sr as f64;
@@ -4417,11 +4438,13 @@ pub fn export(p: &SpeechPaths, pid: &str, opts: &ExportOpts, progress: &dyn Fn(V
 
 /// How a block was voiced: the take in the file and what made it, to make it again.
 fn recipe_block(b: &Block, take: &Take) -> Value {
-    json!({
+    let mut recipe = json!({
         "block": b.id, "speaker": b.speaker, "text": take.text, "take": take.n, "engine": take.engine, "voice": take.voice,
         "seed": take.seed, "temperature": take.temperature, "top_k": take.top_k, "top_p": take.top_p, "max_tokens": take.max_tokens,
         "direction": take.direction, "source": take.source, "wer": take.qc.as_ref().map(|q| q.wer),
-    })
+    });
+    if let Some(request) = &take.drama_ipa_request { recipe["drama_ipa_request"] = json!(request); }
+    recipe
 }
 
 /// Where a long export is cut into parts of at most `limit` seconds: at the last chapter start that keeps a part under

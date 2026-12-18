@@ -18,12 +18,21 @@ use crate::AppState;
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
         .route("/text/prepare", post(prepare))
+        .route("/tools/drama-ipa/preview", get(drama_ipa_preview))
         .route("/text/spell-numerals", post(spell_numerals))
         .route("/dictionary", get(get_global).put(put_global))
         .route("/dictionary/import", post(import))
         .route("/projects/{pid}/dictionary-counts", get(counts))
         .route("/projects/{pid}/dictionary", get(get_project_dictionary).put(put_project_dictionary))
         .route("/projects/{pid}/unknown-words", get(unknown_words))
+}
+
+async fn drama_ipa_preview(Query(q): Query<HashMap<String, String>>) -> Response {
+    use crate::speech::drama_ipa::{preview, Mode};
+    match Mode::parse(q.get("mode").map(|s| json!(s)).as_ref()) {
+        Ok(mode) => Json(preview(mode)).into_response(),
+        Err(e) => refuse(StatusCode::BAD_REQUEST, "invalid_mode", e),
+    }
 }
 
 fn refuse(status: StatusCode, code: &str, detail: impl Into<String>) -> Response {

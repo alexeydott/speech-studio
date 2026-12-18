@@ -194,6 +194,13 @@ fn load_model(wanted: String, memory: impl FnOnce() -> crate::engines::acpp::Unl
         touch();
         return Ok(cached);
     }
+    // Do not allocate a second copy while a render of another trial mode still owns
+    // the outgoing handle. Its profile is immutable even during cancellation.
+    if host().as_ref().is_some_and(|(key, model)| {
+        (wanted.contains(":ru-ipa-") || key.contains(":ru-ipa-")) && model.in_use()
+    }) {
+        return Err(t!("drama-ipa-busy"));
+    }
     take_host();
     crate::engines::acpp::wait_pending_unloads(memory())?;
     let model = load()?;
@@ -283,11 +290,22 @@ pub(crate) fn higgs_at(repo_root: &Path, models_root: &Path, expected: Option<&s
 const DRAMA_MAX_LEN: u32 = 2048;
 
 pub fn drama(models_root: &Path) -> Result<Tts, String> {
+    drama_for_trial(models_root, None)
+}
+
+pub(super) fn drama_mode_key(base: &str, limit: u32, mode: Option<bool>) -> String {
+    match mode {
+        None => format!("{base}:{limit}"),
+        Some(on) => format!("{base}:{limit}:ru-ipa-{}", u8::from(on)),
+    }
+}
+
+pub(crate) fn drama_for_trial(models_root: &Path, mode: Option<bool>) -> Result<Tts, String> {
     if DramaWorkerLease::is_stuck(&DRAMA_WORKERS) {
         return Err(drama_previous_call_error());
     }
     let limit = crate::engines::models::drama_vram_limit_mb(models_root);
-    let wanted = format!("{}:{limit}", crate::engines::models::DRAMA_TTS);
+    let wanted = drama_mode_key(crate::engines::models::DRAMA_TTS, limit, mode);
     load_model(wanted, || crate::engines::acpp::UnloadClass::Gpu, || {
         if DramaWorkerLease::is_stuck(&DRAMA_WORKERS) {
             return Err(drama_previous_call_error());
@@ -302,7 +320,7 @@ pub fn drama(models_root: &Path) -> Result<Tts, String> {
         let tts = models_root.join(crate::engines::models::DRAMA_TTS);
         // Loading drama_engine.dll the instant the disk or device is busy can fail transiently (LoadLibraryExW returns
         // nothing with no error of its own); a couple of backed-off retries recover it (#21).
-        let mut attempt = drama::DramaEngine::load_limited(&dll, &[], &tts, DRAMA_MAX_LEN, limit);
+        let mut attempt = drama::DramaEngine::load_limited_with_ipa(&dll, &[], &tts, DRAMA_MAX_LEN, limit, mode);
         let mut wait = std::time::Duration::from_millis(250);
         for _ in 0..2 {
             match &attempt {
@@ -310,12 +328,15 @@ pub fn drama(models_root: &Path) -> Result<Tts, String> {
                     tracing::warn!("drama 3: library load failed, retrying in {} ms: {e}", wait.as_millis());
                     std::thread::sleep(wait);
                     wait *= 2;
-                    attempt = drama::DramaEngine::load_limited(&dll, &[], &tts, DRAMA_MAX_LEN, limit);
+                    attempt = drama::DramaEngine::load_limited_with_ipa(&dll, &[], &tts, DRAMA_MAX_LEN, limit, mode);
                 }
                 _ => break,
             }
         }
-        let e = attempt.map_err(|e| drama_load_error(&e.to_string(), limit))?;
+        let e = attempt.map_err(|e| match e {
+            drama::DramaError::MissingIpaExport => t!("drama-ipa-unavailable"),
+            other => drama_load_error(&other.to_string(), limit),
+        })?;
         let e = Arc::new(e);
         tracing::info!("voicing: Drama 3 on CUDA, VRAM limit {limit} MB (0: auto)");
         Ok(Tts::Drama(e))
@@ -1042,15 +1063,26 @@ fn note_pace(engine: &str, expected: f64, took: Duration, finished: bool) {
 /// дефолтах движка: на совсем низкой температуре движок уходит за конец фразы каждый раз. Фраза, которая звучит вслух
 /// по мере синтеза (агент говорит), — одна попытка, принятая и с дефектом: её уже услышали, повтор прозвучал бы второй раз.
 pub fn synth(engine: &Tts, req: &Request) -> Result<Synth, String> {
-    synth_bounded(engine, req, super::acpp::Attempts::Legacy)
+    synth_bounded(engine, req, super::acpp::Attempts::Legacy, None)
 }
 
 /// One metered phrase, including the transport and model-side bad-case loops.
 pub(crate) fn synth_once(engine: &Tts, req: &Request) -> Result<Synth, String> {
-    synth_bounded(engine, req, super::acpp::Attempts::Once)
+    synth_bounded(engine, req, super::acpp::Attempts::Once, None)
 }
 
-fn synth_bounded(engine: &Tts, req: &Request, policy: super::acpp::Attempts) -> Result<Synth, String> {
+/// This path is only called after the difficult-phrase fixture verifies the exact
+/// source. Keep the spoken words for QC, duration guards and native frame budget.
+pub(crate) fn synth_trial(engine: &Tts, req: &Request, wire: &str, on: bool) -> Result<Synth, String> {
+    synth_bounded(engine, req, super::acpp::Attempts::Once, Some((wire, on)))
+}
+
+fn synth_bounded(engine: &Tts, req: &Request, policy: super::acpp::Attempts, trial: Option<(&str, bool)>) -> Result<Synth, String> {
+    match (engine, trial) {
+        (Tts::Drama(e), input) if e.ipa_mode() != input.map(|(_, on)| on) => return Err(t!("drama-ipa-scope")),
+        (_, Some(_)) if !matches!(engine, Tts::Drama(_)) || req.lang != "ru" || req.instruct.is_some() => return Err(t!("drama-ipa-scope")),
+        _ => {}
+    }
     req.params.checked()?;
     if matches!(engine, Tts::Drama(_)) && DramaWorkerLease::is_stuck(&DRAMA_WORKERS) {
         return Err(drama_previous_call_error());
@@ -1059,6 +1091,7 @@ fn synth_bounded(engine: &Tts, req: &Request, policy: super::acpp::Attempts) -> 
     // Keep the native frame budget for the full prompt. The guard judges only the words spoken.
     let prompt = if matches!(engine, Tts::Drama(_)) { drama_prompt(req.text.to_owned(), req.instruct) } else { req.text.to_owned() };
     let frames = drama_frames(expected_secs(&prompt, req.lang), req.params.max_tokens);
+    let prompt = trial.map(|(wire, _)| wire.to_owned()).unwrap_or(prompt);
     let chars = req.text.chars().filter(|c| c.is_alphanumeric()).count();
     let cap = if req.params.max_tokens > 0 { req.params.max_tokens as usize } else { token_cap(chars, pace_lang(req.text, req.lang)) as usize };
     let fixed = req.params.seed_mode != "random";
@@ -1169,6 +1202,14 @@ mod tests {
     fn speech(secs: f64, sr: i32) -> Vec<f32> {
         let n = (secs * sr as f64) as usize;
         (0..n).map(|i| if (i / (sr as usize / 5)) % 2 == 0 { 0.3 * ((i as f32) * 0.05).sin() } else { 0.0 }).collect()
+    }
+
+    #[test]
+    fn drama_ipa_handles_cannot_share_an_ordinary_or_opposite_mode_cache_key() {
+        assert_eq!(drama_mode_key("drama3", 4096, None), "drama3:4096");
+        let keys: std::collections::HashSet<String> = [None,Some(false),Some(true)].into_iter()
+            .flat_map(|mode| [4096,8192].map(|limit| drama_mode_key("drama3",limit,mode))).collect();
+        assert_eq!(keys.len(),6);
     }
 
     #[test]

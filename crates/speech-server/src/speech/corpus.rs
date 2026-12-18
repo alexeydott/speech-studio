@@ -136,11 +136,15 @@ fn acting() -> &'static [Pilot] {
 }
 
 pub(crate) fn ids() -> Vec<&'static str> {
-    std::iter::once("ru_hard").chain(acting().iter().map(|p| p.corpus.as_str())).chain(["ru_prosody"]).collect()
+    std::iter::once("ru_hard").chain(acting().iter().map(|p| p.corpus.as_str())).chain(["ru_prosody", super::drama_ipa::CORPUS]).collect()
 }
 
 pub(super) fn optional_project(id: &str, name: &str, narrator: &str) -> Option<crate::speech::project::SpeechProject> {
-    let (lang, texts): (&str, Vec<&str>) = if id == "ru_prosody" {
+    let fixture_texts: Vec<String>;
+    let (lang, texts): (&str, Vec<&str>) = if id == super::drama_ipa::CORPUS {
+        fixture_texts = super::drama_ipa::CASES.iter().map(|c| c.text(super::drama_ipa::Mode::Plain, false)).collect();
+        ("ru", fixture_texts.iter().map(String::as_str).collect())
+    } else if id == "ru_prosody" {
         ("ru", RU_PROSODY.iter().map(|(_, text)| *text).collect())
     } else {
         let pilot = acting().iter().find(|p| p.corpus == id)?;
@@ -156,6 +160,12 @@ pub(super) fn optional_project(id: &str, name: &str, narrator: &str) -> Option<c
     p.settings.lang = lang.to_owned();
     p.settings.normalize = true;
     p.settings.auto_stress = lang == "ru";
+    if id == super::drama_ipa::CORPUS {
+        p.settings.auto_stress = false;
+        p.settings.normalize = false;
+        p.settings.engine = crate::engines::models::DRAMA_TTS.into();
+        p.settings.drama_ipa_trial = Some(super::drama_ipa::Mode::Plain);
+    }
     p.settings.qc.asr_check = true;
     Some(p)
 }
@@ -185,7 +195,7 @@ mod tests {
 
     #[test]
     fn acting_catalog_checks_the_embedded_registry_before_publishing_entries() {
-        assert_eq!(ids(), ["ru_hard", "ru_acting", "zh_acting", "ru_prosody"]);
+        assert_eq!(ids(), ["ru_hard", "ru_acting", "zh_acting", "ru_prosody", "ru_drama_ipa"]);
         let mut raw: serde_json::Value = serde_json::from_str(ACTING_REGISTRY).unwrap();
         let original = raw.clone();
         raw["corpora"][0]["file"] = serde_json::json!("../speech-studio-ru-acting.json");

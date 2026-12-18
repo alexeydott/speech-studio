@@ -1,0 +1,11 @@
+[package]
+name = "drama"
+version = "2.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Local FFI bridge for the Drama 3 engine; based on dub-studio 7abecbd2"
+
+[dependencies]
+libloading = "0.9"
+thiserror = "2"

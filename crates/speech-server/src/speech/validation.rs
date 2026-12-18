@@ -1,6 +1,7 @@
 use super::project::{EngineRule, SpeechProject, ValidationRules};
 
 pub(crate) fn validate(project: &SpeechProject) -> Result<(), String> {
+    super::drama_ipa::validate(project)?;
     let engines: Vec<_> = crate::engines::all()
         .into_iter()
         .map(|e| EngineRule {
