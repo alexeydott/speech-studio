@@ -1635,7 +1635,7 @@
     "sent": "Texte transmis au moteur",
     "expected": "Texte prévu dans le moteur (prédiction, pas un enregistrement)",
     "requiresDll": "Les deux modes phonétiques nécessitent un moteur Drama 3 local compatible. Si la fonction manque, la synthèse signale une erreur sans changer de mode. Le texte sans marques reste disponible.",
-    "scope": "La correction modifie une notation du son russe « ч » dans ces exemples. Elle ne place pas l’accent tonique.",
+    "scope": "La correction modifie une notation du son russe « {{sound}} » dans ces exemples. Elle ne place pas l’accent tonique.",
     "listen": "Écoutez séparément le mot, la syllabe accentuée et les sons ajoutés. Une transcription exacte ne confirme pas l’accent tonique.",
     "create": "Créer un projet de test",
     "help": "Dans Speech → Plus, choisissez le jeu expérimental de prononciation russe pour Drama 3. Comparez des projets distincts avec la même voix et la même graine. L’aperçu montre l’entrée, pas le son. Vos livres et vos prises restent intacts."

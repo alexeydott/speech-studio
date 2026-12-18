@@ -75,7 +75,7 @@ function Preview({ mode, busy, onCreate }: { mode: DramaIpaMode; busy: boolean; 
     </>}
     <p id={notes} className="space-y-1 text-[11px] text-[var(--color-muted)]">
       {preview?.requires_optional_export && <span className="block">{t("dramaIpa.requiresDll")}</span>}
-      {mode === "compat" && <span className="block">{t("dramaIpa.scope")}</span>}
+      {mode === "compat" && <span className="block">{t("dramaIpa.scope", { sound: "ч" })}</span>}
       <span className="block">{t("dramaIpa.listen")}</span>
     </p>
     <button type="button" className={action} disabled={!preview || busy} onClick={onCreate} aria-describedby={notes}>

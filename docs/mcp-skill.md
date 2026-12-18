@@ -33,6 +33,10 @@ Call `settings_set` with `{"key":"higgs_model","value":"D:/voices/Demo"}`, subst
 
 ## Update Drama 3 on Windows
 
+`models_status` reports `engineUpdateAvailable` on `drama3` when its existing Windows engine can be updated without any known missing model files. Do not start an optional update without the user's approval. Once approved, use `models_download` with `{"ids":["drama3"]}` and `studio_wait` with `{"until":"download"}`. The standard component check reuses verified files and downloads only missing or changed files. Verify `active.status` is `completed` and `drama3.installed` is true in `models_status`. If Windows reports the engine is in use, ask the user to restart and update before synthesizing. Do not delete the old DLL or reinstall the model to work around a locked file.
+
+## Compare pronunciation on Drama 3
+
 **Experimental Russian IPA diagnosis (not part of the dot.1 engine).** Use `drama_ipa_preview`
 with `mode: "plain" | "ipa" | "compat"` to inspect the **stock test set** without loading a model.
 `source` is the displayed sentence, `engine_text` is the input the app will send, and
@@ -51,8 +55,6 @@ Never silently retry in another mode. Leave the normal `ru_hard` check and the a
 `project_quality` reports word checks and audio warnings, not lexical stress. Blind listening should score
 the word, the stressed syllable, and added sounds separately. This tool neither transcribes arbitrary text
 nor applies a global `+ → IPA` conversion.
-
-`models_status` reports `engineUpdateAvailable` on `drama3` when its existing Windows engine can be updated without any known missing model files. Do not start an optional update without the user's approval. Once approved, use `models_download` with `{"ids":["drama3"]}` and `studio_wait` with `{"until":"download"}`. The standard component check reuses verified files and downloads only missing or changed files. Verify `active.status` is `completed` and `drama3.installed` is true in `models_status`. If Windows reports the engine is in use, ask the user to restart and update before synthesizing. Do not delete the old DLL or reinstall the model to work around a locked file.
 
 ## Ground rules
 

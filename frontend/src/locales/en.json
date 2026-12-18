@@ -1635,7 +1635,7 @@
     "sent": "Text sent to the engine",
     "expected": "Expected text inside the engine (prediction, not a recording)",
     "requiresDll": "Both phonetic modes require a compatible local Drama 3 engine. If that feature is missing, synthesis will report an error rather than switch modes. Plain text remains available.",
-    "scope": "The correction targets one spelling of the Russian ч sound in these samples. It does not place word stress.",
+    "scope": "The correction targets one spelling of the Russian {{sound}} sound in these samples. It does not place word stress.",
     "listen": "Listen for the word, the stressed syllable and extra sounds separately. A matching transcript cannot confirm word stress.",
     "create": "Create test project",
     "help": "In Speech → More, choose the experimental Russian pronunciation set for Drama 3. Compare separate projects using the same voice and seed; the IPA preview predicts input, not the sound. Your books and takes are unchanged."
