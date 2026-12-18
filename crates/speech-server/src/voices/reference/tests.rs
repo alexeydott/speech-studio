@@ -265,3 +265,25 @@ fn invalid_card_and_invalid_audio_errors_are_propagated() {
     assert!(!prepare_reference(dir.path(), NAME, 3.0, 1).unwrap_err().is_empty());
     assert_eq!(fs::read_dir(dir.path().join(".work/refs")).unwrap().count(), 0);
 }
+
+#[test]
+fn isolated_trials_freeze_a_rotating_reference_and_do_not_write_into_the_library() {
+    let (voices, _)=timed_voice(true);
+    let snapshot = || {
+        let mut names=fs::read_dir(voices.path()).unwrap().map(|e| {
+            let path=e.unwrap().path();
+            (path.file_name().unwrap().to_owned(),path.is_file().then(||fs::read(&path).unwrap()))
+        }).collect::<Vec<_>>();
+        names.sort_by(|a,b|a.0.cmp(&b.0)); names
+    };
+    let before=snapshot();
+    let a=tempfile::tempdir().unwrap();let b=tempfile::tempdir().unwrap();
+    let (first,words)=super::fixed_reference(voices.path(),NAME,6.0,a.path()).unwrap();
+    let (second,again)=super::fixed_reference(voices.path(),NAME,6.0,b.path()).unwrap();
+    assert!(first.starts_with(a.path())&&second.starts_with(b.path()));
+    assert_eq!(words,again);
+    assert!(!words.is_empty());
+    assert!(!words.contains("full transcript"));
+    assert_eq!(fs::read(first).unwrap(),fs::read(second).unwrap());
+    assert_eq!(before,snapshot());
+}

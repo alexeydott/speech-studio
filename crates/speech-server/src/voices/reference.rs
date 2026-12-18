@@ -18,7 +18,7 @@ pub(crate) fn fixed_reference(voices:&Path, name:&str, limit:f64, cache:&Path) -
 fn prepare_in(voices:&Path,name:&str,limit:f64,take:u32,cache:&Path) -> Result<(PathBuf,Option<String>),String> {
     let mut snapshot = library::reference_snapshot(voices, name)?;
     let lib = &snapshot.voice;
-    std::fs::create_dir_all(&cache).map_err(|e| format!("{}: {e}", cache.display()))?;
+    std::fs::create_dir_all(cache).map_err(|e| format!("{}: {e}", cache.display()))?;
     let turn = if lib.card.rotate { take.saturating_sub(1) as usize } else { 0 };
     // the text and the word timings are in the key: a piece cut before they were edited or recognised again is stale
     let timed = snapshot.words.as_ref().map(|w| serde_json::to_string(w).unwrap_or_default()).unwrap_or_default();
@@ -28,7 +28,7 @@ fn prepare_in(voices:&Path,name:&str,limit:f64,take:u32,cache:&Path) -> Result<(
     if wav.is_file() {
         return Ok((wav, std::fs::read_to_string(&txt).ok().filter(|t| !t.trim().is_empty())));
     }
-    let staged = snapshot.stage_audio(&cache)?;
+    let staged = snapshot.stage_audio(cache)?;
     let audio = staged.path();
     let (lib, words) = (snapshot.voice, snapshot.words);
     let duration = crate::audio::media::duration(audio)?;
