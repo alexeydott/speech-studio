@@ -307,7 +307,8 @@ pub(crate) fn mcp_export_visible(path:&Path)->bool {
     let Some(name)=path.file_name().and_then(|f|f.to_str()) else {return false};
     let name=name.trim_end_matches(['.',' ']).to_ascii_lowercase();
     // Never expose explicit private archive names even if their bytes changed.
-    if name.starts_with("recordings-") && name.ends_with(".speechproj"){return false}
+    if (name.starts_with("recordings-") || name.starts_with("private-pronunciation-"))
+        && name.ends_with(".speechproj") {return false}
     let Ok(mut file)=std::fs::File::open(path) else {return false};
     let mut sig=[0u8;4];
     let is_zip=file.read_exact(&mut sig).is_ok() && &sig==b"PK\x03\x04";
@@ -460,6 +461,7 @@ fn pack_with_limits(
     } else {
         super::ipa_annotations::retain_existing(&mut project);
     }
+    let private_ipa = !project.pronunciation_annotations.is_empty();
     files.push(("project.json".into(), bounded_json(&project, "project.json", limits.project)?));
     let manifest = Manifest {
         format: FORMAT.into(),
@@ -492,20 +494,19 @@ fn pack_with_limits(
     let dir = p.workspace.join(pid).join("exports");
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let stem = crate::speech::jobs::file_stem(&project.name, None);
-    if !include.is_empty() {
+    if !include.is_empty() || private_ipa {
         // A private export must not overwrite an earlier sanitized download URL.
         return super::storage::with_writer(&p.workspace, pid, || {
             if crate::speech::load_with_revision(&p.workspace, pid)?.1 != revision {
                 return Err("performance: conflict: project changed during export".into());
             }
-            let name = format!("recordings-{}.speechproj", sp::new_id());
-            let path = dir.join(&name);
-            let mut file = std::fs::File::create_new(&path).map_err(|e| e.to_string())?;
-            if let Err(e) = file.write_all(&bytes).and_then(|_| file.sync_all()) {
-                drop(file);
-                std::fs::remove_file(path).map_err(|cleanup| format!("{e}; cleanup: {cleanup}"))?;
-                return Err(e.to_string());
-            }
+            let prefix = if include.is_empty() {"private-pronunciation"} else {"recordings"};
+            let name = format!("{prefix}-{}.speechproj", sp::new_id());
+            // Stage outside the exports namespace. A half-written temporary ZIP
+            // could otherwise be opened after an earlier successful visibility check.
+            let mut staged = tempfile::NamedTempFile::new_in(p.workspace.join(pid)).map_err(|e|e.to_string())?;
+            staged.write_all(&bytes).and_then(|_| staged.as_file().sync_all()).map_err(|e|e.to_string())?;
+            staged.persist_noclobber(dir.join(&name)).map_err(|e|e.error.to_string())?;
             Ok((name, bytes.len() as u64))
         });
     }

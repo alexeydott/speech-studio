@@ -149,6 +149,11 @@ async fn saved_layer_survives_editor_copy_without_changing_script_take_or_ordina
         super::super::director_review::fingerprint(&f.p, &f.pid, &before, &[]).unwrap();
     let old = only_block(&before, &f.bid).unwrap();
     assert_eq!(old.text, source);
+    let dir = f.p.workspace.join(&f.pid).join("exports");
+    let (public_name, _) = super::super::package::pack(&f.p, &f.pid, false).unwrap();
+    let public_path = dir.join(&public_name);
+    let public_bytes = std::fs::read(&public_path).unwrap();
+    assert!(super::super::package::mcp_export_visible(&public_path));
     let (status, saved) = f.change(revision, set(source, "муку", "ˈmukʊ")).await;
     assert_eq!(status, StatusCode::OK, "{saved}");
     assert_eq!(saved["source"], source);
@@ -225,8 +230,14 @@ async fn saved_layer_survives_editor_copy_without_changing_script_take_or_ordina
     assert!(dry.get("token").is_none() && dry.get("wire").is_none());
     assert_eq!(f.load(), (current.clone(), rev2));
 
-    let dir = f.p.workspace.join(&f.pid).join("exports");
     let (name, _) = super::super::package::pack(&f.p, &f.pid, false).unwrap();
+    assert_ne!(name, public_name);
+    assert!(name.starts_with("private-pronunciation-"));
+    assert_eq!(std::fs::read(&public_path).unwrap(), public_bytes);
+    assert!(super::super::package::mcp_export_visible(&public_path));
+    let reserved = dir.join("private-pronunciation-clean-bytes.speechproj");
+    std::fs::write(&reserved, &public_bytes).unwrap();
+    assert!(!super::super::package::mcp_export_visible(&reserved));
     let bytes = std::fs::read(dir.join(&name)).unwrap();
     let private_download = format!("/exports/{name}");
     let (status, owner_zip) = f
