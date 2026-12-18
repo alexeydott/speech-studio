@@ -385,6 +385,13 @@ it("retains edited IPA, checked notes and exact vowel decisions when regeneratin
     expect(reviewCheck(m.box,1)?.checked).toBe(true);
     expect(reviewRows(m.box)[2].querySelector("select")?.value).toBe("1");
     expect(button(m.box,"confirm")?.disabled).toBe(true);
+    await toggle(m.box.querySelector<HTMLInputElement>("input[data-person-only]")!);
+    await m.click("generate");
+    expect(ask.mock.calls.at(-1)?.slice(5)).toEqual([[{...firstCastle,vowel:0}],false]);
+    expect(reviewField(m.box,0)?.value).toBe("ˈtʲɵpɫɨj");
+    expect(reviewCheck(m.box,0)?.checked).toBe(true);
+    expect(reviewCheck(m.box,1)?.checked).toBe(true);
+    expect(reviewRows(m.box)[2].querySelector("select")?.value).toBe("1");
     await m.click("recheck");
     expect(ask.mock.calls.at(-1)?.[5]).toEqual([{...firstCastle,vowel:0},{...secondCastle,vowel:1}]);
     await m.click("confirm");
@@ -418,6 +425,31 @@ it("discards a changed base reading and never reuses author choices at another r
     expect(ask.mock.calls.at(-1)?.[5]).toBeUndefined();
     expect(reviewRows(m.box)[1].querySelector("select")?.value).toBe("");
     expect(reviewCheck(m.box,1)).toBeNull();
+    expect(m.confirm).not.toHaveBeenCalled();
+  } finally {await m.close();}
+});
+it.each([false,true])("ordinary Generate resets the trial at the same dictionary mode (%s)",async(withStress)=>{
+  vi.spyOn(person,"byPerson").mockReturnValue(true);
+  const ask=vi.spyOn(ipaApi,"suggest").mockImplementation(async(_pid,_bid,rev,_sel,_signal,choices)=>reviewWords(rev,choices));
+  const m=await mount([ambiguousTarget],{...limits,local_stress_hints:true});
+  try {
+    if (withStress) await toggle(m.box.querySelector<HTMLInputElement>("input[data-person-only]")!);
+    await m.click("generate");
+    await select(reviewRows(m.box)[1].querySelector("select")!,"0");
+    await m.click("recheck");
+    await set(reviewField(m.box,0)!,"ˈtʲɵpɫəj");
+    await toggle(reviewCheck(m.box,0)!);
+    await toggle(reviewCheck(m.box,1)!);
+    expect(reviewRows(m.box)[1].querySelector("select")).toBeNull();
+    await m.click("generate");
+    expect(ask.mock.calls.at(-1)?.slice(5)).toEqual([undefined,withStress]);
+    expect(reviewField(m.box,0)?.value).toBe("ˈtʲɵplɨj");
+    expect(reviewCheck(m.box,0)?.checked).toBe(false);
+    const reopened=reviewRows(m.box)[1].querySelector("select")!;
+    expect(reopened.value).toBe("");
+    await select(reopened,"1");
+    await m.click("recheck");
+    expect(ask.mock.calls.at(-1)?.[5]).toEqual([{...firstCastle,vowel:1}]);
     expect(m.confirm).not.toHaveBeenCalled();
   } finally {await m.close();}
 });

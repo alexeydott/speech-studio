@@ -13,6 +13,7 @@ use std::{
     path::Path,
     sync::{
         atomic::{AtomicBool, Ordering},
+        mpsc::{self, RecvTimeoutError},
         Arc,
     },
 };
@@ -23,6 +24,7 @@ const ACUTE: char = '\u{0301}';
 const WORD_LIMIT: usize = 96;
 const MAX_EXPANDED: u64 = 4 * 1024 * 1024;
 const WINDOW: Duration = Duration::from_secs(3);
+const CHECK_CANCEL: Duration = Duration::from_millis(25);
 const RUACCENT_VERSION: &str = "b78ae5ea1e62beaf138bed1865cd8c3b0b5ca855";
 const RUACCENT_HOMO: Pin = Pin {
     id: "ruaccent_homographs",
@@ -153,11 +155,87 @@ pub(super) struct Lexicons {
     yo: Option<YoHomographs>,
 }
 
-// The original optional branch streams the 20 MB accent file with a
-// multi-pack budget. This lane needs only two independently pinned, small
-// alternatives tables (~225 KiB together) and one ~5.5 MiB UCD image.
-// No FST rebuild, model, parser startup, global cache or wait behind another read.
-static LOAD: Mutex<()> = Mutex::new(());
+// One optional reader process-wide, with no queue. Lock the slot before
+// starting the helper. Do not hand it back when the waiting request times out:
+// synchronous filesystem operations may remain blocked on a local disk.
+static LOAD: LazyLock<Arc<AtomicBool>> = LazyLock::new(Default::default);
+
+struct ReadSlot(Arc<AtomicBool>);
+
+impl ReadSlot {
+    fn take(held: &Arc<AtomicBool>) -> Option<Self> {
+        held.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()?;
+        Some(Self(held.clone()))
+    }
+}
+
+impl Drop for ReadSlot {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ReadResult<T> {
+    Available(T),
+    Unavailable,
+    Busy,
+}
+
+/// Project work already runs off the async executor. Have that caller wait
+/// only for the short optional deadline, even if a local syscall is stuck.
+/// The helper leases its slot until I/O actually ends; never spawn a second
+/// reader just because a request cancelled or stopped waiting for it.
+fn read_optional<T: Send + 'static>(
+    held: &Arc<AtomicBool>,
+    window: Duration,
+    current: &dyn Fn() -> bool,
+    read: impl FnOnce(&Lease<'_>) -> T + Send + 'static,
+) -> ReadResult<T> {
+    if !current() {
+        return ReadResult::Unavailable;
+    }
+    let Some(slot) = ReadSlot::take(held) else {
+        return ReadResult::Busy;
+    };
+    let deadline = Instant::now() + window;
+    let cancel = CancelOnDrop::default();
+    let alive = cancel.signal();
+    let (send, receive) = mpsc::sync_channel(1);
+    let start = std::thread::Builder::new()
+        .name("speech-stress-dictionary".into())
+        .spawn(move || {
+            let result = read(&Lease {
+                deadline,
+                current: &alive,
+            });
+            // Only the worker releases the slot. At this point no more I/O can
+            // use it. A dropped receiver discards late data, rather than caching it.
+            drop(slot);
+            let _ = send.send(result);
+        });
+    if start.is_err() {
+        return ReadResult::Unavailable;
+    }
+    // Drop's cancellation flag is read cooperatively by the worker between
+    // operations. The caller doesn't join a blocked synchronous kernel call.
+    loop {
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            return ReadResult::Unavailable;
+        };
+        if !current() {
+            return ReadResult::Unavailable;
+        }
+        match receive.recv_timeout(remaining.min(CHECK_CANCEL)) {
+            Ok(value) if Instant::now() < deadline && current() => {
+                return ReadResult::Available(value)
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            _ => return ReadResult::Unavailable,
+        }
+    }
+}
 
 impl Lexicons {
     pub(super) fn load(
@@ -182,19 +260,22 @@ impl Lexicons {
         if !has_words {
             return without("no_unmarked_words");
         }
-        let Ok(_lease) = LOAD.try_lock() else {
-            return without("busy");
+        if !cfg!(windows) {
+            return without("unavailable");
+        }
+        let models = models.to_owned();
+        let loaded = match read_optional(&LOAD, WINDOW, current, move |lease| {
+            Self::read(
+                &models.join(STRESS_RU.relative),
+                &models.join(RUACCENT_HOMO.relative),
+                &models.join(RUACCENT_YO.relative),
+                lease,
+            )
+        }) {
+            ReadResult::Available(loaded) => loaded,
+            ReadResult::Unavailable => return without("unavailable"),
+            ReadResult::Busy => return without("busy"),
         };
-        let lease = Lease {
-            deadline: Instant::now() + WINDOW,
-            current,
-        };
-        let loaded = Self::read(
-            &models.join(STRESS_RU.relative),
-            &models.join(RUACCENT_HOMO.relative),
-            &models.join(RUACCENT_YO.relative),
-            &lease,
-        );
         let state = |open| if open { "available" } else { "unavailable" };
         let statuses = json!([
             STRESS_RU.info(state(loaded.stress.is_some())),
@@ -441,6 +522,59 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn a_blocked_reader_times_out_without_blocking_base_preview_or_starting_a_second_reader() {
+        let slot = Arc::new(AtomicBool::new(false));
+        let runner_slot = slot.clone();
+        let (entered_tx, entered_rx) = mpsc::sync_channel(0);
+        let (unblock_tx, unblock_rx) = mpsc::sync_channel(0);
+        let (returned_tx, returned_rx) = mpsc::channel();
+        let runner = std::thread::spawn(move || {
+            let output = read_optional(
+                &runner_slot,
+                Duration::from_millis(500),
+                &|| true,
+                move |lease| {
+                    entered_tx.send(()).unwrap();
+                    unblock_rx.recv().unwrap(); // model an uninterruptible native read
+                    assert!(!lease.live());
+                    123
+                },
+            );
+            returned_tx.send(output).unwrap();
+        });
+        entered_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        // The optional response is abandoned even though its reader is still
+        // waiting to be unblocked; fallback is immediate for further requests.
+        assert_eq!(
+            returned_rx.recv_timeout(Duration::from_secs(3)).unwrap(),
+            ReadResult::Unavailable
+        );
+        assert!(slot.load(Ordering::Acquire));
+        assert_eq!(
+            read_optional(&slot, WINDOW, &|| true, |_| -> u8 {
+                panic!("a second reader would bypass the slot")
+            }),
+            ReadResult::Busy
+        );
+        unblock_tx.send(()).unwrap();
+        runner.join().unwrap();
+        let wait_until = Instant::now() + Duration::from_secs(3);
+        while slot.load(Ordering::Acquire) && Instant::now() < wait_until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            read_optional(&slot, WINDOW, &|| true, |_| 7),
+            ReadResult::Available(7)
+        );
+        assert_eq!(
+            read_optional(&slot, WINDOW, &|| false, |_| -> u8 {
+                panic!("a cancelled request would read")
+            }),
+            ReadResult::Unavailable
+        );
+    }
+
+    #[test]
     fn read_only_specs_match_installed_ruaccent_registry() {
         let manifest = speech_setup::manifest();
         let component = manifest
@@ -553,16 +687,16 @@ mod tests {
     fn optional_real_verified_local_packs_return_unranked_evidence() {
         let path = |name| std::path::PathBuf::from(std::env::var_os(name).unwrap());
         let start = Instant::now();
-        let lease = Lease {
-            deadline: start + WINDOW,
-            current: &|| true,
+        let ReadResult::Available(db) = read_optional(&LOAD, WINDOW, &|| true, move |lease| {
+            Lexicons::read(
+                &path("SPEECH_TEST_STRESS_UCD"),
+                &path("SPEECH_TEST_OMOGRAPHS"),
+                &path("SPEECH_TEST_YO_HOMOGRAPHS"),
+                lease,
+            )
+        }) else {
+            panic!("pinned three-pack lookup exceeded its worker deadline");
         };
-        let db = Lexicons::read(
-            &path("SPEECH_TEST_STRESS_UCD"),
-            &path("SPEECH_TEST_OMOGRAPHS"),
-            &path("SPEECH_TEST_YO_HOMOGRAPHS"),
-            &lease,
-        );
         assert!(db.stress.is_some() && db.homographs.is_some() && db.yo.is_some());
         let stress = db.stress.as_ref().unwrap();
         assert_eq!(stress.evidence("замок").len(), 1);

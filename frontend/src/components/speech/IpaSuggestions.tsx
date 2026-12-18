@@ -96,9 +96,10 @@ export default function IpaSuggestions({pid,revision,limits,targets,isCurrent,co
 
   const ask = async (forTargets:readonly IpaSuggestionTarget[], choices?:IpaStressChoice[]) => {
     if (!isCurrent() || request.current || writing.current || !forTargets.length) return;
-    // Dictionary evidence is optional; never discard an exact author review
-    // merely because the same revision is recalculated with different sources.
-    const previous = unchanged ? result?.suggestions : undefined;
+    // Preserve an exact review only when adding/removing optional evidence
+    // or explicitly rechecking a vowel. Ordinary Generate resets the draft.
+    const retainDraft = unchanged && (choices !== undefined || result?.withStress !== withStress);
+    const previous = retainDraft ? result?.suggestions : undefined;
     const selectedBid = forTargets[0].bid;
     if (choices && (!previous?.[selectedBid] || choices.length > limits.max_saved_per_block)) return;
     if (forTargets.some(a => !a.selection.source.trim() || new TextEncoder().encode(a.selection.source).length > limits.max_selection_bytes)) {
