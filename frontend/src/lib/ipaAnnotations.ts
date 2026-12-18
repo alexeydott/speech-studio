@@ -109,7 +109,7 @@ export function validateIpaSuggestions(result:IpaSuggestions, source:string, sel
 function validStressHint(piece:IpaSuggestionPiece) {
   const hint=piece.stress_hint;
   if (!hint || piece.status === "gap" || piece.status === "preserved") return false;
-  const n=[...piece.source.normalize("NFC").toLowerCase()].filter(c=>"аеёиоуыэюя".includes(c)).length;
+  const n=[...piece.source.normalize("NFC")].filter(c=>/[аеёиоуыэюя]/iu.test(c)).length;
   const vowel=(v:unknown):v is number=>typeof v === "number" && Number.isSafeInteger(v) && v >= 0 && v < n;
   const ordinals=(a:unknown)=>Array.isArray(a) && a.length <= n && a.every(vowel);
   if (hint.status === "manual") return ordinals(hint.written_vowels) && ordinals(hint.yo_vowels) &&
