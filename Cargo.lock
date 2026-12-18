@@ -5107,6 +5107,7 @@ dependencies = [
  "tracing",
  "ureq",
  "uuid",
+ "windows-sys 0.61.2",
  "zip 9.9.0",
 ]
 

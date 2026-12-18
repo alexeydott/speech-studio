@@ -6530,8 +6530,10 @@ dependencies = [
  "speech-sys",
  "studio-hub-client 0.1.0 (git+https://github.com/timoncool/studio-hub-client?rev=365c2b757bfddd45fff67e7264b41f4f961a0032)",
  "tar",
+ "tempfile",
  "tracing",
  "ureq",
+ "windows-sys 0.61.2",
  "zip 9.9.0",
 ]
 

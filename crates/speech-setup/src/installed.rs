@@ -2,6 +2,9 @@
 
 use super::*;
 
+#[cfg(windows)]
+mod drama_status;
+
 /// Archive records must name the pinned hash and contain files of the recorded sizes.
 pub(super) fn archive_installed(repo_root: &Path, f: &FileSpec) -> bool {
     read_record(repo_root, f)
@@ -62,17 +65,33 @@ pub(super) fn file_installed(repo_root: &Path, f: &FileSpec) -> bool {
 
 /// Статус компонента на диске.
 pub fn component_status(repo_root: &Path, c: &Component) -> ComponentStatus {
+    component_status_using(repo_root, c, file_installed)
+}
+
+/// Repeated inventory polls may reuse a recently verified Drama DLL digest,
+/// unlike setup and import, which must check the actual file before acting.
+pub fn component_inventory_status(repo_root: &Path, c: &Component) -> ComponentStatus {
+    component_status_using(repo_root, c, |root, file| {
+        #[cfg(windows)]
+        if file.dest_rel == WINDOWS_DRAMA_ENGINE_REL && is_program(file) {
+            return drama_status::bytes_match(&destination(root, file.dest_rel), file);
+        }
+        file_installed(root, file)
+    })
+}
+
+fn component_status_using(repo_root: &Path, c: &Component, check: fn(&Path, &FileSpec) -> bool) -> ComponentStatus {
     let system = if FOUND_IN_SYSTEM_DIR.contains(&c.id) { system_dir() } else { None };
-    status_with_system_dir(repo_root, c, system.as_deref())
+    status_with_system_dir(repo_root, c, system.as_deref(), check)
 }
 
 /// `system` — системный каталог, где засчитываются маркеры компонентов FOUND_IN_SYSTEM_DIR.
-pub(super) fn status_with_system_dir(repo_root: &Path, c: &Component, system: Option<&Path>) -> ComponentStatus {
+pub(super) fn status_with_system_dir(repo_root: &Path, c: &Component, system: Option<&Path>, check: fn(&Path, &FileSpec) -> bool) -> ComponentStatus {
     let mut missing: Vec<String> = Vec::new();
     let mut bytes_on_disk = 0u64;
     let mut space_needed = 0u64;
     for f in c.files {
-        if file_installed(repo_root, f) {
+        if check(repo_root, f) {
             bytes_on_disk += f.size;
         } else {
             missing.push(f.dest_rel.to_string());

@@ -84,13 +84,24 @@ pub(super) fn compact_models(setup: &Value) -> Value {
         .into_iter()
         .flatten()
         .map(|component| {
-            json!({
+            let mut row = json!({
                 "id": component["id"], "name": component["name"], "purpose": component["purpose"], "requirement": component["requirement"],
                 "installed": component["installed"], "size": component["size"], "on_disk": component["bytesOnDisk"], "vram": component["vram"],
-            })
+            });
+            if component["engineUpdateAvailable"] == true {
+                row["engineUpdateAvailable"] = json!(true);
+            }
+            row
         })
         .collect();
-    json!({ "ready": setup["ready"], "driver_ok": setup["driverOk"], "download_pending_bytes": setup["downloadPending"], "components": components })
+    let mut result = json!({ "ready": setup["ready"], "driver_ok": setup["driverOk"], "download_pending_bytes": setup["downloadPending"], "components": components });
+    if let Some(active) = setup.get("active").filter(|row| row.is_object()) {
+        result["active"] = json!({
+            "id": active["id"], "ids": active["ids"], "status": active["status"], "phase": active["phase"],
+            "downloaded": active["downloaded"], "total": active["total"], "errorCode": active["errorCode"], "error": active["error"],
+        });
+    }
+    result
 }
 
 // ---------------------------------------------------------------- projects

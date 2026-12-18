@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ASR_VARIANT_I18N, GIGAAM_VARIANT_I18N, activeVariantId, type VariantI18n } from "../../lib/modelVariants";
+import { componentDownloadNeedsMoreVram } from "../../lib/componentDownload";
 import { useTranslation } from "react-i18next";
 import { Download, FolderDown, LoaderCircle, RefreshCw, Undo2, X } from "lucide-react";
 import { api, llmProviderOf, SELECTION_CHANGED, slot, SetupError, type Capabilities, type SetupComponent } from "../../lib/api";
@@ -275,7 +276,7 @@ export default function ModelsSection({ part = "models", focus }: { part?: "mode
           <div className="flex items-center gap-1.5 shrink-0">
             <RemoveComponent c={c} disabled={!!prog} onDone={(s) => { adopt(s); loadCap(); }} onError={setErr} />
             {browseBtn(c.id)}
-            {c.fitsVram === false && !c.installed
+            {componentDownloadNeedsMoreVram(c)
               ? <span className="text-[11px] text-[var(--color-warn)]">{t("setup.noVramShort")}</span>
               : <button onClick={() => dl([c.id])} disabled={!!prog} title={engineUpdate ? t("setup.dramaEngineUpdateHint") : undefined}
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[12px] border border-[var(--color-border)] text-[var(--color-accent-2)] hover:border-[var(--color-accent)] disabled:opacity-40">

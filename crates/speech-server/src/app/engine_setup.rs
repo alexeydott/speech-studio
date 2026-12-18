@@ -100,7 +100,7 @@ fn installed_variant_covers_group(comps: &mut [ComponentStatus]) {
 }
 
 pub fn setup_status(repo_root: &Path) -> SetupStatus {
-    let mut comps: Vec<ComponentStatus> = manifest().iter().map(|c| component_status(repo_root, c)).collect();
+    let mut comps: Vec<ComponentStatus> = manifest().iter().map(|c| setup::component_inventory_status(repo_root, c)).collect();
     // Облачный пресет (OpenRouter) снимает ОБЯЗАТЕЛЬНОСТЬ тяжёлых локальных движков: если стадия перевода/
     // TTS идёт через облако (флаг + ключ), её локальную модель качать НЕ обязательно — не гейтит ready и не
     // преселектится на первом запуске (юзер выбрал облако -> не тянет ненужные гигабайты Gemma/Higgs).

@@ -1,6 +1,31 @@
 ﻿use super::*;
 
 #[test]
+fn models_status_keeps_optional_engine_update_and_download_result_in_compact_mode() {
+    let status = json!({
+        "ready": true,
+        "components": [
+            { "id": "drama3", "installed": false, "engineUpdateAvailable": true, "missing": ["models/drama-engine/drama_engine.dll"] },
+            { "id": "ffmpeg", "installed": true },
+        ],
+        "active": {
+            "id": "down-1", "ids": ["drama3"], "status": "failed", "phase": "verify",
+            "downloaded": 4, "total": 4, "errorCode": "hash_mismatch", "error": "SHA-256 mismatch", "parts": [],
+        },
+    });
+    let compact = summaries::shape("models_status", &json!({}), status.clone(), None, None);
+    let detailed = summaries::shape("models_status", &json!({"response_format": "detailed"}), status.clone(), None, None);
+    assert_eq!(detailed, status);
+    assert_eq!(compact["components"][0]["engineUpdateAvailable"], true);
+    assert!(compact["components"][0].get("missing").is_none());
+    assert!(compact["components"][1].get("engineUpdateAvailable").is_none());
+    assert_eq!(compact["active"]["ids"], json!(["drama3"]));
+    assert_eq!(compact["active"]["status"], "failed");
+    assert_eq!(compact["active"]["errorCode"], "hash_mismatch");
+    assert!(compact["active"].get("parts").is_none());
+}
+
+#[test]
 fn engine_check_corpora_are_exposed_by_mcp_and_use_the_project_route() {
     let tool = tools().iter().find(|tool| tool.name == "project_create").unwrap();
     let schema = (tool.schema)();

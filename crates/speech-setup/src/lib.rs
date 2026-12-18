@@ -33,7 +33,7 @@ extern crate speech_i18n;
 pub mod build;
 mod installed;
 mod selection;
-pub use installed::component_status;
+pub use installed::{component_inventory_status, component_status};
 pub use selection::component_selection;
 
 /// The mirror of huggingface.co (`hf-mirror.com`), reachable from China without a VPN. Files keep their pinned
@@ -2274,7 +2274,11 @@ fn file_space_needed(repo_root: &Path, f: &FileSpec) -> u64 {
 /// The selected file still needs staging even if an old installed file has the same length.
 fn pending_file_space(f: &FileSpec, part: &Path) -> u64 {
     let rest = f.size - file_len(part).min(f.size);
-    if f.extract == Extract::None { rest } else { rest + 2 * f.size }
+    match f.extract {
+        Extract::None if f.dest_rel == WINDOWS_DRAMA_ENGINE_REL => rest.saturating_add(f.size),
+        Extract::None => rest,
+        _ => rest + 2 * f.size,
+    }
 }
 
 // ── Импорт готовых моделей из выбранной папки ────────────────────────────────
@@ -2316,47 +2320,47 @@ pub struct ImportReport {
     pub errors: Vec<String>,
 }
 
+/// Copy the executable into a uniquely named file beside its destination.
+/// Only this capped, independent snapshot is hashed and then moved into place.
+fn stage_drama_dll(src: &Path, dest: &Path, size: u64) -> std::io::Result<(tempfile::TempPath, u64)> {
+    let parent = dest.parent().unwrap_or_else(|| Path::new("."));
+    let mut staged = tempfile::Builder::new().prefix(".drama-stage-").tempfile_in(parent)?;
+    let mut input = File::open(src)?;
+    let copied = std::io::copy(&mut (&mut input).take(size), &mut staged)?;
+    let actual = if input.read(&mut [0])? == 0 { copied } else { input.metadata()?.len().max(copied.saturating_add(1)) };
+    Ok((staged.into_temp_path(), actual))
+}
+
 /// Положить src на место dest: жёсткая ссылка (тот же том — мгновенно и без второй копии гигабайт), иначе
 /// копия через .part + rename (частичной копии под финальным именем не бывает). The file already at dest is replaced
 /// only by a finished link or copy: a link that fails (another drive) leaves it as it was.
-
 fn adopt_file(src: &Path, dest: &Path, copy: bool, pin: Option<&FileSpec>, replace: bool) -> std::io::Result<()> {
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    // Give each Windows Drama import an exclusive staging name, so another
-    // process cannot replace the file between the digest check and publication.
-    let scratch = pin.map(|_| {
-        tempfile::Builder::new().prefix(".drama-import-").tempdir_in(dest.parent().unwrap_or_else(|| Path::new(".")))
-    }).transpose()?;
-    let tmp = scratch.as_ref().map_or_else(|| with_suffix(dest, ".import"), |dir| dir.path().join("candidate.dll"));
+    if let Some(pin) = pin {
+        // Unlike model weights, this executable cannot share a mutable file
+        // with its source. Give each copy an exclusive same-volume staging path.
+        let (staged, actual) = stage_drama_dll(src, dest, pin.size)?;
+        if actual != pin.size || !installed::program_bytes_match(&staged, pin) {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "the staged engine does not match the pinned SHA-256"));
+        }
+        // Startup adoption cannot clobber a DLL that appeared during the
+        // digest check. On Windows this is a no-replace move, even on exFAT.
+        let result = if replace { staged.persist(dest) } else { staged.persist_noclobber(dest) };
+        return result.map_err(|problem| problem.error);
+    }
+    let tmp = with_suffix(dest, ".import");
     if tmp.exists() {
         std::fs::remove_file(&tmp)?;
     }
-    if let Some(pin) = pin {
-        // Unlike model weights, an executable can't share a mutable file with
-        // its source after verification. Copy only this one pinned program.
-        let mut input = File::open(src)?.take(pin.size.saturating_add(1));
-        let mut staged = File::create_new(&tmp)?;
-        std::io::copy(&mut input, &mut staged)?;
-    } else if let Err(e) = std::fs::hard_link(src, &tmp) {
+    if let Err(e) = std::fs::hard_link(src, &tmp) {
         if !copy {
             return Err(e);
         }
         std::fs::copy(src, &tmp).inspect_err(|_| {
             let _ = std::fs::remove_file(&tmp);
         })?;
-    }
-    if pin.is_some_and(|pin| !installed::program_bytes_match(&tmp, pin)) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "the staged engine does not match the pinned SHA-256"));
-    }
-    if !replace {
-        // Both paths are next to each other. Publish without clobbering a DLL
-        // that appeared while the neighbor copy was being verified.
-        let result = std::fs::hard_link(&tmp, dest);
-        let _ = std::fs::remove_file(&tmp);
-        return result;
     }
     std::fs::rename(&tmp, dest).inspect_err(|_| {
         let _ = std::fs::remove_file(&tmp);
@@ -3251,8 +3255,11 @@ pub fn sha256_file(path: &Path, stop: &dyn Fn() -> bool) -> std::io::Result<Opti
 
 /// `sha256_file`, сообщающий `hashed` (сколько байт файла уже прочитано) каждые 64 МиБ и в конце.
 fn sha256_file_with(path: &Path, stop: &dyn Fn() -> bool, hashed: &dyn Fn(u64)) -> std::io::Result<Option<String>> {
+    sha256_open_file(&mut File::open(path)?, stop, hashed)
+}
+
+fn sha256_open_file(file: &mut File, stop: &dyn Fn() -> bool, hashed: &dyn Fn(u64)) -> std::io::Result<Option<String>> {
     use sha2::{Digest, Sha256};
-    let mut file = File::open(path)?;
     let mut digest = Sha256::new();
     let mut buf = vec![0u8; 1 << 20];
     let mut blocks = 0u32;
@@ -3334,7 +3341,20 @@ fn direct_download_needed(repo_root: &Path, f: &FileSpec, cancel: &dyn Fn() -> b
 /// `checked` — сколько байт из `check_total` уже проверено до этого файла: полоса идёт по проверке, а не стоит на 100 %.
 fn publish(repo_root: &Path, f: &FileSpec, part: &Path, cancel: &dyn Fn() -> bool, progress: &ProgressCb, checked: u64, check_total: u64,
 ) -> Result<(), DlError> {
-    let size = file_len(part);
+    let dest = destination(repo_root, f.dest_rel);
+    // The usual .part is resumable and shared by different app instances.
+    // Only this fork-owned executable gets a private copy before verification.
+    let own_drama_dll = f.dest_rel == WINDOWS_DRAMA_ENGINE_REL && f.extract == Extract::None;
+    let snapshot = if own_drama_dll {
+        if cancel() { return Err(cancelled()); }
+        let stage = stage_drama_dll(part, &dest, f.size).map_err(|e| {
+            DlError::new("io", t!("setup-finalize", path = dest.display().to_string(), error = e.to_string()))
+        })?;
+        Some(stage)
+    } else {
+        None
+    };
+    let size = snapshot.as_ref().map_or_else(|| file_len(part), |(_, size)| *size);
     if size != f.size {
         discard_part(part);
         return Err(DlError::new(
@@ -3343,7 +3363,8 @@ fn publish(repo_root: &Path, f: &FileSpec, part: &Path, cancel: &dyn Fn() -> boo
         ));
     }
     let hashed = |n: u64| verify_progress(progress, f, checked + n, check_total);
-    let hash = sha256_file_with(part, cancel, &hashed).map_err(|e| DlError::new("io", t!("common-read", path = part.display().to_string(), error = e.to_string())))?;
+    let verified = snapshot.as_ref().map_or(part, |(private, _)| private.as_ref());
+    let hash = sha256_file_with(verified, cancel, &hashed).map_err(|e| DlError::new("io", t!("common-read", path = verified.display().to_string(), error = e.to_string())))?;
     let Some(hash) = hash else { return Err(cancelled());
     };
     if hash != f.sha256 {
@@ -3353,7 +3374,6 @@ fn publish(repo_root: &Path, f: &FileSpec, part: &Path, cancel: &dyn Fn() -> boo
             t!("setup-hash-mismatch", file = f.dest_rel, got = hash.clone(), want = f.sha256),
         ));
     }
-    let dest = destination(repo_root, f.dest_rel);
     let dir = dest.parent().unwrap_or(repo_root);
     if f.extract != Extract::None {
         progress(json!({ "stage": "download", "phase": "extract", "file": f.dest_rel, "msg": t!("setup-unpacking", file = f.dest_rel) }),
@@ -3367,7 +3387,12 @@ fn publish(repo_root: &Path, f: &FileSpec, part: &Path, cancel: &dyn Fn() -> boo
             }
             // The direct .part lives beside dest. Rename replaces the old file
             // in one operation; never delete it first (including on Windows).
-            std::fs::rename(part, &dest).map_err(|e| {
+            let result = if let Some((private, _)) = snapshot {
+                private.persist(&dest).map_err(|problem| problem.error)
+            } else {
+                std::fs::rename(part, &dest)
+            };
+            result.map_err(|e| {
                 DlError::new("io", t!("setup-rename", path = dest.display().to_string(), error = e.to_string()))
             })?;
             // Прямой файл под tools/ — программа (yt-dlp): на Linux ей нужен бит запуска.
@@ -3378,7 +3403,11 @@ fn publish(repo_root: &Path, f: &FileSpec, part: &Path, cancel: &dyn Fn() -> boo
                     DlError::new("io", t!("setup-finalize", path = dest.display().to_string(), error = e.to_string()))
                 })?;
             }
-            let _ = std::fs::remove_file(done_manifest_path(part));
+            if own_drama_dll {
+                discard_part(part);
+            } else {
+                let _ = std::fs::remove_file(done_manifest_path(part));
+            }
             if is_program(f) {
                 write_record(repo_root, f, &[dest])?;
             }
@@ -4373,7 +4402,7 @@ mod tests {
         assert!(status.engine_update_available && !status.installed);
         assert_eq!(status.requirement, Requirement::Optional);
         assert_eq!(status.missing, [WINDOWS_DRAMA_ENGINE_REL]);
-        assert_eq!(status.space_needed, spec.size);
+        assert_eq!(status.space_needed, 2 * spec.size, "download and private verification each need space");
         assert_eq!(status.bytes_on_disk, DRAMA_WEIGHT_FIXTURE.size);
         std::fs::write(&dll, b"next").unwrap();
         let status = component_status(root, &c);
@@ -4415,7 +4444,7 @@ mod tests {
         assert_eq!(std::fs::read(&fresh).unwrap(), b"next", "startup import owns its verified bytes");
         assert!(!with_suffix(&fresh, ".import").exists());
         for parent in [dll.parent().unwrap(), fresh.parent().unwrap()] {
-            assert!(!std::fs::read_dir(parent).unwrap().flatten().any(|entry| entry.file_name().to_string_lossy().starts_with(".drama-import-")));
+            assert!(!std::fs::read_dir(parent).unwrap().flatten().any(|entry| entry.file_name().to_string_lossy().starts_with(".drama-stage-")));
         }
     }
 
@@ -4435,6 +4464,11 @@ mod tests {
         assert!(!part.exists());
         assert_eq!(std::fs::read(&dll).unwrap(), b"prev");
 
+        std::fs::write(&part, b"next!").unwrap();
+        assert_eq!(publish(root, spec, &part, &|| false, &progress, 0, spec.size).unwrap_err().code, "size_mismatch");
+        assert!(!part.exists());
+        assert_eq!(std::fs::read(&dll).unwrap(), b"prev");
+
         std::fs::write(&part, b"next").unwrap();
         assert_eq!(publish(root, spec, &part, &|| true, &progress, 0, spec.size).unwrap_err().code, CANCELLED);
         assert_eq!(std::fs::read(&dll).unwrap(), b"prev");
@@ -4449,9 +4483,15 @@ mod tests {
             assert!(part.is_file());
             drop(in_use);
         }
-        publish(root, spec, &part, &|| false, &progress, 0, spec.size).unwrap();
+        let stop = AtomicBool::new(false);
+        let stop_after_hash = |_: Value| stop.store(true, Ordering::Relaxed);
+        assert_eq!(publish(root, spec, &part, &|| stop.load(Ordering::Relaxed), &stop_after_hash, 0, spec.size).unwrap_err().code, CANCELLED);
+        assert_eq!(std::fs::read(&dll).unwrap(), b"prev");
+        let swap_shared_part = |_: Value| std::fs::write(&part, b"prev").unwrap();
+        publish(root, spec, &part, &|| false, &swap_shared_part, 0, spec.size).unwrap();
         assert_eq!(std::fs::read(&dll).unwrap(), b"next");
         assert!(!part.exists());
+        assert!(!std::fs::read_dir(dll.parent().unwrap()).unwrap().flatten().any(|entry| entry.file_name().to_string_lossy().starts_with(".drama-stage-")));
     }
 
     #[test]
@@ -5048,7 +5088,7 @@ mod tests {
         let vc = manifest().into_iter().find(|c| c.id == "vcruntime").unwrap();
         let name = |m: &Marker| Path::new(m.rel).file_name().unwrap().to_owned();
 
-        let st = status_with_system_dir(&root, &vc, Some(&system));
+        let st = status_with_system_dir(&root, &vc, Some(&system), file_installed);
         assert!(!st.installed);
         assert_eq!(st.missing.len(), vc.markers.len());
 
@@ -5059,20 +5099,20 @@ mod tests {
         for m in rest {
             sized(&system.join(name(m)), 10);
         }
-        let st = status_with_system_dir(&root, &vc, Some(&system));
+        let st = status_with_system_dir(&root, &vc, Some(&system), file_installed);
         assert!(st.installed, "{:?}", st.missing);
         assert_eq!(st.detail.as_deref(), Some("system"));
-        assert!(!status_with_system_dir(&root, &vc, None).installed, "без системного каталога — только комплект");
+        assert!(!status_with_system_dir(&root, &vc, None, file_installed).installed, "без системного каталога — только комплект");
 
         std::fs::remove_file(system.join(name(&rest[0]))).unwrap();
-        let st = status_with_system_dir(&root, &vc, Some(&system));
+        let st = status_with_system_dir(&root, &vc, Some(&system), file_installed);
         assert!(!st.installed);
         assert_eq!(st.missing, vec![rest[0].rel.to_string()]);
 
         for m in rest {
             sized(&root.join(m.rel), 10);
         }
-        let st = status_with_system_dir(&root, &vc, Some(&system));
+        let st = status_with_system_dir(&root, &vc, Some(&system), file_installed);
         assert!(st.installed);
         assert_eq!(st.detail, None, "весь комплект рядом с движком");
         std::fs::remove_dir_all(&root).ok();
