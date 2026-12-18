@@ -60,7 +60,8 @@ export default function DownloadProgress({ job, onPause, onResume, authorActions
         {running && job.speedBps > 0 && <span>{t("downloads.speed", { speed: fmtBytes(job.speedBps) })}</span>}
         {running && job.waitingS > 0 && <span className="text-[var(--color-warn)]">{t("downloads.waitingServer", { s: job.waitingS })}</span>}
       </div>
-      {job.status === "failed" && job.error && <div className="mt-1 mono text-[10.5px] text-[var(--color-muted)] break-words">{job.error}</div>}
+      {!authorActions && job.status === "failed" && job.error &&
+        <div className="mt-1 mono text-[10.5px] text-[var(--color-muted)] break-words">{job.error}</div>}
     </div>
   );
 }

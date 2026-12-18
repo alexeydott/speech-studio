@@ -16,7 +16,7 @@ const statuses = {
   unavailable: "ipaDictionary.unavailable",
 } as const;
 const errors = {
-  forbidden: "ipaDictionary.desktopOnly", unsupported: "ipaDictionary.unavailable", unknown_component: "ipaDictionary.changed",
+  forbidden: "ipaDictionary.desktopOnly", unsupported: "ipaDictionary.unsupported", unknown_component: "ipaDictionary.changed",
   busy: "ipaDictionary.busy", unsafe_destination: "ipaDictionary.unsafeDestination", conflict: "ipaDictionary.existingFile",
 } as const;
 const unknown = { start: "ipaDictionary.startUnknown", stop: "ipaDictionary.stopUnknown" } as const;
@@ -105,7 +105,7 @@ export default function IpaDictionariesSection() {
     }
     setPending(undefined);
     await transaction(asset.id, async () => {
-      const active = await ipaDictionaryDownload.start(asset.id);
+      const active = await ipaDictionaryDownload.start(asset);
       if (mounted.current) setStatus(s => s && { ...s, active });
     }, unknown.start);
   };
@@ -139,7 +139,7 @@ export default function IpaDictionariesSection() {
     {loading && !status && <p role="status">{t("ipaDictionary.loading")}</p>}
     {running && (status?.components.length ?? 0) > 1 &&
       <p role="status" className="text-[var(--color-muted)]">{t("ipaDictionary.oneAtATime")}</p>}
-    {status?.components.length === 0 && <p>{t("ipaDictionary.unavailable")}</p>}
+    {status?.components.length === 0 && <p>{t("ipaDictionary.unsupported")}</p>}
     {!!status?.components.length && !status.canDownload && <p>{t("ipaDictionary.desktopOnly")}</p>}
     {status?.components.map(component => {
       const job = status.active?.ids.includes(component.id) ? status.active : null;

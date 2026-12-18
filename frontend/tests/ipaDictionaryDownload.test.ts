@@ -68,13 +68,14 @@ function server(initial: DownloadableIpaDictionary = asset, desktop = true) {
   let started = 0;
   let loseAcknowledgment = false;
   let failRead = false;
+  let rawActive: unknown;
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = input instanceof Request ? input.url : String(input);
     const path = new URL(url, window.location.href).pathname;
     requests.push([url, init]);
     if (path === PATH) {
       if (failRead) throw new TypeError("status unavailable");
-      return Response.json(state);
+      return Response.json({ ...state, active: rawActive === undefined ? state.active : rawActive });
     }
     if (path === `${PATH}/download` && init?.method === "POST") {
       const args = JSON.parse(String(init.body));
@@ -104,7 +105,10 @@ function server(initial: DownloadableIpaDictionary = asset, desktop = true) {
     });
     return Response.json({});
   }));
-  return { requests, writes, state, bridgeReplies, loseAck: () => { loseAcknowledgment = true; }, failRead: () => { failRead = true; } };
+  return {
+    requests, writes, state, bridgeReplies, loseAck: () => { loseAcknowledgment = true; }, failRead: () => { failRead = true; },
+    overrideActive: (value: unknown) => { rawActive = value; },
+  };
 }
 
 async function mount(extra?: React.ReactNode) {
@@ -267,7 +271,48 @@ it("does not offer mutation for a blocked local file or expose authority to a br
     expect(card.textContent).toContain(i18n.t("ipaDictionary.blocked"));
     expect(findButton(card, install())).toBeUndefined();
     expect(new Headers(s.requests.find(([url]) => url === PATH)?.[1]?.headers).has("x-speech-settings-token")).toBe(false);
-    await expect(ipaDictionaryDownload.start(asset.id)).rejects.toMatchObject({ code: "forbidden" });
+    await expect(ipaDictionaryDownload.start(asset)).rejects.toMatchObject({ code: "forbidden" });
+    expect(s.writes).toEqual([]);
+  } finally { await m.close(); }
+});
+
+it("lets the author refresh a temporarily unavailable dictionary without implying it was rejected by the build", async () => {
+  const s = server({ ...asset, status: "unavailable" }), m = await mount();
+  try {
+    await openModels(m.box);
+    const card = m.box.querySelector<HTMLElement>('[data-settings-part="ipa-dictionaries"]')!;
+    expect(card.textContent).toContain(i18n.t("ipaDictionary.unavailable"));
+    expect(card.textContent).not.toContain(i18n.t("ipaDictionary.unsupported"));
+    expect(findButton(card, install())).toBeUndefined();
+    s.state.components = [asset];
+    await act_(() => findButton(card, i18n.t("ipaDictionary.refresh"))!.click());
+    expect(findButton(card, install())?.disabled).toBe(false);
+    expect(s.writes).toEqual([]);
+  } finally { await m.close(); }
+});
+
+it("does not authorize a confirmed download against untyped status, phase, progress or part data", async () => {
+  const s = server(), m = await mount();
+  try {
+    await openModels(m.box);
+    const card = m.box.querySelector<HTMLElement>('[data-settings-part="ipa-dictionaries"]')!;
+    await personClick(findButton(card, install())!);
+    const dialog = card.querySelector('[role="alertdialog"]')!;
+    const confirm = findButton(dialog, install())!;
+    const base = job("downloading", "download");
+    for (const patch of [
+      { status: ["downloading"] }, { phase: ["download"] }, { phase: "extract" }, { downloaded: asset.size + 1 },
+      { downloaded: 0.5 }, { speedBps: "123" }, { waitingS: -1 }, { total: asset.size - 1 },
+      { parts: [{ id: "another-component", done: 0, total: asset.size }] }, { updatedAt: "now" },
+    ]) {
+      s.overrideActive({ ...base, ...patch });
+      await act_(() => findButton(card, i18n.t("ipaDictionary.refresh"))!.click());
+      expect(card.textContent).toContain(i18n.t("ipaDictionary.statusFailed"));
+      expect(confirm.disabled).toBe(true);
+      expect(card.querySelector('[role="progressbar"]')).toBeNull();
+      expect(s.writes).toEqual([]);
+    }
+    await escape();
     expect(s.writes).toEqual([]);
   } finally { await m.close(); }
 });
@@ -315,6 +360,19 @@ it("opens the dictionary card over the real Delivery editor and leaves the selec
 
     await personClick(findButton(card, install())!);
     await personClick(findButton(card.querySelector('[role="alertdialog"]')!, install())!);
+    const privatePath = "C:\\Users\\SampleUser\\private-model-data\\stress-ru.ucd";
+    for (const raw of [privatePath, { path: privatePath }]) {
+      s.overrideActive({ ...job("failed"), errorCode: "hash_mismatch", error: raw, other_detail: { path: privatePath } });
+      await act_(() => findButton(card, i18n.t("ipaDictionary.refresh"))!.click());
+      expect(card.textContent).toContain(i18n.t("downloads.errHash"));
+      expect(card.textContent).not.toContain(privatePath);
+      expect(readPage()).not.toContain(privatePath);
+    }
+    s.overrideActive({ ...job("failed"), errorCode: privatePath, error: { path: privatePath } });
+    await act_(() => findButton(card, i18n.t("ipaDictionary.refresh"))!.click());
+    expect(card.textContent).toContain(i18n.t("downloads.errGeneric"));
+    expect(card.textContent).not.toContain(privatePath);
+    s.overrideActive(undefined);
     s.state.active = job("completed", "", asset.size);
     s.state.components = [{ ...asset, status: "installed" }];
     await act_(() => findButton(card, i18n.t("ipaDictionary.refresh"))!.click());
@@ -344,7 +402,7 @@ it("refuses to write on non-loopback browser origins even if the page holds a to
   expect((await ipaDictionaryDownload.status()).canDownload).toBe(false);
   expect(network.mock.calls[0]?.[0]).toBe(PATH);
   expect(new Headers(network.mock.calls[0]?.[1]?.headers).has("x-speech-settings-token")).toBe(false);
-  await expect(ipaDictionaryDownload.start(asset.id)).rejects.toMatchObject({ code: "forbidden" });
+  await expect(ipaDictionaryDownload.start(asset)).rejects.toMatchObject({ code: "forbidden" });
   await expect(ipaDictionaryDownload.cancel("job-1")).rejects.toMatchObject({ code: "forbidden" });
   expect(network).toHaveBeenCalledTimes(1);
 });
