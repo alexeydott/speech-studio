@@ -292,6 +292,20 @@ fn audio_matches(dir: &Path, t: &Take, proof: &Binding) -> bool {
         .is_some_and(|bytes| sha256(bytes) == proof.audio_sha256)
 }
 
+/// A hash check for an explicitly requested trial re-render, never for the
+/// recent-project picker: a historical mark alone cannot certify these bytes.
+#[allow(dead_code)] // Shared with the separate trial admission change.
+pub(super) fn verifies_saved_audio(
+    dir: &Path,
+    pid: &str,
+    b: &Block,
+    mode: Option<Mode>,
+    t: &Take,
+) -> bool {
+    bound(pid, &b.id, &b.text, mode, t)
+        .is_some_and(|(_, proof)| audio_matches(dir, t, proof))
+}
+
 fn repeated<T: Eq + std::hash::Hash + Clone>(items: impl Iterator<Item = T>) -> HashSet<T> {
     let mut seen = HashSet::new();
     items.filter(|item| !seen.insert(item.clone())).collect()
