@@ -1314,7 +1314,8 @@ fn voice_block(p: &SpeechPaths, pid: &str, id: &str, count: u32, source: &str, m
         }
         let dir = takes_dir(p, pid);
         let mut published_trial = None;
-        let kept = super::storage::edit_checked(&p.workspace, pid, |fresh| {
+        let trial = project.settings.drama_ipa_trial;
+        let change = |fresh: &mut SpeechProject| {
             crate::jobs::check_cancelled()?;
             if let Ok((_, _, take)) = &result {
                 if let Some(info) = &take.alignment {
@@ -1329,12 +1330,16 @@ fn voice_block(p: &SpeechPaths, pid: &str, id: &str, count: u32, source: &str, m
             let block = fresh.block_mut(id).ok_or_else(|| t!("speech-no-block", id = id.to_string()))?;
             Ok(match result {
                 Ok((samples, ignored, mut take)) => {
-                    let n = next_take_number(block)?;
+                    let n = if trial.is_some() {
+                        super::drama_ipa_provenance::next_number(&dir, block)?
+                    } else {
+                        next_take_number(block)?
+                    };
                     take.n = n;
                     take.file = format!("{}-{n}.flac", b.id);
                     take.key = key.clone();
                     take.source = source.into();
-                    let written = match (project.settings.drama_ipa_trial, take.drama_ipa_request.is_some()) {
+                    let written = match (trial, take.drama_ipa_request.is_some()) {
                         (Some(mode), true) => super::drama_ipa_provenance::publish(pid, b, mode, &dir, &mut take,
                             |path| write_flac(&samples, path)).map(|()| {
                                 published_trial = Some(take.clone());
@@ -1350,6 +1355,7 @@ fn voice_block(p: &SpeechPaths, pid: &str, id: &str, count: u32, source: &str, m
                     };
                     match written {
                         Ok(()) => {
+                            if trial.is_some() { crate::jobs::check_cancelled()?; }
                             block.takes.push(take);
                             if block.pinned.is_none() {
                                 block.active = Some(n);
@@ -1363,6 +1369,7 @@ fn voice_block(p: &SpeechPaths, pid: &str, id: &str, count: u32, source: &str, m
                             expected.insert(id.to_string(), block.clone());
                             Ok((n, ignored))
                         }
+                        Err(e) if trial.is_some() && e == crate::jobs::CANCELLED => return Err(e),
                         Err(e) => {
                             block.error = Some(sp::BlockError { key: key.clone(), text: e.clone() });
                             Err(e)
@@ -1374,7 +1381,17 @@ fn voice_block(p: &SpeechPaths, pid: &str, id: &str, count: u32, source: &str, m
                     Err(e)
                 }
             })
-        });
+        };
+        let kept = if trial.is_some() {
+            super::storage::with_writer(&p.workspace, pid, || {
+                let (mut fresh, revision) = super::storage::load_with_revision(&p.workspace, pid)?;
+                let result = change(&mut fresh)?;
+                crate::jobs::with_commit_gate(|| super::storage::save_checked_revision(&p.workspace, pid, &fresh, revision))?;
+                Ok(result)
+            })
+        } else {
+            super::storage::edit_checked(&p.workspace, pid, change)
+        };
         let kept = kept.map_err(|mut error| {
             if let Some(take) = published_trial {
                 let rollback = super::storage::with_writer(&p.workspace, pid, || {

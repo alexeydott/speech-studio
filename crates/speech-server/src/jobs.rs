@@ -472,6 +472,16 @@ pub fn check_cancelled() -> Result<(), String> {
     }
 }
 
+/// A short publication in a job that can still be cancelled between writes.
+/// Serialize this commit against cancellation without ending the job's wider
+/// cancellation window, unlike the final begin_commit() boundary.
+pub(crate) fn with_commit_gate<T>(write: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    let Some(job) = current() else { return write() };
+    let _gate = job.committing.lock().map_err(|e| e.to_string())?;
+    check_cancelled()?;
+    write()
+}
+
 fn child_hook(pid: u32, alive: bool) {
     let Some(ctl) = current() else { return };
     let mut set = ctl.children.lock().unwrap_or_else(|p| p.into_inner());

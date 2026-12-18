@@ -52,14 +52,36 @@ pub(super) fn strip(project: &mut SpeechProject) {
     }
 }
 
-fn canonical_filename(block_id: &str, t: &Take) -> bool {
-    t.n > 0
-        && !block_id.is_empty()
+fn valid_block_id(block_id: &str) -> bool {
+    !block_id.is_empty()
         && block_id.len() <= 96
         && block_id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-        && t.file == format!("{block_id}-{}.flac", t.n)
+}
+
+fn canonical_filename(block_id: &str, t: &Take) -> bool {
+    t.n > 0 && valid_block_id(block_id) && t.file == format!("{block_id}-{}.flac", t.n)
+}
+
+/// A process can stop after publishing the FLAC but before saving its project.
+/// Reserve a free slot without ever removing an existing, unrepresented file.
+/// The caller holds the project writer through this and the no-replace move.
+pub(super) fn next_number(dir: &Path, block: &Block) -> Result<u32, String> {
+    if !valid_block_id(&block.id) {
+        return Err(t!("drama-ipa-scope"));
+    }
+    let mut n = super::jobs::next_take_number(block)?;
+    for _ in 0..1024 {
+        crate::jobs::check_cancelled()?;
+        let path = dir.join(format!("{}-{n}.flac", block.id));
+        match fs::symlink_metadata(path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(n),
+            Err(e) => return Err(e.to_string()),
+            Ok(_) => n = n.checked_add(1).ok_or_else(|| t!("speech-take-limit"))?,
+        }
+    }
+    Err(t!("speech-take-limit"))
 }
 
 fn allowed_take(
@@ -192,6 +214,18 @@ pub(super) fn publish(
     take: &mut Take,
     encode: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<(), String> {
+    publish_with(pid, b, mode, dir, take, crate::jobs::cancelled, encode)
+}
+
+fn publish_with(
+    pid: &str,
+    b: &Block,
+    mode: Mode,
+    dir: &Path,
+    take: &mut Take,
+    cancelled: impl Fn() -> bool,
+    encode: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), String> {
     if take.drama_ipa_request.is_none() || !canonical_filename(&b.id, take) {
         return Err(t!("drama-ipa-scope"));
     }
@@ -205,11 +239,27 @@ pub(super) fn publish(
     take.bytes = fs::metadata(&file).map_err(|e| e.to_string())?.len();
     let bytes = audio_bytes(&file, take.bytes).map_err(|e| e.to_string())?;
     bind_encoded(pid, b, Some(mode), &bytes, take)?;
-    crate::jobs::check_cancelled()?;
+    if cancelled() {
+        return Err(crate::jobs::CANCELLED.into());
+    }
     // On Windows this uses a write-through, no-replace rename, not an
     // NTFS hard link (which is unavailable in some workspaces).
-    super::archive_import::persist_bytes(&dir.join(&take.file), &bytes, false, || Ok(()))
-        .map_err(|e| e.to_string())
+    super::archive_import::persist_bytes(&dir.join(&take.file), &bytes, false, || {
+        if cancelled() {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                crate::jobs::CANCELLED,
+            ));
+        }
+        Ok(())
+    })
+    .map_err(|e| {
+        if e.kind() == io::ErrorKind::Interrupted {
+            crate::jobs::CANCELLED.into()
+        } else {
+            e.to_string()
+        }
+    })
 }
 
 /// Roll back only a newly published file still known to be ours, only after
@@ -444,6 +494,56 @@ pub(super) mod tests {
         fs::write(&file, b"fLaC original").unwrap();
         retract(dir, original, &old).unwrap();
         assert!(!file.exists());
+    }
+
+    #[test]
+    fn drama_ipa_rechecks_cancel_after_sync_and_skips_orphaned_numbers() {
+        let root = tempfile::tempdir().unwrap();
+        let mut project = super::super::corpus::optional_project(
+            super::super::drama_ipa::CORPUS,
+            "trial",
+            "speaker",
+        )
+        .unwrap();
+        project.settings.drama_ipa_trial = Some(Mode::Compat);
+        let file = fixture_audio(root.path(), "p1", &mut project, b"fLaC orphan");
+        let dir = file.parent().unwrap();
+        let b = &mut project.chapters[0].blocks[0];
+        let mut next = b.takes.pop().unwrap(); // a stopped job did not save JSON
+        assert_eq!(next_number(dir, b).unwrap(), 2);
+        next.n = 2;
+        next.file = format!("{}-2.flac", b.id);
+        next.drama_ipa_origin = None;
+        let encode = |path: &Path| fs::write(path, b"fLaC fresh").map_err(|e| e.to_string());
+        let sync_checks = std::cell::Cell::new(0usize);
+        let cancel_during_sync = || {
+            sync_checks.set(sync_checks.get() + 1);
+            sync_checks.get() == 2 // first check passes, after-sync hook refuses
+        };
+        assert_eq!(
+            publish_with(
+                "p1",
+                b,
+                Mode::Compat,
+                dir,
+                &mut next,
+                cancel_during_sync,
+                encode
+            )
+            .unwrap_err(),
+            crate::jobs::CANCELLED
+        );
+        assert_eq!(sync_checks.get(), 2);
+        assert!(!dir.join(&next.file).exists());
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 1);
+        assert_eq!(fs::read(&file).unwrap(), b"fLaC orphan");
+
+        // A retry gets the vacant number, can publish, and does not consume or
+        // overwrite the old file. The writer then makes this new take visible.
+        assert_eq!(next_number(dir, b).unwrap(), 2);
+        publish("p1", b, Mode::Compat, dir, &mut next, encode).unwrap();
+        assert_eq!(fs::read(dir.join(&next.file)).unwrap(), b"fLaC fresh");
+        assert_eq!(fs::read(&file).unwrap(), b"fLaC orphan");
     }
 
     #[test]
