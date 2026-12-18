@@ -22,6 +22,7 @@ import TagPalette from "./TagPalette";
 import BlockVoiceFx from "./BlockVoiceFx";
 import { useEngines } from "../../lib/engines";
 import PrepareView, { type DramaIpaBlockScope } from "./PrepareView";
+import type { StressAuditionScope } from "./StressAudition";
 import { DramaIpaBlockNote } from "./DramaIpaNotes";
 import RefTrim from "../voices/RefTrim";
 import HeardDiff from "./HeardDiff";
@@ -220,7 +221,11 @@ function RetakeNote({ take, busy, onRun }: { take: Take; busy: boolean; onRun: (
   );
 }
 
-export default function BlockRow({ pid, engine, projectEngine, projectLang, speakerEngine, voice, block, index, state, fit, rendering, playing, playingTake, playhead, simple, variants, inheritedParams, tint, stressing, doubts, selected, selecting, open, side, managedTakes, dramaIpaScope, dramaIpaEvidence, a, found = null, foundHere = false }: {
+function supportsStressAudition(engine: string, lang: string): boolean {
+  return ["", "auto", "ru"].includes(lang) && ["drama3", "qwen3-tts-ru", "supertonic"].includes(engine);
+}
+
+export default function BlockRow({ pid, engine, projectEngine, projectLang, speakerEngine, voice, block, index, state, fit, rendering, playing, playingTake, playhead, simple, variants, inheritedParams, tint, stressing, doubts, selected, selecting, open, side, managedTakes, dramaIpaScope, dramaIpaEvidence, stressAuditionScope, a, found = null, foundHere = false }: {
   /** The project search's pattern, highlighted in the text; foundHere: the block the search last went to. */
   found?: RegExp | null;
   foundHere?: boolean;
@@ -243,6 +248,7 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
   block: Block;
   dramaIpaScope?: DramaIpaBlockScope;
   dramaIpaEvidence?: DramaIpaEvidence;
+  stressAuditionScope?: StressAuditionScope;
   managedTakes?: ReadonlySet<number>;
   stressing: boolean;
   doubts: StressWord[];
@@ -420,9 +426,10 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
         </details>
       )}
       </>}
-      {(!simple || dramaIpaScope) && <details open={howRead} onToggle={(e) => setHowRead(e.currentTarget.open)} className="rounded-md border border-[var(--color-border)] px-2 py-1.5">
+      {(!simple || dramaIpaScope || (stressAuditionScope && supportsStressAudition(engine, block.lang || projectLang))) && <details open={howRead} onToggle={(e) => setHowRead(e.currentTarget.open)} className="rounded-md border border-[var(--color-border)] px-2 py-1.5">
         <summary className="cursor-pointer text-[11px] text-[var(--color-muted)]">{t("speech.howRead")} <Hint text={t("hint.howRead")} /></summary>
-        {howRead && <div className="mt-2"><PrepareView pid={pid} block={block.id} text={block.text} engine={engine} trial={dramaIpaScope} /></div>}
+        {howRead && <div className="mt-2"><PrepareView pid={pid} block={block.id} text={block.text} engine={engine}
+          trial={dramaIpaScope} stressAudition={supportsStressAudition(engine, block.lang || projectLang) ? stressAuditionScope : undefined} /></div>}
       </details>}
       {!simple && <details className="rounded-md border border-[var(--color-border)] px-2 py-1.5">
         <summary className="cursor-pointer text-[11px] text-[var(--color-muted)]">{t("speech.tagsTitle")} <Hint text={t("hint.tags")} /></summary>

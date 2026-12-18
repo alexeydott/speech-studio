@@ -1367,3 +1367,9 @@ drama-ipa-busy = Le moteur prépare une autre prise. Attendez la fin de celle-ci
 drama-ipa-runtime = Cet essai nécessite une version vérifiée de Drama 3 pour Windows. Le moteur installé reste inchangé.
 drama-ipa-ref = Choisissez une voix avec une transcription enregistrée et, pour un enregistrement long, les minutages des mots. L’essai ne modifie pas la voix.
 drama-ipa-protected = L’audio actuel n’est pas vérifié pour ces paramètres de comparaison. Pour créer une prise sans perdre l’ancienne, sélectionnez ce bloc et relancez sa synthèse.
+
+stress-audition-scope = Utilisez la prise actuelle d’une réplique russe en texte simple dans un projet ordinaire. Cet essai n’accepte ni indications, ni repères temporels, ni référence de voix propre, ni préparation modifiant l’orthographe.
+stress-audition-selection = Choisissez un mot entier et une voyelle valide. Pour l’API manuelle, saisissez une transcription russe avec l’accent principal sur cette voyelle, sans balise.
+stress-audition-engine = Le moteur ou la voix ne permet pas cet essai. Drama 3 exige la DLL expérimentale locale vérifiée. Une marque d’accent ordinaire n’est pas de l’API.
+stress-audition-failed = Aucun extrait d’essai exploitable n’a été produit. La prise actuelle est inchangée.
+stress-audition-window = Ouvrez cet outil dans une fenêtre de l’éditeur Speech Studio.

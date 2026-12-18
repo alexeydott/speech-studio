@@ -466,7 +466,7 @@ fn seed_for(block: &str, n: u32) -> u64 {
     u64::from_le_bytes(h.as_bytes()[..8].try_into().expect("8 bytes"))
 }
 
-fn resample_to(samples: Vec<f32>, sr: i32) -> Vec<f32> {
+pub(super) fn resample_to(samples: Vec<f32>, sr: i32) -> Vec<f32> {
     if sr as u32 == SR || sr <= 0 {
         return samples;
     }
@@ -3902,7 +3902,7 @@ fn fresh_synthesis(take: &mut Take, voiced: &Take) {
     take.native_speed_relative = voiced.native_speed_relative;
 }
 
-fn synth_ref_limit(p: &SpeechPaths, engine: &str) -> f64 {
+pub(super) fn synth_ref_limit(p: &SpeechPaths, engine: &str) -> f64 {
     engine_ref_limit(ref_limit(&p.models_root), engine)
 }
 

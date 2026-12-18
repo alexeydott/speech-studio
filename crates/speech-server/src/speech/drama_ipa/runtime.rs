@@ -96,7 +96,7 @@ pub(crate) fn projected_model(root: &Path) -> Option<String> {
 }
 
 impl Dll {
-    fn verify(root: &Path, mode: Mode) -> Result<Self, String> {
+    pub(crate) fn verify(root: &Path, mode: Mode) -> Result<Self, String> {
         if !cfg!(windows) {
             return Err(t!("drama-ipa-runtime"));
         }

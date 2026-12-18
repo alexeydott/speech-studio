@@ -1373,3 +1373,9 @@ drama-ipa-busy = Another render is using the current engine. Wait for it to fini
 drama-ipa-runtime = This pronunciation trial needs one of the verified Windows Drama 3 builds. The installed engine has not been changed.
 drama-ipa-ref = Choose a library voice with a saved reference transcript and, for a long recording, saved word timings. The trial does not change the voice.
 drama-ipa-protected = The current audio is not verified for these comparison inputs. To make a new take and keep the old one, select this block and explicitly render it again.
+
+stress-audition-scope = Use a current take of one plain Russian line in a regular project. This audition does not support directions, timed lines, reference overrides, or preparation that changes written words.
+stress-audition-selection = Choose one complete word and a supported vowel. In manual IPA, enter one Russian phonetic transcription with the primary stress at that vowel; do not add tags.
+stress-audition-engine = The current engine or voice cannot make this audition. Drama 3 needs the verified experimental local DLL; an ordinary stress mark is not an IPA tag.
+stress-audition-failed = The audition did not produce a usable clip. The current take was not changed.
+stress-audition-window = Open this tool in a Speech Studio editor window.

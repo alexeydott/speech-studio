@@ -217,7 +217,7 @@ fn read_audio(file: &File, size: u64) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn audio_bytes(path: &Path, size: u64) -> io::Result<Vec<u8>> {
+pub(super) fn audio_bytes(path: &Path, size: u64) -> io::Result<Vec<u8>> {
     // Open the basename itself. On Windows the held handle also refuses
     // concurrent writes or replacement throughout the verified read.
     read_audio(&open_audio(path, false)?, size)
@@ -251,7 +251,12 @@ fn file_identity(f: &File) -> io::Result<FileIdentity> {
 
 /// Only the publisher (not a serialized take) can carry this transient proof.
 #[derive(Debug)]
-pub(super) struct Publication(#[cfg(windows)] Option<FileIdentity>);
+pub(super) struct Publication {
+    #[cfg(windows)]
+    identity: Option<FileIdentity>,
+    #[cfg(windows)]
+    audio_sha256: String,
+}
 
 fn bind_encoded(
     pid: &str,
@@ -311,6 +316,15 @@ fn publish_with(
     take.bytes = fs::metadata(&file).map_err(|e| e.to_string())?.len();
     let bytes = audio_bytes(&file, take.bytes).map_err(|e| e.to_string())?;
     bind_encoded(pid, b, Some(mode), &bytes, take)?;
+    publish_audio(dir, &take.file, &bytes, cancelled)
+}
+
+pub(super) fn publish_audio(
+    dir: &Path,
+    name: &str,
+    bytes: &[u8],
+    cancelled: impl Fn() -> bool,
+) -> Result<Publication, String> {
     if cancelled() {
         return Err(crate::jobs::CANCELLED.into());
     }
@@ -319,8 +333,8 @@ fn publish_with(
     #[cfg(windows)]
     let mut identity = None;
     super::archive_import::persist_bytes_with_source(
-        &dir.join(&take.file),
-        &bytes,
+        &dir.join(name),
+        bytes,
         false,
         |source| {
             if cancelled() {
@@ -345,10 +359,12 @@ fn publish_with(
             e.to_string()
         }
     })?;
-    Ok(Publication(
+    Ok(Publication {
         #[cfg(windows)]
         identity,
-    ))
+        #[cfg(windows)]
+        audio_sha256: sha256(bytes),
+    })
 }
 
 /// Roll back only a newly published file still known to be ours, only after
@@ -383,12 +399,10 @@ pub(super) fn retract(
             };
             let ours = file_identity(&file)
                 .ok()
-                .is_some_and(|id| Some(id) == publication.0)
-                && t.drama_ipa_origin.as_ref().is_some_and(|o| {
-                    read_audio(&file, t.bytes)
-                        .ok()
-                        .is_some_and(|bytes| sha256(bytes) == o.audio_sha256)
-                });
+                .is_some_and(|id| Some(id) == publication.identity)
+                && read_audio(&file, t.bytes)
+                    .ok()
+                    .is_some_and(|bytes| sha256(bytes) == publication.audio_sha256);
             if !ours {
                 return Err("trial audio changed before rollback; left untouched".into());
             }
@@ -618,9 +632,10 @@ pub(super) mod tests {
         let dir = file.parent().unwrap();
         let b = &project.chapters[0].blocks[0];
         let original = &b.takes[0];
-        let publication = Publication(Some(
-            file_identity(&open_audio(&file, false).unwrap()).unwrap(),
-        ));
+        let publication = Publication {
+            identity: Some(file_identity(&open_audio(&file, false).unwrap()).unwrap()),
+            audio_sha256: sha256(b"fLaC original"),
+        };
         let mut duplicate = original.clone();
         let encode = |file: &Path| fs::write(file, b"fLaC different").map_err(|e| e.to_string());
         assert!(publish("p1", b, Mode::Compat, dir, &mut duplicate, encode).is_err());

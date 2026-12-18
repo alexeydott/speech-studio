@@ -5,6 +5,7 @@ import { speechApi, type DramaIpaMode, type PrepLayer, type TextPreview } from "
 import { DICTIONARY_CHANGED, PROJECT_CHANGED, useChanged } from "../../lib/mcpBridge";
 import type { ProjectSnapshotActivity } from "../../lib/useSpeechProject";
 import { errorText } from "../../lib/voices";
+import StressAudition, { type StressAuditionScope } from "./StressAudition";
 
 const LAYER_TINT: Record<PrepLayer, string> = {
   ssml: "text-[#8fc8ff] border-[#8fc8ff]/40",
@@ -24,8 +25,11 @@ export type DramaIpaBlockScope = {
   reload: () => unknown;
 };
 
-export default function PrepareView({ trial, ...input }: Input & { trial?: DramaIpaBlockScope }) {
-  return trial ? <SavedTrialView key={input.pid} input={input} trial={trial} /> : <PlainView {...input} />;
+export default function PrepareView({ trial, stressAudition, ...input }: Input & { trial?: DramaIpaBlockScope; stressAudition?: StressAuditionScope }) {
+  return trial ? <SavedTrialView key={input.pid} input={input} trial={trial} /> : <>
+    <PlainView {...input} />
+    {stressAudition && <StressAudition pid={input.pid} bid={input.block} text={input.text} scope={stressAudition} />}
+  </>;
 }
 
 function SavedTrialView({ input, trial }: { input: Input; trial: DramaIpaBlockScope }) {

@@ -71,6 +71,8 @@ A portable project keeps the audio you include but not the local record that con
 was made. In an audio export report, the source take's checksum identifies the original FLAC, not the
 exported WAV. You can listen to old or imported audio, but without its local confirmation it is not a verified test take.
 
+For one occurrence in a regular Russian project, use the separate [stress audition tool](STRESS-AUDITION.md).
+
 In the quality report, open **Compare recognized text** to find saved
 substitutions in current takes that passed the ordinary word check. For example,
 the recognizer might return 买 where the line says 卖 even though the take passes.

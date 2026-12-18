@@ -2040,6 +2040,10 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
                       mode: project.settings.drama_ipa_trial, revision, activity: snapshotActivity, isCurrent: () => isAcknowledged(project), reload,
                     } : undefined}
                     dramaIpaEvidence={project.settings.drama_ipa_trial ? project.status?.[b.id]?.drama_ipa_evidence : undefined}
+                    stressAuditionScope={!project.settings.drama_ipa_trial && panel === b.id && !b.hidden ? {
+                      revision, take: b.active, activity: snapshotActivity, isCurrent: () => isAcknowledged(project),
+                      adopt: async (request) => { await replace(async () => { await request(); return speechApi.get(pid); }); },
+                    } : undefined}
                     found={found.re} foundHere={found.current === b.id} />;
                   if (blocks.length < LAZY_FROM) return row();
                   return <LazyBlock key={b.id} id={b.id} drag={dragRows} chars={b.text.length} keep={panel === b.id || playing === b.id || found.current === b.id || keptIds.has(b.id)} label={t("speech.blockN", { n: index + 1 })}>{row}</LazyBlock>;

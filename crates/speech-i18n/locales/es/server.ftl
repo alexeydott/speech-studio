@@ -1367,3 +1367,9 @@ drama-ipa-busy = El motor se está usando para otra toma. Espera a que termine a
 drama-ipa-runtime = Esta prueba necesita una de las compilaciones verificadas de Drama 3 para Windows. No se ha cambiado el motor instalado.
 drama-ipa-ref = Elige una voz con la transcripción guardada y, para una grabación larga, con tiempos de palabras. La prueba no modifica la voz.
 drama-ipa-protected = El audio actual no está verificado con estos datos de comparación. Para crear otra toma y conservar la anterior, selecciona este bloque y vuelve a sintetizarlo explícitamente.
+
+stress-audition-scope = Usa una toma vigente de una frase rusa sin formato en un proyecto normal. La prueba no admite indicaciones, marcas de tiempo, referencias de voz propias ni preparación que altere la grafía.
+stress-audition-selection = Elige una palabra completa y una vocal válida. En IPA manual, escribe una transcripción rusa con el acento principal en esa vocal, sin etiquetas.
+stress-audition-engine = El motor o la voz actual no admite esta prueba. Drama 3 requiere la DLL experimental local verificada; una marca de acento ordinaria no equivale a IPA.
+stress-audition-failed = No se obtuvo un clip de prueba utilizable. La toma actual no cambió.
+stress-audition-window = Abre esta herramienta en una ventana del editor de Speech Studio.
