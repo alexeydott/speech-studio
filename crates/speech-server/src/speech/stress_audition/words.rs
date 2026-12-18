@@ -21,7 +21,7 @@ pub(super) struct Word {
     pub vowels: Vec<char>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Selection {
     pub start: usize,
@@ -49,6 +49,10 @@ fn clean(value: &str) -> String {
         .collect::<String>()
         .nfc()
         .collect()
+}
+
+pub(super) fn compatible(source: &str, prepared: &str) -> bool {
+    clean(source.trim()) == clean(prepared.trim()) && words(prepared).is_some()
 }
 
 fn russian_grapheme(g: &str) -> Option<char> {
@@ -136,6 +140,33 @@ impl Word {
         let start = offsets.nth(self.start).unwrap();
         start..offsets.nth(self.end - self.start - 1).unwrap()
     }
+}
+
+pub(super) struct ListeningTarget {
+    pub line: String,
+    pub ordinal: usize,
+    pub expected: usize,
+    pub vowels: usize,
+    pub other_words: bool,
+}
+
+/// Identifies the authored occurrence without telling the listener its expected stress.
+pub(super) fn listening_target(source: &str, selection: &Selection) -> Option<ListeningTarget> {
+    let words = words(source)?;
+    let at = words.iter().position(|w| w.eligible() && (w.start, w.end) == (selection.start, selection.end))?;
+    let word = &words[at];
+    word.vowels.get(selection.vowel)?;
+    let mut marked = source.to_owned();
+    let range = word.range(source);
+    marked.insert(range.end, '⟧');
+    marked.insert(range.start, '⟦');
+    Some(ListeningTarget {
+        line: clean(&marked).split_whitespace().collect::<Vec<_>>().join(" "),
+        ordinal: at + 1,
+        expected: selection.vowel + 1,
+        vowels: word.vowels.len(),
+        other_words: words.len() > 1,
+    })
 }
 
 fn explicit(word: &Word, vowel: usize) -> Option<String> {
@@ -250,6 +281,20 @@ mod tests {
         )
         .is_none());
         assert_eq!(source, "«За́мок и замок».");
+    }
+
+    #[test]
+    fn manual_ipa_replaces_last_muku_without_an_extra_m_or_changing_early_flour() {
+        let source = "Свежая белая мука́ рассыпалась по столу, и уборка превратилась в настоящую муку.";
+        let baseline = "Свежая белая мука рассыпалась по столу, и уборка превратилась в настоящую муку.";
+        let last = words(source).unwrap().len() - 1;
+        let selection = choose(source, last, 0, Some("ˈmukʊ"));
+        let exact = overlay(source, baseline, &selection, true).unwrap();
+        assert_eq!(exact, "Свежая белая мука рассыпалась по столу, и уборка превратилась в настоящую <|phoneme_start|>ˈmukʊ<|phoneme_end|>.");
+        assert_eq!(exact.matches("<|phoneme_start|>").count(), 1);
+        assert_eq!(exact.matches("<|phoneme_end|>").count(), 1);
+        assert_eq!(exact.replace("<|phoneme_start|>ˈmukʊ<|phoneme_end|>", "муку"), baseline);
+        assert!(overlay(source, baseline, &choose(source,last,1,Some("ˈmukʊ")), true).is_none());
     }
 
     #[test]

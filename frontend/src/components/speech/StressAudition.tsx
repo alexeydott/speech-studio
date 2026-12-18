@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { api, apiFetch, BASE, JobCancelledError, postCoded } from "../../lib/api";
 import { followJob } from "../../lib/followJob";
 import { DICTIONARY_CHANGED, PROJECT_CHANGED, SETTINGS_CHANGED, VOICES_CHANGED, useChanged } from "../../lib/mcpBridge";
 import type { ProjectSnapshotActivity } from "../../lib/useSpeechProject";
 import { errorText } from "../../lib/voices";
+import { byPerson, PERSON_ONLY } from "../../lib/person";
+import StressAuditionReview from "./StressAuditionReview";
 
 type Method = "stress" | "drama_ipa";
 type Snapshot = { revision: number; take: number };
@@ -26,12 +28,35 @@ const control = "w-full rounded border border-[var(--color-border)] bg-[var(--co
 
 type Props = { pid: string; bid: string; text: string; scope: StressAuditionScope };
 
-export default function StressAudition({ pid, bid, text, scope }: Props) {
+function displayStress(text: string, vowel: number) {
+  let at = -1;
+  return Array.from(text.replace(/[+\u0301]/gu, "").normalize("NFC"), char => {
+    if (/[аеёиоуыэюя]/iu.test(char) && ++at === vowel && !/[ё]/iu.test(char)) return char + "\u0301";
+    return char;
+  }).join("");
+}
+
+function revokeAgent(root: string, token: string) {
+  return postCoded(root + "/agent/revoke", {token});
+}
+
+function HighlightedLine({text, word}: {text: string; word: Word}) {
+  const chars = Array.from(text);
+  return <p className="whitespace-pre-wrap break-words">
+    {chars.slice(0, word.start).join("")}
+    <strong className="text-[var(--color-accent)]">{word.text}</strong>
+    {chars.slice(word.end).join("")}
+  </p>;
+}
+
+export default function StressAudition({ pid, bid, text, scope, engine }: Props & {engine?: string}) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [epoch, setEpoch] = useState(0);
   const [latest, setLatest] = useState<number>();
   const [selected, setSelected] = useState(false);
+  const [verification, setVerification] = useState<{key: string; options?: Options; error?: string}>();
+  const hint = useId();
   const { revision, take, activity } = scope;
   const { busy } = useSyncExternalStore(activity.subscribe, activity.read, activity.read);
   useChanged(DICTIONARY_CHANGED, () => setEpoch(n => n + 1));
@@ -47,20 +72,42 @@ export default function StressAudition({ pid, bid, text, scope }: Props) {
     }
   });
   const current = revision !== undefined && !!take && (latest === undefined || revision >= latest) && !busy && scope.isCurrent();
+  const drama = engine === "drama3";
+  const key = JSON.stringify([pid, bid, revision, take, epoch, text]);
+  useEffect(() => {
+    if (!drama || !current) return;
+    const request = new AbortController();
+    const endpoint = "/projects/" + encodeURIComponent(pid) + "/blocks/" + encodeURIComponent(bid) + "/stress-audition/words";
+    postCoded<Options>(endpoint, {revision,take,verify_available:true}, request.signal).then(options => {
+      if (request.signal.aborted) return;
+      if (options.revision === revision && options.take === take && options.source === text && options.mode === "drama_ipa") {
+        setVerification({key,options});
+      } else setVerification({key});
+    }, e => {if (!request.signal.aborted) setVerification({key,error:errorText(e)});});
+    return () => request.abort();
+  }, [drama, current, key, pid, bid, text, revision, take]);
+  const checked = current && verification?.key === key ? verification : undefined;
+  const prepared = checked?.options;
+  if (drama && !selected && (!prepared || !prepared.words.length)) {
+    const message = !current ? t("stressAudition.needsTake") : !checked ? t("stressAudition.dramaChecking")
+      : checked.error ?? (prepared ? t("stressAudition.noWords") : t("stressAudition.dramaUnavailable"));
+    return <p role="status" className="text-[11px] text-[var(--color-muted)]">{message}</p>;
+  }
   return <div className="border-t border-[var(--color-border)] pt-2 space-y-2">
-    <button type="button" className={button} aria-expanded={open} title={t("stressAudition.hint")}
-      onClick={() => { setOpen(!open); setSelected(false); }}>{t("stressAudition.title")}</button>
+    {drama && prepared && <p id={hint} className="text-[11px] text-[var(--color-muted)]">{t("stressAudition.dramaNext")}</p>}
+    {(!drama || prepared) && <button type="button" className={button} aria-expanded={open} aria-describedby={drama ? hint : undefined} title={t("stressAudition.hint")}
+      onClick={() => { setOpen(!open); setSelected(false); }}>{t("stressAudition.title")}</button>}
     {selected && <p role="status">{t("stressAudition.selected")}</p>}
     {open && (!current ? <p role="status" className="text-[11px]">{t("stressAudition.needsTake")}</p>
-      : <AuditionForm key={JSON.stringify([pid, bid, revision, take, epoch, text])}
+      : (!drama || prepared) && <AuditionForm key={key} initial={prepared}
           pid={pid} bid={bid} text={text} snapshot={{revision, take}} scope={scope} onSelected={() => setSelected(true)} />)}
   </div>;
 }
 
-function AuditionForm({pid, bid, text, snapshot, scope, onSelected}: Props & {snapshot: Snapshot; onSelected: () => void}) {
+function AuditionForm({pid, bid, text, snapshot, scope, onSelected, initial}: Props & {snapshot: Snapshot; onSelected: () => void; initial?: Options}) {
   const { t, i18n } = useTranslation();
   const root = "/projects/" + encodeURIComponent(pid) + "/blocks/" + encodeURIComponent(bid) + "/stress-audition";
-  const [list, setList] = useState<Options>();
+  const [list, setList] = useState<Options | undefined>(initial);
   const [wordIndex, setWord] = useState("");
   const [vowelIndex, setVowel] = useState("");
   const [ipa, setIpa] = useState("");
@@ -74,6 +121,10 @@ function AuditionForm({pid, bid, text, snapshot, scope, onSelected}: Props & {sn
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [jobId, setJobId] = useState<string>();
+  const [agentGranted, setAgentGranted] = useState(false);
+  const [agentOffered, setAgentOffered] = useState(false);
+  const [agentRequests, setAgentRequests] = useState<{public_id: string; display_code: string}[]>([]);
+  const agentGrant = useRef<string | null>(null);
   const live = useRef(true);
   const operation = useRef<AbortController | null>(null);
   const job = useRef<string | null>(null);
@@ -86,18 +137,22 @@ function AuditionForm({pid, bid, text, snapshot, scope, onSelected}: Props & {sn
     return () => {
       live.current = false;
       operation.current?.abort();
+      const grant = agentGrant.current;
+      agentGrant.current = null;
+      if (grant) void revokeAgent(root, grant).catch(() => undefined);
       if (job.current) void api.cancelJob(job.current).catch((e: unknown) => {
         console.info("Stress audition ended while closing the editor", e);
       });
     };
-  }, []);
+  }, [root]);
   useEffect(() => {
+    if (initial) return;
     const req = new AbortController();
     postCoded<Options>(root + "/words", { revision: snapshot.revision, take: snapshot.take }, req.signal).then(value => {
       if (!req.signal.aborted && value.revision === snapshot.revision && value.take === snapshot.take && value.source === text) setList(value);
     }).catch((e: unknown) => { if (!req.signal.aborted) setError(errorText(e)); });
     return () => req.abort();
-  }, [root, text, snapshot.revision, snapshot.take]);
+  }, [root, text, snapshot.revision, snapshot.take, initial]);
   useEffect(() => () => {
     if (pair) {
       URL.revokeObjectURL(pair.original);
@@ -105,7 +160,21 @@ function AuditionForm({pid, bid, text, snapshot, scope, onSelected}: Props & {sn
     }
   }, [pair]);
 
-  const reset = () => { setPreview(undefined); setPair(undefined); setRendered(false); setError(""); setNotice(""); };
+  const forgetAgent = async () => {
+    const grant = agentGrant.current;
+    if (!grant) return;
+    await revokeAgent(root, grant);
+    if (agentGrant.current === grant) {
+      agentGrant.current = null;
+      if (live.current) setAgentGranted(false);
+    }
+  };
+  const reset = () => {
+    setAgentOffered(false);
+    setAgentRequests([]);
+    setPreview(undefined); setPair(undefined); setRendered(false); setError(""); setNotice("");
+    void forgetAgent().catch(() => {if (live.current) setError(t("stressAudition.agentRevokeFailed"));});
+  };
   const watch = (kind: "preview" | "render" | "adopt"): AbortController | null => {
     if (operation.current || !scope.isCurrent()) return null;
     const req = new AbortController();
@@ -125,10 +194,13 @@ function AuditionForm({pid, bid, text, snapshot, scope, onSelected}: Props & {sn
     if (!list || !word || wordIndex === "" || vowelIndex === "") return;
     const req = watch("preview");
     if (!req) return;
-    setPreview(undefined);
-    setPair(undefined);
-    setRendered(false);
     try {
+      await forgetAgent();
+      setAgentOffered(false);
+      setAgentRequests([]);
+      setPreview(undefined);
+      setPair(undefined);
+      setRendered(false);
       const value = await postCoded<Preview>(root + "/preview", {
         snapshot, selection: {start: word.start, end: word.end, vowel: Number(vowelIndex),
           ...(list.mode === "drama_ipa" ? {ipa} : {})},
@@ -138,6 +210,20 @@ function AuditionForm({pid, bid, text, snapshot, scope, onSelected}: Props & {sn
     } catch (e) {
       if (!req.signal.aborted) setError(errorText(e));
     } finally { finish(req); }
+  };
+
+  const fetchPair = async (plan: Preview, req: AbortController) => {
+    const get = async (side: "original" | "candidate") => {
+      const response = await apiFetch(BASE + root + "/" + encodeURIComponent(plan.token) + "/audio/" + side, {signal: req.signal});
+      if (!response.ok || response.headers.get("content-type") !== "audio/flac") throw new Error(t("stressAudition.audioError"));
+      return response.blob();
+    };
+    const [a, b] = await Promise.all([get("original"), get("candidate")]);
+    if (!req.signal.aborted && scope.isCurrent() && live.current) {
+      setMediaReady({original:false, candidate:false});
+      setMediaError(false);
+      setPair({original:URL.createObjectURL(a),candidate:URL.createObjectURL(b)});
+    }
   };
 
   const render = async () => {
@@ -158,17 +244,7 @@ function AuditionForm({pid, bid, text, snapshot, scope, onSelected}: Props & {sn
       setJobId(requestedJob);
       const value = await followJob(requestedJob, "synth") as {ready?: boolean};
       if (!value?.ready || req.signal.aborted || !scope.isCurrent()) return;
-      const fetchAudio = async (side: "original" | "candidate") => {
-        const response = await apiFetch(BASE + root + "/" + encodeURIComponent(preview.token) + "/audio/" + side, {signal: req.signal});
-        if (!response.ok || response.headers.get("content-type") !== "audio/flac") throw new Error(t("stressAudition.audioError"));
-        return response.blob();
-      };
-      const [a, b] = await Promise.all([fetchAudio("original"), fetchAudio("candidate")]);
-      if (!req.signal.aborted && scope.isCurrent() && live.current) {
-        setMediaReady({original: false, candidate: false});
-        setMediaError(false);
-        setPair({original: URL.createObjectURL(a), candidate: URL.createObjectURL(b)});
-      }
+      await fetchPair(preview, req);
     } catch (e) {
       if (live.current && !req.signal.aborted && !(e instanceof JobCancelledError)) setError(errorText(e));
     } finally {
@@ -180,6 +256,52 @@ function AuditionForm({pid, bid, text, snapshot, scope, onSelected}: Props & {sn
       }
       finish(req);
     }
+  };
+
+  const findAgentRequests = async () => {
+    if (!preview) return;
+    const req = watch("preview");
+    if (!req) return;
+    try {
+      const result = await postCoded<{requests: typeof agentRequests}>(root + "/agent/pending", {token:preview.token}, req.signal);
+      if (req.signal.aborted || !live.current || !scope.isCurrent()) return;
+      setAgentRequests(result.requests);
+      if (result.requests.length === 0) setNotice(t("stressAudition.agentNoRequests"));
+    } catch { if (live.current && !req.signal.aborted) setError(t("stressAudition.agentAllowFailed")); }
+    finally { finish(req); }
+  };
+
+  const allowAgent = async (publicId: string) => {
+    if (!preview || agentGrant.current || pair || rendered) return;
+    const req = watch("preview");
+    if (!req) return;
+    try {
+      // Keep the acknowledgement until known, even if the editor closes, to revoke an unclaimed grant.
+      const {approved} = await postCoded<{approved:boolean}>(root + "/agent/allow", {token:preview.token, public_id:publicId});
+      if (!approved) return;
+      if (!live.current || req.signal.aborted || !scope.isCurrent()) {
+        await revokeAgent(root, preview.token);
+        return;
+      }
+      agentGrant.current = preview.token;
+      setAgentGranted(true);
+      setAgentOffered(true);
+      setAgentRequests([]);
+    } catch { if (live.current) setError(t("stressAudition.agentAllowFailed")); }
+    finally { finish(req); }
+  };
+
+  const loadAgentPair = async () => {
+    if (!preview) return;
+    const req = watch("preview");
+    if (!req) return;
+    try {
+      const state = await postCoded<{ready:boolean}>(root + "/agent/owner-state", {token:preview.token}, req.signal);
+      if (req.signal.aborted || !scope.isCurrent() || !live.current) return;
+      if (state.ready) await fetchPair(preview, req);
+      else setNotice(t("stressAudition.agentNotReady"));
+    } catch (e) { if (live.current && !req.signal.aborted) setError(errorText(e)); }
+    finally { finish(req); }
   };
 
   const cancel = () => {
@@ -228,25 +350,23 @@ function AuditionForm({pid, bid, text, snapshot, scope, onSelected}: Props & {sn
           </select>
         </label>}
       {wordIndex !== "" && word && <>
-        <p className="whitespace-pre-wrap break-words">
-          {Array.from(text).slice(0, word.start).join("")}
-          <strong className="text-[var(--color-accent)]">{word.text}</strong>
-          {Array.from(text).slice(word.end).join("")}
-        </p>
+        {!pair && <HighlightedLine text={text} word={word} />}
         <label className="block">{t("stressAudition.vowel")}
           <select className={control} value={vowelIndex} disabled={!!busy} title={t("stressAudition.vowelHint")}
             onChange={e => { setVowel(e.target.value); reset(); }}>
             <option value="">{t("stressAudition.choose")}</option>
-            {word.vowels.map((v, i) => <option key={i} value={i}>{number.format(i + 1)}. {v}</option>)}
+            {word.vowels.map((v, i) => <option key={i} value={i}>{number.format(i + 1)}. {v} · {displayStress(word.text, i)}</option>)}
           </select>
         </label>
+        {vowelIndex !== "" && <p role="status">{t("stressAudition.vowelShows", {word:displayStress(word.text, Number(vowelIndex))})}</p>}
         {list.mode === "drama_ipa" && <label className="block">{t("stressAudition.ipa")}
-          <input className={control} type="text" value={ipa} spellCheck={false} autoComplete="off" disabled={!!busy}
+          <input className={control} type="text" value={ipa} aria-required="true" spellCheck={false} autoComplete="off" disabled={!!busy}
             maxLength={96} title={t("stressAudition.ipaHint")} onChange={e => { setIpa(e.target.value); reset(); }} />
-          <span className="text-[var(--color-muted)]">{t("stressAudition.ipaHint")}</span>
+          <span className="block text-[var(--color-muted)]">{t("stressAudition.ipaRequired")}</span>
+          <span className="block text-[var(--color-muted)]">{t("stressAudition.ipaHint")}</span>
         </label>}
-        <button type="button" className={button} disabled={!!busy || vowelIndex === "" || (list.mode === "drama_ipa" && !ipa)}
-          onClick={() => void choose()}>{t("stressAudition.preview")}</button>
+        <button type="button" {...PERSON_ONLY} className={button} disabled={!!busy || vowelIndex === "" || (list.mode === "drama_ipa" && !ipa)}
+          onClick={e => { if (byPerson(e)) void choose(); }}>{t("stressAudition.preview")}</button>
       </>}
     </>}
     {preview && <div className="space-y-1">
@@ -255,12 +375,32 @@ function AuditionForm({pid, bid, text, snapshot, scope, onSelected}: Props & {sn
         <dt>{t("stressAudition.wire")}</dt><dd className="font-mono whitespace-pre-wrap">{preview.wire}</dd>
       </dl>
       <p>{t("stressAudition.settings", {voice: preview.voice, seed: number.format(preview.seed)})}</p>
-      {!pair && <button type="button" className={button} disabled={!!busy || rendered} onClick={() => void render()}>{t("stressAudition.render")}</button>}
+      {!pair && <button type="button" {...PERSON_ONLY} className={button} disabled={!!busy || rendered || agentGranted}
+        onClick={e => { if (byPerson(e)) void render(); }}>{t("stressAudition.render")}</button>}
+      {!pair && !rendered && !agentOffered && <button type="button" {...PERSON_ONLY} className={button} disabled={!!busy} title={t("stressAudition.agentHint")}
+        onClick={e => {if (byPerson(e)) void findAgentRequests();}}>{t("stressAudition.agentFind")}</button>}
+      {!agentGranted && agentRequests.length > 0 && <div className="space-y-1">
+        <p className="text-[var(--color-muted)]">{t("stressAudition.agentHint")}</p>
+        {agentRequests.map(req => <button type="button" {...PERSON_ONLY} key={req.public_id} className={button} disabled={!!busy}
+          onClick={e => {if (byPerson(e)) void allowAgent(req.public_id);}}>
+          {t("stressAudition.agentAllow", {code:req.display_code})}
+        </button>)}
+      </div>}
+      {agentGranted && <>
+        <p className="text-[var(--color-muted)]">{t("stressAudition.agentApproved")}</p>
+        <button type="button" {...PERSON_ONLY} className={button} disabled={!!busy}
+          onClick={e => { if (byPerson(e)) void forgetAgent().then(() => setNotice(t("stressAudition.agentRevoked"))).catch(() => setError(t("stressAudition.agentRevokeFailed"))); }}>
+          {t("stressAudition.agentRevoke")}
+        </button>
+      </>}
+      {agentOffered && !pair && <button type="button" {...PERSON_ONLY} className={button} disabled={!!busy}
+        onClick={e => { if (byPerson(e)) void loadAgentPair(); }}>{t("stressAudition.agentLoad")}</button>}
     </div>}
     {busy === "render" && <button type="button" className={button} disabled={cancelRequested}
       title={jobId ? t("hint.cancelWork") : t("stressAudition.stopped")} onClick={cancel}>{t("audioTools.cancel")}</button>}
-    {pair && <>
+    {pair && preview && word && <>
       <p className="text-[var(--color-muted)]">{t("stressAudition.listen")}</p>
+      <HighlightedLine text={text} word={word} />
       <p>{t("stressAudition.original")}</p>
       <audio ref={audioA} className="w-full" controls preload="auto" src={pair.original} aria-label={t("stressAudition.original")}
         onCanPlay={e => playable("original", e.currentTarget)} onError={audioFailed} onPlay={() => audioB.current?.pause()} />
@@ -268,8 +408,9 @@ function AuditionForm({pid, bid, text, snapshot, scope, onSelected}: Props & {sn
       <audio ref={audioB} className="w-full" controls preload="auto" src={pair.candidate} aria-label={t("stressAudition.candidate")}
         onCanPlay={e => playable("candidate", e.currentTarget)} onError={audioFailed} onPlay={() => audioA.current?.pause()} />
       {mediaError && <p role="alert" className="text-[var(--color-warn)]">{t("stressAudition.decodeError")}</p>}
-      <button type="button" className={button} disabled={!!busy || mediaError || !mediaReady.original || !mediaReady.candidate} title={t("stressAudition.adoptHint")}
-        onClick={() => void adopt()}>{t("stressAudition.adopt")}</button>
+      {preview.mode === "drama_ipa" && <p className="text-[var(--color-muted)]">{t("stressAudition.dramaAdoptOnly")}</p>}
+      <StressAuditionReview key={preview.token} endpoint={root + "/jev"} token={preview.token} revision={snapshot.revision} take={snapshot.take}
+        playable={!mediaError && mediaReady.original && mediaReady.candidate} busy={!!busy} isCurrent={scope.isCurrent} onAdopt={() => void adopt()} />
     </>}
   </div>;
 }

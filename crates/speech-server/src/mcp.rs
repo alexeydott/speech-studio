@@ -1,12 +1,12 @@
 //! MCP protocol adapter over the application's shared tools.
 
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::{json, Value};
 
 use crate::app::agent::{
-    annotations, app_version, cut, guides, name_agent, resource, run_for_agent, seen, tools, Answer, LANGUAGES_URI, LIMIT, SKILL, SKILL_URI,
+    annotations, app_version, cut, guides, name_agent, private_stress_call, resource, run_for_agent, seen, tools, Answer, LANGUAGES_URI, LIMIT, SKILL, SKILL_URI,
 };
 
 const STUDIO: &str = "Speech Studio";
@@ -279,7 +279,7 @@ pub async fn handle(headers: HeaderMap, body: axum::body::Bytes) -> Response {
                 return rpc_error(id, -32602, format!("Unknown tool: {name}; tools/list names them all."));
             };
             let answer = run_for_agent(tool, &args).await;
-            match answer {
+            let mut response = match answer {
                 Ok(Answer::Json(value)) => tool_json(id, value),
                 Ok(Answer::Text(text)) => tool_result(id, text, None, false),
                 Ok(Answer::Image { data, mime, text }) => rpc(
@@ -288,7 +288,11 @@ pub async fn handle(headers: HeaderMap, body: axum::body::Bytes) -> Response {
                 ),
                 Ok(Answer::Window(result)) => window_reply(id, result),
                 Err(problem) => tool_result(id, problem, None, true),
+            };
+            if private_stress_call(name, &args) {
+                response.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
             }
+            response
         }
         _ => rpc_failure(StatusCode::NOT_FOUND, id, -32601, format!("Method not found: {method}"), None),
     }

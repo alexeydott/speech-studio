@@ -99,6 +99,8 @@ PUT replaces the whole list. The project's rules are not part of `project.json`:
 ordinary whole-project `PUT /projects/{pid}` carries no dictionary, so an empty `dictionary` array in it leaves the
 stored rules as they are.
 
+The MCP dictionary setters always require `rev` from their matching MCP getter. Project `rev` is an integer from 0 to 9,007,199,254,740,991; global `rev` is an opaque nonblank string. Neither token can substitute for the other. `project_dictionary_counts` counts potential matches in original text, including hidden blocks, without pronunciation-rule scope or prior substitutions; it is not a counter of actual applications.
+
 ### engine
 
 For a local LoRA merge, `POST /engine/higgs/merge` (MCP `higgs_lora_merge`) accepts exactly `{"quant":"q4_k_m","adapter":"D:/adapters/voice","name":"Demo","scale":1,"mode":"delta_f32"}`. Use an installed `q8_0`, `q6_k` or `q4_k_m`, a local absolute adapter directory or .safetensors/.gguf file, a new portable name (1–80 ASCII letters, digits, hyphens or underscores, excluding Windows devices), scale −2…2 and `delta_f32`, `rankwise_f32` or `rounded_bf16_delta`. Invalid requests fail with 4xx. The response contains `job_id`. The cancellable `higgs_merge` job reports base, adapter, binding, merge (bytes done/total and pct) and publish stages. Success returns `{path,tensors}` with the absolute directory under `models_dir/higgs-custom/<name>` and number of bound tensors. Existing folders and active settings are left intact. A storage move and a merge cannot run at the same time. During a merge, `POST /setup/storage/move` returns HTTP 409. Studio-managed storage links keep the returned model path valid when the directory is moved back.
@@ -188,6 +190,11 @@ The editor routes require the same `x-speech-window` UUID and return no cacheabl
 | POST | `/preview` | `{snapshot:{revision,take},selection:{start,end,vowel,ipa?}}` returns `{token,current_preparation,wire,original_audio_origin:"saved_take",mode,seed,voice,revision,take}`. `current_preparation` is calculated now, not the historical input of the saved original. The vowel index starts at zero. `ipa` is only legal in `drama_ipa` mode, and must be an untagged word transcription. A preview revokes this window's previous trial for the block. |
 | POST | `/render` | `{token}` starts a single local synthesis job. The private result is a short-lived audition, not a project take. A successful job returns `{ready:true}`. |
 | GET | `/{token}/audio/{side}` | `original` or `candidate` FLAC for the current window; source revision, settings and original audio are checked before delivery. |
+| POST | `/jev` | Optional `{token}` asks installed local Jev to review the complete rendered pair. Returns `{status:"queued",job_id,run}`, or `{status:"unavailable"}` without downloading anything. A successful common job result is only `{ready:true}`. |
+| POST | `/jev/result` | `{token,run}` returns the session-only `{token,run,revision,take,report}` to the original editor window. The fixed-choice observations for both sides are separate (stress, prominence, word clarity, and others). Missing, uncertain or overlong audio is never interpreted as a pass. The report is not an adoption credential. |
+| POST | `/agent/pending` | The owner sends `{token}` and sees only matching proposals' public IDs and display codes. The corresponding opaque MCP request IDs are not returned. |
+| POST | `/agent/allow` | The owner explicitly approves `{token,public_id}` for this exact preview. Does not return a transferable credential. `/agent/revoke` revokes by `{token}`; `/agent/owner-state` tells the window whether its A/B can be loaded. |
+| POST | `/agent` | In-process access only through the four MCP tools. `{operation:"preview",revision,take,selection}` creates a short-lived proposal; subsequent calls use `request_id` instead of `selection`. Pending access reveals only the proposal's status. Approved access is scoped to the exact saved snapshot and preview, runs at most one render and Jev job, and reports only the typed A/B advice in its private status. No audio, arbitrary paths, GUI tokens, or adoption. |
 | POST | `/adopt` | Explicit `{token}` selects and approves the candidate, returning `{take}`. Saves with a checked project revision and keeps the previous take. Expired, cross-window or stale tokens do not save a change. |
 
 ### jobs
@@ -454,7 +461,7 @@ engine; the POST answers when that job is done, and a failed keep answers `bad_r
 | POST | /text/stress | router.rs |
 | GET | /tools/drama-ipa/preview | text_api.rs |
 
-`POST /text/prepare` still previews draft text for ordinary projects. The Windows Russian Drama 3 experiment
+`POST /text/prepare` still previews draft text for ordinary projects; the prepared text is not a guarantee of the raw model payload. A supplied nonexistent `block` returns **404 `block_missing`**, rather than falling back to the project defaults. The Windows Russian Drama 3 experiment
 requires `pid`, the saved `block`, and its exact `text`, with no language or engine override. To pin a saved
 project snapshot, include `expected_revision`; a mismatch returns **409 `project_changed`**. A refusal (including
 rules that change a stock phrase) contains no substituted preview. A successful response names that revision in

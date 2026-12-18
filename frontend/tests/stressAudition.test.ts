@@ -12,6 +12,7 @@ const wire = vi.hoisted(() => ({
   audio: vi.fn(),
   cancel: vi.fn(),
   follow: vi.fn(),
+  person: {trusted: true},
 }));
 
 vi.mock("react-i18next", async actual => ({
@@ -23,6 +24,10 @@ vi.mock("../src/lib/api", async actual => ({
   api: { cancelJob: wire.cancel }, BASE: "",
 }));
 vi.mock("../src/lib/followJob", () => ({ followJob: wire.follow }));
+vi.mock("../src/lib/person", async actual => ({
+  ...await actual<typeof import("../src/lib/person")>(),
+  byPerson: () => wire.person.trusted,
+}));
 
 const source = "Сначала замок, потом замок.";
 const options = {
@@ -34,13 +39,14 @@ afterEach(async () => {
   for (const close of cleanup.splice(0)) await close();
   vi.resetAllMocks();
   vi.restoreAllMocks();
+  wire.person.trusted = true;
 });
 
 function endpoints() {
   return wire.post.mock.calls.map(([url]) => (url as string).split("/").at(-1));
 }
 
-async function mount() {
+async function mount(engine?: string) {
   const host = document.createElement("div");
   const root = createRoot(host);
   const reload = vi.fn(async () => undefined);
@@ -49,7 +55,7 @@ async function mount() {
     revision: 4, take: 1, activity: { read: () => idle, subscribe: () => () => undefined, isBusy: () => false },
     isCurrent: () => true, adopt: async (request) => { await request(); await reload(); },
   };
-  const show = (next?: StressAuditionScope) => act_(() => root.render(h(StressAudition, { pid: "test", bid: "line", text: source, scope: next ?? scope })));
+  const show = (next?: StressAuditionScope) => act_(() => root.render(h(StressAudition, { pid: "test", bid: "line", text: source, scope: next ?? scope, engine })));
   await show();
   cleanup.push(() => act_(() => root.unmount()));
   const button = (label: string) => [...host.querySelectorAll("button")].find(x => x.textContent === "stressAudition." + label);
@@ -80,6 +86,26 @@ const playable = (a: HTMLAudioElement) => act_(() => {
   a.dispatchEvent(new Event("canplay"));
 });
 
+async function readyComparison(response: (url: string) => unknown = responseFor) {
+  wire.post.mockImplementation(async (url: string) => response(url));
+  wire.audio.mockImplementation(async () => new Response(new Blob(["fLaC"]), {headers: {"content-type": "audio/flac"}}));
+  wire.follow.mockResolvedValue({ready: true});
+  wire.cancel.mockResolvedValue(undefined);
+  const m = await mount();
+  await m.click("title");
+  await m.select(0, "1");
+  await m.select(1, "1");
+  await m.click("preview");
+  await m.click("render");
+  for (const audio of m.host.querySelectorAll("audio")) await playable(audio);
+  return m;
+}
+
+const twoSides = {
+  original: {issue: null, stress: "different", heard_syllable: 1, prominence: "clear", clarity: "clear", surroundings: "clear"},
+  candidate: {issue: null, stress: "unsure", heard_syllable: null, prominence: "weak", clarity: "unclear", surroundings: "concern"},
+};
+
 it("shows the exact selected occurrence, makes a separate A/B and only saves on explicit use", async () => {
   wire.post.mockImplementation(async (url: string) => responseFor(url));
   wire.audio.mockImplementation(async () => new Response(new Blob(["fLaC"]), {headers: {"content-type": "audio/flac"}}));
@@ -106,6 +132,27 @@ it("shows the exact selected occurrence, makes a separate A/B and only saves on 
   await m.click("adopt");
   expect(endpoints().at(-1)).toBe("adopt");
   expect(m.reload).toHaveBeenCalledOnce();
+});
+
+it("Drama hints lead to an available audition and show the selected stress in written Russian", async () => {
+  wire.post.mockResolvedValue({...options,mode:"drama_ipa"});
+  const m = await mount("drama3");
+  expect(wire.post.mock.calls[0][1]).toEqual({revision:4,take:1,verify_available:true});
+  expect(m.host.textContent).toContain("stressAudition.dramaNext");
+  expect(m.button("title")?.hasAttribute("aria-describedby")).toBe(true);
+  await m.click("title");
+  await m.select(0, "1");
+  await m.select(1, "1");
+  const selected = m.host.querySelectorAll("select")[1].selectedOptions[0];
+  expect(selected.textContent).toContain("замо́к");
+  expect(m.host.textContent).toContain("stressAudition.vowelShows");
+  expect(endpoints()).toEqual(["words"]);
+
+  wire.post.mockRejectedValueOnce(new Error("Verified local expansion not installed"));
+  await act_(() => window.dispatchEvent(new CustomEvent(VOICES_CHANGED)));
+  expect(m.button("title")).toBeUndefined();
+  expect(m.host.textContent).not.toContain("stressAudition.dramaNext");
+  expect(m.host.textContent).toContain("Verified local expansion not installed");
 });
 
 it("a failed decoder never enables adoption and voice or settings changes reset an audition", async () => {
@@ -152,6 +199,135 @@ it("a revised editor closes a pending probe and never shows or adopts its late a
   expect(wire.audio).not.toHaveBeenCalled();
   expect(m.button("adopt")).toBeUndefined();
   expect(endpoints()).toEqual(["words", "preview", "render"]);
+});
+
+it("shows independent whole-line Jev advice, but only a manually heard regression asks for confirmation", async () => {
+  const m = await readyComparison(url => {
+    if (url.endsWith("/jev")) return {status:"queued", job_id:"listening", run:"review"};
+    if (url.endsWith("/jev/result")) return {token:"result",run:"review",revision:4,take:1,report:twoSides};
+    return responseFor(url);
+  });
+  expect(m.host.querySelector("strong")?.parentElement?.textContent).toBe(source);
+  expect(m.host.textContent).toContain("stressAudition.listen");
+  expect(endpoints()).not.toContain("jev");
+  await m.click("jevStart");
+  expect(wire.post.mock.calls.at(-1)?.[1]).toEqual({token:"result",run:"review"});
+  expect(wire.follow).toHaveBeenLastCalledWith("listening", "analyze");
+  const advice = m.host.querySelector("[aria-label='stressAudition.jevResults']");
+  expect(advice?.textContent).toContain("stressAudition.jevStress_different");
+  expect(advice?.textContent).toContain("stressAudition.heard_clear");
+  expect(advice?.textContent).toContain("stressAudition.jevStress_unsure");
+  expect(advice?.textContent).toContain("stressAudition.heard_weak");
+  expect(advice?.textContent).toContain("stressAudition.heard_unclear");
+  expect(advice?.textContent).toContain("stressAudition.jevCheckOthers");
+  expect(endpoints()).not.toContain("adopt");
+  expect(m.button("adopt")?.disabled).toBe(false);
+
+  await m.select(2, "unsure");
+  expect(m.host.textContent).toContain("stressAudition.restUnsure");
+  expect(m.button("adopt")?.disabled).toBe(false);
+  await m.select(2, "worse");
+  expect(m.host.querySelector("[role='alert']")?.textContent).toBe("stressAudition.restWarning");
+  expect(m.button("adopt")?.disabled).toBe(true);
+  expect(endpoints()).not.toContain("adopt");
+  await act_(() => m.host.querySelector<HTMLInputElement>("input[type=checkbox]")!.click());
+  expect(m.button("adopt")?.disabled).toBe(false);
+  await m.click("adopt");
+  expect(wire.post.mock.calls.at(-1)?.[1]).toEqual({token:"result"});
+  expect(m.reload).toHaveBeenCalledOnce();
+});
+
+it("missing local advice leaves the same A/B and manual acceptance available", async () => {
+  const m = await readyComparison(url => url.endsWith("/jev") ? {status:"unavailable"} : responseFor(url));
+  const oldClips = [...m.host.querySelectorAll("audio")].map(a => a.src);
+  await m.click("jevStart");
+  expect(m.host.textContent).toContain("stressAudition.jevUnavailable");
+  expect([...m.host.querySelectorAll("audio")].map(a => a.src)).toEqual(oldClips);
+  expect(wire.follow).toHaveBeenCalledTimes(1);
+  expect(m.button("adopt")?.disabled).toBe(false);
+  expect(endpoints()).not.toContain("result");
+  expect(endpoints()).not.toContain("adopt");
+});
+
+it("UI automation cannot inspect, approve an agent request, or approve a trial", async () => {
+  const publicId = "307bcd0f-30ac-4318-a8e1-716536f26209";
+  wire.post.mockImplementation(async (url: string) => {
+    if (url.endsWith("/agent/pending")) return {requests:[{public_id:publicId,display_code:"307bcd0f"}]};
+    if (url.endsWith("/agent/allow")) return {approved:true};
+    if (url.endsWith("/agent/revoke")) return {revoked:true};
+    if (url.endsWith("/agent/owner-state")) return {ready:true};
+    return responseFor(url);
+  });
+  wire.audio.mockImplementation(async () => new Response(new Blob(["fLaC"]), {headers:{"content-type":"audio/flac"}}));
+  const m = await mount();
+  await m.click("title");
+  await m.select(0, "1");
+  await m.select(1, "1");
+  await m.click("preview");
+
+  expect(m.button("agentFind")?.hasAttribute("data-person-only")).toBe(true);
+  wire.person.trusted = false;
+  await m.click("agentFind");
+  expect(endpoints()).not.toContain("pending");
+  wire.person.trusted = true;
+  await m.click("agentFind");
+  expect(endpoints()).toContain("pending");
+  expect(m.host.outerHTML).not.toContain(publicId);
+  expect(m.button("agentAllow")?.hasAttribute("data-person-only")).toBe(true);
+  wire.person.trusted = false;
+  await m.click("agentAllow");
+  expect(endpoints()).not.toContain("allow");
+  wire.person.trusted = true;
+  await m.click("agentAllow");
+  expect(wire.post.mock.calls.at(-1)?.[1]).toEqual({token:"result", public_id:publicId});
+
+  await m.click("agentLoad");
+  for (const audio of m.host.querySelectorAll("audio")) await playable(audio);
+  expect(m.button("adopt")?.disabled).toBe(false);
+  expect(m.button("adopt")?.hasAttribute("data-person-only")).toBe(true);
+  wire.person.trusted = false;
+  await m.click("adopt");
+  expect(endpoints()).not.toContain("adopt");
+  wire.person.trusted = true;
+  await m.click("adopt");
+  expect(wire.post.mock.calls.find(([url]) => String(url).endsWith("/adopt"))?.[1]).toEqual({token:"result"});
+  expect(m.reload).toHaveBeenCalledOnce();
+});
+
+it("stops even when Jev has not acknowledged its queued job yet", async () => {
+  let queued!: (result: unknown) => void;
+  const pending = new Promise<unknown>(r => { queued = r; });
+  const m = await readyComparison(url => url.endsWith("/jev") ? pending : responseFor(url));
+  await m.click("jevStart");
+  await m.click("jevStop");
+  expect(m.host.textContent).toContain("stressAudition.jevStopped");
+  await act_(() => queued({status:"queued",job_id:"unused",run:"never-reviewed"}));
+  expect(wire.cancel).toHaveBeenCalledWith("unused");
+  expect(wire.follow).toHaveBeenCalledTimes(1);
+  expect(endpoints()).not.toContain("result");
+  expect(m.button("adopt")?.disabled).toBe(false);
+});
+
+it("voice changes cancel Jev and neither late nor mismatched reports are displayed", async () => {
+  let finish!: (result: unknown) => void;
+  const pending = new Promise<unknown>(r => { finish = r; });
+  const m = await readyComparison(url => {
+    if (url.endsWith("/jev")) return {status:"queued", job_id:"listening", run:"review"};
+    if (url.endsWith("/jev/result")) return {token:"result",run:"review",revision:5,take:1,report:twoSides};
+    return responseFor(url);
+  });
+  await m.click("jevStart");
+  expect(m.host.textContent).toContain("stressAudition.jevUnavailable");
+  expect(m.host.textContent).not.toContain("stressAudition.jevStress_different");
+  wire.follow.mockReturnValueOnce(pending);
+  await m.click("jevStart");
+  expect(m.host.textContent).toContain("stressAudition.jevPending");
+  await act_(() => window.dispatchEvent(new CustomEvent(VOICES_CHANGED)));
+  await act_(() => finish({ready:true}));
+  expect(wire.cancel).toHaveBeenCalledWith("listening");
+  expect(m.host.textContent).not.toContain("stressAudition.jevResults");
+  expect(endpoints().filter(x => x === "result")).toHaveLength(1);
+  expect(endpoints()).not.toContain("adopt");
 });
 
 it("history cannot use ordinary Repeat for an adopted pronunciation take", async () => {

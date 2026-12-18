@@ -106,7 +106,7 @@ enum Caller {
 
 impl Caller {
     fn allows(self, name: &str) -> bool {
-        matches!(self, Self::Agent) || !name.starts_with("assistant_")
+        matches!(self, Self::Agent) || (!name.starts_with("assistant_") && !name.starts_with("block_stress_agent_"))
     }
 }
 
@@ -548,6 +548,10 @@ pub(crate) async fn chat_call(name: &str, args: &Value) -> Result<ChatAnswer, St
 mod tests;
 
 pub(crate) async fn run_for_agent(tool: &'static Tool, args: &Value) -> Result<Answer, String> {
+    if private_stress_call(tool.name, args) {
+        // Neither a capability nor approved input/advice belongs in the shared Assistant stream.
+        return run_tool(tool, args, Caller::Agent).await;
+    }
     let step = assistant::step_of(tool.name);
     if let Some(step) = &step {
         assistant::chat_step(json!({ "type": "tool", "id": step, "name": tool.name, "args": args }));
@@ -564,4 +568,10 @@ pub(crate) async fn run_for_agent(tool: &'static Tool, args: &Value) -> Result<A
         );
     }
     answer
+}
+
+pub(crate) fn private_stress_call(name: &str, args: &Value) -> bool {
+    name.starts_with("block_stress_agent_") || name == "studio_batch" && args["calls"].as_array().is_some_and(|calls| {
+        calls.iter().any(|call| call["name"].as_str().is_some_and(|name| name.starts_with("block_stress_agent_")))
+    })
 }

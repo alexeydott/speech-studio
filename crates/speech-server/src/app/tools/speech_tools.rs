@@ -32,6 +32,31 @@ fn director_block(args: &Value, operation: &str) -> Result<String, String> {
     project_path(args, &format!("/blocks/{bid}/director-review/{operation}"))
 }
 
+fn stress_grant_schema() -> Value {
+    json!({"type":"object","properties":{"pid":pid(),"bid":{"type":"string","maxLength":96},
+        "revision":{"type":"integer","minimum":0},"take":{"type":"integer","minimum":1},
+        "request_id":{"type":"string","format":"uuid","description":"Opaque ID returned to the requester by block_stress_agent_preview. It remains unprivileged until the author approves the exact matching preview."}},
+        "required":["pid","bid","revision","take","request_id"],"additionalProperties":false})
+}
+
+fn stress_proposal_schema() -> Value {
+    let mut schema = stress_grant_schema();
+    schema["properties"]["selection"] = json!({"type":"object","properties":{
+        "start":{"type":"integer","minimum":0},"end":{"type":"integer","minimum":1},
+        "vowel":{"type":"integer","minimum":0},"ipa":{"type":"string","maxLength":96,"description":"Optional untagged manual IPA, required for Drama 3, never generated from +"}},
+        "required":["start","end","vowel"],"additionalProperties":false});
+    schema["required"] = json!(["pid","bid","revision","take"]);
+    schema["oneOf"] = json!([{"required":["selection"]},{"required":["request_id"]}]);
+    schema
+}
+
+fn stress_grant_call(args: &Value, operation: &str) -> Result<Call, String> {
+    let bid = segment(&text(args, "bid")?);
+    let mut body = body_without(args, &["pid", "bid"]);
+    body["operation"] = json!(operation);
+    post(project_path(args, &format!("/blocks/{bid}/stress-audition/agent"))?, body)
+}
+
 fn director_item(args: &Value, collection: &str, key: &str, tail: &str) -> Result<String, String> {
     let id = segment(&text(args, key)?);
     project_path(args, &format!("/director-review/{collection}/{id}{tail}"))
@@ -72,6 +97,30 @@ pub(super) fn tools() -> Vec<Tool> {
                 let bid = segment(&text(args, "bid")?);
                 post(project_path(args, &format!("/blocks/{bid}/stress-audition/words"))?, body_without(args, &["pid","bid"]))
             },
+        },
+        Tool {
+            name: "block_stress_agent_preview",
+            description: "With selection:{start,end,vowel,ipa?}, propose one exact Russian stress trial on pid/bid/revision/take. Share only the display_code, not request_id. The author must prepare the identical preview and approve that displayed request in the editor. With request_id instead of selection, read the exact input only after approval; pending returns no text or audio. See studio_guide stress-audition.",
+            schema: stress_proposal_schema,
+            call: |args| stress_grant_call(args, "preview"),
+        },
+        Tool {
+            name: "block_stress_agent_render",
+            description: "Queue one temporary stress trial explicitly approved by the author. Use the same request_id and snapshot as block_stress_agent_preview. Does not save a project take, activate anything, or return audio files. Poll block_stress_agent_status; the author can load and listen to the pair in the editor.",
+            schema: stress_grant_schema,
+            call: |args| stress_grant_call(args, "render"),
+        },
+        Tool {
+            name: "block_stress_agent_jev",
+            description: "Ask installed local Jev to assess the two complete takes of this authorized, ready trial. No downloads or take selection. Use the same request_id and snapshot; retrieve the separately scoped advice with block_stress_agent_status, not studio_wait. It is a listening hint, not proof of stress or intelligibility.",
+            schema: stress_grant_schema,
+            call: |args| stress_grant_call(args, "jev"),
+        },
+        Tool {
+            name: "block_stress_agent_status",
+            description: "Poll this exact, current author-granted stress audition. Returns readiness and, when requested and ready, separate Jev observations for saved A and trial B. No audio, files, references, other projects, editor credentials, or approval. Stop on stale or revoked access.",
+            schema: stress_grant_schema,
+            call: |args| stress_grant_call(args, "status"),
         },
         Tool {
             name: "block_director_compare",

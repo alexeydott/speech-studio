@@ -382,7 +382,7 @@ Check `models_status` for the optional Jev Tiny model. To install it, call `mode
 3. Save a candidate with `block_director_candidate` and `{"pid":"project","bid":"b10","voice":"Gong Jun RU Narrator","rate":0.9,"check":true}`. Omit `voice` for a tempo-only experiment. Choose the library reference with speech in the target language and use `rate` for the opening pace. Existing inline rate tags continue to apply where they occur.
 4. Use `block_director_compare` with the new take and `"mode":"neighbors"`. You can assess the candidate again by passing its take number to `block_director_pronunciation`. Accept only after listening. For a current unapproved reference, pass `reference_take` from the comparison as `approved_take` in the accept call.
 
-**One written word's stress.** Read `studio://guide/stress-audition` or call `studio_guide` with `{"topic":"stress-audition"}`. Call `block_stress_words` on the user's block to get the exact eligible occurrences. Suggest the intended occurrence and vowel. The audition and selection are editor actions; do not rewrite the project text, change engine, or treat a Jev or transcript result as an audition approval.
+**One written word's stress.** Read `studio://guide/stress-audition` (or `studio_guide`, topic `stress-audition`) and call `block_stress_words` for the saved occurrence and vowel positions. `block_stress_agent_preview` accepts `pid,bid,revision,take,selection` and returns a pending request ID and a public display code. Tell the author only the display code so they can match and approve the exact preview. After approval, use the same snapshot with `request_id` in `block_stress_agent_preview`, `block_stress_agent_render`, optional `block_stress_agent_jev` and `block_stress_agent_status`. Keep the request ID private. Jev reports separate suggestions about the whole A/B line; it cannot prove correct stress, and only the author can listen to and choose the take in the editor. Do not store IPA in the script, change the engine, or simulate approval.
 
 #### Let Jev select a cloned take
 
@@ -496,16 +496,21 @@ For a delegated selection and activation use the same call with `"apply":"true"`
   `project_google_report` shows the batch waiting, the last job's result with each failed phrase and Google's reason,
   and past batches), `fal`, `runware`. Ask the user before a paid run.
 - **Text**: `text_spell_numerals` spells numbers, dates and degrees in editable blocks for Russian, English, Spanish, French, Portuguese and Chinese. Pass the user's locale, each block's effective language and engine. Results stay in request order; unsupported languages return `null`. The tool does not save or synthesize: use `project_update` for accepted changes. `text_prepare` shows how a text will be read (dictionary, Russian normalisation, stress marks, the engine's
-  text), `text_stress` gives stress marks and ё with unsure homographs, `text_direct_speech` cuts direct speech (a
+  prepared text, not a promise of the raw model payload). If you pass `block`, it must name an existing project block;
+  omit it for a project-level or global preview. A fixed Drama trial or its own stress-audition input has a separate exact
+  tagged preview: the engine's effective text is still a prediction. `expected_revision` identifies the saved project,
+  not a global dictionary revision. `text_stress` gives stress marks and ё with unsure homographs, `text_direct_speech` cuts direct speech (a
   dialogue dash, quotations) apart from the author's words, `dictionary_get` / `dictionary_set` /
   `dictionary_import` (Balabolka .dic, .rex, .bxd), `dictionary_try` + `dictionary_try_file` (hear a rule before saving
   it), `project_dictionary_get` / `project_dictionary_set` (the rules of one project: a project is read without them, so
   change them with these, not with `project_update`; both read whole and save whole, and a large dictionary is read in
   pages - `total`, `next` and `more` say where to continue, and every page carries `rev`, the revision it was read at:
   pass it to the next page and to the set, which then refuses a list whose content changed meanwhile with
-  `project_changed` instead of replacing what it never read; the same `rev` token binds `dictionary_get` and
-  `dictionary_set` to the global file), `project_dictionary_counts` (how often each rule fires in a
-  project), `project_unknown_words` (the words no dictionary knows),
+  `project_changed` instead of replacing what it never read. `project_dictionary_set` requires the saved integer
+  project `rev` and `dictionary_set` requires the unmodified nonblank string `rev` from `dictionary_get`. Scope rules by
+  language, voice or engine, not by character identity: two characters using the same voice can share these rules.
+  `project_dictionary_counts` counts potential matches in the original text, including hidden blocks, before any scope
+  checks or preceding replacements. Inspect an actual block with `text_prepare`. `project_unknown_words` (the words no dictionary knows),
   `project_block_fragment` (voice again only the
   selected words of one block and put them in place of those in its take), `project_text_replace` (replace a project's whole
   text by the same split modes `project_create` takes, or clear the project with an empty text: its name, settings and

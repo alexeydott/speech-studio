@@ -30,27 +30,7 @@ impl Question {
         json!({"status":"evaluated","decision":decision})
     }
     fn normalize(&self, value: &Value) -> Option<Value> {
-        let choice = value["choice"].as_str()?;
-        if !self.labels.contains(&choice) {
-            return None;
-        }
-        let probabilities = value["probabilities"].as_object()?;
-        if probabilities.len() != self.labels.len() {
-            return None;
-        }
-        let mut safe = BTreeMap::new();
-        for label in self.labels {
-            let p = probabilities.get(*label)?.as_f64()?;
-            if !p.is_finite() || !(0.0..=1.0).contains(&p) {
-                return None;
-            }
-            safe.insert(*label, p);
-        }
-        let sum: f64 = safe.values().sum();
-        if (sum - 1.0).abs() > 0.03 || safe.values().any(|p| *p - safe[choice] > 1e-6) {
-            return None;
-        }
-        Some(json!({"choice":choice,"probabilities":safe}))
+        audio_jev::normalize_choice(value, self.labels)
     }
 }
 
@@ -170,8 +150,7 @@ fn language(plan: &crate::performance::types::PerformancePlan) -> Option<&str> {
 }
 
 fn available(p: &SpeechPaths) -> bool {
-    audio_jev::configuration(&p.models_root, false)
-        .is_ok_and(|(build, _)| crate::engines::acpp::exe(&p.repo_root, build).is_file())
+    audio_jev::locally_available(&p.repo_root, &p.models_root)
 }
 
 fn reply(status: &str) -> Value {

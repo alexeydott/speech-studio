@@ -28,7 +28,7 @@ export type DramaIpaBlockScope = {
 export default function PrepareView({ trial, stressAudition, ...input }: Input & { trial?: DramaIpaBlockScope; stressAudition?: StressAuditionScope }) {
   return trial ? <SavedTrialView key={input.pid} input={input} trial={trial} /> : <>
     <PlainView {...input} />
-    {stressAudition && <StressAudition pid={input.pid} bid={input.block} text={input.text} scope={stressAudition} />}
+    {stressAudition && <StressAudition pid={input.pid} bid={input.block} text={input.text} scope={stressAudition} engine={input.engine} />}
   </>;
 }
 

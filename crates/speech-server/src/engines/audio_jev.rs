@@ -1,4 +1,4 @@
-use std::{io::Read, path::Path, sync::atomic::AtomicBool, time::Duration};
+use std::{collections::BTreeMap, io::Read, path::Path, sync::atomic::AtomicBool, time::Duration};
 
 use acpp_server::{asset::Build, Mode, ModelEntry};
 use serde_json::{json, Map, Value};
@@ -46,6 +46,36 @@ pub(crate) fn configuration(root: &Path, streaming: bool) -> Result<(Build, Mode
             output_rate: None,
         },
     ))
+}
+
+pub(crate) fn locally_available(repo: &Path, root: &Path) -> bool {
+    configuration(root, false).is_ok_and(|(build, _)| acpp::exe(repo, build).is_file())
+}
+
+/// The fixed-choice contract shared by the Director and private stress review.
+/// Nothing from a free-form model answer is forwarded to the dashboard.
+pub(crate) fn normalize_choice(value: &Value, labels: &[&str]) -> Option<Value> {
+    let choice = value["choice"].as_str()?;
+    if !labels.contains(&choice) {
+        return None;
+    }
+    let probabilities = value["probabilities"].as_object()?;
+    if probabilities.len() != labels.len() {
+        return None;
+    }
+    let mut safe = BTreeMap::new();
+    for label in labels {
+        let p = probabilities.get(*label)?.as_f64()?;
+        if !p.is_finite() || !(0.0..=1.0).contains(&p) {
+            return None;
+        }
+        safe.insert(*label, p);
+    }
+    let sum: f64 = safe.values().sum();
+    if (sum - 1.0).abs() > 0.03 || safe.values().any(|p| *p - safe[choice] > 1e-6) {
+        return None;
+    }
+    Some(json!({"choice":choice,"probabilities":safe}))
 }
 
 pub(crate) fn request(wav: &Path, question: &str, options: Value, streaming: bool) -> Value {

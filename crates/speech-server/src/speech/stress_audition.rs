@@ -1,6 +1,8 @@
 //! A window-owned candidate for exactly one word, separate from saved takes until selected.
 #[cfg(all(test, windows))]
 mod tests;
+pub(crate) mod agent;
+pub(crate) mod jev;
 mod words;
 
 use axum::{
@@ -94,6 +96,9 @@ impl Error {
             t!("stress-audition-busy"),
         )
     }
+    fn forbidden() -> Self {
+        Self(StatusCode::FORBIDDEN, "stress_audition_window", t!("stress-audition-window"))
+    }
 }
 
 impl IntoResponse for Error {
@@ -127,7 +132,7 @@ impl Scope {
             .and_then(|v| v.to_str().ok())
             .and_then(|value| Uuid::parse_str(value).ok())
             .filter(|v| !v.is_nil());
-        let Some(window) = window.filter(|_| agent.is_none()) else {
+        let Some(window) = window.filter(|_| agent.is_none() && !headers.contains_key("x-speech-agent")) else {
             return Err(Error(
                 StatusCode::FORBIDDEN,
                 "stress_audition_window",
@@ -156,7 +161,7 @@ impl Scope {
     }
 }
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Snapshot {
     revision: u64,
@@ -168,6 +173,8 @@ pub(crate) struct Snapshot {
 pub(crate) struct WordQuery {
     revision: Option<u64>,
     take: Option<u32>,
+    #[serde(default)]
+    verify_available: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -225,8 +232,11 @@ struct Plan {
     source: String,
     original_sha: blake3::Hash,
     exact: String,
+    baseline: String,
     lexical: String,
     identity: Identity,
+    listening: words::ListeningTarget,
+    selection: words::Selection,
 }
 
 #[derive(Clone)]
@@ -245,6 +255,8 @@ struct Entry {
     started: bool,
     sound: Option<Sound>,
     result: Option<tokio::sync::oneshot::Receiver<std::result::Result<Value, String>>>,
+    advisory: Option<jev::Advisory>,
+    grant: Option<agent::Grant>,
 }
 
 static CACHE: LazyLock<Mutex<Vec<Entry>>> = LazyLock::new(Default::default);
@@ -265,6 +277,7 @@ fn prune(entries: &mut Vec<Entry>, now: Instant) {
                 Err(TryRecvError::Empty) => {}
             }
         }
+        jev::prune(&mut entry.advisory);
         entry.expires.is_none_or(|end| end > now)
     });
 }
@@ -299,9 +312,10 @@ impl Drop for Reservation {
     }
 }
 
-fn reserve(scope: Scope, token: Uuid) -> Result<Reservation> {
+fn reserve(scope: Scope, token: Uuid, lease: Option<&agent::Lease>) -> Result<Reservation> {
     let mut entries = cache()?;
     let e = entry(&mut entries, &scope, token)?;
+    agent::check(e, lease)?;
     if e.started {
         return Err(Error::stale());
     }
@@ -537,23 +551,10 @@ fn preview(p: &SpeechPaths, scope: Scope, req: Preview) -> Result<Value> {
     {
         return Err(Error::stale());
     }
-    let compiled = pron_dict::compiled_with_global(&p.repo_root, &project.dictionary)
-        .map_err(Error::detail)?;
-    let opts = preparation::opts(
-        p,
-        &project,
-        &id.language,
-        &id.engine,
-        id.preparation_voice.as_deref(),
-        &[],
-        project.settings.auto_stress,
-    );
-    let prepared =
-        preparation::prepare_compiled(&block.text, &opts, &compiled).map_err(Error::detail)?;
-    let baseline = one_phrase(&prepared.text, &id.engine, id.render_language())?;
+    let (prepared, baseline) = baseline_of(p, &project, block, &id)?;
     let exact = match id.method {
         Method::Stress => {
-            let overlay = words::overlay(&block.text, &prepared.text, &req.selection, false)
+            let overlay = words::overlay(&block.text, &prepared, &req.selection, false)
                 .ok_or_else(Error::selection)?;
             one_phrase(&overlay, &id.engine, id.render_language())?
         }
@@ -575,8 +576,11 @@ fn preview(p: &SpeechPaths, scope: Scope, req: Preview) -> Result<Value> {
         source: block.text.clone(),
         original_sha,
         lexical: text::visible(&baseline),
+        baseline,
         exact,
         identity: id,
+        listening: words::listening_target(&block.text, &req.selection).ok_or_else(Error::selection)?,
+        selection: req.selection,
     };
     let mut entries = cache()?;
     store_preview(
@@ -589,9 +593,19 @@ fn preview(p: &SpeechPaths, scope: Scope, req: Preview) -> Result<Value> {
             started: false,
             sound: None,
             result: None,
+            advisory: None,
+            grant: None,
         },
     )?;
     Ok(response)
+}
+
+fn baseline_of(p: &SpeechPaths, project: &SpeechProject, block: &Block, id: &Identity) -> Result<(String, String)> {
+    let compiled = pron_dict::compiled_with_global(&p.repo_root, &project.dictionary).map_err(Error::detail)?;
+    let opts = preparation::opts(p, project, &id.language, &id.engine, id.preparation_voice.as_deref(), &[], project.settings.auto_stress);
+    let prepared = preparation::prepare_compiled(&block.text, &opts, &compiled).map_err(Error::detail)?.text;
+    let baseline = one_phrase(&prepared, &id.engine, id.render_language())?;
+    Ok((prepared, baseline))
 }
 
 fn synth(p: &SpeechPaths, plan: &Plan) -> std::result::Result<tts_host::Synth, String> {
@@ -649,6 +663,7 @@ fn synth(p: &SpeechPaths, plan: &Plan) -> std::result::Result<tts_host::Synth, S
 fn render_reserved(
     p: &SpeechPaths,
     reserved: Reservation,
+    lease: Option<&agent::Lease>,
     render: impl FnOnce(&SpeechPaths, &Plan) -> std::result::Result<tts_host::Synth, String>,
 ) -> Result<Value> {
     let scope = &reserved.scope;
@@ -656,6 +671,7 @@ fn render_reserved(
     let plan = {
         let mut entries = cache()?;
         let entry = entry(&mut entries, scope, token)?;
+        agent::check(entry, lease)?;
         if !entry.started || entry.expires.is_some() {
             return Err(Error::stale());
         }
@@ -694,6 +710,7 @@ fn render_reserved(
     verify()?;
     let mut entries = cache()?;
     let entry = entry(&mut entries, scope, token)?;
+    agent::check(entry, lease)?;
     if let Some(job) = jobs::current() {
         job.begin_commit().map_err(Error::detail)?;
     }
@@ -819,6 +836,15 @@ pub(crate) async fn list_route(
         };
         let (block, take) = find(&project, &scope, req)?;
         let id = identity(&p, &project, block, take)?;
+        if query.verify_available && !agent_read && id.method == Method::DramaIpa {
+            if runtime::Dll::verify(&p.models_root, Mode::Ipa).map_err(Error::detail)?.tag != id.model {
+                return Err(Error::stale());
+            }
+            let (_, baseline) = baseline_of(&p, &project, block, &id)?;
+            if !words::compatible(&block.text, &baseline) {return Err(Error::scope());}
+            original(&p, &scope, take)?;
+            if crate::app::revision(&scope.pid) != req.revision {return Err(Error::stale());}
+        }
         let words: Vec<_> = words::words(&block.text).ok_or_else(Error::scope)?.into_iter().filter(words::Word::eligible).collect();
         Ok(json!({"mode":id.method,"source":block.text,"words":words,"take":take.n,"revision":req.revision}))
     }).await
@@ -846,25 +872,37 @@ pub(crate) async fn render_route(
     let scope = Scope::from_http(&st, &headers, agent, path)?;
     let token = token(&req.token)?;
     let p = super::api::paths(&st);
+    enqueue_render(&st, p, scope, token, None).await
+}
+
+async fn enqueue_render(st: &AppState, p: SpeechPaths, scope: Scope, token: Uuid, lease: Option<agent::Lease>) -> Result<Response> {
     let meta = jobs::JobMeta::new(jobs::JobKind::Synth, Some(&scope.pid));
     let owner = scope.clone();
-    let reserved = reserve(scope, token)?;
+    let reserved = reserve(scope, token, lease.as_ref())?;
+    let worker = lease.clone();
     let result = st
         .jobs
         .enqueue_awaitable(
             meta,
-            Box::new(move |_| render_reserved(&p, reserved, synth).map_err(|e| e.2)),
+            Box::new(move |_| render_reserved(&p, reserved, worker.as_ref(), synth).map_err(|e| {
+                if worker.is_some() { agent::job_error(e) } else { e.2 }
+            })),
         )
         .await;
     Ok(match result {
         Ok((job_id, result)) => {
             // Queued cancellation resolves this receipt immediately, even
             // while another project's job still owns the native worker.
-            let mut entries = cache()?;
-            if let Ok(entry) = entry(&mut entries, &owner, token) {
-                entry.result = Some(result);
+            {
+                let mut entries = cache()?;
+                if let Ok(entry) = entry(&mut entries, &owner, token) {
+                    entry.result = Some(result);
+                }
             }
-            Json(json!({"job_id":job_id})).into_response()
+            if let Some(lease) = &lease {
+                lease.attach_job(&st.jobs, &job_id, agent::Work::Render).await?;
+            }
+            ([(header::CACHE_CONTROL, "no-store")], Json(json!({"job_id":job_id}))).into_response()
         }
         Err(e) => crate::app::enqueue_error(e),
     })

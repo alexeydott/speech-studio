@@ -5,13 +5,13 @@ use axum::{
 };
 use tower::ServiceExt;
 
-fn render(
+pub(super) fn render(
     p: &SpeechPaths,
     scope: &Scope,
     token: Uuid,
     make: impl FnOnce(&SpeechPaths, &Plan) -> std::result::Result<tts_host::Synth, String>,
 ) -> Result<Value> {
-    render_reserved(p, reserve(scope.clone(), token)?, make)
+    render_reserved(p, reserve(scope.clone(), token, None)?, None, make)
 }
 
 fn tone(hz: f32) -> Vec<f32> {
@@ -20,17 +20,45 @@ fn tone(hz: f32) -> Vec<f32> {
         .collect()
 }
 
-struct Fixture {
+pub(super) struct Fixture {
+    _slot: FixtureSlot,
     _root: tempfile::TempDir,
-    state: AppState,
-    paths: SpeechPaths,
-    scope: Scope,
-    source: PathBuf,
-    snapshot: Snapshot,
+    pub(super) state: AppState,
+    pub(super) paths: SpeechPaths,
+    pub(super) scope: Scope,
+    pub(super) source: PathBuf,
+    pub(super) snapshot: Snapshot,
+}
+
+// Each active fixture owns at most one real cache slot. Leave room for tests
+// of unrelated callers instead of making the result depend on the test runner's thread count.
+struct FixtureSlot;
+static FIXTURES: (Mutex<usize>, std::sync::Condvar) = (Mutex::new(0), std::sync::Condvar::new());
+impl FixtureSlot {
+    fn enter() -> Self {
+        let mut live = FIXTURES.1.wait_while(FIXTURES.0.lock().unwrap(), |n| *n >= MAX_SLOTS - 2).unwrap();
+        *live += 1;
+        Self
+    }
+}
+impl Drop for FixtureSlot {
+    fn drop(&mut self) {
+        *FIXTURES.0.lock().unwrap() -= 1;
+        FIXTURES.1.notify_one();
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        if let Ok(mut slots) = CACHE.lock() {
+            slots.retain(|e| e.scope.pid != self.scope.pid);
+        }
+    }
 }
 
 impl Fixture {
-    fn make() -> Self {
+    pub(super) fn make() -> Self {
+        let slot = FixtureSlot::enter();
         assert!(std::env::var_os("SPEECH_STUDIO_MODELS_ROOT").is_none());
         assert!(std::env::var_os("SPEECH_STUDIO_VOICES").is_none());
         let root = tempfile::tempdir().unwrap();
@@ -92,6 +120,7 @@ impl Fixture {
         storage::save(&paths.workspace, &scope.pid, &project).unwrap();
         let (_, revision) = storage::load_with_revision(&paths.workspace, &scope.pid).unwrap();
         Self {
+            _slot: slot,
             _root: root,
             state,
             paths,
@@ -101,7 +130,7 @@ impl Fixture {
         }
     }
 
-    fn call(&self, method: Http, suffix: &str, val: Value, window: Uuid) -> Request<Body> {
+    pub(super) fn call(&self, method: Http, suffix: &str, val: Value, window: Uuid) -> Request<Body> {
         Request::builder()
             .method(method)
             .uri(format!(
@@ -115,11 +144,11 @@ impl Fixture {
             .unwrap()
     }
 
-    fn project(&self) -> SpeechProject {
+    pub(super) fn project(&self) -> SpeechProject {
         storage::load(&self.paths.workspace, &self.scope.pid).unwrap()
     }
 
-    fn select(&self, vowel: usize) -> Value {
+    pub(super) fn select(&self, vowel: usize) -> Value {
         let project = self.project();
         let words = words::words(&project.blocks().next().unwrap().text).unwrap();
         let last = words.last().unwrap();
@@ -127,12 +156,12 @@ impl Fixture {
     }
 }
 
-async fn json_response(r: Response) -> Value {
+pub(super) async fn json_response(r: Response) -> Value {
     let bytes = to_bytes(r.into_body(), 1024 * 1024).await.unwrap();
     serde_json::from_slice(&bytes).unwrap()
 }
 
-fn test_audio(_: &SpeechPaths, plan: &Plan) -> std::result::Result<tts_host::Synth, String> {
+pub(super) fn test_audio(_: &SpeechPaths, plan: &Plan) -> std::result::Result<tts_host::Synth, String> {
     assert_eq!(plan.exact, "Скажи слово замок, а потом слово замо́к.");
     Ok(tts_host::Synth {
         samples: tone(240.0),
@@ -514,7 +543,7 @@ async fn queued_trial_keeps_its_reservation_and_ready_ttl_starts_after_render() 
             .unwrap(),
     )
     .unwrap();
-    let reserved = reserve(f.scope.clone(), id).unwrap();
+    let reserved = reserve(f.scope.clone(), id, None).unwrap();
     let plan = {
         let mut entries = cache().unwrap();
         let e = entry(&mut entries, &f.scope, id).unwrap();
@@ -529,6 +558,8 @@ async fn queued_trial_keeps_its_reservation_and_ready_ttl_starts_after_render() 
         started: false,
         sound: None,
         result: None,
+        advisory: None,
+        grant: None,
     };
     let now = Instant::now();
     let mut local: Vec<_> = (0..MAX_SLOTS)
@@ -551,7 +582,7 @@ async fn queued_trial_keeps_its_reservation_and_ready_ttl_starts_after_render() 
         serde_json::from_value(f.select(1)).unwrap()
     )
     .is_err());
-    render_reserved(&f.paths, reserved, test_audio).unwrap();
+    render_reserved(&f.paths, reserved, None, test_audio).unwrap();
     let mut entries = cache().unwrap();
     let e = entry(&mut entries, &f.scope, id).unwrap();
     assert!(e.expires.unwrap() >= now + READY_TTL);
@@ -659,7 +690,7 @@ async fn cancelled_queued_trial_releases_the_window_before_a_foreign_job_finishe
         .unwrap()
         .to_owned();
     assert_ne!(new, old);
-    assert!(reserve(f.scope.clone(), token(&old).unwrap()).is_err());
+    assert!(reserve(f.scope.clone(), token(&old).unwrap(), None).is_err());
     finish.send(()).unwrap();
     let reached = f
         .state
@@ -674,7 +705,7 @@ async fn cancelled_queued_trial_releases_the_window_before_a_foreign_job_finishe
         f.state.jobs.wait(&reached, 2).await.unwrap()["status"],
         "done"
     );
-    assert!(reserve(f.scope.clone(), token(&new).unwrap()).is_ok());
+    assert!(reserve(f.scope.clone(), token(&new).unwrap(), None).is_ok());
     assert_eq!(
         f.state.jobs.snapshot(&id).await.unwrap()["status"],
         "cancelled"
