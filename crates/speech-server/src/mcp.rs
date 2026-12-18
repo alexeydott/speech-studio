@@ -390,6 +390,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn russian_voiceover_faq_is_available_offline_from_skill_resource_and_tool() {
+        let topic = "russian-voiceover";
+        let uri = format!("studio://guide/{topic}");
+        let faq = include_str!("../../../docs/RUSSIAN-VOICEOVER-FAQ.md");
+        let skill = request("resources/read", json!({"uri": SKILL_URI})).await;
+        assert!(skill["result"]["contents"][0]["text"].as_str().unwrap().contains(&uri));
+        let resources = request("resources/list", json!({})).await;
+        assert!(resources["result"]["resources"].as_array().unwrap().iter().any(|r| r["uri"] == uri));
+        let guide = request("resources/read", json!({"uri": uri})).await;
+        assert_eq!(guide["result"]["contents"][0]["text"], faq);
+        let tools = request("tools/list", json!({})).await;
+        let tool = tools["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "studio_guide").unwrap();
+        assert!(tool["inputSchema"]["properties"]["topic"]["enum"].as_array().unwrap().contains(&json!(topic)));
+        let args = json!({"topic": topic});
+        let call = request("tools/call", json!({"name":"studio_guide","arguments":args})).await;
+        assert_eq!(call["result"]["isError"], false);
+        assert_eq!(call["result"]["content"][0]["text"], faq);
+        assert_eq!(crate::app::agent::chat_call("studio_guide", &args).await.unwrap().text, faq);
+    }
+
+    #[tokio::test]
     async fn jev_clone_selection_can_be_discovered_and_defaults_to_a_recommendation() {
         let name = "select_cloned_take_with_jev";
         let uri = "studio://guide/jev-clone-selection";

@@ -183,7 +183,7 @@ check. This view adds no MCP data or permission to edit or approve a take.
 
 ### Russian pronunciation: from source to take
 
-Use this workflow with any voice. Keep the author's voice and engine choices; only markup support varies by engine. See the [Russian voiceover FAQ](RUSSIAN-VOICEOVER-FAQ.md) for common problems and fixes.
+Use this workflow with any voice. Keep the author's voice and engine choices; only markup support varies by engine. For common problems and fixes read the [Russian voiceover FAQ](studio://guide/russian-voiceover) or call `studio_guide` with `{"topic":"russian-voiceover"}`. Both work offline without a source checkout.
 
 1. Read the exact block and its effective engine, voice and language with `project_get`. Keep the author's spelling and punctuation. Restore an unambiguous missing **ё** when correcting the text (e.g. «Ёжик нёс … тёмный лес», «Мы ещё … ушёл», «уйдёт»); do not globally replace **е** with **ё**. For dates, times and phone numbers, preview Russian normalization first; keep digits in the source if it already reads correctly.
 2. For a pronunciation-only change, prefer a narrow project dictionary rule to rewriting the displayed text or changing the global dictionary. For a unique uppercase abbreviation, match the whole word and case; if it recurs, check every match before saving. Read all pages with `project_dictionary_get`, edit only the intended entry, and save with `project_dictionary_set` at the same revision. On a conflict, reread and reconcile.

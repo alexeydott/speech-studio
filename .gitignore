@@ -21,6 +21,8 @@ test_e2e_*
 /temp/
 /cache/
 /output/
+# Private audio and documents returned by local agent tools.
+/agent-files/
 cuda_version.txt
 run-dev.bat
 
