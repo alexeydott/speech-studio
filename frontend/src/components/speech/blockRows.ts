@@ -10,6 +10,8 @@ export const SCROLLER = "data-block-scroll";
 export type BlockTextFocus = { preventScroll?:boolean; selection?:{from:number; to:number; expected?:string} };
 export type ShowBlockRowOptions = {smooth?:boolean; focus?:boolean; selection?:BlockTextFocus["selection"]};
 const sourceEditors = new WeakMap<HTMLTextAreaElement,(intent:BlockTextFocus)=>void>();
+/** HTML's textarea contract, not a rewrite of the saved project source. */
+export const blockInputText = (literal:string):string => literal.includes("\r") ? literal.replace(/\r\n?/gu,"\n") : literal;
 
 /** The same source caret request works for an open text field and for the ruby reading view hiding that field. */
 export function registerSourceEditor(field:HTMLTextAreaElement, show:(intent:BlockTextFocus)=>void): () => void {
@@ -21,9 +23,8 @@ export function putBlockCaret(field:HTMLTextAreaElement, intent:BlockTextFocus) 
   field.focus({preventScroll:intent.preventScroll});
   const pick=intent.selection;
   if (!pick) return;
-  const lf=(text:string)=>text.replace(/\r\n?/gu,"\n");
-  if (pick.expected !== undefined && lf(pick.expected) !== field.value) return;
-  const at=(offset:number)=>pick.expected === undefined ? offset : lf(pick.expected.slice(0,offset)).length;
+  if (pick.expected !== undefined && blockInputText(pick.expected) !== field.value) return;
+  const at=(offset:number)=>pick.expected === undefined ? offset : blockInputText(pick.expected.slice(0,offset)).length;
   field.setSelectionRange(at(pick.from),at(pick.to));
 }
 

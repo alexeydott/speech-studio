@@ -5,7 +5,7 @@ import IpaReadingText from "../src/components/speech/IpaReadingText";
 import IpaAnnotationsPanel, { type IpaEditorScope } from "../src/components/speech/IpaAnnotationsPanel";
 import StressAudition from "../src/components/speech/StressAudition";
 import BlockRow from "../src/components/speech/BlockRow";
-import { putBlockCaret, showBlockRow } from "../src/components/speech/blockRows";
+import { blockInputText, putBlockCaret, showBlockRow } from "../src/components/speech/blockRows";
 import { ipaApi, ipaProseSelection, ipaSelectedWord, projectIpaMarks, type IpaAnnotation, type IpaPreview, type IpaSnapshot, type IpaTrial } from "../src/lib/ipaAnnotations";
 import { PROJECT_CHANGED, readPage } from "../src/lib/mcpBridge";
 import { ApiError } from "../src/lib/api";
@@ -194,6 +194,46 @@ it("normalizes raw CRLF offsets only at the text field boundary, leaving copying
   textarea.setSelectionRange(1,2);
   putBlockCaret(textarea,{selection:{from:at,to:at+4,expected:"Different edition"}});
   expect([textarea.selectionStart,textarea.selectionEnd]).toEqual([1,2]);
+});
+
+it.each([false,true])("opening/closing CRLF source does not autosave (approved=%s), even when typing returns to the same text", async locked => {
+  vi.useFakeTimers();
+  const box=document.body.appendChild(document.createElement("ul"));
+  const root=createRoot(box);
+  const text="Первая муку.\r\nВторая муку.";
+  const last=text.lastIndexOf("муку");
+  const exact=ipaSelectedWord(text,blockInputText(text),blockInputText(text.slice(0,last)).length,blockInputText(text.slice(0,last+4)).length)!;
+  const save=vi.fn();
+  const a=new Proxy({}, {get:(_target,key)=>key === "setText" ? save : vi.fn()}) as Parameters<typeof BlockRow>[0]["a"];
+  const block={id:"crlf-ipa",speaker:"Reader",text,voice:null,direction:"",pause_ms:null,hidden:false,takes:[],active:null,
+    pinned:null,error:null,note:"",marker:"" as const,start:null,end:null,review:locked ? "approved" as const : undefined};
+  try {
+    await act_(()=>root.render(h(BlockRow,{pid:"book",engine:"drama3",projectEngine:"drama3",projectLang:"ru",speakerEngine:null,voice:null,block,
+      index:1,state:"pending",rendering:false,playing:false,playingTake:null,simple:false,variants:null,inheritedParams:{} as Parameters<typeof BlockRow>[0]["inheritedParams"],
+      tint:"blue",stressing:false,doubts:[],selected:false,selecting:false,open:false,side:null,ipaProjection:{source:text,annotations:[{...note,...exact}]},a})));
+    const input=box.querySelector("textarea[data-block-source]") as HTMLTextAreaElement;
+    const native=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!;
+    const tracker=Object.getOwnPropertyDescriptor(input,"value");
+    // happy-dom preserves CRLF in the property; the real HTML textarea presents LF.
+    Object.defineProperty(input,"value",{configurable:true,get:()=>blockInputText(native.get!.call(input)),
+      set:v=> (tracker?.set ?? native.set)!.call(input,v)});
+    const edit=box.querySelector<HTMLButtonElement>('button[aria-label="ipaLayer.editSource"]')!;
+    await act_(()=>edit.click());
+    expect(input.hidden).toBe(false);
+    expect(document.activeElement).toBe(input);
+    await act_(()=>input.blur());
+    expect(save).not.toHaveBeenCalled();
+    const inputValue=(s:string)=>act_(()=>{native.set!.call(input,s);input.dispatchEvent(new Event("input",{bubbles:true}));});
+    const normalized=blockInputText(text);
+    await inputValue(normalized+"!");
+    await inputValue(normalized);
+    await act_(()=>vi.advanceTimersByTimeAsync(720));
+    expect(save).not.toHaveBeenCalled();
+    await inputValue(normalized+"!");
+    await act_(()=>vi.advanceTimersByTimeAsync(720));
+    if(locked) expect(save).not.toHaveBeenCalled();
+    else expect(save).toHaveBeenCalledExactlyOnceWith(normalized+"!");
+  } finally { await act_(()=>root.unmount()); box.remove(); vi.useRealTimers(); }
 });
 
 it("keeps the same ordinary prose excerpt in bridge read while leaving the IPA private", async () => {

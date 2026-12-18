@@ -31,7 +31,7 @@ import { wordAt, wordTimes } from "../../lib/readAlong";
 import { ipaProseSelection, projectIpaMarks, type IpaMark, type IpaProjection, type IpaTrial } from "../../lib/ipaAnnotations";
 import IpaReadingText from "./IpaReadingText";
 import IpaAnnotationsPanel, { type IpaEditorScope } from "./IpaAnnotationsPanel";
-import { focusBlockSource, putBlockCaret, registerSourceEditor, type BlockTextFocus } from "./blockRows";
+import { blockInputText, focusBlockSource, putBlockCaret, registerSourceEditor, type BlockTextFocus } from "./blockRows";
 import Hint, { Tip } from "../Hint";
 
 /** A click that lands on one of these belongs to the control, not to the row's empty space: the row only moves its
@@ -165,10 +165,10 @@ function AutoText({ value, onCommit, label, inputRef, stale, locked, reading, fo
   const commit = useRef(onCommit);
   useEffect(() => { commit.current = onCommit; });
   useEffect(() => {
-    if (draft === value) return;
+    if (locked || draft === value || blockInputText(draft) === blockInputText(value)) return;
     const timer = window.setTimeout(() => commit.current(draft), 700);
     return () => window.clearTimeout(timer);
-  }, [draft, value]);
+  }, [draft, value, locked]);
   const marks = useMemo(() => [
     ...cues(draft),
     ...(reading && draft === value ? [{ kind: "read" as const, from: reading[0], to: reading[1] }] : []),
@@ -177,7 +177,12 @@ function AutoText({ value, onCommit, label, inputRef, stale, locked, reading, fo
   const staleStyle = stale ? "underline decoration-dotted decoration-[var(--color-warn)] underline-offset-4" : "";
   const area = (
     <textarea ref={inputRef} value={draft} rows={1} aria-label={label} spellCheck readOnly={locked} hidden={showIpa} data-block-source=""
-      onChange={(e) => setDraft(e.target.value)} onBlur={(e) => { const typed = e.currentTarget.value; if (typed !== value) onCommit(typed); }}
+      onChange={(e) => {
+        if (!locked) setDraft(e.currentTarget.value === blockInputText(value) ? value : e.currentTarget.value);
+      }} onBlur={(e) => {
+        const typed = e.currentTarget.value;
+        if (!locked && typed !== blockInputText(value)) onCommit(typed);
+      }}
       className={`relative ${showIpa ? "hidden" : "block"} w-full resize-none overflow-hidden bg-transparent text-[14px] leading-relaxed focus:outline-none placeholder:text-[var(--color-muted)] ${staleStyle}`} />
   );
   const paint = (text: string, from: number, to: number) => {

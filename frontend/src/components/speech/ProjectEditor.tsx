@@ -52,7 +52,7 @@ import LazyBlock from "./LazyBlock";
 
 /** Where the settings mend what keeps voicing from starting, by the studio's code for it. */
 const NOT_READY_SETTINGS: Record<string, string> = { no_key: "cloud:key", model_missing: "models", no_device: "models" };
-import { LAZY_FROM, rowId, showBlockRow, type ShowBlockRowOptions } from "./blockRows";
+import { blockInputText, LAZY_FROM, rowId, showBlockRow, type ShowBlockRowOptions } from "./blockRows";
 import { createDragNeighborhood, dragNeighborhood } from "./dragNeighborhood";
 import { applyBlockDrop, currentPointerDrop } from "./blockDrop";
 import { playableOrder, timelineOf, pauseAfter, pausePosition, seekProject } from "../../lib/transportTimeline";
@@ -1617,7 +1617,15 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     // keeps the row drawn while it is open, whatever filter the block then falls out of.
     release: () => { if (panel !== b.id) releaseRow(b.id); },
     ownRef: async (file, whole, keep) => { await flushStrict(); await speechApi.setOwnRef(pid, b.id, file, whole, keep).catch((e: unknown) => { throw new Error(errorText(e)); }); reload(); },
-    setText: (text) => edit((p) => { const at = locate(p, b.id); if (at) p.chapters[at[0]].blocks[at[1]].text = text; return p; }),
+    setText: (text) => edit((p) => {
+      const at=locate(p,b.id);
+      if (!at) return null;
+      const current=p.chapters[at[0]].blocks[at[1]];
+      // A queued edit may arrive after the person approved the block. A normalized no-op is never a book edit.
+      if (current.review === "approved" || blockInputText(current.text) === blockInputText(text)) return null;
+      current.text=text;
+      return p;
+    }),
     fragment: () => void flush().then(() => setFragment(b.id)).catch((error: unknown) => setJobError(errorText(error))),
     patch: (change) => edit((p) => {
       const at = locate(p, b.id);
