@@ -1,4 +1,5 @@
 import { flash } from "../../lib/mcpBridge";
+import { textareaText as blockInputText } from "../../lib/textareaSource";
 
 /** From this many blocks a project draws only the rows near the screen. */
 export const LAZY_FROM = 200;
@@ -10,8 +11,7 @@ export const SCROLLER = "data-block-scroll";
 export type BlockTextFocus = { preventScroll?:boolean; selection?:{from:number; to:number; expected?:string} };
 export type ShowBlockRowOptions = {smooth?:boolean; focus?:boolean; selection?:BlockTextFocus["selection"]};
 const sourceEditors = new WeakMap<HTMLTextAreaElement,(intent:BlockTextFocus)=>void>();
-/** HTML's textarea contract, not a rewrite of the saved project source. */
-export const blockInputText = (literal:string):string => literal.includes("\r") ? literal.replace(/\r\n?/gu,"\n") : literal;
+export { blockInputText };
 
 /** The same source caret request works for an open text field and for the ruby reading view hiding that field. */
 export function registerSourceEditor(field:HTMLTextAreaElement, show:(intent:BlockTextFocus)=>void): () => void {

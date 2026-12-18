@@ -32,6 +32,7 @@ import { ipaProseSelection, projectIpaMarks, type IpaMark, type IpaProjection, t
 import IpaReadingText from "./IpaReadingText";
 import IpaAnnotationsPanel, { type IpaEditorScope } from "./IpaAnnotationsPanel";
 import { blockInputText, focusBlockSource, putBlockCaret, registerSourceEditor, type BlockTextFocus } from "./blockRows";
+import { textareaSourceRange } from "../../lib/textareaSource";
 import Hint, { Tip } from "../Hint";
 
 /** A click that lands on one of these belongs to the control, not to the row's empty space: the row only moves its
@@ -262,7 +263,7 @@ function supportsStressAudition(engine: string, lang: string): boolean {
   return ["", "auto", "ru"].includes(lang) && ["drama3", "supertonic"].includes(engine);
 }
 
-export default function BlockRow({ pid, engine, projectEngine, projectLang, speakerEngine, voice, block, index, state, fit, rendering, playing, playingTake, playhead, simple, variants, inheritedParams, projectParams, nextSeed, oneVoice, tint, stressing, doubts, selected, selecting, open, side, managedTakes, dramaIpaScope, dramaIpaEvidence, stressAuditionScope, ipaProjection, ipaScope, showIpa = true, a, found = null, foundHere = false }: {
+export default function BlockRow({ pid, engine, projectEngine, projectLang, speakerEngine, voice, block, index, state, fit, rendering, playing, playingTake, playhead, simple, variants, inheritedParams, projectParams, nextSeed, oneVoice, tint, stressing, doubts, selected, selecting, open, side, managedTakes, dramaIpaScope, dramaIpaEvidence, stressAuditionScope, ipaProjection, ipaScope, ipaHandoff, consumeIpaHandoff, showIpa = true, a, found = null, foundHere = false }: {
   /** The project search's pattern, highlighted in the text; foundHere: the block the search last went to. */
   found?: RegExp | null;
   foundHere?: boolean;
@@ -288,6 +289,8 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
   stressAuditionScope?: StressAuditionScope;
   ipaProjection?: IpaProjection;
   ipaScope?: IpaEditorScope;
+  ipaHandoff?: IpaTrial;
+  consumeIpaHandoff?: (trial:IpaTrial)=>void;
   showIpa?: boolean;
   managedTakes?: ReadonlySet<number>;
   stressing: boolean;
@@ -317,19 +320,31 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
   const acting = useActing(pid, block.id);
   const actingHelp = useActingHelp("source", "style");
   const [howRead, setHowRead] = useState(false);
-  const [ipaOpen, setIpaOpen] = useState(false);
   const [ipaTrial, setIpaTrial] = useState<IpaTrial>();
+  const [seenHandoff,setSeenHandoff] = useState<IpaTrial>();
+  if (ipaHandoff && ipaHandoff !== seenHandoff) {
+    setSeenHandoff(ipaHandoff);
+    setIpaTrial(ipaHandoff);
+    setHowRead(true);
+  }
   const [editSource, setEditSource] = useState(false);
   const prepSummary = useRef<HTMLElement>(null);
+  useLayoutEffect(()=>{
+    if (!ipaHandoff) return;
+    prepSummary.current?.focus({preventScroll:true});
+    consumeIpaHandoff?.(ipaHandoff);
+  },[ipaHandoff,consumeIpaHandoff]);
   const text = useRef<HTMLTextAreaElement>(null);
   const prose = useRef<HTMLDivElement>(null);
   const focusSource = useRef<BlockTextFocus|null>(null);
   const marks = useMemo(() => projectIpaMarks(block.text, ipaProjection), [block.text, ipaProjection]);
-  const annotate = showIpa && !open && !editSource && !!marks.length;
+  const annotate = showIpa && !editSource && !!marks.length;
+  const hasIpa = !!ipaProjection?.annotations.length;
   const staleIpa = (ipaProjection?.annotations.length ?? 0) > marks.length;
+  const protectedBlock = block.review === "approved" || block.approved_take != null || !!acting?.protectedBlock;
   const admittedTrial = ipaTrial?.revision === stressAuditionScope?.revision && ipaTrial?.take === stressAuditionScope?.take ? ipaTrial : undefined;
   const openIpaTrial = (trial: IpaTrial) => {
-    setIpaTrial(trial); setHowRead(true); setIpaOpen(false);
+    setIpaTrial(trial); setHowRead(true);
     prepSummary.current?.focus({ preventScroll:true });
   };
   const revealSource = useCallback((intent:BlockTextFocus) => {
@@ -340,6 +355,39 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
   const selectSource = (from?:number, to?:number, expected?:string) => {
     const el = text.current;
     if (el) focusBlockSource(el,{preventScroll:true,selection:from !== undefined && to !== undefined ? {from,to,expected} : undefined});
+  };
+  const readingSelection = () => prose.current ? ipaProseSelection(prose.current,window.getSelection()) : null;
+  const openSourceEditing = () => {
+    const picked=readingSelection();
+    selectSource(picked?.from,picked?.to,block.text);
+  };
+  const activateTagSource = () => {
+    const el=text.current;
+    if (!el || blockInputText(el.value) !== blockInputText(block.text)) return false;
+    const picked=readingSelection();
+    const dom=(i:number)=>blockInputText(block.text.slice(0,i)).length;
+    el.setSelectionRange(dom(picked?.from ?? 0),dom(picked?.to ?? 0));
+    setEditSource(true);
+    return true;
+  };
+  const selectedWords = () => {
+    const el=text.current;
+    if (!el) return "";
+    if (!el.hidden) return el.value.slice(el.selectionStart,el.selectionEnd);
+    const picked=readingSelection();
+    return picked ? block.text.slice(picked.from,picked.to) : "";
+  };
+  const splitAt = () => {
+    const el=text.current;
+    if (!el || protectedBlock) return;
+    let from: number | undefined;
+    try {
+      // A hidden input can hold an old caret. A real textarea has LF offsets even in a saved CRLF edition.
+      from=el.hidden ? readingSelection()?.from : textareaSourceRange(block.text,el.value,el.selectionStart,el.selectionEnd)[0];
+    } catch { return; } // A draft or stale DOM selection is not a split position in the saved text.
+    if (from === undefined || from === 0 || from >= block.text.length ||
+        new Intl.Segmenter(undefined,{granularity:"grapheme"}).segment(block.text).containing(from)?.index !== from) return;
+    a.split(from);
   };
   useLayoutEffect(() => {
     const el = text.current, pending = focusSource.current;
@@ -381,7 +429,7 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
       )}
       {a.delivery && <button type="button" {...(acting ? actingHelp.control("style") : {})}
         className="rounded-md border border-[var(--color-border)] px-2 py-1 text-xs hover:border-[var(--color-accent)] disabled:opacity-50"
-        disabled={block.review === "approved" && !acting} onClick={a.delivery}>
+        disabled={block.review === "approved" && !acting && !(ipaScope && hasIpa)} onClick={a.delivery}>
         {t("speech.deliveryMenu")}
       </button>}
       <div className="grid gap-2 @md:grid-cols-2 @2xl:grid-cols-4">
@@ -477,7 +525,7 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
             className={`px-2 py-0.5 rounded-md border ${(block.review ?? "") === r ? "border-[var(--color-accent)] text-[var(--color-text)]" : "border-[var(--color-border)] text-[var(--color-muted)] hover:text-[var(--color-text)]"}`}>{t(r ? `review.${r}` : "review.none")}</button>
         ))}
       </div>
-      <WordNoteField block={block} a={a} text={text} />
+      <WordNoteField block={block} a={a} selectedWords={selectedWords} />
       {acting && <>
         <ActingHelpNotes help={actingHelp} visible={block.match_previous ? "source" : undefined} />
         <p className="text-xs">{t("styleEditor.title")} · {acting.effectiveStyle ?? t("styleEditor.off")}</p>
@@ -503,26 +551,28 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
         </details>
       )}
       </>}
-      {(!simple || dramaIpaScope || (stressAuditionScope && supportsStressAudition(engine, block.lang || projectLang))) && <details open={howRead} onToggle={(e) => {
+      {(!simple || ipaScope || dramaIpaScope || (stressAuditionScope && supportsStressAudition(engine, block.lang || projectLang))) && <details open={howRead} onToggle={(e) => {
         setHowRead(e.currentTarget.open);
         if (!e.currentTarget.open) setIpaTrial(undefined);
       }} className="rounded-md border border-[var(--color-border)] px-2 py-1.5">
         <summary ref={prepSummary} className="cursor-pointer text-[11px] text-[var(--color-muted)]">{t("speech.howRead")} <Hint text={t("hint.howRead")} /></summary>
-        {howRead && <div className="mt-2"><PrepareView pid={pid} block={block.id} text={block.text} engine={engine}
-          trial={dramaIpaScope} stressAudition={supportsStressAudition(engine, block.lang || projectLang) ? stressAuditionScope : undefined}
-          initialIpaTrial={admittedTrial} /></div>}
-      </details>}
-      {ipaScope && <details open={ipaOpen} onToggle={e => setIpaOpen(e.currentTarget.open)} className="rounded-md border border-[var(--color-border)] px-2 py-1.5">
-        <summary className="cursor-pointer text-[11px] text-[var(--color-muted)]">{t("ipaLayer.title")} <Hint text={t("ipaLayer.hint")} /></summary>
-        {ipaOpen && <div className="mt-2"><IpaAnnotationsPanel pid={pid} bid={block.id} source={block.text} engine={engine} input={text} scope={ipaScope}
-          activeTake={block.active} openTrial={openIpaTrial} /></div>}
+        {howRead && <div className="mt-2 space-y-2">
+          {ipaScope && a.delivery && <button type="button" className="rounded border border-[var(--color-border)] px-2 py-1 text-[11px] disabled:opacity-50"
+            disabled={protectedBlock && !hasIpa} onClick={a.delivery}>{t("ipaLayer.openDelivery")}</button>}
+          {ipaScope && block.active != null && ipaProjection?.annotations.some(a=>a.state === "current" && a.trial_eligible) &&
+            <IpaAnnotationsPanel auditionOnly pid={pid} bid={block.id} source={block.text} engine={engine} input={text} scope={ipaScope}
+              activeTake={block.active} openTrial={openIpaTrial} />}
+          <PrepareView pid={pid} block={block.id} text={block.text} engine={engine}
+            trial={dramaIpaScope} stressAudition={supportsStressAudition(engine, block.lang || projectLang) ? stressAuditionScope : undefined}
+            initialIpaTrial={admittedTrial} />
+        </div>}
       </details>}
       {!simple && <details className="rounded-md border border-[var(--color-border)] px-2 py-1.5">
         <summary className="cursor-pointer text-[11px] text-[var(--color-muted)]">{t("speech.tagsTitle")} <Hint text={t("hint.tags")} /></summary>
-        <div className="mt-2"><TagPalette engine={engine} input={text} onChange={a.setText} /></div>
+        <div className="mt-2"><TagPalette engine={engine} input={text} onChange={a.setText} activateSource={activateTagSource} /></div>
       </details>}
       <div className="flex flex-wrap gap-1">
-        <button onClick={() => a.split(text.current?.selectionStart ?? block.text.length)} className={icon + " inline-flex items-center gap-1 text-[11px]"}><Scissors size={12} />{t("speech.split")}</button>
+        <button onMouseDown={e=>{ if(annotate) e.preventDefault(); }} onClick={splitAt} disabled={protectedBlock} className={icon + " inline-flex items-center gap-1 text-[11px]"}><Scissors size={12} />{t("speech.split")}</button>
         <button onClick={a.mergeNext} className={icon + " inline-flex items-center gap-1 text-[11px]"}><Combine size={12} />{t("speech.mergeNext")}</button>
         <button onClick={a.insertAfter} className={icon + " inline-flex items-center gap-1 text-[11px]"}><Plus size={12} />{t("speech.insertAfter")}</button>
         <Tip text={t("speech.stressAllHint")}><button onClick={a.stress} disabled={stressing} className={icon + " inline-flex items-center gap-1 text-[11px]"}>
@@ -604,12 +654,11 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
             <span aria-hidden className="w-7 shrink-0 text-right text-[12px] mono tabnum text-[var(--color-muted)]">{index + 1}</span>
             <input list="speech-speakers" value={block.speaker} onChange={(e) => a.patch({ speaker: e.target.value })} aria-label={t("speech.speaker")}
               className="min-w-0 w-32 sm:w-full bg-transparent text-[12px] font-semibold truncate focus:outline-none rounded px-1 -mx-1 focus:bg-[var(--color-surface-2)]" style={{ color: tint }} />
-            {showIpa && !!marks.length && !open && <button type="button" className={`${icon} shrink-0`}
+            {showIpa && !!marks.length && <button type="button" className={`${icon} shrink-0`}
               onMouseDown={e => { if (annotate) e.preventDefault(); }}
               onClick={() => {
                 if (editSource) { setEditSource(false); return; }
-                const selection = prose.current && ipaProseSelection(prose.current, window.getSelection());
-                selectSource(selection?.from, selection?.to, block.text);
+                openSourceEditing();
               }} {...named(t(editSource ? "ipaLayer.show" : "ipaLayer.editSource"))}>{editSource ? <Eye size={13} /> : <PenLine size={13} />}</button>}
           </div>
           <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 sm:pl-[2.125rem] text-[10px] text-[var(--color-muted)]">
@@ -765,12 +814,12 @@ function OwnRefField({ block, a }: { block: Block; a: BlockActions }) {
 }
 
 /** A note on the words selected in the block's text, with a marker colour. */
-function WordNoteField({ block, a, text }: { block: Block; a: BlockActions; text: React.RefObject<HTMLTextAreaElement | null> }) {
+function WordNoteField({ block, a, selectedWords }: { block: Block; a: BlockActions; selectedWords:()=>string }) {
   const { t } = useTranslation();
   const [quote, setQuote] = useState("");
   const [note, setNote] = useState("");
   const [marker, setMarker] = useState<Marker | "">("");
-  const take = () => { const el = text.current; if (el) setQuote(el.value.slice(el.selectionStart, el.selectionEnd).trim()); };
+  const take = () => setQuote(selectedWords().trim());
   const add = () => {
     if (!quote) return;
     a.patch({ word_notes: [...(block.word_notes ?? []), { quote, note: note.trim(), marker }] });

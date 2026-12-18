@@ -1,6 +1,12 @@
 /** Projects for the save/merge/recovery scenarios: the shape the window installs, nothing the server would reject. */
 import type { Block, Chapter, SpeechParams, SpeechProject, SpeechSettings, Take } from "../../src/lib/speech";
 import type { ListenLine, ListenProject, ListenSettings, ListenWord } from "../../src/lib/listen";
+import type { ProjectSnapshotActivity } from "../../src/lib/useSpeechProject";
+
+const idleSnapshot = {busy:false};
+export const idleProjectActivity:ProjectSnapshotActivity = {
+  subscribe:()=>()=>undefined,read:()=>idleSnapshot,isBusy:()=>false,
+};
 
 export function params(over: Partial<SpeechParams> = {}): SpeechParams {
   return { temperature: 1, top_k: 50, top_p: 0.95, seed_mode: "random", seed: 42, max_tokens: 0, steps: 8, speed: 1, ...over };

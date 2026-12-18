@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { textareaSourceRange, textareaText } from "../src/lib/textareaSource";
 import { insertReadingRange, readingSelection } from "../src/lib/performance/readingRanges";
 
 it("keeps the original mixed-language anchors in Unicode scalars after emoji and CRLF", () => {
@@ -23,4 +24,15 @@ it("keeps reordered, adjacent overrides and rejects overlap, empty edges and dri
   expect(insertReadingRange(text, [far], near)).toEqual([near, far]);
   expect(() => insertReadingRange(text, [far], {...near, to: 6, expected: "明天回"})).toThrow("overlap");
   expect(() => insertReadingRange(text, [far], {...near, expected: "昨天"})).toThrow("stale_source");
+});
+
+it("converts both native prose offsets and a collapsed caret, refusing a draft that no longer matches", () => {
+  const text = "🐻 a\r\nb\rc\r\nd";
+  const dom = textareaText(text);
+  const from = dom.indexOf("b");
+  const to = dom.indexOf("d");
+  expect(textareaSourceRange(text, dom, from, to)).toEqual([text.indexOf("b"), text.indexOf("d")]);
+  expect(textareaSourceRange(text, dom, to, to)).toEqual([text.indexOf("d"), text.indexOf("d")]);
+  expect(textareaSourceRange("ordinary", "ordinary", 4, 4)).toEqual([4,4]);
+  expect(() => textareaSourceRange(text, dom + "!", from, to)).toThrow("stale_source");
 });

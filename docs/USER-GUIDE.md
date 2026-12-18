@@ -252,16 +252,28 @@ it does not verify every nearby word. Missing or uncertain feedback is not a fai
 Recognition can help spot changed words, not confirm stress. Read the [audition steps and limits](STRESS-AUDITION.md)
 and [agent guide](mcp-skill.md) for the installed workflow.
 
-**Save a Russian pronunciation without editing the text (development builds).** In a saved
-Russian block with a verified compatible local Drama 3 profile, select one whole occurrence,
-then open **Pronunciation notes (IPA) → Insert IPA**. Preview the note and save it; a first take
-is not required. You can display it above that word without including it when you
-copy the script. If the saved line changes, select the word again to reattach the note. **Suggest
+**Save a Russian pronunciation without editing the text (development builds).** Open **How to
+speak…** for a saved Russian block with a verified compatible local Drama 3 profile. In the block
+text field, select one complete word, click **Insert IPA**, enter it and save the note. The preview
+is optional; a first take is not required. The note appears over that word in the book, including
+while the block properties are open. Copying the script does not include the note. If the saved
+line changes, select the word again to reattach the note. **Suggest
 transcription** offers partial offline drafts for a selection or block explicitly set to Russian.
 Unknown words may be left unmarked. Review and save only the notes you want; the text, dictionary,
 and ordinary synthesis do not change. A compatible experimental Drama 3 profile can use one
 eligible saved note in a separate audition. An agent can request permission to make a proposal,
 but only you save notes and decide whether to use a take. See [Saved pronunciation notes](IPA-ANNOTATIONS.md).
+
+Open **How to speak…** («Как произносить…» opens «Подача блока») from the row menu or block
+properties. The two IPA controls are directly beneath the large text field. For suggestions, select
+a passage or explicitly choose the whole block. The controls use the saved script only. If you
+change the text or add expression tags, the pronunciation tools pause. Revert to the saved text
+to resume the IPA draft, or discard that draft, click **Apply** and reopen the dialog to annotate
+the new text. Protected blocks still show all their saved notes without editing them.
+Saving a note does not apply other delivery edits, change a take, or start synthesis.
+For a saved note and an eligible take, **Open stress audition** takes you to the separate comparison
+in **Block properties → How it will be read** once you have saved or discarded any open drafts.
+It does not synthesize or select a new take.
 
 ### Checking and exporting a multilingual book
 

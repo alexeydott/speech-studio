@@ -10,7 +10,7 @@ import { useStore } from "../src/store";
 import { followJob } from "../src/lib/followJob";
 import { JOBS_CHANGED } from "../src/lib/mcpBridge";
 import { speechApi, type SpeechProject } from "../src/lib/speech";
-import { block, chapter, speechProject, speechSettings, take } from "./support/factories";
+import { block, chapter, idleProjectActivity, speechProject, speechSettings, take } from "./support/factories";
 
 const ready = (id: string) => block(id, { active: 1, takes: [take(1, { key: id, file: id + ".flac" })] });
 const baseProject = speechProject({
@@ -26,7 +26,7 @@ let project = baseProject;
 
 vi.mock("../src/lib/appVersion", () => ({ appVersion: "test" }));
 const edit = vi.fn<(change: (p: SpeechProject) => SpeechProject) => void>();
-vi.mock("../src/lib/useSpeechProject", () => ({ useSpeechProject: () => ({ project, edit }) }));
+vi.mock("../src/lib/useSpeechProject", () => ({ useSpeechProject: () => ({project,edit,snapshotActivity:idleProjectActivity,isAcknowledged:()=>false}) }));
 vi.mock("../src/lib/livePlayback", () => ({ useLivePlayback: () => undefined }));
 vi.mock("../src/lib/engines", async (original) => ({ ...await original<typeof import("../src/lib/engines")>(), useEngines: () => [{ id: "drama3", name: "Drama 3", tags: [["event", ["laughs"]]], params: [], presets: [], direction: true, tag_format: "[{value}]", sentence_tags: [], glued_tags: [] }] }));
 vi.mock("../src/lib/voices", async (original) => ({ ...await original<typeof import("../src/lib/voices")>(), useVoices: () => ({ listing: null }) }));

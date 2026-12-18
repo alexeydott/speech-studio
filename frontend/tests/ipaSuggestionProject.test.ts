@@ -8,12 +8,12 @@ import { ipaApi, type IpaProposalCapability } from "../src/lib/ipaAnnotations";
 import * as person from "../src/lib/person";
 import type { SpeechProject } from "../src/lib/speech";
 import { act_ } from "./support/mount";
-import { block, chapter, speechProject, speechSettings } from "./support/factories";
+import { block, chapter, idleProjectActivity, speechProject, speechSettings } from "./support/factories";
 
 let project:SpeechProject;
 const undo=vi.fn(), redo=vi.fn();
 const limits:IpaProposalCapability = {available:true,language:"ru",notation:"ipa",max_selection_bytes:16_384,max_words:256,max_saved_per_block:16};
-vi.mock("../src/lib/useSpeechProject",()=>({useSpeechProject:()=>({project,undo,redo,revision:9,isAcknowledged:()=>true})}));
+vi.mock("../src/lib/useSpeechProject",()=>({useSpeechProject:()=>({project,undo,redo,revision:9,isAcknowledged:()=>true,snapshotActivity:idleProjectActivity})}));
 vi.mock("../src/lib/appVersion",()=>({appVersion:"test"}));
 vi.mock("../src/lib/livePlayback",()=>({useLivePlayback:()=>undefined}));
 vi.mock("../src/lib/engines",async original=>({...await original<typeof import("../src/lib/engines")>(),
@@ -99,5 +99,39 @@ it("opens and sends the capped batch only for a trusted action on at most eight 
     await act_(()=>m.opener().click());
     await act_(()=>findButton(m.dialog()!,"ipaSuggest.generate").click());
     expect(m.propose.mock.calls.map(([,bid])=>bid)).toEqual(Array.from({length:8},(_,i)=>`B${i}`));
+  } finally {await m.close();}
+});
+
+it("shows both IPA controls just below the source in the real Delivery menu route and keeps its shortcuts local",async()=>{
+  const get=vi.spyOn(ipaApi,"get").mockResolvedValue({revision:9,source:"Текст 0.",annotations:[],
+    capability:{status:"unsupported",manual_annotation:true},proposal:limits});
+  const m=await mountBook();
+  try {
+    const row=m.box.querySelector<HTMLElement>("#block-B0")!;
+    const opener=row.querySelector<HTMLTextAreaElement>("textarea")!;
+    await act_(()=>{opener.focus();row.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,button:2,clientX:50,clientY:50}));});
+    const entry=findButton(m.box,"speech.deliveryMenu");
+    expect(entry).toBeDefined();
+    await act_(()=>entry.click());
+    const dialog=m.dialog()!;
+    const text=dialog.querySelector<HTMLTextAreaElement>("#delivery-words")!;
+    const ipa=text.closest("fieldset")!.nextElementSibling!;
+    expect(document.activeElement).toBe(text);
+    expect(findButton(ipa,"ipaLayer.insert").disabled).toBe(false);
+    expect(findButton(ipa,"ipaSuggest.title").disabled).toBe(false);
+    expect(get.mock.calls[0].slice(0,2)).toEqual(["book","B0"]);
+    const close=dialog.querySelector<HTMLButtonElement>("button")!;
+    await keypress(close,"z",{code:"KeyZ",ctrlKey:true});
+    await keypress(close,"y",{code:"KeyY",ctrlKey:true});
+    expect((await keypress(close,"f",{code:"KeyF",ctrlKey:true})).defaultPrevented).toBe(true);
+    expect(undo).not.toHaveBeenCalled();
+    expect(redo).not.toHaveBeenCalled();
+    expect(m.box.querySelector('[role="search"]')).toBeNull();
+    expect((await keypress(text,"z",{code:"KeyZ",ctrlKey:true})).defaultPrevented).toBe(false);
+    await keypress(text,"Escape");
+    expect(m.dialog()).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    await keypress(opener,"f",{code:"KeyF",ctrlKey:true});
+    expect(m.box.querySelector('[role="search"]')).not.toBeNull();
   } finally {await m.close();}
 });

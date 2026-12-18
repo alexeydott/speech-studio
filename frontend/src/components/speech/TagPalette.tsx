@@ -21,8 +21,8 @@ function sentenceStart(value: string, cursor: number): number {
 
 /** The block engine's expression tags by category: a click puts a tag at the text's cursor, a span tag wraps the
  * selection. Pauses and tempo work with every engine; a tempo over selected words holds for them only. */
-export default function TagPalette({ engine, input, onChange }: {
-  engine: string; input: RefObject<HTMLTextAreaElement | null>; onChange: (text: string) => void;
+export default function TagPalette({ engine, input, onChange, activateSource }: {
+  engine: string; input: RefObject<HTMLTextAreaElement | null>; onChange: (text: string) => void; activateSource?:()=>boolean;
 }) {
   const pending = useRef<{ value: string; caret: number } | null>(null);
   useLayoutEffect(() => {
@@ -36,9 +36,12 @@ export default function TagPalette({ engine, input, onChange }: {
     pending.current = { value, caret };
     onChange(value);
   };
-  const onInsert = (tag: string, place: TagPlace) => {
+  const fieldForEdit=()=>{
     const el = input.current;
-    if (!el || el.readOnly) return;
+    return el && !el.readOnly && (!el.hidden || activateSource?.()) ? el : undefined;
+  };
+  const onInsert = (tag: string, place: TagPlace, el = fieldForEdit()) => {
+    if (!el) return;
     const at = place === "sentence" ? sentenceStart(el.value, el.selectionStart) : el.selectionStart;
     const before = el.value.slice(0, at);
     const after = el.value.slice(at).trimStart();
@@ -46,17 +49,17 @@ export default function TagPalette({ engine, input, onChange }: {
     const prefix = before + gap + tag + (place === "inline" && after ? " " : "");
     insert(prefix + after, prefix.length);
   };
-  const onWrap = (open: string, close: string) => {
-    const el = input.current;
-    if (!el || el.readOnly) return;
+  const onWrap = (open: string, close: string, el = fieldForEdit()) => {
+    if (!el) return;
     const { value, selectionStart: from, selectionEnd: to } = el;
     const prefix = value.slice(0, from) + open + value.slice(from, to);
     insert(prefix + close + value.slice(to), prefix.length + (from === to ? 0 : close.length));
   };
   const onRate = (tag: string) => {
-    const el = input.current;
-    if (el && el.selectionEnd > el.selectionStart && tag !== "[rate:1]") onWrap(tag, "[rate:1]");
-    else onInsert(tag, "inline");
+    const el=fieldForEdit();
+    if (!el) return;
+    if (el.selectionEnd > el.selectionStart && tag !== "[rate:1]") onWrap(tag,"[rate:1]",el);
+    else onInsert(tag,"inline",el);
   };
   const { t, i18n } = useTranslation();
   const caps = useEngines()?.find((e) => e.id === engine);
@@ -65,7 +68,9 @@ export default function TagPalette({ engine, input, onChange }: {
   const place = (category: string, value: string): TagPlace =>
     caps?.sentence_tags.includes(category) || caps?.sentence_tags.includes(value) ? "sentence" : caps?.glued_tags.includes(category) ? "glued" : "inline";
   return (
-    <div className="space-y-1.5">
+    <div className="space-y-1.5" onMouseDown={e=>{
+      if (input.current?.hidden && e.target instanceof Element && e.target.closest("button")) e.preventDefault();
+    }}>
       {caps && caps.tags.length === 0 && <p className="text-[11px] text-[var(--color-muted)]">{t(caps.id.startsWith("qwen3-tts") ? "tags.qwen" : "tags.none", { engine: caps.name })}</p>}
       {caps?.tags.map(([category, values]) => (
         <div key={category} className="flex flex-wrap items-center gap-1">

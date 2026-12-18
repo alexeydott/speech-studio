@@ -7,7 +7,7 @@ import { activeTake, editableSpeech, previousForMatch, reviewLanguage, engineOf,
 import { openSettings } from "../../lib/settingsNav";
 import { useSpeechProject } from "../../lib/useSpeechProject";
 import { afterStressAdoption } from "../../lib/projectMerge";
-import { ipaApi, ipaFullBlock, ipaProviderAvailable, type IpaChange, type IpaChangeResult } from "../../lib/ipaAnnotations";
+import { ipaApi, ipaFullBlock, ipaProviderAvailable, type IpaChange, type IpaChangeResult, type IpaTrial } from "../../lib/ipaAnnotations";
 import IpaSuggestions, { IpaSuggestionsDialog } from "./IpaSuggestions";
 import BookImport from "./BookImport";
 import { sentenceAt, wordAt, wordTimes } from "../../lib/readAlong";
@@ -34,6 +34,7 @@ import { ActingContext, type AuditionPair } from "../../lib/performance/editor";
 import { managedTake, managedTakeIndex } from "../../lib/performance/managedTake";
 import { useActingSession } from "../../lib/performance/session";
 import DeliveryDialog from "./DeliveryDialog";
+import type { IpaEditorScope } from "./IpaAnnotationsPanel";
 import EnrichDialog, { type EnrichChange, type EnrichMode } from "./EnrichDialog";
 import { cloudApi } from "../../lib/cloud";
 import Transport, { type TransportBlock } from "./Transport";
@@ -313,7 +314,12 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
   const selected = selectedIds.filter((id) => liveBlockIds.has(id));
   const [recast, setRecast] = useState<{ speaker: string; to: string | null } | null>(null);
   const [anchor, setAnchor] = useState<string | null>(null);
-  const [delivery, setDelivery] = useState<string | null>(null);
+  const [deliveryTarget,setDelivery] = useState<{bid:string; origin:HTMLElement|null}|null>(null);
+  const delivery=deliveryTarget?.bid ?? null;
+  const openDelivery = (bid:string,origin?:HTMLElement|null) => {
+    const active = origin ?? document.activeElement;
+    setDelivery({bid,origin:active instanceof HTMLElement ? active : null});
+  };
   const [proposalDelivery, setProposalDelivery] = useState<Extract<ProposalDestination, {pane:"delivery"}>>();
   const [batchRequest, setBatchRequest] = useState<{chapter:string; serial:number; selectedIds:readonly string[]}>();
   const [sceneRequest, setSceneRequest] = useState<{chapter: string; serial: number}>();
@@ -350,6 +356,8 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
   const [panel, setPanel] = useState<string | null>(null);
   const [showIpa, setShowIpa] = useState(true);
   const [ipaReceipt, setIpaReceipt] = useState<{bid:string; result:IpaChangeResult}>();
+  const [ipaHandoff,setIpaHandoff] = useState<{bid:string; trial:IpaTrial}>();
+  const consumeIpaHandoff = useCallback((trial:IpaTrial)=>setIpaHandoff(current=>current?.trial === trial ? undefined : current),[]);
   const [ipaBatch,setIpaBatch] = useState<string[]>();
   const [ipaBatchError,setIpaBatchError] = useState(false);
   const ipaBatchButton = useRef<HTMLButtonElement>(null);
@@ -374,8 +382,8 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
-      if (ipaBatch) {
-        // Neither the book nor browser search should open under the pronunciation dialog. Its inputs keep native undo.
+      if (ipaBatch || delivery) {
+        // Neither the book nor browser search should open below these dialogs. Their inputs keep native undo.
         if (matches(e, "search")) e.preventDefault();
         return;
       }
@@ -386,7 +394,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
-  }, [undo, redo, ipaBatch]);
+  }, [undo, redo, ipaBatch, delivery]);
   // The menu is the newest window: Escape dismisses it before the bar or the dialog opened earlier, without pausing
   // the player a covering window would pause.
   useEscapeLayer(() => setMenu(null), menu !== null, false);
@@ -1669,12 +1677,13 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     }),
     compare: () => void flush().then(() => setComparing(b.id)),
     directorReview: () => openDirectorCompare(b.id),
-    delivery: () => setDelivery(b.id),
+    delivery: () => openDelivery(b.id),
     roleStyles: roleStyleTargetFor(b.speaker, b) ? () => openRoleStyles(b.speaker, b) : undefined,
     split: (pos) => edit((p) => {
       const at = locate(p, b.id);
       if (!at) return p;
       const src = p.chapters[at[0]].blocks[at[1]];
+      if (src.text !== b.text || src.review === "approved" || src.approved_take != null) return p;
       const head = src.text.slice(0, pos).trim();
       const tail = src.text.slice(pos).trim();
       if (!head || !tail) return p;
@@ -1771,7 +1780,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
     if (!canOpenActingDestination(destination)) return false;
     if (destination.pane === "delivery") {
       setProposalDelivery(destination);
-      setDelivery(destination.bid);
+      openDelivery(destination.bid);
     } else if (destination.pane === "prosody") {
       setDirectorOpen(true);
       setDirectorCompare({block:destination.bid});
@@ -1801,6 +1810,14 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
   const deliveryBlock = delivery ? blocks.find((b) => b.id === delivery) : undefined;
   const menuCanVoice = !!menuTarget && menuIdList.some((id) => (project.status?.[id]?.state ?? "pending") !== "skipped");
   const waiting = !playing && queue.length > 0;
+  const blockIpaScope = (b:Block, explainUnsupported = false):IpaEditorScope|undefined => {
+    if (project.settings.drama_ipa_trial || b.hidden || (reviewLanguage(project,b) !== "ru" && !project.ipa_annotations?.[b.id] &&
+        !(explainUnsupported && engineOf(project,b) === "drama3"))) return;
+    return {
+      revision,activity:snapshotActivity,isCurrent:()=>isAcknowledged(project),refresh:reload,
+      receipt:ipaReceipt?.bid === b.id ? ipaReceipt.result : undefined,commit:request=>commitIpa(b.id,request),
+    };
+  };
   const ipaProvider = !project.settings.drama_ipa_trial && ipaProviderAvailable(project.ipa_proposal) ? project.ipa_proposal : undefined;
   const ipaBlock = (id:string) => {
     const i=blockIndex.get(id);
@@ -2100,12 +2117,8 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
                     } : undefined}
                     dramaIpaEvidence={project.settings.drama_ipa_trial ? project.status?.[b.id]?.drama_ipa_evidence : undefined}
                     ipaProjection={project.ipa_annotations?.[b.id]} showIpa={showIpa}
-                    ipaScope={!project.settings.drama_ipa_trial && panel === b.id && !b.hidden &&
-                      (reviewLanguage(project, b) === "ru" || !!project.ipa_annotations?.[b.id]) ? {
-                        revision, activity: snapshotActivity, isCurrent: () => isAcknowledged(project), refresh: reload,
-                        receipt: ipaReceipt?.bid === b.id ? ipaReceipt.result : undefined,
-                        commit:request=>commitIpa(b.id,request),
-                    } : undefined}
+                    ipaScope={panel === b.id ? blockIpaScope(b) : undefined}
+                    ipaHandoff={panel === b.id && ipaHandoff?.bid === b.id ? ipaHandoff.trial : undefined} consumeIpaHandoff={consumeIpaHandoff}
                     stressAuditionScope={!project.settings.drama_ipa_trial && panel === b.id && !b.hidden ? {
                       revision, take: b.active, activity: snapshotActivity, isCurrent: () => isAcknowledged(project),
                       adopt: async (request) => {
@@ -2243,6 +2256,14 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
       {exporting && <ExportDialog pid={pid} project={project} onChange={edit} flush={flush} onClose={() => setExporting(false)} onVoiceMissing={(ids) => { setExporting(false); void runSynth({ ids, force: true }); }} onDone={(file) => { setExported(true); pushActivity(t("speech.exported", { file }), "done"); }} />}
       {delivery && <DeliveryDialog actingLeaseNotice={actingLeaseNotice} proposal={proposalDelivery} roleManners={project.performance?.characters} pid={pid} onCompare={(audition, pair) => { setProposalDelivery(undefined); setDelivery(null); setDirectorCompare({ block: delivery, audition, pair }); }} key={delivery} block={deliveryBlock} number={(blockIndex.get(delivery) ?? 0) + 1}
         engine={deliveryBlock ? engineOf(project, deliveryBlock) : ""} voice={deliveryBlock ? voiceOf(project, deliveryBlock) : null} continuation={project.settings.continuation}
+        ipaScope={deliveryBlock ? blockIpaScope(deliveryBlock,true) : undefined} returnFocus={deliveryTarget?.origin}
+        onIpaTrial={ready=>{
+          if (!deliveryBlock || !isAcknowledged(project) || ready.revision !== revision || ready.take !== deliveryBlock.active) return;
+          actions(deliveryBlock).panel(true);
+          revealBlock(deliveryBlock.id,{smooth:false});
+          setIpaHandoff({bid:deliveryBlock.id,trial:ready});
+          setProposalDelivery(undefined);setDelivery(null);
+        }}
         voiceEntry={deliveryBlock ? library?.voices.find(v => v.name === voiceOf(project, deliveryBlock)) : undefined}
         onClose={() => { setProposalDelivery(undefined); setDelivery(null); }} onApply={(change) => {
           if (deliveryBlock && deliveryBlock.review !== "approved") actions(deliveryBlock).patch(change);
@@ -2260,9 +2281,10 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
                   <Play size={13} />{playing === menuTarget.id ? t("voices.stop") : t("voice.preview")}
                 </button>
               )}
-              {menuTarget && <button role="menuitem" className={menuItem + " disabled:opacity-40"} disabled={menuTarget.review === "approved" && !acting.value?.blocks.has(menuTarget.id)}
+              {menuTarget && <button role="menuitem" className={menuItem + " disabled:opacity-40"} disabled={menuTarget.review === "approved" && !acting.value?.blocks.has(menuTarget.id) &&
+                !(blockIpaScope(menuTarget) && project.ipa_annotations?.[menuTarget.id]?.annotations.length)}
                 title={menuTarget.review === "approved" ? t("review.approvedHint") : undefined}
-                onClick={() => { setMenu(null); setDelivery(menuTarget.id); }}>
+                onClick={() => { setMenu(null); openDelivery(menuTarget.id,menuReturn.current); }}>
                 <AudioLines size={13} />{t("speech.deliveryMenu")}
               </button>}
               {/* A scope of nothing but skipped blocks is never voiced: the job skips that state even when the run is

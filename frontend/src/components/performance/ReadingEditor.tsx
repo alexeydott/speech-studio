@@ -4,6 +4,7 @@ import { byPerson, PERSON_ONLY } from "../../lib/person";
 import { readingErrorKey, readingProfiles, isReadingProfile, MAX_READING_SEGMENTS, MAX_READING_TEXT_BYTES, type ReadingActions, type ReadingPreview,
   type ReadingProfileId, type ReadingRange, type ReadingReceipt, type ReadingView } from "../../lib/performance/readingEditor";
 import { insertReadingRange, readingSelection } from "../../lib/performance/readingRanges";
+import type { BeginEditorWrite } from "../../lib/performance/editor";
 import { reviewButton } from "../speech/directorReviewUi";
 
 const field = "w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-2 text-sm";
@@ -13,7 +14,7 @@ const noticeKind = {undone:"undone",stale:"stale",unconfirmed:"unconfirmed"} as 
 const provenanceKeys = {explicit:"readingEditor.origin.explicit",inherited:"readingEditor.origin.inherited",unresolved:"readingEditor.origin.unresolved"} as const;
 const profileKey = (profile: ReadingProfileId) => profile === "ru@1" ? "readingEditor.russian" : "readingEditor.chinese";
 
-export default function ReadingEditor({action, focusOpen}: {action?: ReadingActions; focusOpen?: boolean}) {
+export default function ReadingEditor({action, focusOpen, beginWrite, writeBlocked}: {action?: ReadingActions; focusOpen?: boolean; beginWrite?:BeginEditorWrite; writeBlocked?:boolean}) {
   const {t} = useTranslation();
   const [receipt, setReceipt] = useState<ReadingReceipt>();
   const [undoing, setUndoing] = useState(false);
@@ -30,13 +31,15 @@ export default function ReadingEditor({action, focusOpen}: {action?: ReadingActi
   }, [focusOpen, viewKey]);
   async function undo() {
     if (!receipt || !action?.canUndo(receipt) || undoActive.current) return;
+    const release=beginWrite?.();
+    if (beginWrite && !release) return;
     undoActive.current = true;
     setUndoing(true);
     try {
       await action.undo(receipt);
       setNotice(noticeKind.undone);
     } catch { setNotice(noticeKind.stale); }
-    finally { setReceipt(undefined); setUndoing(false); undoActive.current = false; }
+    finally { release?.(); setReceipt(undefined); setUndoing(false); undoActive.current = false; }
   }
   if (!action && !receipt && !notice) return null;
   const stale = !!action && !!receipt && action.revision >= receipt.revision && !action.canUndo(receipt);
@@ -44,18 +47,18 @@ export default function ReadingEditor({action, focusOpen}: {action?: ReadingActi
     <h3 className="font-medium">{t("readingEditor.title")}</h3>
     {receipt && <div className="flex flex-wrap items-center gap-2">
       <span role="status">{t(stale ? "readingEditor.undoStale" : "readingEditor.saved")}</span>
-      <button type="button" className={reviewButton} {...PERSON_ONLY} disabled={undoing || !action?.canUndo(receipt)}
+      <button type="button" className={reviewButton} {...PERSON_ONLY} disabled={writeBlocked || undoing || !action?.canUndo(receipt)}
         onClick={e => { if (byPerson(e)) void undo(); }}>{t("readingEditor.undo")}</button>
     </div>}
     {notice && <p role={notice === "unconfirmed" ? "alert" : "status"}>{t(notice === "undone"
       ? "readingEditor.undone" : notice === "stale" ? "readingEditor.undoStale" : "readingEditor.unconfirmed")}</p>}
-    {action && <ReadingForm key={action.viewKey} action={action} openButton={openButton} onSaved={next => {setNotice(undefined);setReceipt(next);}}
+    {action && <ReadingForm key={action.viewKey} action={action} openButton={openButton} beginWrite={beginWrite} writeBlocked={writeBlocked} onSaved={next => {setNotice(undefined);setReceipt(next);}}
       onUnconfirmed={() => setNotice(noticeKind.unconfirmed)} />}
   </section>;
 }
 
-function ReadingForm({action, openButton, onSaved, onUnconfirmed}: {
-  action: ReadingActions; openButton: RefObject<HTMLButtonElement | null>; onSaved: (receipt: ReadingReceipt) => void; onUnconfirmed: () => void;
+function ReadingForm({action, openButton, onSaved, onUnconfirmed, beginWrite, writeBlocked}: {
+  action: ReadingActions; openButton: RefObject<HTMLButtonElement | null>; onSaved: (receipt: ReadingReceipt) => void; onUnconfirmed: () => void; beginWrite?:BeginEditorWrite; writeBlocked?:boolean;
 }) {
   const {t} = useTranslation();
   const id = useId();
@@ -75,8 +78,10 @@ function ReadingForm({action, openButton, onSaved, onUnconfirmed}: {
   useEffect(() => () => {pending.current?.abort();}, []);
 
   function clearPreview() {setPreview(undefined);setError("");}
-  async function run(work: (signal: AbortSignal) => Promise<void>) {
+  async function run(work: (signal: AbortSignal) => Promise<void>, mutating = false) {
     if (pending.current || saved) return;
+    const release=mutating ? beginWrite?.() : undefined;
+    if (mutating && beginWrite && !release) return;
     const op = new AbortController();
     pending.current = op;
     setBusy(true);
@@ -84,6 +89,7 @@ function ReadingForm({action, openButton, onSaved, onUnconfirmed}: {
     try { await work(op.signal); }
     catch (e) { if (!op.signal.aborted) setError(e instanceof Error && !(e instanceof SyntaxError) && !(e instanceof TypeError) ? e.message : t("readingEditor.unavailable")); }
     finally {
+      release?.();
       if (!op.signal.aborted) setBusy(false);
       if (pending.current === op) pending.current = null;
     }
@@ -144,7 +150,7 @@ function ReadingForm({action, openButton, onSaved, onUnconfirmed}: {
       // receipt belongs to Delivery, never to the unmounted revision's form.
       onSaved(receipt);
       if (!signal.aborted) setSaved(true);
-    });
+    },true);
   }
 
   if (!view) return <>
@@ -230,7 +236,7 @@ function ReadingForm({action, openButton, onSaved, onUnconfirmed}: {
       {preview && <>
         <span role="status">{t("readingEditor.previewed")}</span>
         <button type="button" className={reviewButton} {...PERSON_ONLY}
-          onClick={e => {if (byPerson(e)) void apply();}}>{t("readingEditor.apply")}</button>
+          disabled={writeBlocked} onClick={e => {if (byPerson(e)) void apply();}}>{t("readingEditor.apply")}</button>
       </>}
     </div>
   </fieldset>;
