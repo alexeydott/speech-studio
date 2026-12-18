@@ -52,6 +52,8 @@ export type Block = {
   lang?: string;
   /** The block's own sampling, over its speaker's and the project's. */
   params?: SpeechParams | null;
+  /** Legacy is explicit only in desktop edit/Undo snapshots; older data can omit it. Null follows the project. */
+  seed_override?: number | null | "legacy";
   /** The block's voice effect: one of VOICE_FX, `none` to take its speaker's off, empty for its speaker's. */
   fx?: string;
   /** The clip's montage from the track editor; the take file stays as it is. */
@@ -68,7 +70,17 @@ export type OwnRef = { file: string; text: string; whole: boolean };
 export type Marker = "red" | "amber" | "green" | "blue" | "violet";
 export const MARKERS: Record<Marker, string> = { red: "#ff6b6b", amber: "#ffc46b", green: "#7ee0c3", blue: "#4cc2ff", violet: "#b8a4ff" };
 export type Chapter = { id: string; title: string; blocks: Block[] };
+export const MAX_RENDER_SEED = 2147483647;
+
+/** Numbers are explicit overrides; blank/invalid drafts are not a reset. Zero is valid. */
+export function readBlockSeed(raw: string): number | undefined {
+  if (!/^\d+$/.test(raw)) return undefined;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 0 && n <= MAX_RENDER_SEED ? n : undefined;
+}
 export type SeedMode = "fixed" | "random" | "inc" | "dec";
+/** Server projection of its first ordinary request in +1/−1 mode, not a historical take. */
+export type NextBlockSeed = { base: number; mode: "inc" | "dec"; take: number; seed: number };
 export type SpeechParams = { temperature: number; top_k: number; top_p: number; seed_mode: SeedMode; seed: number; max_tokens: number; steps: number; speed: number };
 export type ParamSpec = { key: "temperature" | "top_k" | "top_p" | "max_tokens" | "steps" | "speed"; kind: "float" | "int"; min: number; max: number; step: number; default: number };
 export type EnginePreset = { id: string; name: string; gender: "female" | "male"; native: string; description: string };
@@ -150,7 +162,7 @@ export type SpeechProject = {
   cast_fx?: Record<string, string>;
   /** A project made from a book: its title, author and cover file. */
   book?: { title: string; author: string; cover: string | null } | null;
-  status?: Record<string, { state: BlockState; key: string; review_lang?: string; fit?: "fits" | "tight" | "impossible"; drama_ipa_evidence?: DramaIpaEvidence }>;
+  status?: Record<string, { state: BlockState; key: string; review_lang?: string; fit?: "fits" | "tight" | "impossible"; drama_ipa_evidence?: DramaIpaEvidence; next_seed?: NextBlockSeed }>;
   /** Server-owned editor projection; never sent back through the generic book save. */
   ipa_annotations?: Record<string, IpaProjection>;
   ipa_proposal?: IpaProposalCapability;

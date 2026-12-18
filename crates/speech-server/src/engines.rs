@@ -73,6 +73,13 @@ pub fn voxcpm() -> Engine {
     }
 }
 
+/// These local adapters consume the same numeric seed in tts_host. Provider
+/// engines and unknown ids must never be treated as supporting a fixed seed.
+pub(crate) fn supports_block_seed(id: &str) -> bool {
+    matches!(id, "higgs" | models::DRAMA_TTS | audio8::ENGINE | supertonic::ENGINE
+        | qwen_tts::ENGINE | qwen_tts::ENGINE_STRESS | voxcpm::ENGINE)
+}
+
 /// Движки для окна: у Higgs, Drama 3, Supertonic, Audio8 и Qwen3-TTS — почему они здесь не пойдут (видеокарта или
 /// нескачанные файлы).
 pub fn for_window(models_root: &std::path::Path) -> Vec<Engine> {

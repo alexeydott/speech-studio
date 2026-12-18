@@ -200,7 +200,12 @@ pub(super) fn paged(args: &Value, value: &Value, field: &str, rev: Option<Value>
 /// What an agent is answered: the parts it acts on, unless it asked for
 /// every field with response_format detailed. `project_rev` and `dictionary_rev` are the revisions the answer named: a
 /// page carries them to its next page, and they bind the save of a list read page by page to the content it came from.
-pub(super) fn shape(name: &str, args: &Value, value: Value, project_rev: Option<u64>, dictionary_rev: Option<String>) -> Value {
+pub(super) fn shape(name: &str, args: &Value, mut value: Value, project_rev: Option<u64>, dictionary_rev: Option<String>) -> Value {
+    if matches!(name, "project_get" | "project_update") {
+        if let (Some(object), Some(rev)) = (value.as_object_mut(), project_rev) {
+            object.insert("rev".into(), json!(rev));
+        }
+    }
     let detailed = args.get("response_format").and_then(Value::as_str) == Some("detailed");
     match name {
         "url_probe" => compact_probe(value),

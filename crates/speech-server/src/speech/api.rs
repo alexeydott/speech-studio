@@ -75,6 +75,12 @@ fn shown(p: &SpeechPaths, pid: &str, project: &SpeechProject) -> Value {
                 entry["state"] = json!("stale");
             }
         }
+    } else {
+        for b in thin.blocks() {
+            if let Some(seed) = speech_jobs::next_block_seed(&thin, b) {
+                view["status"][&b.id]["next_seed"] = seed;
+            }
+        }
     }
     view
 }
@@ -615,6 +621,13 @@ pub async fn put(State(st): State<AppState>, AxPath(pid): AxPath<String>, agent:
     if let Some(fields) = body.as_object_mut() {
         fields.retain(|key,_| !super::ipa_annotations::PRIVATE_KEYS.iter().any(|private|key.eq_ignore_ascii_case(private)));
     }
+    let legacy_undo: std::collections::HashSet<String> = body["chapters"].as_array().into_iter().flatten()
+        .flat_map(|c| c["blocks"].as_array().into_iter().flatten())
+        .filter(|b| b["seed_override"] == "legacy")
+        .filter_map(|b| b["id"].as_str().map(str::to_owned)).collect();
+    if agent && !legacy_undo.is_empty() {
+        return refuse(StatusCode::FORBIDDEN, "seed_legacy_editor_only", t!("speech-block-seed-legacy-editor"));
+    }
     let p = paths(&st);
     let parsed: SpeechProject = match serde_json::from_value(body) {
         Ok(project) => project,
@@ -636,6 +649,23 @@ pub async fn put(State(st): State<AppState>, AxPath(pid): AxPath<String>, agent:
             super::acting::reconcile_timing_proofs(was, &mut project);
             let old: HashMap<_, _> = was.blocks().map(|block| (block.id.as_str(), block)).collect();
             for b in project.chapters.iter_mut().flat_map(|chapter| &mut chapter.blocks) {
+                let previous = old.get(b.id.as_str()).copied();
+                // Older project editors can round-trip a block without this field.
+                // Preserve its stored policy; an explicitly submitted null resets it.
+                let explicit_legacy = b.seed_override.is_legacy() && legacy_undo.contains(&b.id);
+                if b.seed_override.is_legacy() && !explicit_legacy {
+                    b.seed_override = previous.map_or(sp::BlockSeed::Project, |old| old.seed_override);
+                }
+                // Disabling own sampling also disables the stored seed, including
+                // an older editor which only clears params on the existing block.
+                if !explicit_legacy && b.params.is_none()
+                    && previous.is_some_and(|old| old.params.is_some() && old.seed_override == b.seed_override) {
+                    b.seed_override = sp::BlockSeed::Project;
+                }
+                let changed_seed = previous.map_or(matches!(b.seed_override, sp::BlockSeed::Number(_)), |old| old.seed_override != b.seed_override);
+                if agent && changed_seed && crate::app::exact_revision().is_none() {
+                    return Err(format!("{}: read the exact project revision before changing a block seed", crate::app::PROJECT_CHANGED));
+                }
                 if b.review == "approved" && b.approved_take.is_none() {
                     if let Some(previous) = old.get(b.id.as_str()).filter(|old| old.review == "approved" && old.approved_take.is_some()) {
                         b.approved_take = previous.approved_take.filter(|n| b.takes.iter().any(|take| take.n == *n));

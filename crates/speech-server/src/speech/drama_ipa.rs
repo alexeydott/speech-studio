@@ -316,6 +316,7 @@ pub(super) fn validate_render(
         || p.settings.params.seed_mode != "fixed"
         || p.settings.qc.takes != 1
         || p.params_of(b) != &p.settings.params
+        || matches!(b.seed_override, super::project::BlockSeed::Number(_))
         || super::project::acting::binding(p, b).is_some();
     authored(
         p.settings.drama_ipa_trial,

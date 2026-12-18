@@ -204,6 +204,49 @@ pub struct WordNote {
     pub marker: String,
 }
 
+/// Missing on disk keeps a legacy block's existing sampling seed. New blocks
+/// and an explicit JSON null follow the project; an integer is a base used by the project seed mode.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BlockSeed {
+    Legacy,
+    #[default]
+    Project,
+    Number(u64),
+}
+
+impl BlockSeed {
+    fn legacy() -> Self { Self::Legacy }
+
+    pub(super) fn is_legacy(&self) -> bool { *self == Self::Legacy }
+}
+
+impl Serialize for BlockSeed {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Number(seed) => serializer.serialize_u64(*seed),
+            _ => serializer.serialize_none(),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for BlockSeed {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "lowercase")]
+        enum LegacyMarker { Legacy }
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Wire { Number(u64), Legacy(LegacyMarker) }
+        match Option::<Wire>::deserialize(deserializer)? {
+            None => Ok(Self::Project),
+            Some(Wire::Number(n)) => Ok(Self::Number(n)),
+            // Only the editor sends this marker in a full-project snapshot.
+            // It is never written into a project file or package.
+            Some(Wire::Legacy(LegacyMarker::Legacy)) => Ok(Self::Legacy),
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
 pub struct Block {
@@ -251,6 +294,8 @@ pub struct Block {
     /// Свои параметры синтеза блока; нет — персонажа или проекта.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub params: Option<crate::engines::tts_host::Params>,
+    #[serde(default = "BlockSeed::legacy", skip_serializing_if = "BlockSeed::is_legacy")]
+    pub seed_override: BlockSeed,
     /// The voice effect of the block (`voice_fx::KINDS`): `none` takes its speaker's off, empty — its speaker's.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub fx: String,
@@ -576,6 +621,40 @@ impl SpeechProject {
         b.params.as_ref().or_else(|| self.cast_params.get(&b.speaker)).unwrap_or(&self.settings.params)
     }
 
+    /// Keep all non-seed sampling (block, speaker, project) as before.
+    /// Seed now has its own choice, but an untouched legacy block keeps the
+    /// actual old seed selected by that sampling hierarchy until the author edits it.
+    pub(super) fn render_params_of<'a>(&'a self, b: &'a Block) -> std::borrow::Cow<'a, crate::engines::tts_host::Params> {
+        use std::borrow::Cow;
+        let base = self.params_of(b);
+        if !crate::engines::supports_block_seed(self.engine_of(b)) || self.settings.drama_ipa_trial.is_some() {
+            return Cow::Borrowed(base);
+        }
+        if b.seed_override.is_legacy() {
+            return Cow::Borrowed(base);
+        }
+        let mode = self.settings.params.seed_mode.as_str();
+        let seed = self.active_block_seed(b).unwrap_or(self.settings.params.seed);
+        if mode == base.seed_mode && seed == base.seed {
+            return Cow::Borrowed(base);
+        }
+        let mut params = base.clone();
+        params.seed_mode = mode.into();
+        params.seed = seed;
+        Cow::Owned(params)
+    }
+
+    pub(super) fn active_block_seed(&self, b: &Block) -> Option<u64> {
+        if self.settings.one_voice || self.settings.drama_ipa_trial.is_some()
+            || self.settings.params.seed_mode == "random" || b.params.is_none() || !crate::engines::supports_block_seed(self.engine_of(b)) {
+            return None;
+        }
+        match b.seed_override {
+            BlockSeed::Number(seed) => Some(seed),
+            _ => None,
+        }
+    }
+
     /// The voice effect the block sounds through: its own, else its speaker's; `None` — none.
     pub fn fx_of<'a>(&'a self, b: &'a Block) -> Option<&'a str> {
         let own = Some(b.fx.as_str()).filter(|f| !f.is_empty());
@@ -674,6 +753,12 @@ impl SpeechProject {
                 }
                 if let Some(params) = &b.params {
                     params.checked().map_err(|e| format!("block {}: {e}", b.id))?;
+                }
+                if let BlockSeed::Number(seed) = b.seed_override {
+                    if seed >= crate::engines::tts_host::SEED_RANGE || b.params.is_none() {
+                        return Err(t!("speech-block-seed-invalid", id = b.id.clone(),
+                            max = (crate::engines::tts_host::SEED_RANGE - 1) as i64));
+                    }
                 }
                 if !matches!(b.review.as_str(), "" | "approved" | "fix") {
                     return Err(format!("block {} review {:?} is not approved, fix or none", b.id, b.review));
@@ -1198,7 +1283,7 @@ pub(super) fn indexed_key<'p>(project: &'p SpeechProject, b: &Block, voice_tag: 
 }
 
 fn synth_key_with_version<'p>(project: &'p SpeechProject, b: &Block, voice_tag: &str, engine: &str, ref_limit: f64, prep: &str, version: &str, source: Option<Source<'_>>, portable: bool, index:Option<&acting::KeyIndex<'p>>) -> String {
-    let p = project.params_of(b);
+    let p = project.render_params_of(b);
     let local = !crate::engines::is_cloud(project.engine_of(b));
     let seed = match p.seed_mode.as_str() {
         "fixed" => p.seed.to_string(),

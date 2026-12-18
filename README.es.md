@@ -233,6 +233,10 @@ El editor de interpretación sigue siendo opcional. Comparar la interpretación 
 [Versión para Windows](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.9) · [Canal de actualizaciones de Windows](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [Compilar desde el código fuente](desktop/src-tauri/STAGING.md)
 <!-- fork-release:end -->
 
+## Semilla para un bloque
+
+En las propiedades del bloque, **Semilla** está junto a **Parámetros propios del bloque**, por encima de la temperatura y los demás ajustes. Al principio muestra la semilla del proyecto. Si el motor lo admite, active los parámetros propios e introduzca un número de 0 a 2 147 483 647. El modo sigue siendo el del proyecto: **Fija** usa ese número, **+1/−1** lo cambia según el número de toma y **Aleatoria** no lo usa. Elija **Usar la semilla del proyecto** o desactive los parámetros propios para volver a seguir el proyecto. **Una voz para todo el proyecto** también usa la semilla del proyecto. Guardar no modifica las tomas existentes. Una entrada vacía o no válida no cambia el valor. En **+1/−1**, se muestra la semilla de la próxima solicitud normal.
+
 ## Pronunciación de los personajes
 
 Elige la voz en **Reparto** y comprueba los ajustes propios del bloque. Usa el **Diccionario** para nombres y palabras repetidas, revisa **Acentos y ё** y abre **Cómo se leerá** para ver el texto preparado. Las reglas pueden limitarse por idioma, voz o motor, no por nombre del personaje. Consulta la [guía de pronunciación](docs/USER-GUIDE.md#character-pronunciation).

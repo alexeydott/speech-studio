@@ -90,7 +90,7 @@ export default function HelpModal({ onClose }: { onClose: () => void }) {
 
         <HelpSection title={t("help.featuresTitle")}>
           <ul className="grid sm:grid-cols-2 gap-x-4 gap-y-1.5">
-            {features.map((f, i) => (
+            {[...features, t("help.blockSeed")].map((f, i) => (
               <li key={i} className="flex gap-2 text-[13px] leading-relaxed"><Check size={14} className="text-[var(--color-accent)] shrink-0 mt-[3px]" /><span>{f}</span></li>
             ))}
           </ul>

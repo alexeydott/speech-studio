@@ -71,7 +71,7 @@ pub(crate) use url_import::Fetches;
 mod http;
 pub(crate) use http::{joined, refuse};
 
-pub(crate) use context::{carry, carry_job, current_actor, RequestContext};
+pub(crate) use context::{carry, carry_job, current_actor, exact_revision, RequestContext};
 
 pub(crate) use events::publish;
 

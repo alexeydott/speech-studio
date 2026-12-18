@@ -233,6 +233,10 @@ L’éditeur de jeu vocal reste facultatif. Comparer le jeu enregistré et les p
 [Version Windows](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.9) · [Canal de mise à jour Windows](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [Compiler depuis les sources](desktop/src-tauri/STAGING.md)
 <!-- fork-release:end -->
 
+## Graine pour un bloc
+
+Dans les propriétés du bloc, **Graine** est à côté de **Paramètres propres au bloc**, au-dessus de la température et des autres réglages. La valeur du projet s’affiche d’abord. Si le moteur le permet, activez les paramètres du bloc et saisissez un nombre de 0 à 2 147 483 647. Le mode reste celui du projet : **Fixe** utilise ce nombre, **+1/−1** le fait varier selon le numéro de prise et **Aléatoire** l’ignore. Choisissez **Utiliser la graine du projet** ou désactivez les paramètres du bloc pour suivre de nouveau le projet. **Une voix pour tout le projet** utilise aussi la graine du projet. L’enregistrement ne modifie pas les prises existantes. Une saisie vide ou invalide ne change pas la valeur. En **+1/−1**, la graine de la prochaine requête normale est affichée.
+
 ## Prononciation des personnages
 
 Choisissez la voix dans **Distribution**, puis vérifiez les réglages propres au bloc. Utilisez le **Dictionnaire** pour les noms et mots récurrents, vérifiez **Accents et ё**, puis ouvrez **Comment ce sera lu** pour voir le texte préparé. Une règle peut cibler une langue, une voix ou un moteur, pas un nom de personnage. Consultez le [guide de prononciation](docs/USER-GUIDE.md#character-pronunciation).

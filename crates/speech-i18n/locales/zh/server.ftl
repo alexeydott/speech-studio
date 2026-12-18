@@ -1175,3 +1175,5 @@ stress-audition-window = 请在 Speech Studio 编辑器窗口中打开此工具�
 stress-audition-language = 手动 IPA 试听前，请明确将段落语言设置为俄语。
 stress-audition-busy = 另一次试听正在进行，或已达到数量上限。请完成或取消一次试听后再试。
 stress-audition-linked = 下一个可见段落已设为匹配前段。为当前段落选择试配音前，请先解除关联。
+speech-block-seed-invalid = 片段 {$id}：如需使用片段专用种子，请启用片段专用参数并输入 0 到 {$max} 之间的整数。
+speech-block-seed-legacy-editor = 请在编辑器中使用撤销来恢复文本块的旧种子设置。

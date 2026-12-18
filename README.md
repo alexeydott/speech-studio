@@ -238,6 +238,10 @@ The acting editor remains optional. Recorded delivery and pause comparisons are 
 [Windows preview](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.9) · [Windows update feed](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [Build from source](desktop/src-tauri/STAGING.md)
 <!-- fork-release:end -->
 
+## Seed for one block
+
+In a block's properties, the **Seed** field is beside **Own block parameters**, above the temperature and other sampling controls. It starts by showing the project's seed. With a supported engine, turn on the block's own parameters to enter a different base number (0–2,147,483,647). The project's mode still applies: **Fixed** uses that number, **+1/−1** changes it with the take number, and **Random** does not use it. Choose **Use project seed** or turn the block's own parameters off to follow the current project seed again. **One voice for the whole project** also uses the project seed. Saving never changes existing takes. A blank or invalid entry leaves the value unchanged. In **+1/−1**, the saved settings show the seed of the next ordinary request.
+
 ## Character pronunciation
 
 Choose the voice in **Cast**, then check the block's own settings. Use **Dictionary** for repeated words and names, review **Stress & ё**, and open **How it will be read** for the currently prepared text. Dictionary rules can target a language, voice or engine, not a character name. See [Character pronunciation in the user guide](docs/USER-GUIDE.md#character-pronunciation).

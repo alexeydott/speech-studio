@@ -233,6 +233,10 @@ O editor de interpretação continua opcional. Comparar a interpretação gravad
 [Versão para Windows](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.9) · [Canal de atualizações do Windows](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [Compilar a partir do código-fonte](desktop/src-tauri/STAGING.md)
 <!-- fork-release:end -->
 
+## Semente para um bloco
+
+Nas propriedades do bloco, **Semente** fica ao lado de **Parâmetros próprios do bloco**, acima da temperatura e dos demais ajustes. No início, o campo mostra a semente do projeto. Se o motor permitir, ative os parâmetros do bloco e informe um número de 0 a 2 147 483 647. O modo continua sendo o do projeto: **Fixa** usa esse número, **+1/−1** varia conforme o número da tomada e **Aleatória** ignora o valor. Escolha **Usar a semente do projeto** ou desative os parâmetros próprios para voltar a seguir o projeto. **Uma voz para todo o projeto** também usa a semente do projeto. Salvar não altera as tomadas existentes. Um valor vazio ou inválido não altera o valor atual. Em **+1/−1**, a semente da próxima solicitação normal é exibida.
+
 ## Pronúncia dos personagens
 
 Escolha a voz no **Elenco** e confira os ajustes específicos do bloco. Use o **Dicionário** para nomes e palavras que se repetem, revise **Acentos e ё** e abra **Como será lido** para ver o texto preparado. Uma regra pode ser limitada por idioma, voz ou motor, não pelo nome do personagem. Consulte o [guia de pronúncia](docs/USER-GUIDE.md#character-pronunciation).

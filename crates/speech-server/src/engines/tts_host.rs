@@ -93,6 +93,15 @@ const CODEBOOK_DELAY: u32 = 8;
 /// Движок принимает сид как небольшое беззнаковое целое.
 pub const SEED_RANGE: u64 = 1 << 31;
 
+pub(crate) fn attempt_seed(params: &Params, fresh: u64, attempt: usize) -> u64 {
+    let seed = if params.seed_mode == "random" {
+        fresh.wrapping_add(attempt as u64 * 7919)
+    } else {
+        params.seed
+    };
+    seed % SEED_RANGE
+}
+
 /// Модель на видеокарте: одна на процесс — Higgs или Drama 3 (Drama 3 занимает почти всю карту 24 ГБ).
 #[derive(Clone)]
 pub enum Tts {
@@ -1120,7 +1129,7 @@ fn synth_bounded(engine: &Tts, req: &Request, policy: super::acpp::Attempts, tri
     // sentences before this one already playing
     let mark = req.live.as_ref().map(|phrase| phrase.mark());
     for attempt in 0..tries {
-        let seed = if fixed { req.params.seed } else { req.fresh_seed.wrapping_add(attempt as u64 * 7919) } % SEED_RANGE;
+        let seed = attempt_seed(req.params, req.fresh_seed, attempt);
         // the first attempt keeps the asked sampling; a retry falls back to the engine's recommended sampling (#18).
         let p = if attempt == 0 { req.params } else { req.recommended };
         let temperature = p.temperature;

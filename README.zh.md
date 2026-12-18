@@ -233,6 +233,10 @@ Live——与 AI 智能体语音对话：你说了什么、它回答了什么，
 [Windows 预览版](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.9) · [Windows 更新源](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [从源代码构建](desktop/src-tauri/STAGING.md)
 <!-- fork-release:end -->
 
+## 为单个文本块设置种子
+
+在文本块属性中，**种子**位于**文本块自定义参数**旁边，在温度等设置的上方。该字段最初显示项目种子。如果引擎支持，启用文本块自定义参数后，可输入 0 到 2,147,483,647 之间的整数。模式仍由项目决定：**固定**使用该数字，**+1/−1**根据录音版本编号调整种子，**随机**忽略输入值。选择**使用项目种子**或关闭自定义参数，都会恢复跟随项目。**整个项目使用同一声音**也使用项目种子。保存设置不会更改已有录音。留空或输入无效值不会改变原值。在 **+1/−1** 模式下，保存的设置会单独显示下一次常规请求的种子。
+
 ## 角色发音
 
 先在 **角色表** 里选声音，再检查片段是否有单独设置。重复出现的人名和词语可用 **词典**，核对 **重音和 ё**，并打开 **将如何朗读** 查看准备后的文本。词典规则可以限定语言、声音或引擎，但不能限定角色名称。参见[角色发音指南](docs/USER-GUIDE.md#character-pronunciation)。

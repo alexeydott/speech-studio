@@ -32,7 +32,7 @@ it("without Acting access blocks managed selection, pin and approval without blo
   const render = (b = active) => act_(() => root.render(h(BlockRow,{
     pid:"p",engine:"higgs",projectEngine:"higgs",projectLang:"en",speakerEngine:null,voice:null,
     block:b,index:0,state:"ready",rendering:false,playing:false,playingTake:null,
-    simple:false,variants:null,inheritedParams:speechProject().settings.params,tint:"",stressing:false,doubts:[],
+    simple:false,variants:null,inheritedParams:speechProject().settings.params,projectParams:speechProject().settings.params,oneVoice:false,tint:"",stressing:false,doubts:[],
     selected:false,selecting:false,open:true,side:null,a:actions,managedTakes:new Set([4]),
   })));
   const pick = () => box.querySelector<HTMLSelectElement>('select[aria-label="speech.takes"]')!;

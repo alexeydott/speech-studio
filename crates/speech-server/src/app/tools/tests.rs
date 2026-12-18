@@ -531,6 +531,106 @@ fn every_tool_route_uses_the_same_bounded_body_cap() {
     }
 }
 
+
+#[tokio::test]
+async fn block_seed_via_mcp_is_revision_bound_and_preserves_archived_audio() {
+    let dir = tempfile::tempdir().unwrap();
+    let st = crate::AppState::new(dir.path());
+    let workspace = st.workspace.clone();
+    let pid = uuid::Uuid::new_v4().simple().to_string();
+    let fresh = crate::speech::from_text("Comparison", "First line.\n\nSecond line.", "Narrator");
+    let mut raw = serde_json::to_value(fresh).unwrap();
+    raw["chapters"][0]["blocks"][0].as_object_mut().unwrap().remove("seed_override");
+    let mut p: crate::speech::SpeechProject = serde_json::from_value(raw).unwrap();
+    p.settings.engine = "drama3".into();
+    p.settings.params.seed_mode = "fixed".into();
+    p.settings.params.seed = 77;
+    let archived_sampling = crate::engines::tts_host::Params { seed: 21, ..p.settings.params.clone() };
+    let b = &mut p.chapters[0].blocks[0];
+    b.params = Some(archived_sampling);
+    let archived = b"fLaC fixture; never synthesized by a metadata edit";
+    let file = format!("{}-1.flac", b.id);
+    b.takes.push(serde_json::from_value(json!({
+        "n":1,"seed":21,"file":file,"key":"archived","bytes":archived.len()
+    })).unwrap());
+    b.active = Some(1);
+    b.review = "approved".into();
+    b.approved_take = Some(1);
+    let keep = b.clone();
+    let other = p.chapters[0].blocks[1].clone();
+    crate::speech::save(&workspace, &pid, &p).unwrap();
+    let path = workspace.join(&pid).join("takes").join(file);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, archived).unwrap();
+
+    let app = crate::build_router(st);
+    let call = |name: &'static str, args: Value| {
+        let app = app.clone();
+        let plan = (speech_tools::tools().into_iter().find(|t| t.name == name).unwrap().call)(&args).unwrap();
+        async move {
+            let reply = reply_of(dispatch_to(app, plan).await.unwrap(), 256_000).await.unwrap();
+            let body = serde_json::from_slice(&reply.bytes).unwrap();
+            (reply.status, summaries::shape(name, &args, body, reply.project_rev, reply.dictionary_rev))
+        }
+    };
+
+    let get = || call("project_get", json!({"pid":pid}));
+    let (status, mut shown) = get().await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(shown["chapters"][0]["blocks"][0].get("seed_override").is_none());
+    let before = shown["rev"].as_u64().unwrap();
+    let mut undo = shown.clone();
+    undo["chapters"][0]["blocks"][0]["seed_override"] = json!("legacy");
+    shown["chapters"][0]["blocks"][0]["seed_override"] = json!(0);
+    let (status, missing) = call("project_update", json!({"pid":pid,"project":shown})).await;
+    assert_eq!((status, &missing["error"]), (StatusCode::CONFLICT, &json!("project_changed")));
+    let (status, updated) = call("project_update", json!({"pid":pid,"project":shown,"rev":before})).await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["chapters"][0]["blocks"][0]["seed_override"], 0);
+    let change = updated["rev"].as_u64().unwrap();
+    assert_ne!(change, before);
+
+    let mut reset = updated;
+    reset["chapters"][0]["blocks"][0]["seed_override"] = Value::Null;
+    let (status, _) = call("project_update", json!({"pid":pid,"project":reset,"rev":before})).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let mut invalid = reset.clone();
+    invalid["chapters"][0]["blocks"][0]["seed_override"] = json!(2147483648u64);
+    assert_eq!(call("project_update", json!({"pid":pid,"project":invalid,"rev":change})).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(get().await.1["rev"], change);
+    reset["settings"]["params"]["seed_mode"] = json!("inc");
+    let (status, reset) = call("project_update", json!({"pid":pid,"project":reset,"rev":change})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(reset["status"][&keep.id]["next_seed"], json!({"base":77,"mode":"inc","take":2,"seed":78}));
+    assert_eq!(get().await.1["status"][&other.id]["next_seed"], json!({"base":77,"mode":"inc","take":1,"seed":77}));
+
+    let p = crate::speech::load(&workspace, &pid).unwrap();
+    let b = &p.chapters[0].blocks[0];
+    assert!(serde_json::to_value(b).unwrap()["seed_override"].is_null());
+    assert_eq!(b.params, keep.params);
+    assert_eq!((&b.takes, &b.review, b.approved_take, b.active),
+        (&keep.takes, &keep.review, keep.approved_take, keep.active));
+    assert_eq!(p.chapters[0].blocks[1], other);
+    assert_eq!(std::fs::read(&path).unwrap(), archived);
+
+    let revision = reset["rev"].as_u64().unwrap();
+    let refused = call("project_update", json!({"pid":pid, "project":undo, "rev":revision})).await;
+    assert_eq!(refused.0, StatusCode::FORBIDDEN);
+    let response = app.clone().oneshot(Request::builder().method(Method::PUT)
+        .uri(format!("/projects/{pid}"))
+        .header(header::HOST, "127.0.0.1").header(header::CONTENT_TYPE, "application/json")
+        .header("x-project-rev", revision.to_string()).body(Body::from(undo.to_string())).unwrap()).await.unwrap();
+    assert_eq!(reply_of(response, 256_000).await.unwrap().status, StatusCode::OK);
+    let reopened = get().await.1;
+    let restored = &reopened["chapters"][0]["blocks"][0];
+    assert!(restored.get("seed_override").is_none());
+    assert_eq!(restored["params"]["seed"], 21);
+    assert_eq!(restored["params"]["seed_mode"], "fixed");
+    assert_eq!(restored["takes"][0]["seed"], 21);
+    assert_eq!(crate::speech::load(&workspace, &pid).unwrap().chapters[0].blocks[0], keep);
+    assert_eq!(std::fs::read(path).unwrap(), archived);
+}
+
 #[tokio::test]
 async fn actual_mcp_project_and_archive_hide_acting_recording_metadata_but_preserve_legacy_update() {
     use crate::speech::http as speech;

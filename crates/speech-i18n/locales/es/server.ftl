@@ -1376,3 +1376,5 @@ stress-audition-window = Abre esta herramienta en una ventana del editor de Spee
 stress-audition-language = Selecciona el ruso como idioma del bloque antes de probar el IPA manual.
 stress-audition-busy = Se está ejecutando otra prueba o no quedan plazas. Termina o cancela una prueba y vuelve a intentarlo.
 stress-audition-linked = El siguiente bloque visible usa Ajustar al anterior. Desvincúlalo antes de elegir una prueba para este bloque de origen.
+speech-block-seed-invalid = Bloque {$id}: para usar una semilla propia, activa los ajustes del bloque e introduce un entero entre 0 y {$max}.
+speech-block-seed-legacy-editor = Usa Deshacer en el editor para restaurar la configuración anterior de la semilla del bloque.

@@ -31,6 +31,23 @@ export function cloneProject(project: SpeechProject): SpeechProject {
   };
 }
 
+/** A plain missing field is an old client's round trip, not wire-level intent to undo a reset. */
+export function restoreLegacySeedOnUndo(current: SpeechProject, target: SpeechProject): SpeechProject {
+  const currentBlocks = new Map(current.chapters.flatMap((chapter) => chapter.blocks.map((b) => [b.id, b] as const)));
+  let changed = false;
+  const chapters = target.chapters.map((chapter) => {
+    let changedChapter = false;
+    const blocks = chapter.blocks.map((b) => {
+      const active = currentBlocks.get(b.id);
+      if (b.seed_override !== undefined || (active && (active.seed_override === undefined || active.seed_override === "legacy"))) return b;
+      changed = changedChapter = true;
+      return { ...b, seed_override: "legacy" as const };
+    });
+    return changedChapter ? { ...chapter, blocks } : chapter;
+  });
+  return changed ? { ...target, chapters } : target;
+}
+
 /** The voice every block of a chapter speaks with, or null when they differ (or inherit from the cast): what the chapter
  * picker shows. */
 export const MIXED_CHAPTER_VOICE = "\u0000mixed";
@@ -68,7 +85,7 @@ export function setChapterVoice(chapter: Chapter, voice: string | null): number 
 }
 /** A block with nothing voiced yet: what a new empty block starts as. */
 export function emptyBlock(id: string, speaker: string, text = ""): Block {
-  return { id, speaker, voice: null, text, direction: "", pause_ms: null, hidden: false, takes: [], active: null, pinned: null, error: null, note: "", marker: "", start: null, end: null };
+  return { id, speaker, voice: null, text, direction: "", pause_ms: null, hidden: false, takes: [], active: null, pinned: null, error: null, note: "", marker: "", start: null, end: null, seed_override: null };
 }
 
 /** The list a block lives in and its place there. */

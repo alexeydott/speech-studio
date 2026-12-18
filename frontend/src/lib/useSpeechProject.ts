@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import i18n from "./i18n";
 import { ApiError, projectRev } from "./api";
 import { speechApi, type SpeechProject } from "./speech";
-import { cloneProject } from "./blockEdits";
+import { cloneProject, restoreLegacySeedOnUndo } from "./blockEdits";
 import { rebaseProject } from "./projectMerge";
 import { listenApi, type ListenProject } from "./listen";
 import { PROJECT_CHANGED, isMine, useChanged } from "./mcpBridge";
@@ -67,6 +67,7 @@ type Doc<T> = {
   /** `base` is the revision the state was read at: the studio refuses the save when someone else saved after it. */
   put: (pid: string, project: T, base?: number) => Promise<Snapshot<T>>;
   clone?: (project: T) => T;
+  restoreHistory?: (current: T, target: T) => T;
   /** What of the saved answer the window takes while newer local edits wait to be saved. */
   keep: (cur: T, saved: T) => T;
   /** The server's own changes carried into a locally edited state whose read was not taken: `before` is the state the read
@@ -77,7 +78,7 @@ type Doc<T> = {
   merge: (before: T, cur: T, read: T) => { project: T; conflict?: string; accept?: T; keep?: T };
 };
 
-const SPEECH: Doc<SpeechProject> = { get: speechApi.getWithRev, put: speechApi.putWithRev, clone: cloneProject, keep: (cur, saved) => ({ ...cur, status: saved.status }), merge: (before, cur, read) => ({ project: rebaseProject(before, cur, read) }) };
+const SPEECH: Doc<SpeechProject> = { get: speechApi.getWithRev, put: speechApi.putWithRev, clone: cloneProject, restoreHistory: restoreLegacySeedOnUndo, keep: (cur, saved) => ({ ...cur, status: saved.status }), merge: (before, cur, read) => ({ project: rebaseProject(before, cur, read) }) };
 const LISTEN: Doc<ListenProject> = {
   get: listenApi.getWithRev,
   put: listenApi.putWithRev,
@@ -597,12 +598,13 @@ function useEditedProject<T>(pid: string, doc: Doc<T>, onLocalChange?: (before: 
     if (!cur || !target) return;
     from.current = from.current.slice(0, -1);
     to.current = [...to.current, cur].slice(-HISTORY);
-    latest.current = target;
-    setProject(target);
-    onLocalChange?.(cur, target);
+    const restored = doc.restoreHistory?.(cur, target) ?? target;
+    latest.current = restored;
+    setProject(restored);
+    onLocalChange?.(cur, restored);
     counted();
     void save();
-  }, [save, onLocalChange]);
+  }, [doc, save, onLocalChange]);
   const undo = useCallback(() => step(past, future), [step]);
   const redo = useCallback(() => step(future, past), [step]);
   /** The project was replaced as a whole: the old snapshots would bring the removed chapters back through Undo/Redo. */

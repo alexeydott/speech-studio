@@ -862,7 +862,7 @@ fn preview_impl(
             return Err(stale());
         }
     }
-    let mut params = take_params(project.params_of(b), number);
+    let mut params = take_params(&project.render_params_of(b), number);
     params.seed = o.seed.unwrap_or_else(|| {
         if params.seed_mode == "random" {
             seed_for(bid, number) % tts_host::SEED_RANGE

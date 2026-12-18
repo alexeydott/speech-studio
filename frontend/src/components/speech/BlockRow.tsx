@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { ArrowDown, ArrowUp, AudioLines, ChevronDown, Combine, Eye, EyeOff, GripVertical, Loader2, Pause, PenLine, Pin, Play, Plus, RefreshCw, Scale, Scissors, SlidersHorizontal, SpellCheck, Square, Trash2, X } from "lucide-react";
-import { activeTake, cueTime, MARKERS, speechApi, withCase, type Block, type BlockState, type DramaIpaEvidence, type Marker, type QcCheck, type SpeechParams, type StressWord, type Take } from "../../lib/speech";
+import { activeTake, cueTime, MARKERS, speechApi, withCase, type Block, type BlockState, type DramaIpaEvidence, type Marker, type NextBlockSeed, type QcCheck, type SpeechParams, type StressWord, type Take } from "../../lib/speech";
 import { askCloneTerms } from "../../lib/cloudConsent";
 import { named } from "../../lib/a11y";
 import { cancelRowRelease, registerRowPanel, rowHoldsFocus, scheduleRowRelease } from "../../lib/rowRetention";
@@ -262,7 +262,7 @@ function supportsStressAudition(engine: string, lang: string): boolean {
   return ["", "auto", "ru"].includes(lang) && ["drama3", "supertonic"].includes(engine);
 }
 
-export default function BlockRow({ pid, engine, projectEngine, projectLang, speakerEngine, voice, block, index, state, fit, rendering, playing, playingTake, playhead, simple, variants, inheritedParams, tint, stressing, doubts, selected, selecting, open, side, managedTakes, dramaIpaScope, dramaIpaEvidence, stressAuditionScope, ipaProjection, ipaScope, showIpa = true, a, found = null, foundHere = false }: {
+export default function BlockRow({ pid, engine, projectEngine, projectLang, speakerEngine, voice, block, index, state, fit, rendering, playing, playingTake, playhead, simple, variants, inheritedParams, projectParams, nextSeed, oneVoice, tint, stressing, doubts, selected, selecting, open, side, managedTakes, dramaIpaScope, dramaIpaEvidence, stressAuditionScope, ipaProjection, ipaScope, showIpa = true, a, found = null, foundHere = false }: {
   /** The project search's pattern, highlighted in the text; foundHere: the block the search last went to. */
   found?: RegExp | null;
   foundHere?: boolean;
@@ -304,6 +304,9 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
   simple: boolean;
   /** The sampling the block gets from its speaker or the project when it has none of its own. */
   inheritedParams: SpeechParams;
+  projectParams: SpeechParams;
+  nextSeed?: NextBlockSeed;
+  oneVoice: boolean;
   /** The character's variants this block can speak with: its base voice, the voice it gets from its speaker, and each variant. */
   variants: BlockVoiceVariants | null;
   tint: string;
@@ -426,7 +429,12 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
           hasOwnReference={!!block.match_previous || !!block.own_ref?.file} needsTranscript={!!caps?.ref_text_required} onSelect={(name) => a.patch({ voice: name })} />}
         {!simple && (
           <div className="col-span-full">
-            <OwnParams engine={engine} value={block.params} inherited={inheritedParams} label={t("speech.ownParamsBlock")} onChange={(v) => a.patch({ params: v })} />
+            <OwnParams engine={engine} value={block.params} inherited={inheritedParams} label={t("speech.ownParamsBlock")}
+              onChange={(v) => a.patch(v ? { params: v } : { params: null, seed_override: null })}
+              blockSeed={{ value: block.seed_override, project: projectParams,
+                next: nextSeed, nextForVisibleBlock: !block.hidden,
+                locked: dramaIpaScope ? "trial" : oneVoice ? "oneVoice" : undefined,
+                onChange: (seed) => a.patch({ seed_override: seed }) }} />
           </div>
         )}
         {block.takes.length > 1 && take && <TakeCompare block={block} active={take.n} playingTake={playingTake} onAB={a.ab} />}

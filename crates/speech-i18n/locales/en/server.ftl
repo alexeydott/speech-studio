@@ -1382,3 +1382,5 @@ stress-audition-window = Open this tool in a Speech Studio editor window.
 stress-audition-language = Set this block's language to Russian before trying manual IPA.
 stress-audition-busy = Another pronunciation trial is running, or all audition slots are in use. Finish or cancel a trial and try again.
 stress-audition-linked = The next visible block uses Match previous. Unlink it before choosing a trial for this source block.
+speech-block-seed-invalid = Block {$id}: a seed needs own block settings and a whole number from 0 to {$max}.
+speech-block-seed-legacy-editor = Use Undo in the editor to restore a block’s old seed settings.

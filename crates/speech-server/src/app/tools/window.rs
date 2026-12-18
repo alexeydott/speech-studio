@@ -301,8 +301,9 @@ pub(crate) async fn track(request: Request<Body>, next: Next) -> Response {
         },
         None => None,
     };
-    // a paged read names its revision in the query: unlike the window's own undo, that is an exact precondition
-    let query_rev = if dictionary {
+    // Paged reads and revision-bound MCP edits use exact tokens. The window's
+    // existing revision header still has its own undo semantics.
+    let query_rev = if dictionary || (whole_project && method == Method::PUT && request.extensions().get::<crate::app::McpCall>().is_some()) {
         match query_revision(request.uri().query()) {
             Ok(revision) => revision,
             Err(()) => return invalid_revision(),

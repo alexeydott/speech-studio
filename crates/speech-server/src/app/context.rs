@@ -82,6 +82,10 @@ pub(crate) fn save_origin() -> SaveOrigin {
         })
 }
 
+pub(crate) fn exact_revision() -> Option<u64> {
+    CURRENT.try_with(|context| context.exact).ok().flatten()
+}
+
 pub(crate) fn current_actor() -> String {
     CURRENT
         .try_with(|context| context.actor.clone())

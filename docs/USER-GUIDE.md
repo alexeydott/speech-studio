@@ -171,6 +171,14 @@ After changing the narrator, voice the preceding block first. The next render us
 Approved blocks are locked. For an older Drama 3 take with an extra syllable before the line,
 render the affected block again. Updating the app leaves saved audio intact.
 
+### Seed for one block
+
+Open the block's properties. **Seed** is on the same row as **Own block parameters**, immediately above **Temperature**. Until you edit the field it shows the project seed. Enable the same checkbox to enter a nonnegative integer up to 2,147,483,647; zero is valid. A blank or invalid edit leaves the current value unchanged. Click **Use project seed** to return to the current project value. Turning the checkbox off also clears the block override. The other sampling controls are independent of a seed edit.
+
+The project still decides how to use the number. **Fixed** sends that number in the first ordinary request. **+1** and **−1** use it as the starting number and adjust it by take number (the first take uses the base; later takes wrap at the ends of the range). The separate next-take value comes from the saved project, not a browser estimate. **Random** uses neither the project number nor the block number; its seed is known only after a take is made. Some engines do not support numeric seeds, and **One voice for the whole project** uses the project's sampling. The field explains when it cannot affect a render.
+
+A project made in an older version can keep a different seed inherited from old block or character settings. The field shows this as a previous setting. Opening the panel or enabling block-specific settings just to adjust temperature preserves that older seed. To stop using it, edit the seed, choose **Use project seed**, or turn the checkbox off. Saving does not synthesize anything or change older takes. A new take records its actual first seed; an earlier take still has its own recorded seed. A history repeat takes the earlier seed, not the next ordinary number. If that places it outside the current seed setting, it is added for comparison without replacing the active take. The older inherited settings may still use the normal timeline fitting retries. Use the take comparison to listen before picking a replacement.
+
 ### Character pronunciation
 
 **Choose the character's voice first.** In the project's **Cast** panel, choose the voice, engine

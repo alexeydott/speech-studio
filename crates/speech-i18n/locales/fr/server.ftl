@@ -1376,3 +1376,5 @@ stress-audition-window = Ouvrez cet outil dans une fenêtre de l’éditeur Spee
 stress-audition-language = Sélectionnez explicitement le russe comme langue du bloc avant d’essayer l’API phonétique manuelle.
 stress-audition-busy = Un autre essai est en cours ou tous les emplacements sont occupés. Terminez ou annulez un essai et réessayez.
 stress-audition-linked = Le prochain bloc visible est lié au précédent. Supprimez ce lien avant de sélectionner l’essai de ce bloc source.
+speech-block-seed-invalid = Bloc {$id} : pour définir une graine locale, activez les réglages du bloc et saisissez un entier de 0 à {$max}.
+speech-block-seed-legacy-editor = Utilisez Annuler dans l’éditeur pour restaurer les anciens réglages de graine du bloc.

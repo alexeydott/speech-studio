@@ -239,15 +239,23 @@ pub(super) fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "project_get",
-            description: "A Speech project whole: settings, cast (speaker -> voice), chapters with blocks, each block with its text, speaker, voice, direction, takes (with their check: WER, similarity, issues) and status (new, stale, ready, error). Private acting data is excluded; project_performance_status provides its safe status and exact revision when enabled. The pronunciation dictionary is separate: project_dictionary_get reads its rules.",
+            description: "A Speech project whole: settings, cast (speaker -> voice), chapters with blocks, each block with its text, speaker, voice, direction, takes (with their check: WER, similarity, issues) and status (new, stale, ready, error). For seed edits, use the saved rev included in this answer. In +1/−1 modes, status[block_id].next_seed identifies the first seed of the next ordinary take; it does not describe history repeat or Random. Private acting data is excluded; project_performance_status provides its safe status and exact revision when enabled. The pronunciation dictionary is separate: project_dictionary_get reads its rules.",
             schema: project_only,
             call: |args| get(project_path(args, "")?),
         },
         Tool {
             name: "project_update",
-            description: "Save a Speech project as edited: send the whole project as project_get gave it with your changes (texts, speakers, cast, settings, blocks added or removed). Changed blocks go stale by themselves. The project's pronunciation dictionary is left as stored: its rules are changed with project_dictionary_set. Refused with project_changed when the window saved it meanwhile: read it again.",
-            schema: || object(json!({ "pid": pid(), "project": { "type": "object" } }), &["pid", "project"]),
-            call: |args| send(Method::PUT, project_path(args, "")?, args.get("project").cloned().ok_or("'project' is required")?),
+            description: "Save a Speech project as edited: send the whole project as project_get gave it with your changes (texts, speakers, cast, settings, blocks added or removed). Changed blocks go stale by themselves. The pronunciation dictionary is separate. To change a block's seed, pass the exact rev from project_get and edit only its seed_override (integer 0–2147483647 with its own params, or null to follow the project). Keep omissions unchanged for legacy blocks. The project still controls seed mode: Random ignores the number. One voice and unsupported engines do not use a block override. This save neither synthesizes audio nor edits saved takes. A stale revision returns project_changed; reread before retrying.",
+            schema: || object(json!({ "pid": pid(), "project": { "type": "object" },
+                "rev": { "type": "integer", "minimum": 0, "maximum": 9007199254740991u64, "description": "Exact revision from project_get; required for seed edits" } }), &["pid", "project"]),
+            call: |args| {
+                let mut path = project_path(args, "")?;
+                if let Some(v) = args.get("rev") {
+                    let rev = v.as_u64().filter(|r| *r <= 9007199254740991u64).ok_or("rev must be the integer from project_get")?;
+                    path.push_str(&format!("?rev={rev}"));
+                }
+                send(Method::PUT, path, args.get("project").cloned().ok_or("'project' is required")?)
+            },
         },
         Tool {
             name: "project_delete",

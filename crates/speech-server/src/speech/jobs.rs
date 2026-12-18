@@ -13,7 +13,7 @@ mod qc_shared;
 
 use super::naming::{name_keys, sequence_width, EXPORT_NAME_KEYS};
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
@@ -89,18 +89,46 @@ pub fn higgs_quant(p: &SpeechPaths) -> String {
     }
 }
 
+/// Comparison inputs captured when a queued job begins. Legacy blocks keep
+/// their old inheritance path, but joining the new policy mid-job is refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct BlockSeedInput {
+    choice: sp::BlockSeed,
+    block_base: bool,
+    mode: String,
+    seed: Option<u64>,
+}
+
+impl BlockSeedInput {
+    fn capture(project: &SpeechProject, b: &Block) -> Option<Self> {
+        if b.seed_override.is_legacy() || project.settings.drama_ipa_trial.is_some()
+            || !crate::engines::supports_block_seed(project.engine_of(b)) {
+            return None;
+        }
+        let p = project.render_params_of(b);
+        Some(Self {
+            choice: b.seed_override,
+            block_base: project.active_block_seed(b).is_some(),
+            seed: (p.seed_mode != "random").then_some(p.seed),
+            mode: p.seed_mode.clone(),
+        })
+    }
+}
+
 #[derive(Clone)]
 struct RenderModels {
     higgs: Option<String>,
     qwen: Option<String>,
     vox: Option<String>,
     trial: Option<std::sync::Arc<super::drama_ipa::runtime::Assets>>,
+    block_seeds: HashMap<String, Option<BlockSeedInput>>,
 }
 
 impl RenderModels {
     fn capture(p: &SpeechPaths, engines: &[&str]) -> Self {
         Self {
             trial: None,
+            block_seeds: HashMap::new(),
             higgs: engines.contains(&"higgs").then(|| higgs_quant(p)),
             qwen: engines.iter().any(|id| crate::engines::qwen_tts::is_engine(id))
                 .then(|| crate::engines::models::qwen_quant(&p.models_root)),
@@ -657,8 +685,8 @@ impl<'a> From<&'a super::drama_ipa::runtime::Assets> for TrialInputs<'a> {
     }
 }
 
-fn may_activate_render(b: &Block, trial: bool) -> bool {
-    b.pinned.is_none() && (!trial || b.review != "approved")
+fn may_activate_render(b: &Block, protect_approval: bool, current_seed: bool) -> bool {
+    current_seed && b.pinned.is_none() && (!protect_approval || b.review != "approved")
 }
 
 fn should_render_trial(
@@ -739,6 +767,10 @@ fn synth_block(p: &SpeechPaths, pid: &str, project: &SpeechProject, b: &Block, n
 fn synth_block_input(p: &SpeechPaths, pid: &str, project: &SpeechProject, b: &Block, n: u32, compiled: &Compiled, spoken: Option<&str>, matching: Option<&alignment::Reference>, models: Option<&RenderModels>) -> Result<(Vec<f32>, Value, Take), String> {
     // Never let a legacy batch or comparison silently ignore an acting binding.
     if sp::acting::binding(project, b).is_some() { return Err(acting::unsupported()); }
+    let seed_input = BlockSeedInput::capture(project, b);
+    if models.and_then(|m| m.block_seeds.get(&b.id)).is_some_and(|frozen| frozen != &seed_input) {
+        return Err(t!("speech-fragment-edited"));
+    }
     let trial = project.settings.drama_ipa_trial;
     let authored = super::drama_ipa::validate_render(project,b, spoken.is_some() || matching.is_some())?;
     let pinned=models.and_then(|m| m.trial.as_ref());
@@ -828,13 +860,11 @@ fn synth_block_input(p: &SpeechPaths, pid: &str, project: &SpeechProject, b: &Bl
     let mut ignored = stx::Ignored::default();
     let (mut secs, mut retried, mut flawed) = (0.0, Vec::<String>::new(), Vec::<String>::new());
     let fresh = seed_for(&b.id, n);
-    let mut params = take_params(project.params_of(b), n);
+    let replay = REPEAT_SEED.with(|s| s.get());
+    let mut params = block_render_params(project, b, n, replay);
     let base_speed = params.speed.max(1e-6);
     let mut native_speed;
-    if let Some(seed) = REPEAT_SEED.with(|s| s.get()) {
-        params.seed_mode = "fixed".into();
-        params.seed = seed % tts_host::SEED_RANGE;
-    }
+    let keep_seed = seed_input.as_ref().is_some_and(|s| s.block_base || replay.is_some());
     let stress = project.settings.auto_stress && crate::engines::stress::is_russian(&b.text, project.lang_of(b));
     let prepared = if trial_prep.is_some() {trial_prep} else if spoken.is_none() {
         Some(preparation::prepare_compiled(&b.text, &prep_opts(p, project, project.lang_of(b), own, voice.as_deref(), &[], stress), compiled).map_err(|e| t!("stress-failed", detail = e))?)
@@ -861,7 +891,7 @@ fn synth_block_input(p: &SpeechPaths, pid: &str, project: &SpeechProject, b: &Bl
     live.voiced(&p.workspace, &format!("{own}|{said_in}"), voice_norm(project, voice.as_deref()).lufs);
     let mut render = |params: &tts_host::Params, salt: u64, live: Option<&std::sync::Arc<crate::speech::live::Phrase>>| -> Result<(Vec<f32>, u64, f64), String> {
         let mut out: Vec<f32> = Vec::new();
-        let (mut seed, mut temperature) = (0u64, params.temperature);
+        let (mut seed, mut temperature) = (None, params.temperature);
         let mut rate = 1.0f64;
         for (k, piece) in stx::pieces(&text).into_iter().enumerate() {
             match piece {
@@ -921,8 +951,8 @@ fn synth_block_input(p: &SpeechPaths, pid: &str, project: &SpeechProject, b: &Bl
                             }
                             _ => tts_host::synth(&engine, &req)?,
                         };
-                        if (k == 0 && j == 0) || seed == 0 {
-                            seed = s.seed;
+                        if seed.is_none() {
+                            seed = Some(s.seed);
                             temperature = s.temperature;
                         }
                         secs += s.seconds;
@@ -949,7 +979,7 @@ fn synth_block_input(p: &SpeechPaths, pid: &str, project: &SpeechProject, b: &Bl
                 }
             }
         }
-        Ok((out, seed, temperature))
+        Ok((out, seed.unwrap_or(0), temperature))
     };
     let (mut out, mut seed, mut temperature) = render(&params, 0, matching.is_none().then_some(&live))?;
     let alignment = matching.map(|m| m.measure(&out, &spoken, &text));
@@ -962,7 +992,7 @@ fn synth_block_input(p: &SpeechPaths, pid: &str, project: &SpeechProject, b: &Bl
     }
     let mut fitted = fit_to_cue(project, b, out)?;
     if fitted.over && trial.is_some() { return Err(t!("drama-ipa-scope")); }
-    if fitted.over {
+    if fitted.over && (!keep_seed || (speeds && params.speed < SPEED_MAX)) {
         // the fitplan ladder of Dub: once more, faster while the engine's speed has room, else another seed
         let mut again = params.clone();
         if speeds && params.speed < SPEED_MAX {
@@ -1192,6 +1222,48 @@ fn at_rate(samples: &[f32], rate: f64) -> Result<Vec<f32>, String> {
     Ok(resample_to(out, sr as i32))
 }
 
+fn block_render_params(project: &SpeechProject, b: &Block, n: u32, replay: Option<u64>) -> tts_host::Params {
+    let mut params = take_params(&project.render_params_of(b), n);
+    // Repeat is a one-job override, not a change to the block or either take.
+    if let Some(seed) = replay {
+        params.seed_mode = "fixed".into();
+        params.seed = seed % tts_host::SEED_RANGE;
+    }
+    params
+}
+
+/// A historical repeat can intentionally use another seed. Keep that audio
+/// listenable without claiming it was rendered for the current fixed choice.
+fn key_for_published_seed(project: &SpeechProject, b: &Block, configured_key: &str, n: u32, actual_seed: u64, replay: bool) -> String {
+    if !replay || BlockSeedInput::capture(project, b).is_none() {
+        return configured_key.into();
+    }
+    let params = block_render_params(project, b, n, None);
+    if params.seed_mode != "random" && params.seed != actual_seed {
+        return blake3::hash(format!("seed-replay/v1:{configured_key}:{actual_seed}").as_bytes()).to_hex()[..20].to_owned();
+    }
+    configured_key.into()
+}
+
+/// Preview only the server's first request for the next ordinary numbered take.
+pub(super) fn next_block_seed(project: &SpeechProject, b: &Block) -> Option<Value> {
+    if b.hidden || project.settings.drama_ipa_trial.is_some() || !crate::engines::supports_block_seed(project.engine_of(b)) {
+        return None;
+    }
+    let base = project.render_params_of(b);
+    if !matches!(base.seed_mode.as_str(), "inc" | "dec") {
+        return None;
+    }
+    let n = next_take_number(b).ok()?;
+    let params = take_params(&base, n);
+    Some(json!({
+        "base": base.seed,
+        "mode": base.seed_mode,
+        "take": n,
+        "seed": tts_host::attempt_seed(&params, 0, 0),
+    }))
+}
+
 /// Параметры дубля `n`: при сиде «+1» / «−1» сид сдвигается на номер дубля и дальше фиксирован.
 fn take_params(base: &tts_host::Params, n: u32) -> tts_host::Params {
     let mut p = base.clone();
@@ -1226,7 +1298,7 @@ pub fn try_rule(p: &SpeechPaths, pid: &str, phrase: &str, rule: crate::text::pro
     for (name, entries) in [("before", Vec::new()), ("after", vec![rule])] {
         let stress = sp::stress_applies(&project, &b, &b.text);
         let read = preparation::prepare(&b.text, &prep_opts(p, &project, project.lang_of(&b), project.engine_of(&b), Some(voice_of.as_str()).filter(|v| !v.is_empty()), &entries, stress)).map_err(|e| t!("stress-failed", detail = e))?.text;
-        let made_of = format!("{read}|{voice_of}|{model}|{}", serde_json::to_string(project.params_of(&b)).unwrap_or_default());
+        let made_of = format!("{read}|{voice_of}|{model}|{}", serde_json::to_string(&project.render_params_of(&b)).unwrap_or_default());
         let file = format!("{}.flac", &blake3::hash(made_of.as_bytes()).to_hex()[..20]);
         let path = dir.join(&file);
         if !path.is_file() {
@@ -1378,7 +1450,7 @@ fn voice_block(p: &SpeechPaths, pid: &str, id: &str, count: u32, source: &str, m
                     };
                     take.n = n;
                     take.file = format!("{}-{n}.flac", b.id);
-                    take.key = key.clone();
+                    take.key = key_for_published_seed(project, b, &key, attempt, take.seed, REPEAT_SEED.with(|s| s.get().is_some()));
                     take.source = source.into();
                     let written = match (trial, take.drama_ipa_request.is_some()) {
                         (Some(mode), true) => super::drama_ipa_provenance::publish(pid, b, mode, &dir, &mut take,
@@ -1397,8 +1469,9 @@ fn voice_block(p: &SpeechPaths, pid: &str, id: &str, count: u32, source: &str, m
                     match written {
                         Ok(()) => {
                             if trial.is_some() { crate::jobs::check_cancelled()?; }
+                            let current_seed = take.key == key;
                             block.takes.push(take);
-                            if may_activate_render(block, trial.is_some()) {
+                            if may_activate_render(block, trial.is_some() || BlockSeedInput::capture(project, b).is_some(), current_seed) {
                                 block.active = Some(n);
                                 if block.review == "approved" {
                                     block.review.clear();
@@ -2730,6 +2803,10 @@ fn synth_scope(p: &SpeechPaths, pid: &str, scope: &Scope, progress: &dyn Fn(Valu
     let total = ordered.len();
     let mut models = RenderModels::capture(p, &["higgs", crate::engines::qwen_tts::ENGINE, crate::engines::voxcpm::ENGINE]);
     models.trial = assets;
+    if project.settings.drama_ipa_trial.is_none() {
+        models.block_seeds = project.blocks().filter(|b| wanted.contains(&b.id))
+            .map(|b| (b.id.clone(), BlockSeedInput::capture(&project, b))).collect();
+    }
     let models = Some(&models);
     let mut pending = ordered.iter().enumerate().peekable();
     'render: while pending.peek().is_some() {
@@ -2813,6 +2890,10 @@ fn check_synth_batch(p: &SpeechPaths, pid: &str, made: &BTreeMap<String, Vec<u32
     if retry && !failed.is_empty() {
         let mut again = BTreeMap::new();
         for id in &failed {
+            if models.and_then(|m| m.block_seeds.get(id)).and_then(Option::as_ref)
+                .is_some_and(|s| (s.block_base && s.mode == "fixed") || REPEAT_SEED.with(|s| s.get().is_some())) {
+                continue;
+            }
             match voice_block(p, pid, id, 1, "retry", None, models, expected, progress) {
                 Ok(ns) => { again.insert(id.clone(), ns); }
                 Err(e) if e.starts_with(crate::jobs::ENGINE_STUCK) || e == crate::jobs::CANCELLED => return Err(e),
@@ -4828,6 +4909,136 @@ mod tests {
     use super::*;
 
     #[test]
+    fn block_seed_uses_project_mode_at_the_native_boundary_including_zero() {
+        let mut p = sp::from_text("test", "Line.", "Narrator");
+        p.settings.engine = "drama3".into();
+        p.settings.params.seed = 211;
+        p.settings.params.seed_mode = "fixed".into();
+        let mut b = p.blocks().next().unwrap().clone();
+        b.params = Some(tts_host::Params { temperature: 0.35, seed: 999, seed_mode: "dec".into(), ..Default::default() });
+        b.seed_override = sp::BlockSeed::Number(0);
+        let native = |project: &SpeechProject, b: &Block, n, replay| {
+            let params = block_render_params(project, b, n, replay);
+            (tts_host::attempt_seed(&params, 123, 0), params.temperature)
+        };
+        assert_eq!(native(&p, &b, 5, None), (0, 0.35));
+        let inherited = p.blocks().next().unwrap();
+        assert_eq!(native(&p, inherited, 5, None).0, 211);
+
+        p.settings.params.seed_mode = "inc".into();
+        assert_eq!(native(&p, &b, 1, None).0, 0);
+        assert_eq!(native(&p, &b, 2, None).0, 1);
+        b.seed_override = sp::BlockSeed::Number(tts_host::SEED_RANGE - 1);
+        assert_eq!(native(&p, &b, 2, None).0, 0);
+        b.takes.push(Take { n: 1, ..Default::default() });
+        assert_eq!(next_block_seed(&p, &b).unwrap(), json!({
+            "base":tts_host::SEED_RANGE - 1,"mode":"inc","take":2,"seed":0
+        }));
+        b.seed_override = sp::BlockSeed::Number(0);
+        p.settings.params.seed_mode = "dec".into();
+        assert_eq!(native(&p, &b, 2, None).0, tts_host::SEED_RANGE - 1);
+        assert_eq!(next_block_seed(&p, &b).unwrap()["seed"], tts_host::SEED_RANGE - 1);
+        p.settings.params.seed_mode = "random".into();
+        assert_eq!(native(&p, &b, 5, None).0, 123);
+        let random = block_render_params(&p, &b, 5, None);
+        assert_eq!(tts_host::attempt_seed(&random, 123, 1), 123 + 7919);
+        assert!(p.active_block_seed(&b).is_none());
+        assert!(next_block_seed(&p, &b).is_none());
+
+        p.settings.params.seed_mode = "fixed".into();
+        p.settings.one_voice = true;
+        assert_eq!(native(&p, &b, 1, None), (211, p.settings.params.temperature));
+        p.settings.one_voice = false;
+        b.engine = Some("openrouter".into());
+        assert!(BlockSeedInput::capture(&p, &b).is_none());
+        assert_eq!(p.render_params_of(&b).as_ref(), b.params.as_ref().unwrap());
+    }
+
+    #[test]
+    fn block_seed_legacy_round_trips_without_changing_its_effective_seed_or_key() {
+        let mut p = sp::from_text("test", "Line.", "Narrator");
+        p.settings.engine = "drama3".into();
+        p.settings.params.seed = 10;
+        p.settings.params.seed_mode = "fixed".into();
+        let mut old = serde_json::to_value(p.blocks().next().unwrap()).unwrap();
+        old.as_object_mut().unwrap().remove("seed_override");
+        let mut b: Block = serde_json::from_value(old).unwrap();
+        assert_eq!(b.seed_override, sp::BlockSeed::Legacy);
+        assert!(serde_json::to_value(&b).unwrap().get("seed_override").is_none());
+        p.cast_params.insert(b.speaker.clone(), tts_host::Params { seed_mode: "inc".into(), seed: 91, ..Default::default() });
+        assert_eq!(block_render_params(&p, &b, 2, None).seed, 92);
+
+        b.params = Some(tts_host::Params { seed_mode: "fixed".into(), seed: 99, temperature: 0.31, ..Default::default() });
+        let root = tempfile::tempdir().unwrap();
+        let paths = SpeechPaths { repo_root: root.path().into(), workspace: root.path().join("work"),
+            models_root: root.path().join("models"), voices_dir: root.path().join("voices") };
+        let archived_key = block_key(&paths, &p, &b).unwrap();
+        p.settings.params.seed = 20;
+        assert_eq!(block_render_params(&p, &b, 1, None).seed, 99);
+        assert_eq!(archived_key, block_key(&paths, &p, &b).unwrap());
+
+        let mut authored = b.clone();
+        authored.seed_override = sp::BlockSeed::Project;
+        assert!(serde_json::to_value(&authored).unwrap()["seed_override"].is_null());
+        let inherited = block_render_params(&p, &authored, 1, None);
+        assert_eq!((inherited.seed, inherited.temperature), (20, 0.31));
+        assert_ne!(archived_key, block_key(&paths, &p, &authored).unwrap());
+        p.settings.params.seed = 21;
+        assert_eq!(block_render_params(&p, &authored, 1, None).seed, 21);
+        assert_eq!(block_render_params(&p, p.blocks().next().unwrap(), 1, None).seed, 21);
+    }
+
+    #[test]
+    fn block_seed_snapshot_and_historical_repeat_keep_their_inputs_distinct() {
+        let mut p = sp::from_text("test", "Line.", "Narrator");
+        p.settings.engine = "drama3".into();
+        p.settings.params.seed_mode = "fixed".into();
+        let b = p.chapters[0].blocks.first_mut().unwrap();
+        b.params = Some(Default::default());
+        b.seed_override = sp::BlockSeed::Number(71);
+        let b = p.blocks().next().unwrap().clone();
+        let frozen = BlockSeedInput::capture(&p, &b).unwrap();
+        let mut edited = b.clone();
+        edited.seed_override = sp::BlockSeed::Number(72);
+        assert_ne!(BlockSeedInput::capture(&p, &edited).as_ref(), Some(&frozen));
+        // The actual render entry rejects a queued seed edit before loading a
+        // model or touching audio, not only when the new take is saved.
+        let root = tempfile::tempdir().unwrap();
+        let paths = SpeechPaths { repo_root: root.path().into(), workspace: root.path().join("work"),
+            models_root: root.path().join("models"), voices_dir: root.path().join("voices") };
+        let mut models = RenderModels::capture(&paths, &[]);
+        models.block_seeds.insert(b.id.clone(), Some(frozen));
+        let rejected = synth_block_input(&paths, "test", &p, &edited, 2,
+            &pron_dict::compiled(&[]), None, None, Some(&models)).unwrap_err();
+        assert_eq!(rejected, t!("speech-fragment-edited"));
+        assert!(!paths.workspace.exists());
+        let before = Take { n: 1, seed: 0, file: "old.flac".into(), bytes: 25, ..Default::default() };
+        let replay = block_render_params(&p, &b, 2, Some(before.seed));
+        let actual = tts_host::attempt_seed(&replay, 800, 0);
+        assert_eq!(actual, 0);
+        assert_eq!(block_render_params(&p, &b, 2, None).seed, 71);
+        assert_ne!(key_for_published_seed(&p, &b, "fingerprint", 2, actual, true), "fingerprint");
+        assert_eq!(key_for_published_seed(&p, &b, "fingerprint", 2, 71, false), "fingerprint");
+        for (used, activate) in [(0, false), (71, true)] {
+            let published = key_for_published_seed(&p, &b, "fingerprint", 2, used, true);
+            assert_eq!(may_activate_render(&b, true, published == "fingerprint"), activate);
+        }
+        let mut approved = b.clone();
+        approved.takes.push(before.clone());
+        approved.active = Some(1);
+        approved.review = "approved".into();
+        assert!(!may_activate_render(&approved, BlockSeedInput::capture(&p, &b).is_some(), true));
+        assert_eq!(approved.takes[0], before);
+    }
+
+    #[test]
+    fn block_seed_adapters_match_the_fixed_seed_capabilities() {
+        for e in crate::engines::all() {
+            assert_eq!(crate::engines::supports_block_seed(e.id), e.deterministic_seed && e.seed_modes.contains(&"fixed"), "{}", e.id);
+        }
+    }
+
+    #[test]
     fn drama_ipa_trial_skips_only_intact_takes_with_the_same_reference_and_request() {
         use crate::speech::{corpus, drama_ipa::{sha256, Mode, CORPUS, DLL_EXPERIMENT},
             drama_ipa_provenance::tests::fixture_audio};
@@ -4857,15 +5068,15 @@ mod tests {
         assert!(probe(&imported, &input, &default).unwrap());
         let b = &mut imported.chapters[0].blocks[0];
         b.review = "approved".into();
-        assert!(!may_activate_render(b, true));
-        assert!(may_activate_render(b, false));
+        assert!(!may_activate_render(b, true, true));
+        assert!(may_activate_render(b, false, true));
         assert!(probe(&imported, &input, &default).is_err());
         assert!(probe(&imported, &input, &Scope { force: true, ..Default::default() }).is_err());
         assert!(probe(&imported, &input, &Scope { force: true, ids: Some(vec![bid]), ..Default::default() }).unwrap());
         imported.chapters[0].blocks[0].review.clear();
         imported.chapters[0].blocks[0].pinned = Some(1);
         assert!(probe(&imported, &input, &default).is_err());
-        assert!(!may_activate_render(&imported.chapters[0].blocks[0], true));
+        assert!(!may_activate_render(&imported.chapters[0].blocks[0], true, true));
         std::fs::write(&path, b"fLaC fake").unwrap();
         assert!(probe(&p, &input, &default).unwrap());
         p.chapters[0].blocks[0].hidden = true;
