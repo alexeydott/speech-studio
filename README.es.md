@@ -243,7 +243,7 @@ Elige la voz en **Reparto** y comprueba los ajustes propios del bloque. Usa el *
 
 **Solo en versiones de desarrollo:** la [prueba de acento](docs/STRESS-AUDITION.md) compara una toma guardada con otra para una aparición concreta de una palabra. Puedes ver la entrada exacta antes de sintetizar; no es la entrada histórica de la toma guardada. El [conjunto fijo de Drama 3](docs/USER-GUIDE.md#test-an-engine-on-hard-phrases) es una comprobación aparte y no convierte `+` a IPA automáticamente. Si Jev está disponible, ofrece pistas para la escucha. El agente necesita permiso para esa prueba y el autor escucha y elige en el editor.
 
-**IPA rusa en versiones de desarrollo:** las [notas de pronunciación](docs/IPA-ANNOTATIONS.md) se vinculan a una aparición exacta sin cambiar el texto ni la síntesis normal. El editor ofrece sugerencias parciales sin conexión; solo guarda las que confirma el autor. Duplicar bloques en el editor conserva sus notas de pronunciación, pero no las tomas previas.
+**IPA rusa en versiones de desarrollo:** las [notas de pronunciación](docs/IPA-ANNOTATIONS.md) se vinculan a una aparición exacta sin cambiar el texto ni la síntesis normal. El editor ofrece sugerencias parciales sin conexión; solo guarda las que confirma el autor. Duplicar bloques en el editor conserva sus notas de pronunciación, pero no las tomas previas. Los diccionarios locales opcionales muestran variantes de acento y de е/ё sin elegir ni editar.
 
 ## Herramientas experimentales de interpretación
 

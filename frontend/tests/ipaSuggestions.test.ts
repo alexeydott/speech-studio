@@ -288,3 +288,76 @@ it("recovers an approved request owned by this window without another grant and 
   }finally{await act_(()=>root.unmount());box.remove();}
   expect(revoke).toHaveBeenCalledExactlyOnceWith("book","b1",6,second,"one");
 });
+
+
+it("shows anchored stress alternatives only as hints; an opt-in does not save or select a reading", async()=>{
+  vi.spyOn(person,"byPerson").mockReturnValue(false);
+  const choice:IpaSuggestionPiece={...second,status:"unsupported",stress_hint:{status:"alternatives",candidates:[
+    {display:"му́ку",vowel:0,yo_vowels:[],sources:["ruaccent_homographs","uccharan_stress_ru"]},
+    {display:"муку́",vowel:1,yo_vowels:[],sources:["ruaccent_homographs"]},
+  ]}};
+  const reply:Proposal={...result(selection,[{...first,status:"preserved"},choice]),stress_sources:[
+    {id:"uccharan_stress_ru",status:"available"},{id:"ruaccent_homographs",status:"available"},{id:"ruaccent_yo_homographs",status:"unavailable"},
+  ]};
+  const ask=vi.spyOn(ipaApi,"suggest").mockResolvedValue(reply);
+  const m=await mount([target],{...limits,local_stress_hints:true});
+  try {
+    const checkbox=()=>m.box.querySelector<HTMLInputElement>("input[data-person-only]")!;
+    expect(checkbox().checked).toBe(false);
+    await toggle(checkbox());
+    expect(checkbox().checked).toBe(false);
+    vi.spyOn(person,"byPerson").mockReturnValue(true);
+    await toggle(checkbox());
+    expect(checkbox().checked).toBe(true);
+    await m.click("generate");
+    expect(ask.mock.calls[0][6]).toBe(true);
+    expect(m.box.textContent).toContain("ipaSuggest.stressAlternatives");
+    expect(m.box.textContent).toContain("му́ку");
+    expect(m.box.textContent).toContain("муку́");
+    expect(m.box.textContent).toContain("ipaSuggest.stressUnavailable");
+    expect(m.box.querySelector("input[type=text]")).toBeNull();
+    expect(m.box.querySelector("select")).toBeNull();
+    expect(button(m.box,"confirm")?.disabled).toBe(true);
+    expect(m.confirm).not.toHaveBeenCalled();
+    expect(JSON.stringify(readPage())).not.toContain("муку́");
+    await toggle(checkbox());
+    expect(m.box.textContent).not.toContain("муку́");
+    await toggle(checkbox());
+    expect(m.box.textContent).toContain("муку́"); // turning the option back on restores the unsubmitted review
+    expect(ask).toHaveBeenCalledTimes(1);
+    await toggle(checkbox());
+    await m.click("generate");
+    expect(ask.mock.calls.at(-1)?.[6]).toBe(false);
+    expect(m.confirm).not.toHaveBeenCalled();
+  } finally {await m.close();}
+});
+
+it("refuses a hint with vowel ordinals outside the exact graphemes or on protected markup",()=>{
+  const bad = {...candidate, stress_hint:{status:"proposed",candidates:[
+    {display:"му́ку",vowel:2,yo_vowels:[],sources:["uccharan_stress_ru"]},
+  ]}} satisfies IpaSuggestionPiece;
+  expect(validateIpaSuggestions(result(second,[bad]),source,second,6)).toBe(false);
+  const manual = {...first,status:"preserved",stress_hint:{status:"manual",written_vowels:[0],yo_vowels:[],chosen_vowel:null}} satisfies IpaSuggestionPiece;
+  expect(validateIpaSuggestions(result(first,[manual]),source,first,6)).toBe(false);
+});
+
+it("only the author's explicit approval can include local stress hints in the agent response",async()=>{
+  const allow=vi.spyOn(ipaApi,"allow").mockResolvedValue({approved:true});
+  vi.spyOn(ipaApi,"pending").mockResolvedValue({requests:[{public_id:"hints-offer",display_code:"aabbaabb",state:"pending"}]});
+  vi.spyOn(ipaApi,"revoke").mockResolvedValue({revoked:true});
+  const host=document.body.appendChild(document.createElement("div"));
+  const root=createRoot(host);
+  try {
+    await act_(()=>root.render(h(IpaSuggestionAccess,{pid:"book",bid:"b1",revision:6,selection:second,isCurrent:()=>true,withStress:true})));
+    expect(host.textContent).toContain("ipaSuggest.stressAgentScope");
+    const trusted=vi.spyOn(person,"byPerson").mockReturnValue(true);
+    await act_(()=>button(host,"agentFind")?.click());
+    const permit=[...host.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent?.includes("aabbaabb"))!;
+    trusted.mockReturnValue(false);
+    await act_(()=>permit.click());
+    expect(allow).not.toHaveBeenCalled();
+    trusted.mockReturnValue(true);
+    await act_(()=>permit.click());
+    expect(allow).toHaveBeenCalledExactlyOnceWith("book","b1",6,second,"hints-offer",true);
+  } finally {await act_(()=>root.unmount());host.remove();}
+});

@@ -7,8 +7,8 @@ import { byPerson, PERSON_ONLY } from "../../lib/person";
 const button="rounded border border-[var(--color-border)] px-2 py-1 text-[11px] hover:border-[var(--color-accent)] disabled:opacity-50";
 const copy={load:"ipaSuggest.agentLoadFailed",none:"ipaSuggest.agentNone",allow:"ipaSuggest.agentAllowFailed",revoke:"ipaSuggest.agentRevokeFailed"} as const;
 
-export default function IpaSuggestionAccess({pid,bid,revision,selection,isCurrent}: {
-  pid:string;bid:string;revision:number;selection:IpaAnchor;isCurrent:()=>boolean;
+export default function IpaSuggestionAccess({pid,bid,revision,selection,isCurrent,withStress=false}: {
+  pid:string;bid:string;revision:number;selection:IpaAnchor;isCurrent:()=>boolean;withStress?:boolean;
 }) {
   const {t}=useTranslation();
   const [offers,setOffers]=useState<IpaAgentOffer[]>([]);
@@ -58,7 +58,7 @@ export default function IpaSuggestionAccess({pid,bid,revision,selection,isCurren
     if(active.current || !begin()) return;
     active.current=publicId; setGrant("unknown");
     try{
-      const r=await ipaApi.allow(pid,bid,revision,selection,publicId);
+      const r=withStress ? await ipaApi.allow(pid,bid,revision,selection,publicId,true) : await ipaApi.allow(pid,bid,revision,selection,publicId);
       if(!r.approved || !live.current || !isCurrent()) throw new Error();
       setGrant("given");setOffers([]);
     }catch{
@@ -74,6 +74,7 @@ export default function IpaSuggestionAccess({pid,bid,revision,selection,isCurren
   };
   return <div {...MCP_PRIVATE} className="space-y-1 border-t border-[var(--color-border)] pt-2">
     <p className="text-[var(--color-muted)]">{t("ipaSuggest.agentHint")}</p>
+    {!grant && withStress && <p>{t("ipaSuggest.stressAgentScope")}</p>}
     {note && <p role="status">{t(note)}</p>}
     {!grant && <button {...PERSON_ONLY} type="button" className={button} disabled={busy}
       onClick={e=>{if(byPerson(e)) void find();}}>{t("ipaSuggest.agentFind")}</button>}

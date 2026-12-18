@@ -7,7 +7,8 @@ import { byPerson, PERSON_ONLY } from "../../lib/person";
 import {
   ipaApi, projectIpaMarks, validateIpaSuggestions,
   type IpaAnchor, type IpaAnnotation, type IpaChange, type IpaChangeResult, type IpaDraft, type IpaPieceState,
-  type IpaProjection, type IpaProposalCapability, type IpaStressChoice, type IpaSuggestionPiece, type IpaSuggestions as Suggestions,
+  type IpaProjection, type IpaProposalCapability, type IpaStressChoice, type IpaStressHint, type IpaSuggestionPiece,
+  type IpaSuggestions as Suggestions,
 } from "../../lib/ipaAnnotations";
 import IpaReadingText from "./IpaReadingText";
 import IpaSuggestionAccess from "./IpaSuggestionAccess";
@@ -16,7 +17,7 @@ const button = "rounded border border-[var(--color-border)] px-2 py-1 text-[11px
 export type IpaSuggestionTarget = { bid:string; n:number; source:string; selection:IpaAnchor; saved?:IpaProjection };
 type Props = { pid:string; revision:number; limits:IpaProposalCapability; targets:readonly IpaSuggestionTarget[]; isCurrent:()=>boolean;
   commitSelection:(bid:string, revision:number, change:IpaChange)=>Promise<unknown> };
-type Result = { pid:string; revision:number; targets:IpaSuggestionTarget[]; suggestions:Record<string,Suggestions> };
+type Result = { pid:string; revision:number; withStress:boolean; targets:IpaSuggestionTarget[]; suggestions:Record<string,Suggestions> };
 type WordReview = {checked?:boolean; edit?:string; choice?:number; alternative?:number};
 type ReviewState = {words:Record<number,WordReview>; applied:IpaStressChoice[]; show:boolean; readingsChanged?:boolean};
 const emptyReview:ReviewState = {words:{},applied:[],show:false};
@@ -28,6 +29,18 @@ const labels = {
 } as const satisfies Record<IpaPieceState,string>;
 const permitted = (state:IpaPieceState, ipa?:string) => !!ipa && (state === "candidate" || state === "lexical_option" || state === "context_option");
 const annotationOverlaps = (a:IpaAnchor, b:IpaAnnotation) => b.state === "current" && a.start < b.end && b.start < a.end;
+const sourceLabels = {
+  uccharan_stress_ru:"ipaSuggest.stressSourceUcd", ruaccent_homographs:"ipaSuggest.stressSourceHomographs",
+  ruaccent_yo_homographs:"ipaSuggest.stressSourceYo", audited_word:"ipaSuggest.stressSourceAudited",
+} as const;
+const sourceStates = {
+  not_requested:"ipaSuggest.stressSkipped", no_unmarked_words:"ipaSuggest.stressNotNeeded",
+  available:"ipaSuggest.stressAvailable", unavailable:"ipaSuggest.stressUnavailable", busy:"ipaSuggest.stressBusy",
+} as const;
+const hintLabels = {
+  manual:"ipaSuggest.stressManual", proposed:"ipaSuggest.stressProposed",
+  alternatives:"ipaSuggest.stressAlternatives", unknown:"ipaSuggest.stressUnknown",
+} as const;
 const sameAnchor = (a:IpaAnchor,b:IpaAnchor) => a.start === b.start && a.end === b.end && a.source === b.source;
 const anchorOf = ({start,end,source}:IpaAnchor) => ({start,end,source});
 
@@ -66,6 +79,7 @@ export default function IpaSuggestions({pid,revision,limits,targets,isCurrent,co
   const [reviews,setReviews] = useState<Record<string,ReviewState>>({});
   const [active,setActive] = useState("");
   const [busy,setBusy] = useState(false);
+  const [withStress,setWithStress] = useState(false);
   const [applying,setApplying] = useState(false);
   const [error,setError] = useState<(typeof faults)[keyof typeof faults]>();
   const request = useRef<AbortController|null>(null);
@@ -75,12 +89,13 @@ export default function IpaSuggestions({pid,revision,limits,targets,isCurrent,co
   const current = isCurrent();
   // A temporarily changed Delivery source must not receive a late review. Keep completed local reviews in memory.
   useEffect(() => current ? () => request.current?.abort() : undefined, [current]);
-  const target = unchanged && current ? (targets.find(a=>a.bid === active) ?? targets[0]) : undefined;
+  const useCurrentResult = unchanged && result?.withStress === withStress;
+  const target = useCurrentResult && current ? (targets.find(a=>a.bid === active) ?? targets[0]) : undefined;
   const proposal = target && result?.suggestions[target.bid];
 
   const ask = async (forTargets:readonly IpaSuggestionTarget[], choices?:IpaStressChoice[]) => {
     if (!isCurrent() || request.current || writing.current || !forTargets.length) return;
-    const previous = unchanged && choices ? result?.suggestions : undefined;
+    const previous = useCurrentResult && choices ? result?.suggestions : undefined;
     const selectedBid = forTargets[0].bid;
     if (choices && (!previous?.[selectedBid] || choices.length > limits.max_saved_per_block)) return;
     if (forTargets.some(a => !a.selection.source.trim() || new TextEncoder().encode(a.selection.source).length > limits.max_selection_bytes)) {
@@ -94,12 +109,12 @@ export default function IpaSuggestions({pid,revision,limits,targets,isCurrent,co
       // Sequential reads keep the request load bounded and all pieces belong to one acknowledged project revision.
       for (const item of forTargets) {
         if (ctl.signal.aborted || !isCurrent()) return;
-        const data = await ipaApi.suggest(pid,item.bid,revision,item.selection,ctl.signal,choices);
+        const data = await ipaApi.suggest(pid,item.bid,revision,item.selection,ctl.signal,choices,withStress);
         if (ctl.signal.aborted || !isCurrent()) return;
         if (!validateIpaSuggestions(data,item.source,item.selection,revision)) { setError(faults.stale); return; }
         next[item.bid] = data;
       }
-      setResult({pid,revision,targets:[...targets],suggestions:{...previous,...next}});
+      setResult({pid,revision,withStress,targets:[...targets],suggestions:{...previous,...next}});
       setReviews(old=>previous && choices ? {
         ...old,[selectedBid]:afterRecheck(previous[selectedBid], next[selectedBid], old[selectedBid] ?? emptyReview, choices),
       } : {});
@@ -120,6 +135,13 @@ export default function IpaSuggestions({pid,revision,limits,targets,isCurrent,co
   return <div {...MCP_PRIVATE} className="space-y-2 text-[11px]">
     <p>{t("ipaSuggest.hint", {bytes:limits.max_selection_bytes, words:limits.max_words})}</p>
     <p className="text-[var(--color-muted)]">{t("ipaSuggest.linguistic")}</p>
+    {limits.local_stress_hints === true && <label className="block">
+      <input {...PERSON_ONLY} type="checkbox" disabled={busy || applying} checked={withStress} onChange={e=>{
+        if (!byPerson(e) || busy || applying || writing.current || request.current) return;
+        setWithStress(e.target.checked);setError(undefined);
+      }} /> {t("ipaSuggest.stressOptIn")}
+    </label>}
+    {withStress && <p className="text-[var(--color-muted)]">{t("ipaSuggest.stressScope")}</p>}
     {targets.length > 1 && <p>{t("ipaSuggest.perBlock", {n:targets.length})}</p>}
     {(!current || (result && !unchanged)) && <p role="status" className="text-[var(--color-warn)]">{t("ipaSuggest.stale")}</p>}
     {error && <p role="alert" className="text-[var(--color-warn)]">{t(error)}</p>}
@@ -132,17 +154,20 @@ export default function IpaSuggestions({pid,revision,limits,targets,isCurrent,co
           {targets.map(item => <option value={item.bid} key={item.bid}>{t("ipaSuggest.blockN", {n:item.n})}</option>)}
         </select>
       </label>}
-      <ProposalReview target={target} proposal={proposal} limit={limits.max_saved_per_block} busy={busy || applying}
+      {withStress && !!proposal.stress_sources?.length && <div className="text-[var(--color-muted)]">
+        {proposal.stress_sources.map(s=><p key={s.id}>{t(sourceLabels[s.id])}: {t(sourceStates[s.status])}</p>)}
+      </div>}
+      <ProposalReview target={target} proposal={proposal} limit={limits.max_saved_per_block} busy={busy || applying} withStress={withStress}
         review={reviews[target.bid] ?? emptyReview} change={fn=>setReviews(old=>({...old,[target.bid]:fn(old[target.bid] ?? emptyReview)}))}
         retry={choices=>ask([target],choices)} save={save} />
       <IpaSuggestionAccess key={JSON.stringify([target.bid,revision,target.selection.start,target.selection.end])}
-        pid={pid} bid={target.bid} revision={revision} selection={target.selection} isCurrent={isCurrent} />
+        pid={pid} bid={target.bid} revision={revision} selection={target.selection} isCurrent={isCurrent} withStress={withStress} />
     </>}
   </div>;
 }
 
-function ProposalReview({target,proposal,limit,busy,review,change,retry,save}: {
-  target:IpaSuggestionTarget;proposal:Suggestions;limit:number;busy:boolean;retry:(choices:IpaStressChoice[])=>void;save:(marks:IpaDraft[])=>void;
+function ProposalReview({target,proposal,limit,busy,review,change,retry,save,withStress}: {
+  target:IpaSuggestionTarget;proposal:Suggestions;limit:number;busy:boolean;withStress:boolean;retry:(choices:IpaStressChoice[])=>void;save:(marks:IpaDraft[])=>void;
   review:ReviewState;change:(fn:(state:ReviewState)=>ReviewState)=>void;
 }) {
   const {t} = useTranslation();
@@ -170,6 +195,7 @@ function ProposalReview({target,proposal,limit,busy,review,change,retry,save}: {
     {rows.length > 0 && <ol aria-label={t("ipaSuggest.review")} className="max-h-64 space-y-2 overflow-y-auto border-y border-[var(--color-border)] py-2">
       {rows.map(p => <li key={p.start} className="space-y-1">
         <div><b>{p.source}</b> · {t("ipaLayer.position", {n:p.start + 1})} · {t(labels[p.status] ?? "ipaSuggest.unsupported")}</div>
+        {p.stress_hint && (withStress || p.stress_hint.status !== "unknown") && <StressHintView hint={p.stress_hint} />}
         {p.status === "conflict" && !!p.options?.length && <label>{t("ipaSuggest.alternative")}
           <select className="ml-1 rounded border border-[var(--color-border)]" value={words[p.start]?.alternative ?? ""} disabled={busy}
             onChange={e=>{
@@ -214,6 +240,16 @@ function ProposalReview({target,proposal,limit,busy,review,change,retry,save}: {
     {missing && <p role="alert">{t("ipaSuggest.missing")}</p>}
     <button type="button" {...PERSON_ONLY} className={button} disabled={busy || exceed || missing || !marks.length || decisions.length > 0}
       onClick={e=>{if(byPerson(e)) save(marks);}}>{t("ipaSuggest.confirm",{n:marks.length})}</button>
+  </div>;
+}
+
+function StressHintView({hint}:{hint:IpaStressHint}) {
+  const {t}=useTranslation();
+  return <div className="text-[var(--color-muted)]">
+    <p>{t(hintLabels[hint.status])}</p>
+    {hint.status !== "manual" && hint.candidates.map(({display,vowel,sources},i)=><div key={i}>
+      <b>{display}</b> · {vowel === null ? t("ipaSuggest.stressUnspecified") : t("ipaSuggest.vowelN",{n:vowel+1})} · {sources.map(s=>t(sourceLabels[s])).join(", ")}
+    </div>)}
   </div>;
 }
 

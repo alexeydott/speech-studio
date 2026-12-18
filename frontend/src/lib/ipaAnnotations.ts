@@ -60,7 +60,7 @@ export type IpaCapability = { status: "experimental_trial" | "unsupported"; prof
   /** Admission to author a new note, independent of a take. Older servers may omit it. */
   manual_annotation?: boolean };
 export type IpaProposalCapability = { available: boolean; language: "ru"; notation: "ipa";
-  max_selection_bytes: number; max_words: number; max_saved_per_block: number };
+  max_selection_bytes: number; max_words: number; max_saved_per_block: number; local_stress_hints?: boolean };
 export type IpaSnapshot = IpaProjection & { revision: number; capability: IpaCapability; proposal?: IpaProposalCapability };
 export type IpaDraft = IpaAnchor & { ipa: string };
 export type IpaPreview = IpaDraft & { revision: number; language: "ru"; notation: "ipa"; vowel: number; status: "experimental_trial" | "linguistic_only"; wire?: string };
@@ -72,10 +72,16 @@ export type IpaTrial = StressPreview & { mode: "drama_ipa"; selection: Pick<IpaA
 
 export type IpaStressChoice = IpaAnchor & { vowel: number };
 export type IpaPieceState = "candidate" | "lexical_option" | "context_option" | "conflict" | "needs_stress" | "unsupported" | "preserved" | "gap";
+export const stressSources = ["uccharan_stress_ru", "ruaccent_homographs", "ruaccent_yo_homographs"] as const;
+export type StressSource = typeof stressSources[number];
+export type IpaStressSourceState = { id:StressSource; status:"not_requested"|"no_unmarked_words"|"available"|"unavailable"|"busy" };
+export type IpaStressHint = {status:"manual"; written_vowels:number[]; yo_vowels:number[]; chosen_vowel:number|null} |
+  {status:"proposed"|"alternatives"|"unknown"; candidates:{display:string; vowel:number|null; yo_vowels:number[];
+    sources:(StressSource|"audited_word")[]}[]};
 export type IpaSuggestionPiece = IpaAnchor & { status: IpaPieceState; ipa?: string; vowel?: number; origin?: string; choices?: number[];
-  options?: {ipa:string; vowel:number; origin:string}[]; reason?: string };
+  options?: {ipa:string; vowel:number; origin:string}[]; reason?: string; stress_hint?: IpaStressHint };
 export type IpaSuggestions = {revision:number; start:number; end:number; status:"linguistic_only"; language:"ru"; notation:"ipa";
-  provider:string; pieces:IpaSuggestionPiece[] };
+  provider:string; pieces:IpaSuggestionPiece[]; stress_sources?:IpaStressSourceState[] };
 export type IpaAgentOffer = {public_id:string; display_code:string; state?:"pending"|"approved"};
 
 export const ipaProviderAvailable = (cap?: IpaProposalCapability): cap is IpaProposalCapability => cap?.available === true && cap.language === "ru" &&
@@ -91,9 +97,27 @@ export function validateIpaSuggestions(result:IpaSuggestions, source:string, sel
   for (const piece of result.pieces) {
     if (!Number.isSafeInteger(piece.start) || !Number.isSafeInteger(piece.end) || piece.start < at || piece.end <= piece.start || piece.end > selection.end ||
         scalars.slice(piece.start,piece.end).join("") !== piece.source) return false;
+    if (piece.stress_hint !== undefined && !validStressHint(piece)) return false;
     at = piece.end;
   }
-  return true;
+  return result.stress_sources === undefined || (Array.isArray(result.stress_sources) &&
+    result.stress_sources.length <= stressSources.length &&
+    result.stress_sources.every(s=>s && stressSources.includes(s.id) &&
+      ["not_requested","no_unmarked_words","available","unavailable","busy"].includes(s.status)));
+}
+
+function validStressHint(piece:IpaSuggestionPiece) {
+  const hint=piece.stress_hint;
+  if (!hint || piece.status === "gap" || piece.status === "preserved") return false;
+  const n=[...piece.source.normalize("NFC").toLowerCase()].filter(c=>"аеёиоуыэюя".includes(c)).length;
+  const vowel=(v:unknown):v is number=>typeof v === "number" && Number.isSafeInteger(v) && v >= 0 && v < n;
+  const ordinals=(a:unknown)=>Array.isArray(a) && a.length <= n && a.every(vowel);
+  if (hint.status === "manual") return ordinals(hint.written_vowels) && ordinals(hint.yo_vowels) &&
+    (hint.chosen_vowel === null || vowel(hint.chosen_vowel));
+  return ["proposed","alternatives","unknown"].includes(hint.status) && Array.isArray(hint.candidates) && hint.candidates.length <= 18 &&
+    hint.candidates.every(c=>c && typeof c.display === "string" && c.display.length <= 160 &&
+      (c.vowel === null || vowel(c.vowel)) && ordinals(c.yo_vowels) && Array.isArray(c.sources) && c.sources.length > 0 &&
+      c.sources.length <= 4 && c.sources.every(s=>s === "audited_word" || stressSources.includes(s)));
 }
 
 const blockPath = (pid: string, bid: string) => `/projects/${encodeURIComponent(pid)}/blocks/${encodeURIComponent(bid)}/ipa-annotations`;
@@ -105,12 +129,14 @@ export const ipaApi = {
     postCoded<IpaChangeResult>(`${blockPath(pid, bid)}/change`, { revision, change }),
   trial: (pid: string, bid: string, revision: number, id: string, take: number, signal: AbortSignal) =>
     postCoded<IpaTrial>(`${blockPath(pid, bid)}/trial`, { revision, id, take }, signal),
-  suggest: (pid:string, bid:string, revision:number, selection:IpaAnchor, signal:AbortSignal, choices?:IpaStressChoice[]) =>
-    postCoded<IpaSuggestions>(`${blockPath(pid, bid)}/suggest`, {revision,selection,...(choices?.length ? {choices} : {})},signal),
+  suggest: (pid:string, bid:string, revision:number, selection:IpaAnchor, signal:AbortSignal, choices?:IpaStressChoice[], localStressHints=false) =>
+    postCoded<IpaSuggestions>(`${blockPath(pid, bid)}/suggest`, {revision,selection,...(choices?.length ? {choices} : {}),
+      ...(localStressHints ? {include_local_stress_hints:true} : {})},signal),
   pending: (pid:string,bid:string,revision:number,selection:IpaAnchor,signal:AbortSignal) =>
     postCoded<{requests:IpaAgentOffer[]}>(`${blockPath(pid,bid)}/agent/pending`,{revision,selection},signal),
-  allow: (pid:string,bid:string,revision:number,selection:IpaAnchor,public_id:string) =>
-    postCoded<{approved:boolean}>(`${blockPath(pid,bid)}/agent/allow`,{revision,selection,public_id}),
+  allow: (pid:string,bid:string,revision:number,selection:IpaAnchor,public_id:string,localStressHints=false) =>
+    postCoded<{approved:boolean}>(`${blockPath(pid,bid)}/agent/allow`,{revision,selection,public_id,
+      ...(localStressHints ? {include_local_stress_hints:true} : {})}),
   revoke: (pid:string,bid:string,revision:number,selection:IpaAnchor,public_id:string) =>
     postCoded<{revoked:boolean}>(`${blockPath(pid,bid)}/agent/revoke`,{revision,selection,public_id},undefined,true),
 };

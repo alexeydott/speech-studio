@@ -158,13 +158,13 @@ pub(super) fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "block_ipa_suggest_generate",
-            description: "Run the installed offline partial Russian IPA proposer once, only for the exact selection approved by the author. Use the same private request ID and project, block and revision. It cannot save notes or voice a line. Inspect the proposal with block_ipa_suggest_status.",
+            description: "Run the installed offline partial Russian IPA proposer once, only for the exact selection approved by the author. Use the same private request ID and project, block and revision. It cannot save notes or voice a line. Only the author may opt into additional local dictionary hints for this exact grant. Inspect the proposal with block_ipa_suggest_status.",
             schema: ipa_suggest_permission_schema,
             call: |args| ipa_suggest_call(args,"generate"),
         },
         Tool {
             name: "block_ipa_suggest_status",
-            description: "Check this exact proposal request or read its scoped local suggestions once ready. Unknown, protected and ambiguous words can remain without an IPA suggestion. The results are linguistic drafts, not engine-ready input. Only the author can save a chosen note.",
+            description: "Check this exact proposal request or read its scoped local suggestions once ready. Unknown, protected and ambiguous words can remain without an IPA suggestion. Any optional source-tagged stress/ё readings are unordered lexical hints, not a contextual decision. The results are linguistic drafts, not engine-ready input. Only the author can save a chosen note.",
             schema: ipa_suggest_permission_schema,
             call: |args| ipa_suggest_call(args,"status"),
         },

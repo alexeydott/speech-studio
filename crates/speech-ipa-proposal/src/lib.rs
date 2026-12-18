@@ -8,6 +8,8 @@ use uccharan::cyr::{self, Kind, Style};
 use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
 use unicode_segmentation::UnicodeSegmentation;
 
+pub mod stress_ru;
+
 pub const PROVENANCE: &str = "uccharan-1.2.2/audited-ru-word-ipa-v1";
 pub const MAX_SOURCE_BYTES: usize = 128 * 1024;
 pub const MAX_SELECTION_BYTES: usize = 16 * 1024;

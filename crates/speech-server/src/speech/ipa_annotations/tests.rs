@@ -193,7 +193,13 @@ async fn actual_verified_drama_profile_allows_authoring_before_a_saved_take() {
     let block = only_block(&saved, &f.bid).unwrap();
     assert_eq!(block.text, text);
     assert!(block.active.is_none() && block.approved_take.is_none() && block.takes.is_empty());
-    let (status, unavailable) = f.ipa("POST", "/trial", json!({"revision": revision,"take":1,"id":id})).await;
+    let (status, unavailable) = f
+        .ipa(
+            "POST",
+            "/trial",
+            json!({"revision": revision,"take":1,"id":id}),
+        )
+        .await;
     assert!(!status.is_success());
     assert!(unavailable.get("wire").is_none() && unavailable.get("token").is_none());
     saved.settings.engine = "supertonic".into();
@@ -660,6 +666,80 @@ async fn ipa_annotations_proposal_preserves_markup_foreign_spans_and_the_authore
 }
 
 #[tokio::test]
+async fn ipa_word_stress_hints_are_anchored_never_persisted_and_never_override_author_choices() {
+    let text = "На холме замок, на двери замок; мука́ и муку. стёкла, стекла, м+ука, чёрно-бёлый, свётло-зелёный.";
+    let f = Fixture::new(text, "supertonic");
+    let original = f.load();
+    let r = original.1;
+    let (_, plain) = f
+        .ipa(
+            "POST",
+            "/suggest",
+            json!({"revision":r,"selection":whole_selection(text)}),
+        )
+        .await;
+    assert!(plain["stress_sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|s| s["status"] == "not_requested"));
+    let (status, result) = f.ipa("POST", "/suggest",
+        json!({"revision":r,"selection":whole_selection(text),"include_local_stress_hints":true})).await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert!(result["stress_sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|s| s["status"] == "unavailable"));
+    assert_eq!(plain["pieces"], result["pieces"]);
+    let pieces = result["pieces"].as_array().unwrap();
+    let reconstructed: String = pieces
+        .iter()
+        .map(|p| p["source"].as_str().unwrap())
+        .collect();
+    assert_eq!(reconstructed, text);
+    let castles: Vec<_> = pieces.iter().filter(|p| p["source"] == "замок").collect();
+    assert_eq!(castles.len(), 2);
+    assert_ne!(castles[0]["start"], castles[1]["start"]);
+    for castle in castles {
+        let hint = &castle["stress_hint"];
+        assert_eq!(hint["status"], "alternatives", "{castle}");
+        assert_eq!(hint["candidates"][0]["display"], "за́мок");
+        assert_eq!(hint["candidates"][1]["display"], "замо́к");
+        assert!(castle.get("ipa").is_none());
+    }
+    let named = |word| pieces.iter().find(|p| p["source"] == word).unwrap();
+    assert_eq!(named("мука́")["stress_hint"]["written_vowels"], json!([1]));
+    assert_eq!(named("м+ука")["stress_hint"]["written_vowels"], json!([0]));
+    assert_eq!(
+        named("муку")["stress_hint"]["candidates"][1]["display"],
+        "муку́"
+    );
+    assert_eq!(named("стекла")["stress_hint"]["status"], "unknown");
+    for word in ["стёкла", "чёрно-бёлый", "свётло-зелёный"] {
+        let hint = &named(word)["stress_hint"];
+        assert_eq!(hint["status"], "manual", "{hint}");
+        assert!(hint.get("candidates").is_none());
+        assert!(!hint["yo_vowels"].as_array().unwrap().is_empty());
+    }
+    let current = f.ipa("GET", "", json!(null)).await.1;
+    assert_eq!(current["source"], text);
+    assert_eq!(current["annotations"], json!([]));
+    assert_eq!(f.load(), original);
+    let (status, changed)=f.ipa("POST","/suggest",json!({"revision":r+1,"selection":whole_selection(text),"include_local_stress_hints":true})).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(changed.get("stress_sources").is_none());
+    // The exact target, not any content outside it, is included in an answer.
+    let one = selection(text, "муку");
+    let (_, projected) = f
+        .ipa("POST", "/suggest", json!({"revision":r,"selection":one}))
+        .await;
+    assert_eq!(projected["pieces"].as_array().unwrap().len(), 1);
+    assert_eq!(projected["pieces"][0]["source"], "муку");
+    assert!(!projected.to_string().contains("на двери"));
+}
+
+#[tokio::test]
 async fn ipa_annotations_explicit_batch_is_atomic_and_undo_does_not_remove_an_existing_note() {
     let text = "Ма́ма, потом ма́ма.";
     let f = Fixture::new(text, "supertonic");
@@ -932,6 +1012,18 @@ async fn ipa_annotations_agent_proposal_is_scoped_and_private_over_real_streamab
         f.ipa("POST", "/agent/allow", approve.clone()).await.1,
         json!({"approved":true})
     );
+    let mut try_upgrade = approve.clone();
+    try_upgrade["include_local_stress_hints"] = json!(true);
+    assert_eq!(
+        f.ipa("POST", "/agent/allow", try_upgrade).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let mut forged = args.clone();
+    forged["include_local_stress_hints"] = json!(true);
+    assert_eq!(
+        tool("block_ipa_suggest_generate", forged).await["result"]["isError"],
+        true
+    );
     assert_eq!(
         tool("block_ipa_suggest_generate", args.clone()).await["result"]["structuredContent"]
             ["status"],
@@ -946,6 +1038,8 @@ async fn ipa_annotations_agent_proposal_is_scoped_and_private_over_real_streamab
     assert_eq!(proposal["status"], "linguistic_only");
     assert_eq!(proposal["pieces"][0]["source"], "ма́ма");
     assert_eq!(proposal["pieces"][0]["status"], "candidate");
+    assert_eq!(proposal["pieces"][0]["stress_hint"]["status"], "manual");
+    assert_eq!(proposal["stress_sources"][0]["status"], "not_requested");
     assert!(proposal.get("wire").is_none());
     assert!(!read.to_string().contains("потом"));
     // Each protected call, including a batch wrapping one, stays out of the
@@ -1009,6 +1103,46 @@ async fn ipa_annotations_agent_proposal_is_scoped_and_private_over_real_streamab
         .await["result"]["isError"],
         true
     );
+    let requested = tool(
+        "block_ipa_suggest_request",
+        json!({"pid":f.pid,"bid":f.bid,"revision":r,"selection":selected}),
+    )
+    .await;
+    let id = requested["result"]["structuredContent"]["request_id"].clone();
+    let opts = f
+        .ipa(
+            "POST",
+            "/agent/pending",
+            json!({"revision":r,"selection":selected}),
+        )
+        .await
+        .1;
+    let requested_scope = json!({"revision":r,"selection":selected,"public_id":opts["requests"][0]["public_id"],
+        "include_local_stress_hints":true});
+    assert_eq!(
+        f.ipa("POST", "/agent/allow", requested_scope).await.1,
+        json!({"approved":true})
+    );
+    let params = json!({"pid":f.pid,"bid":f.bid,"revision":r,"request_id":id});
+    assert_eq!(
+        tool("block_ipa_suggest_generate", params.clone()).await["result"]["structuredContent"]
+            ["status"],
+        "ready"
+    );
+    let with_opt_in = tool("block_ipa_suggest_status", params).await;
+    let actual = &with_opt_in["result"]["structuredContent"]["proposal"];
+    let gui_scope = f
+        .ipa(
+            "POST",
+            "/suggest",
+            json!({"revision":r,"selection":selected,"include_local_stress_hints":true}),
+        )
+        .await
+        .1;
+    assert_eq!(actual, &gui_scope);
+    assert_eq!(actual["stress_sources"][0]["status"], "no_unmarked_words");
+    assert!(!with_opt_in.to_string().contains("потом"));
+    assert_eq!(f.load(), original);
     let legal = client
         .get(format!("http://{address}/about/ipa-notices"))
         .send()

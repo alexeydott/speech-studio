@@ -1,5 +1,7 @@
 //! Local, transient linguistic proposals. No code in this module can write a
 //! project, build engine input or schedule an audio job.
+mod stress_hints;
+
 use super::*;
 use speech_ipa_proposal::{
     suggest_with, Candidate, KindOfPiece, Origin, ProposalInputs, ProtectedSpan, Review,
@@ -70,6 +72,8 @@ pub(crate) struct DraftRequest {
     selection: Selection,
     #[serde(default)]
     choices: Vec<Choice>,
+    #[serde(default)]
+    include_local_stress_hints: bool,
 }
 
 fn supported(project: &SpeechProject, block: &Block) -> bool {
@@ -78,7 +82,8 @@ fn supported(project: &SpeechProject, block: &Block) -> bool {
 
 pub(crate) fn capability(available: bool) -> Value {
     json!({"available":available,"language":"ru","notation":"ipa","provider":PROVENANCE,
-        "max_selection_bytes":MAX_SELECTION_BYTES,"max_words":MAX_WORDS,"max_saved_per_block":PER_BLOCK})
+        "max_selection_bytes":MAX_SELECTION_BYTES,"max_words":MAX_WORDS,"max_saved_per_block":PER_BLOCK,
+        "local_stress_hints":true})
 }
 
 pub(super) fn availability(project: &SpeechProject, block: &Block) -> Value {
@@ -201,12 +206,19 @@ fn describe(kind: KindOfPiece) -> Value {
     }
 }
 
+struct LocalHints<'a> {
+    models: &'a std::path::Path,
+    requested: bool,
+    current: &'a dyn Fn() -> bool,
+}
+
 fn proposal(
     project: &SpeechProject,
     block: &Block,
     revision: u64,
     selection: &Selection,
     choices: &[Choice],
+    hints: LocalHints<'_>,
 ) -> ResultOf<Value> {
     if !supported(project, block) {
         return Err(Error::Unsupported);
@@ -282,11 +294,24 @@ fn proposal(
         },
     )
     .map_err(|_| Error::Selection)?;
+    let (lexicons, sources) = stress_hints::Lexicons::load(
+        hints.models,
+        hints.requested,
+        stress_hints::has_words(&result.pieces),
+        hints.current,
+    );
     let pieces: Vec<_> = result
         .pieces
         .into_iter()
         .map(|piece| {
+            let chosen = choices
+                .iter()
+                .find(|choice| choice.range == piece.scalar_range);
+            let hint = stress_hints::hint(&lexicons, &piece, chosen.map(|choice| choice.vowel));
             let mut value = describe(piece.kind);
+            if let Some(hint) = hint {
+                value["stress_hint"] = hint;
+            }
             value["start"] = json!(piece.scalar_range.start);
             value["end"] = json!(piece.scalar_range.end);
             value["source"] = json!(piece.original);
@@ -295,7 +320,8 @@ fn proposal(
         .collect();
     Ok(
         json!({"revision":revision,"start":selection.start,"end":selection.end,
-        "status":"linguistic_only","language":"ru","notation":"ipa","provider":PROVENANCE,"pieces":pieces}),
+        "status":"linguistic_only","language":"ru","notation":"ipa","provider":PROVENANCE,
+        "stress_sources":sources,"pieces":pieces}),
     )
 }
 
@@ -310,11 +336,24 @@ pub(crate) async fn suggest(
         Ok(s) => s,
         Err(e) => return e.into_response(),
     };
+    let cancel = stress_hints::CancelOnDrop::default();
+    let live = cancel.signal();
     work(move || {
         let (pid, bid) = scope.project_block();
         let (project, revision) = current_project(&st.workspace, pid, Some(req.revision))?;
         let block = only_block(&project, bid).ok_or(Error::Unavailable)?;
-        let result = proposal(&project, block, revision, &req.selection, &req.choices)?;
+        let result = proposal(
+            &project,
+            block,
+            revision,
+            &req.selection,
+            &req.choices,
+            LocalHints {
+                models: &st.models_root,
+                requested: req.include_local_stress_hints,
+                current: &|| live() && crate::app::revision(pid) == revision,
+            },
+        )?;
         if crate::app::revision(pid) != revision {
             return Err(Error::Changed);
         }
@@ -325,35 +364,29 @@ pub(crate) async fn suggest(
 }
 
 #[derive(Clone)]
+struct Grant {
+    owner: Scope,
+    hash: String,
+    include_local_stress_hints: bool,
+}
+
+#[derive(Clone)]
 enum Phase {
     Pending,
-    Approved {
-        owner: Scope,
-        hash: String,
-    },
-    Running {
-        owner: Scope,
-        hash: String,
-    },
-    Ready {
-        owner: Scope,
-        hash: String,
-        result: Value,
-    },
-    Failed {
-        owner: Scope,
-        hash: String,
-    },
+    Approved(Grant),
+    Running(Grant),
+    Ready(Grant, Value),
+    Failed(Grant),
 }
 
 impl Phase {
-    fn approved(&self) -> Option<(&Scope, &str)> {
+    fn approved(&self) -> Option<&Grant> {
         match self {
             Self::Pending => None,
-            Self::Approved { owner, hash }
-            | Self::Running { owner, hash }
-            | Self::Ready { owner, hash, .. }
-            | Self::Failed { owner, hash } => Some((owner, hash)),
+            Self::Approved(grant)
+            | Self::Running(grant)
+            | Self::Ready(grant, _)
+            | Self::Failed(grant) => Some(grant),
         }
     }
 }
@@ -418,6 +451,16 @@ pub(crate) struct AuthorRequest {
     public_id: Id,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ApproveRequest {
+    revision: u64,
+    selection: Selection,
+    public_id: Id,
+    #[serde(default)]
+    include_local_stress_hints: bool,
+}
+
 fn denied() -> Response {
     (
         StatusCode::FORBIDDEN,
@@ -449,7 +492,7 @@ pub(crate) async fn pending(
             if !entry.matches(&st.workspace,key,&req) {return None;}
             let state = match entry.phase.approved() {
                 None => "pending",
-                Some((owner,seen)) if owner == &scope && seen == hash => "approved",
+                Some(grant) if grant.owner == scope && grant.hash == hash => "approved",
                 _ => return None,
             };
             Some(json!({"public_id":entry.public_id,"display_code":entry.display(),"state":state}))
@@ -464,7 +507,7 @@ pub(crate) async fn allow(
     Path(path): Path<(String, String)>,
     headers: HeaderMap,
     agent: Option<Extension<McpCall>>,
-    Json(req): Json<AuthorRequest>,
+    Json(req): Json<ApproveRequest>,
 ) -> Response {
     let scope = match Scope::from_http(&st, &headers, agent, path) {
         Ok(s) => s,
@@ -472,10 +515,11 @@ pub(crate) async fn allow(
     };
     work(move || {
         let key = scope.project_block();
-        let AuthorRequest {
+        let ApproveRequest {
             revision,
             selection,
             public_id,
+            include_local_stress_hints,
         } = req;
         let request = Request {
             revision,
@@ -492,14 +536,21 @@ pub(crate) async fn allow(
         if crate::app::revision(key.0) != revision {
             return Err(Error::Changed);
         }
-        if let Some((owner, stored)) = permit.phase.approved() {
-            // Recover a lost acknowledgement without extending or replaying
-            // an already used grant.
-            if owner != &scope || stored != hash {
+        if let Some(grant) = permit.phase.approved() {
+            // Recover a lost acknowledgement without extending, upgrading
+            // the allowed optional evidence or replaying this grant.
+            if grant.owner != scope
+                || grant.hash != hash
+                || grant.include_local_stress_hints != include_local_stress_hints
+            {
                 return Err(Error::Unavailable);
             }
         } else {
-            permit.phase = Phase::Approved { owner: scope, hash };
+            permit.phase = Phase::Approved(Grant {
+                owner: scope,
+                hash,
+                include_local_stress_hints,
+            });
             permit.expires = Instant::now() + TTL;
         }
         Ok(json!({"approved":true}))
@@ -531,7 +582,7 @@ pub(crate) async fn revoke(
             && entry
                 .phase
                 .approved()
-                .is_none_or(|(owner, _)| owner == &scope))
+                .is_none_or(|grant| grant.owner == scope))
     });
     reply(json!({"revoked":true}))
 }
@@ -597,7 +648,12 @@ fn register(st: &AppState, (pid, bid): (String, String), req: Agent) -> ResultOf
     Ok(response)
 }
 
-fn run(st: AppState, (pid, bid): (String, String), req: Agent) -> ResultOf<Value> {
+fn run(
+    st: AppState,
+    (pid, bid): (String, String),
+    req: Agent,
+    live: &dyn Fn() -> bool,
+) -> ResultOf<Value> {
     if matches!(req.operation, Op::Request) {
         return register(&st, (pid, bid), req);
     }
@@ -618,20 +674,20 @@ fn run(st: AppState, (pid, bid): (String, String), req: Agent) -> ResultOf<Value
             .iter()
             .find(|entry| matches(entry))
             .ok_or(Error::Unavailable)?;
-        let Some((_, hash)) = entry.phase.approved() else {
+        let Some(grant) = entry.phase.approved() else {
             if matches!(req.operation, Op::Status) {
                 return Ok(json!({"status":"awaiting_author"}));
             }
             return Err(Error::Unavailable);
         };
-        (entry.request.clone(), hash.to_owned())
+        (entry.request.clone(), grant.hash.clone())
     };
     let (project, revision) = current_project(&st.workspace, &pid, Some(snapshot.revision))?;
     let block = only_block(&project, &bid).ok_or(Error::Unavailable)?;
     if !snapshot.selection.matches(&block.text) || line_hash(&block.text) != hash {
         return Err(Error::Changed);
     }
-    {
+    let with_stress = {
         let mut entries = permits();
         let entry = entries
             .iter_mut()
@@ -643,40 +699,60 @@ fn run(st: AppState, (pid, bid): (String, String), req: Agent) -> ResultOf<Value
         if matches!(req.operation, Op::Status) {
             return Ok(match &entry.phase {
                 Phase::Pending => return Err(Error::Unavailable),
-                Phase::Approved { .. } => json!({"status":"ready_to_generate"}),
-                Phase::Running { .. } => json!({"status":"generating"}),
-                Phase::Ready { result, .. } => json!({"status":"ready","proposal":result}),
-                Phase::Failed { .. } => json!({"status":"unavailable"}),
+                Phase::Approved(_) => json!({"status":"ready_to_generate"}),
+                Phase::Running(_) => json!({"status":"generating"}),
+                Phase::Ready(_, result) => json!({"status":"ready","proposal":result}),
+                Phase::Failed(_) => json!({"status":"unavailable"}),
             });
         }
-        let Phase::Approved { owner, hash } = entry.phase.clone() else {
+        let Phase::Approved(grant) = entry.phase.clone() else {
             return Err(Error::Changed);
         };
-        entry.phase = Phase::Running { owner, hash };
-    }
-    let result = proposal(&project, block, revision, &snapshot.selection, &[]);
+        let allowed = grant.include_local_stress_hints;
+        entry.phase = Phase::Running(grant);
+        allowed
+    };
+    let current = || {
+        live()
+            && crate::app::revision(&pid) == revision
+            && permits()
+                .iter()
+                .any(|entry| matches(entry) && matches!(entry.phase, Phase::Running(_)))
+    };
+    let result = proposal(
+        &project,
+        block,
+        revision,
+        &snapshot.selection,
+        &[],
+        LocalHints {
+            models: &st.models_root,
+            requested: with_stress,
+            current: &current,
+        },
+    );
     let mut entries = permits();
     let entry = entries
         .iter_mut()
         .find(|entry| matches(entry))
         .ok_or(Error::Unavailable)?;
-    let Phase::Running { owner, hash } = entry.phase.clone() else {
+    let Phase::Running(grant) = entry.phase.clone() else {
         return Err(Error::Unavailable);
     };
     if crate::app::revision(&pid) != revision {
         return Err(Error::Changed);
     }
+    if !live() {
+        entry.phase = Phase::Failed(grant);
+        return Err(Error::Unavailable);
+    }
     match result {
         Ok(result) => {
-            entry.phase = Phase::Ready {
-                owner,
-                hash,
-                result,
-            };
+            entry.phase = Phase::Ready(grant, result);
             Ok(json!({"status":"ready"}))
         }
         Err(error) => {
-            entry.phase = Phase::Failed { owner, hash };
+            entry.phase = Phase::Failed(grant);
             Err(error)
         }
     }
@@ -694,7 +770,9 @@ pub(crate) async fn agent(
     if !super::super::project::is_pid(&path.0) || !valid_id(&path.1) {
         return Error::Selection.into_response();
     }
-    work(move || run(st, path, req))
+    let cancel = stress_hints::CancelOnDrop::default();
+    let live = cancel.signal();
+    work(move || run(st, path, req, &live))
         .await
         .unwrap_or_else(IntoResponse::into_response)
 }
