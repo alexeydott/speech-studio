@@ -147,16 +147,6 @@ fn composite(kind: &'static str) -> Result<Call, String> {
     })
 }
 
-/// The path with the `rev` a paged read or its save names: the project's revision number, or the global dictionary's
-/// content token. Absent — the path as it was, so a reader that does not page stays as it was.
-fn with_rev(path: String, args: &Value) -> String {
-    match args.get("rev") {
-        Some(Value::Number(rev)) => rev.as_u64().map(|rev| format!("{path}?rev={rev}")).unwrap_or(path),
-        Some(Value::String(rev)) if !rev.is_empty() => format!("{path}?rev={rev}"),
-        _ => path,
-    }
-}
-
 pub(super) fn dictionary_page_path(path: String, args: &Value) -> String {
     let (from, limit) = if args.get("entry_id").is_some() {
         (given(args, "from"), given(args, "limit"))
@@ -546,6 +536,8 @@ pub(crate) async fn chat_call(name: &str, args: &Value) -> Result<ChatAnswer, St
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod pronunciation_tests;
 
 pub(crate) async fn run_for_agent(tool: &'static Tool, args: &Value) -> Result<Answer, String> {
     if private_stress_call(tool.name, args) {

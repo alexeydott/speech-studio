@@ -5,7 +5,15 @@ use std::path::PathBuf;
 use axum::http::Method;
 use serde_json::{json, Value};
 
-use super::{body_without, dictionary_page_path, get, object, pid, post, project_only, project_path, segment, send, text, with_rev, Call, Payload, Tool};
+use super::{body_without, dictionary_page_path, get, object, pid, post, project_only, project_path, query, segment, send, text, Call, Payload, Tool};
+
+fn global_dictionary_save(args: &Value) -> Result<Call, String> {
+    let rev = args.get("rev").and_then(Value::as_str)
+        .filter(|rev| !rev.trim().is_empty())
+        .ok_or("rev must be the non-empty token from dictionary_get")?;
+    let query = query(&[("rev", Some(rev.to_owned()))]);
+    send(Method::PUT, format!("/dictionary{query}"), body_without(args, &["rev"]))
+}
 
 fn listen_pid() -> Value {
     json!({ "type": "string", "description": "recording id (listen_create_from_file, projects_list with kind listening)" })
@@ -320,7 +328,7 @@ pub(super) fn tools() -> Vec<Tool> {
         // ---------------------------------------------------------------- text preparation
         Tool {
             name: "text_prepare",
-            description: "Read-only text preparation: dictionary, Russian normalisation and stress marks, each step traced, and the text the engine gets. For an ordinary project, its dictionary and settings apply; give a block id for its voice and optional lang/engine for a preview. For the Windows Drama 3 pronunciation test, give pid, the saved block id and its exact text, with no language or engine override. Use expected_revision from the saved project (the rev of project_dictionary_get) when inspecting a specific snapshot. A changed revision returns project_changed. prepared.engine_text is the exact requested input in that preview; drama_ipa.expected_effective_text is only a prediction inside the engine. A rule that changes a fixed phrase is reported, not bypassed. The preview neither checks the installed engine nor confirms spoken stress.",
+            description: "Read-only text preparation: dictionary, Russian normalisation and stress marks, with a trace of each step. In an ordinary project, prepared.engine_text is the prepared text for the chosen engine, not its raw synthesis request. Give an existing block id to use its voice and settings; an unknown block returns block_missing. Omit block for a hypothetical preview with project defaults or with no project. For the fixed Windows Drama 3 pronunciation test, give pid, the saved block id and its exact text, with no language or engine override. Only in that test does prepared.engine_text show the exact requested trial input; drama_ipa.expected_effective_text is a prediction. Use expected_revision from the saved project (the rev of project_dictionary_get) to check the snapshot; a change returns project_changed. A rule that changes a fixed phrase is reported, not bypassed. The preview neither checks the installed engine nor confirms spoken stress.",
             schema: || object(json!({ "text": { "type": "string" }, "pid": pid(), "block": { "type": "string" }, "lang": { "type": "string" }, "engine": { "type": "string" }, "expected_revision": { "type": "integer", "minimum": 0, "maximum": 9007199254740991u64 } }), &["text"]),
             call: |args| post("/text/prepare".into(), args.clone()),
         },
@@ -350,9 +358,9 @@ pub(super) fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "dictionary_set",
-            description: "Save the global pronunciation dictionary whole (every page of dictionary_get, as it gives them; each finds `find` and says `say`, kind word, regex or phonemes, with whole_word, case_sensitive, lang, voice, engine, enabled and review: approved when checked by ear, fix, or empty). A project's own entries are read and saved with project_dictionary_get and project_dictionary_set. Pass the rev the pages were read at: the studio refuses the save with project_changed when the dictionary was saved since.",
-            schema: || object(json!({ "entries": { "type": "array", "items": { "type": "object" } }, "rev": { "type": "string", "description": "the token the pages were read at (the rev of dictionary_get): the studio refuses the save when the dictionary was saved since" } }), &["entries"]),
-            call: |args| send(Method::PUT, with_rev("/dictionary".into(), args), body_without(args, &["rev"])),
+            description: "Save the global pronunciation dictionary whole (every page of dictionary_get, as it gives them; each finds `find` and says `say`, kind word, regex or phonemes, with whole_word, case_sensitive, lang, voice, engine, enabled and review: approved when checked by ear, fix, or empty). A project's own entries are read and saved with project_dictionary_get and project_dictionary_set. Include the non-empty rev from dictionary_get. A stale token returns project_changed; reread the dictionary before retrying.",
+            schema: || object(json!({ "entries": { "type": "array", "items": { "type": "object" } }, "rev": { "type": "string", "minLength": 1, "pattern": "\\S", "description": "exact revision token from dictionary_get" } }), &["entries", "rev"]),
+            call: global_dictionary_save,
         },
         Tool {
             name: "dictionary_import",

@@ -9,7 +9,7 @@ use serde_json::json;
 use super::{context, events};
 
 pub(crate) const PROJECT_CHANGED: &str = "project_changed";
-const MAX_SAFE_REVISION: u64 = 9_007_199_254_740_991;
+pub(super) const MAX_SAFE_REVISION: u64 = 9_007_199_254_740_991;
 
 fn revision_file(dir: &Path) -> PathBuf {
     let pid = dir.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();

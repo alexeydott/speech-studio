@@ -5,7 +5,7 @@ use serde::Serialize;
 
 use super::drama_ipa::{self, Mode};
 use super::jobs::{self, SpeechPaths};
-use super::project::SpeechProject;
+use super::project::{Block, SpeechProject};
 #[cfg(test)]
 use super::project as sp;
 use crate::engines::stress as stress_engine;
@@ -130,11 +130,13 @@ pub(crate) struct PrepareText {
     /// Движок, для которого показывается подготовка: он решает, дойдут ли ударения и разметка до синтеза.
     pub engine: Option<String>,
     pub expected_revision: Option<u64>,
+    pub require_saved_block: bool,
 }
 
 #[derive(Debug)]
 pub(crate) enum PrepareError {
     Changed,
+    BlockMissing(String),
     Failed(String),
 }
 
@@ -175,13 +177,20 @@ pub(crate) fn prepare_text(p: &SpeechPaths, request: PrepareText) -> Result<Text
     if request.expected_revision.is_some() && request.expected_revision != revision {
         return Err(PrepareError::Changed);
     }
-    if let Some(mode) = project.settings.drama_ipa_trial {
-        return prepare_drama_ipa_text(p, &request, &project, mode, revision.ok_or(PrepareError::Changed)?);
-    }
-    if let Some(lang) = &request.lang {
+    let trial = project.settings.drama_ipa_trial;
+    if let Some(lang) = request.lang.as_ref().filter(|_| trial.is_none()) {
         project.settings.lang = lang.clone();
     }
     let block = request.block.as_ref().and_then(|id| project.blocks().find(|b| &b.id == id));
+    if request.require_saved_block && block.is_none() {
+        if let Some(id) = request.block.as_ref() {
+            return Err(PrepareError::BlockMissing(t!("speech-no-block", id = id.clone())));
+        }
+    }
+    if let Some(mode) = trial {
+        let block = block.ok_or_else(|| t!("drama-ipa-scope"))?;
+        return prepare_drama_ipa_text(p, &request, &project, block, mode, revision.ok_or(PrepareError::Changed)?);
+    }
     let voice = block.and_then(|b| project.voice_of(b));
     // Движок берётся тот, для которого спрашивают: запрошенный, иначе движок блока, иначе движок проекта — от него
     // зависит, дойдут ли ударения до синтеза.
@@ -212,11 +221,11 @@ fn prepare_drama_ipa_text(
     p: &SpeechPaths,
     request: &PrepareText,
     project: &SpeechProject,
+    block: &Block,
     mode: Mode,
     revision: u64,
 ) -> Result<TextPreview, PrepareError> {
     let scope = || t!("drama-ipa-scope");
-    let block = request.block.as_ref().and_then(|id| project.blocks().find(|b| &b.id == id)).ok_or_else(scope)?;
     let engine = project.engine_of(block);
     let lang = project.lang_of(block);
     let changed_input = request.text != block.text
@@ -362,6 +371,7 @@ mod tests {
                     lang: Some("ru".into()),
                     engine: Some(engine.into()),
                     expected_revision: None,
+                    require_saved_block: false,
                 },
             )
             .unwrap()
@@ -390,11 +400,12 @@ mod tests {
                 lang: Some("ru".into()),
                 engine: Some("supertonc".into()),
                 expected_revision: None,
+                require_saved_block: false,
             },
         ) {
             Ok(_) => panic!("an unknown engine must be an error"),
             Err(PrepareError::Failed(error)) => error,
-            Err(PrepareError::Changed) => panic!("a freestanding preview has no revision"),
+            Err(PrepareError::Changed | PrepareError::BlockMissing(_)) => panic!("a freestanding preview needs neither a revision nor a saved block"),
         };
         assert!(error.contains("supertonc"), "the cause names the engine: {error}");
     }
@@ -412,6 +423,7 @@ mod tests {
                 lang: None,
                 engine: None,
                 expected_revision: None,
+                require_saved_block: false,
             },
         )
         .unwrap();
@@ -441,6 +453,7 @@ mod tests {
                 lang: None,
                 engine: Some(crate::engines::supertonic::ENGINE.into()),
                 expected_revision: None,
+                require_saved_block: false,
             },
         )
         .unwrap();
@@ -477,6 +490,7 @@ mod tests {
                 lang: Some("fr".into()),
                 engine: None,
                 expected_revision: None,
+                require_saved_block: false,
             },
         )
         .unwrap();
@@ -492,6 +506,7 @@ mod tests {
                 lang: None,
                 engine: None,
                 expected_revision: None,
+                require_saved_block: false,
             },
         )
         .unwrap();

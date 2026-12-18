@@ -5,7 +5,7 @@ use axum::extract::{Multipart, Path as AxPath, Query, State};
 use axum::http::{HeaderName, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;
@@ -302,8 +302,8 @@ struct PrepareBody {
     expected_revision: Option<u64>,
 }
 
-/// POST /text/prepare — что синтез сделает с текстом: итог, шаги по слоям, нераспознанное, что движок проигнорирует.
-async fn prepare(State(st): State<AppState>, Json(body): Json<PrepareBody>) -> Response {
+/// POST /text/prepare — подготовленный текст, его слои, неизвестные слова и снятая разметка.
+async fn prepare(State(st): State<AppState>, agent: Option<Extension<crate::app::McpCall>>, Json(body): Json<PrepareBody>) -> Response {
     let p = paths(&st);
     let done = joined(
         tokio::task::spawn_blocking(move || {
@@ -316,6 +316,7 @@ async fn prepare(State(st): State<AppState>, Json(body): Json<PrepareBody>) -> R
                     lang: body.lang,
                     engine: body.engine,
                     expected_revision: body.expected_revision,
+                    require_saved_block: agent.is_some(),
                 },
             )
         })
@@ -324,6 +325,7 @@ async fn prepare(State(st): State<AppState>, Json(body): Json<PrepareBody>) -> R
     match done {
         Ok(Ok(v)) => Json(v).into_response(),
         Ok(Err(PrepareError::Changed)) => refuse(StatusCode::CONFLICT, crate::app::PROJECT_CHANGED, t!("drama-ipa-preview-stale")),
+        Ok(Err(PrepareError::BlockMissing(e))) => refuse(StatusCode::NOT_FOUND, "block_missing", e),
         Ok(Err(PrepareError::Failed(e))) => refuse(StatusCode::BAD_REQUEST, "prepare-failed", e),
         Err(r) => r,
     }
@@ -354,7 +356,7 @@ async fn spell_numerals(Json(body): Json<SpellNumeralsBody>) -> Response {
     }
 }
 
-/// GET /projects/{pid}/dictionary-counts — сколько раз каждая запись (проекта и глобальная) встречается в тексте.
+/// GET /projects/{pid}/dictionary-counts — потенциальные совпадения на исходном тексте, а не срабатывания при подготовке.
 async fn counts(State(st): State<AppState>, AxPath(pid): AxPath<String>) -> Response {
     let p = paths(&st);
     let done = joined(tokio::task::spawn_blocking(move || speech::dictionary_counts(&p, &pid)).await);

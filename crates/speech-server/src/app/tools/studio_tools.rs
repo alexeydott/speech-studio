@@ -7,7 +7,9 @@ use std::path::PathBuf;
 use axum::http::Method;
 use serde_json::{json, Value};
 
-use super::{body_without, composite, dictionary_page_path, file_name, get, given, id_only, nothing, object, pid, post, project_only, project_path, query, segment, send, text, with_rev, Call, Payload, Tool};
+use super::super::revisions::MAX_SAFE_REVISION;
+
+use super::{body_without, composite, dictionary_page_path, file_name, get, given, id_only, nothing, object, pid, post, project_only, project_path, query, segment, send, text, Call, Payload, Tool};
 
 /// A file on this computer an agent names, checked before it is sent.
 fn local_file(args: &Value, name: &str) -> Result<PathBuf, String> {
@@ -123,7 +125,7 @@ pub(super) fn tools() -> Vec<Tool> {
         // ---------------------------------------------------------------- the pronunciation dictionary of a project
         Tool {
             name: "project_dictionary_counts",
-            description: "How many times each pronunciation rule (of the studio's dictionary and the project's) fires in a project's text: a rule that never fires is misspelt or not needed.",
+            description: "Counts potential matches for project and global pronunciation rules in the original project text, including hidden blocks. It ignores rule scope (language, voice and engine) and does not apply earlier replacements. These counts do not tell which rules actually apply. For a specific block, use text_prepare.",
             schema: project_only,
             call: |args| get(project_path(args, "/dictionary-counts")?),
         },
@@ -153,9 +155,14 @@ pub(super) fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "project_dictionary_set",
-            description: "Save a project's own pronunciation dictionary whole (every page of project_dictionary_get, as it gives them; the studio's global dictionary is dictionary_set). The window reads a project without its dictionary, so rules of a project are changed with this tool, not with project_update. Pass the rev the pages were read at: the studio refuses the save with project_changed when the dictionary was saved since, instead of replacing what it does not contain.",
-            schema: || object(json!({ "pid": pid(), "entries": { "type": "array", "items": { "type": "object" } }, "rev": { "type": "integer", "minimum": 0, "description": "the project revision the pages were read at (the rev of project_dictionary_get): the studio refuses the save when the dictionary was saved since" } }), &["pid", "entries"]),
-            call: |args| send(Method::PUT, with_rev(project_path(args, "/dictionary")?, args), body_without(args, &["pid", "rev"])),
+            description: "Save a project's own pronunciation dictionary whole (every page of project_dictionary_get, as it gives them; the studio's global dictionary is dictionary_set). The window reads a project without its dictionary, so rules of a project are changed with this tool, not with project_update. Include the exact rev from project_dictionary_get. A stale revision returns project_changed, even after your own edit; reread the dictionary before retrying.",
+            schema: || object(json!({ "pid": pid(), "entries": { "type": "array", "items": { "type": "object" } }, "rev": { "type": "integer", "minimum": 0, "maximum": MAX_SAFE_REVISION, "description": "exact project revision from project_dictionary_get" } }), &["pid", "entries", "rev"]),
+            call: |args| {
+                let rev = args.get("rev").and_then(Value::as_u64).filter(|&rev| rev <= MAX_SAFE_REVISION)
+                    .ok_or("rev must be the non-negative integer from project_dictionary_get")?;
+                let path = project_path(args, "/dictionary")?;
+                send(Method::PUT, format!("{path}?rev={rev}"), body_without(args, &["pid", "rev"]))
+            },
         },
         Tool {
             name: "dictionary_try",
