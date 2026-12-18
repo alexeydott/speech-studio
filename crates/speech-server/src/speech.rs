@@ -12,6 +12,7 @@ mod drama_ipa_provenance;
 mod creation;
 mod director;
 mod director_api;
+pub(crate) mod duplicate;
 pub(crate) mod director_annotations;
 pub(crate) mod director_baseline;
 pub(crate) mod director_review;

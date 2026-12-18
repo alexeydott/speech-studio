@@ -261,7 +261,7 @@ transcription** offers partial offline drafts for a selection or block explicitl
 Unknown words may be left unmarked. Review and save only the notes you want; the text, dictionary,
 and ordinary synthesis do not change. A compatible experimental Drama 3 profile can use one
 eligible saved note in a separate audition. An agent can request permission to make a proposal,
-but only you save notes and decide whether to use a take. See [Saved pronunciation notes](IPA-ANNOTATIONS.md).
+but only you save notes and decide whether to use a take. **Duplicate block** in the context menu carries saved pronunciation notes to the new block without the old takes. The original and the copy can be edited independently. See [Saved pronunciation notes](IPA-ANNOTATIONS.md).
 
 ### Checking and exporting a multilingual book
 

@@ -299,6 +299,11 @@ export const speechApi = {
     const { body: saved, rev } = await sendCodedWithRev<SpeechProject>("PUT", `/projects/${pid}`, body, base === undefined ? undefined : { "x-project-rev": String(base) });
     return { project: saved, rev };
   },
+  /** Owner-only copy, with the private notes and new IDs saved in the same revision. */
+  duplicateBlocks: async (pid: string, ids: string[], revision: number) => {
+    const { body, rev } = await sendCodedWithRev<{ ids: string[]; project: SpeechProject }>("POST", `/projects/${pid}/duplicate-blocks`, { ids, revision });
+    return { ...body, rev };
+  },
   /** Replaces all the text of a project (or clears it with an empty text); the project's name, settings and cast stay. */
   replaceText: (pid: string, body: { text: string; split?: "paragraphs" | "lines" | "blank" }) => postCoded<SpeechProject>(`/projects/${pid}/text`, body),
   /** Voices again only the words of the char range `from..to` of a block and puts them in place of those of its take. */

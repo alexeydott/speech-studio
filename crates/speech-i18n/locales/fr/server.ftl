@@ -1378,3 +1378,8 @@ stress-audition-busy = Un autre essai est en cours ou tous les emplacements sont
 stress-audition-linked = Le prochain bloc visible est lié au précédent. Supprimez ce lien avant de sélectionner l’essai de ce bloc source.
 speech-block-seed-invalid = Bloc {$id} : pour définir une graine locale, activez les réglages du bloc et saisissez un entier de 0 à {$max}.
 speech-block-seed-legacy-editor = Utilisez Annuler dans l’éditeur pour restaurer les anciens réglages de graine du bloc.
+
+speech-clone-notes = Impossible de copier ces blocs avec leurs notes de prononciation. Le projet n’a pas changé.
+speech-clone-error = Impossible d’enregistrer les blocs copiés.
+speech-clone-selection = Sélectionnez des blocs existants et distincts à copier.
+speech-clone-limit = Copiez au maximum 4096 blocs à la fois.

@@ -3839,6 +3839,7 @@
     }
   },
   "ipaLayer": {
+    "cloneHint": "Copia el bloque y sus notas de pronunciación guardadas, pero no las tomas.",
     "title": "Notas de pronunciación (AFI)",
     "hint": "Selecciona una palabra rusa completa en el original. La nota fonética se vincula a esa aparición sin editar el texto ni cambiar las tomas existentes.",
     "experimental": "La versión verificada de Drama 3 puede usar AFI en una prueba. La síntesis normal no usa estas notas; compara el resultado de oído.",

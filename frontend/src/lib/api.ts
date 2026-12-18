@@ -52,7 +52,7 @@ function fetch(input: string, init: RequestInit = {}): Promise<Response> {
   const path = new URL(input, window.location.href).pathname;
   const pid = PROJECT_ROUTE.exec(path)?.[1];
   const dictionary = pid !== undefined && path === `/projects/${pid}/dictionary`;
-  const projectRevisionRoute = pid !== undefined && (path === `/projects/${pid}` || path === `/listen/${pid}` || path === `/projects/${pid}/text`);
+  const projectRevisionRoute = pid !== undefined && (path === `/projects/${pid}` || path === `/listen/${pid}` || path === `/projects/${pid}/text` || path === `/projects/${pid}/duplicate-blocks`);
   const revisionRoute = dictionary || projectRevisionRoute;
   const requestIds = dictionary ? dictionaryRequestIds : projectRequestIds;
   const requestId = !revisionRoute || pid === undefined ? undefined : (requestIds.set(pid, (requestIds.get(pid) ?? 0) + 1), requestIds.get(pid));

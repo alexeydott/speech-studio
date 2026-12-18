@@ -105,29 +105,6 @@ export function insertBlock(project: SpeechProject, target: string, where: "abov
   return id;
 }
 
-/** Copies the blocks with the given ids, each copy right after its original: text, speaker, voice and settings stay,
- * the takes and the review do not — a copy is voiced anew. */
-export function duplicateBlocks(project: SpeechProject, ids: readonly string[], makeId: () => string): string[] {
-  const wanted = new Set(ids);
-  const made: string[] = [];
-  for (const c of project.chapters) {
-    const out: Block[] = [];
-    for (const b of c.blocks) {
-      out.push(b);
-      if (!wanted.has(b.id)) continue;
-      const copy: Block = {
-        ...b, id: makeId(), takes: [], active: null, pinned: null, error: null,
-        note: "", marker: "", start: null, end: null, ab: undefined, review: undefined, mix: undefined, cut_previous: undefined,
-        approved_take: undefined, match_previous: false,
-      };
-      made.push(copy.id);
-      out.push(copy);
-    }
-    c.blocks = out;
-  }
-  return made;
-}
-
 /** Removes the blocks with the given ids from every chapter; answers how many were removed. */
 export function removeBlocks(project: SpeechProject, ids: readonly string[]): number {
   const wanted = new Set(ids);
