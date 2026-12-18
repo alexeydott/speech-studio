@@ -2028,6 +2028,13 @@ fn taken() -> &'static Mutex<std::collections::BTreeMap<String, String>> {
     TAKEN.get_or_init(Default::default)
 }
 
+fn may_take_missing_neighbor(dest: &Path, f: &FileSpec) -> bool {
+    // The generic shared-file optimization can leave the destination aliased to
+    // a mutable source. The raw Windows Drama engine uses verified private bytes.
+    f.dest_rel != WINDOWS_DRAMA_ENGINE_REL
+        && matches!(std::fs::symlink_metadata(dest), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+}
+
 /// A file another program of timoncool's has (same name and size, the folder name too), taken instead of downloaded
 /// and accepted only when its SHA-256 is the pinned one; the program's id, or None when nobody has it.
 fn take_from_neighbor(dest: &Path, f: &FileSpec, cancel: &dyn Fn() -> bool) -> Option<String> {
@@ -2326,7 +2333,13 @@ fn adopt_file(src: &Path, dest: &Path, copy: bool, pin: Option<&FileSpec>, repla
     if tmp.exists() {
         std::fs::remove_file(&tmp)?;
     }
-    if let Err(e) = std::fs::hard_link(src, &tmp) {
+    if let Some(pin) = pin {
+        // Unlike model weights, an executable can't share a mutable file with
+        // its source after verification. Copy only this one pinned program.
+        let mut input = File::open(src)?.take(pin.size.saturating_add(1));
+        let mut staged = File::create_new(&tmp)?;
+        std::io::copy(&mut input, &mut staged)?;
+    } else if let Err(e) = std::fs::hard_link(src, &tmp) {
         if !copy {
             return Err(e);
         }
@@ -2417,9 +2430,9 @@ pub fn import_from_dir(repo_root: &Path, src_dir: &Path, only: Option<&str>, cop
 }
 
 /// Недостающие веса из папок соседних программ (YuE2, MiniMax, Dub...) тем же импортом, что и из папки
-/// пользователя: имя файла, точный размер и та же папка модели. При старте — только жёсткие ссылки (место не
-/// тратится); перед закачкой и копией, если программа на другом диске, — это всё равно быстрее сети. Отдаёт
-/// (компонент, программа).
+/// пользователя: имя файла, точный размер и та же папка модели. При старте — жёсткие ссылки на веса (место не
+/// тратится); DLL Drama для Windows копируется с проверкой хеша только если отсутствует. Перед закачкой и копией,
+/// если программа на другом диске, — это всё равно быстрее сети. Отдаёт (компонент, программа).
 pub fn import_from_neighbors(repo_root: &Path, neighbors: &[(String, PathBuf)], copy: bool) -> Vec<(String, String)> {
     let mut took = Vec::new();
     for (app, dir) in neighbors {
@@ -3457,7 +3470,7 @@ pub fn fetch_components<T>(
                 }
                 // Neighbor reuse is a fresh-install optimization: its helper
                 // can report success when the destination already exists.
-                let neighbor = if matches!(std::fs::symlink_metadata(&dest), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+                let neighbor = if may_take_missing_neighbor(&dest, f) {
                     take_from_neighbor(&dest, f, cancel)
                 } else {
                     None
@@ -4375,6 +4388,8 @@ mod tests {
         let dll = destination(root, spec.dest_rel);
         let src = root.join("candidate.dll");
         assert!(direct_import_needed(&dll, spec, true));
+        assert!(!may_take_missing_neighbor(&dll, spec), "the downloader must not use a shared neighbor shortcut for this DLL");
+        assert!(may_take_missing_neighbor(&destination(root, DRAMA_WEIGHT_FIXTURE.dest_rel), &DRAMA_WEIGHT_FIXTURE), "ordinary model reuse stays available");
         std::fs::create_dir_all(dll.parent().unwrap()).unwrap();
         std::fs::write(&dll, b"workstation-specific build").unwrap();
         assert!(!direct_import_needed(&dll, spec, true), "startup preserves the local DLL even when its size is different");
@@ -4395,6 +4410,9 @@ mod tests {
         let fresh = root.join("fresh/drama_engine.dll");
         adopt_file(&src, &fresh, true, Some(spec), false).unwrap();
         assert_eq!(std::fs::read(&fresh).unwrap(), b"next");
+        std::fs::write(&src, b"prev").unwrap();
+        assert_eq!(std::fs::read(&dll).unwrap(), b"next", "manual import owns its verified bytes");
+        assert_eq!(std::fs::read(&fresh).unwrap(), b"next", "startup import owns its verified bytes");
         assert!(!with_suffix(&fresh, ".import").exists());
         for parent in [dll.parent().unwrap(), fresh.parent().unwrap()] {
             assert!(!std::fs::read_dir(parent).unwrap().flatten().any(|entry| entry.file_name().to_string_lossy().starts_with(".drama-import-")));
