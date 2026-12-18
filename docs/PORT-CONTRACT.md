@@ -430,6 +430,8 @@ models path, and returns `canDownload:false` to MCP.
 Only the trusted desktop window may `POST /setup/ipa-dictionaries/download`
 with `{id}`, or `POST /setup/ipa-dictionaries/cancel` with `{id:download.id}`.
 Both require the private per-launch desktop credential and exact origin.
+The named **Download** button starts its job on a trusted author action without
+a separate dialog; stop and retry remain author-only.
 Download replies with `{download}`, cancel with `{paused}`. The accepted IDs are:
 
 - `ipa-stress-ru`: uccharan stress dictionary data (CC-BY-SA-4.0), no separate

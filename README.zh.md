@@ -245,7 +245,7 @@ Live——与 AI 智能体语音对话：你说了什么、它回答了什么，
 
 **仅限开发版本的俄语 IPA：**[发音批注](docs/IPA-ANNOTATIONS.md)只对应词语在这一处的用法，不改变原文或常规合成。离线建议只覆盖部分词语，只有作者确认的批注才会保存。在编辑器中复制文本块会保留发音备注，但不会复制已有录音。 可选的本地词典会列出重音和 е/ё 的候选，不会选定读法或修改原文。
 
-在支持下载的 Windows 版本中，可以从 **设置 → 模型 → 文本准备 · 重音** 下载[分支仓库中的可选词典](docs/IPA-ANNOTATIONS.md#optional-dictionary-hints-for-word-stress)。安装不会在预览中开启词典提示。
+在支持下载的 Windows 版本中，可以从 **设置 → 模型 → 文本准备 · 重音** 下载[分支仓库中的可选词典](docs/IPA-ANNOTATIONS.md#optional-dictionary-hints-for-word-stress)。安装不会在预览中开启词典提示。点击所需词典旁的 **下载** 即可开始。
 
 ## 实验性配音表演工具
 

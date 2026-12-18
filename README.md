@@ -250,7 +250,7 @@ Choose the voice in **Cast**, then check the block's own settings. Use **Diction
 
 **Saved Russian IPA (development builds):** [Pronunciation notes](docs/IPA-ANNOTATIONS.md) attach to one exact occurrence without changing the script or ordinary synthesis. **Suggest transcription** offers partial offline drafts for review; it neither saves them nor sends them to an engine. Duplicating blocks in the editor keeps their pronunciation notes, but not previous takes. Optional installed dictionaries list possible stresses and е/ё without choosing or editing.
 
-In Windows builds with downloads, see **Settings → Models → Text preparation · stress** for the [optional fork dictionaries](docs/IPA-ANNOTATIONS.md#optional-dictionary-hints-for-word-stress). Installing them does not enable hints for a preview.
+In Windows builds with downloads, see **Settings → Models → Text preparation · stress** for the [optional fork dictionaries](docs/IPA-ANNOTATIONS.md#optional-dictionary-hints-for-word-stress). Installing them does not enable hints for a preview. Select **Download** beside the dictionary you want to start the download.
 
 ## Experimental acting tools
 

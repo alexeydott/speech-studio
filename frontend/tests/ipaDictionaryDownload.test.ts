@@ -118,7 +118,7 @@ async function mount(extra?: React.ReactNode) {
   return { box, close: async () => { await act_(() => root.unmount()); box.remove(); } };
 }
 
-it("shows the pinned package under Text preparation, asks the author, and verifies/retries without auto-enabling anything", async () => {
+it("starts only on a direct author click under Text preparation and verifies/retries without auto-enabling anything", async () => {
   vi.useFakeTimers();
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 0, 50, 20));
   const s = server(), m = await mount();
@@ -146,24 +146,21 @@ it("shows the pinned package under Text preparation, asks the author, and verifi
 
     const start = findButton(card, install())!;
     expect(start.hasAttribute("data-person-only")).toBe(true);
-    await act_(() => start.click());
-    expect(card.querySelector('[role="alertdialog"]')).toBeNull();
-    await personClick(start);
-    const dialog = card.querySelector('[role="alertdialog"]')!;
-    expect(dialog.textContent).toContain(asset.source);
-    expect(document.activeElement?.textContent).toBe(i18n.t("common.cancel"));
-    const confirm = findButton(dialog, install())!;
+    await act_(() => { start.focus(); start.click(); });
     readPage();
-    await send({ id: "no-install", command: "click", args: { ref: confirm.getAttribute("data-mcp-ref") }, window: 1 });
+    await send({ id: "no-install", command: "click", args: { ref: start.getAttribute("data-mcp-ref") }, window: 1 });
     expect(s.bridgeReplies.at(-1)?.error).toMatch(/Only the person/u);
-    await act_(() => confirm.click());
+    await send({ id: "no-install-key", command: "press_key", args: { key: "Enter" }, window: 1 });
+    expect(s.bridgeReplies.at(-1)?.error).toMatch(/Only the person/u);
     expect(s.writes).toEqual([]);
-    await escape();
     expect(card.querySelector('[role="alertdialog"]')).toBeNull();
 
-    await personClick(start);
-    await personClick(findButton(card.querySelector('[role="alertdialog"]')!, install())!);
+    await act_(() => {
+      start.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+      start.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    });
     expect(s.writes).toEqual([{ id: asset.id }]);
+    expect(card.querySelector('[role="alertdialog"]')).toBeNull();
     const posted = s.requests.find(([url]) => url === `${PATH}/download`)?.[1];
     expect(posted).toMatchObject({ method: "POST", redirect: "error", credentials: "same-origin", cache: "no-store" });
     expect(new Headers(posted?.headers).get("x-speech-settings-token")).toBe(token);
@@ -181,10 +178,16 @@ it("shows the pinned package under Text preparation, asks the author, and verifi
     expect(card.textContent).not.toContain(i18n.t("downloads.paused"));
     expect(card.querySelector('[role="progressbar"]')).toBeNull();
 
-    await personClick(findButton(card, i18n.t("ipaDictionary.retry", { name: asset.name }))!);
+    const retry = findButton(card, i18n.t("ipaDictionary.retry", { name: asset.name }))!;
+    expect(retry.hasAttribute("data-person-only")).toBe(true);
+    readPage();
+    await send({ id: "no-retry", command: "click", args: { ref: retry.getAttribute("data-mcp-ref") }, window: 1 });
+    expect(s.bridgeReplies.at(-1)?.error).toMatch(/Only the person/u);
+    await act_(() => retry.click());
     expect(s.writes).toHaveLength(2);
-    await personClick(findButton(card.querySelector('[role="alertdialog"]')!, install())!);
+    await personClick(retry);
     expect(s.writes).toEqual([{ id: asset.id }, { id: "job-1" }, { id: asset.id }]);
+    expect(card.querySelector('[role="alertdialog"]')).toBeNull();
     s.state.active = job("completed", "", asset.size);
     s.state.components = [{ ...asset, status: "installed" }];
     await settle(1000);
@@ -214,8 +217,10 @@ it("shows all three pinned rows and limits progress, errors and stop to the sele
       expect(row(c).textContent).toContain(c.size.toLocaleString("en"));
       expect(row(c).textContent).toContain(c.sha256);
     }
-    await personClick(findButton(row(homographs), installHomo)!);
-    await personClick(findButton(card.querySelector('[role="alertdialog"]')!, installHomo)!);
+    await act_(() => {
+      findButton(row(homographs), installHomo)!.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+      findButton(row(yo), installYo)!.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    });
     expect(s.writes).toEqual([{ id: homographs.id }]);
     expect(card.textContent).toContain(i18n.t("ipaDictionary.oneAtATime"));
     expect(row(homographs).querySelector('[role="progressbar"]')).not.toBeNull();
@@ -229,7 +234,6 @@ it("shows all three pinned rows and limits progress, errors and stop to the sele
     expect(row(homographs).textContent).toContain(i18n.t("downloads.errHash"));
     expect(row(yo).textContent).not.toContain(i18n.t("downloads.errHash"));
     await personClick(findButton(row(yo), installYo)!);
-    await personClick(findButton(card.querySelector('[role="alertdialog"]')!, installYo)!);
     expect(findButton(row(homographs), i18n.t("ipaDictionary.stop"))).toBeUndefined();
     s.holdStop();
     await personClick(findButton(row(yo), i18n.t("ipaDictionary.stop"))!);
@@ -265,7 +269,6 @@ it("shows checksum and read errors honestly and reconciles a lost acknowledgment
     const card = m.box.querySelector<HTMLElement>('[data-settings-part="ipa-dictionaries"]')!;
     s.loseAck();
     await personClick(findButton(card, install())!);
-    await personClick(findButton(card.querySelector('[role="alertdialog"]')!, install())!);
     expect(s.writes).toEqual([{ id: asset.id }]);
     expect(card.textContent).toContain(i18n.t("ipaDictionary.startUnknown"));
     expect(findButton(card, i18n.t("ipaDictionary.stop"))).toBeDefined();
@@ -309,14 +312,12 @@ it("lets the author refresh a temporarily unavailable dictionary without implyin
   } finally { await m.close(); }
 });
 
-it("does not authorize a confirmed download against untyped status, phase, progress or part data", async () => {
+it("does not authorize a direct download against untyped status, phase, progress or part data", async () => {
   const s = server(), m = await mount();
   try {
     await openModels(m.box);
     const card = m.box.querySelector<HTMLElement>('[data-settings-part="ipa-dictionaries"]')!;
-    await personClick(findButton(card, install())!);
-    const dialog = card.querySelector('[role="alertdialog"]')!;
-    const confirm = findButton(dialog, install())!;
+    expect(findButton(card, install())?.disabled).toBe(false);
     const base = job("downloading", "download");
     for (const patch of [
       { status: ["downloading"] }, { phase: ["download"] }, { phase: "extract" }, { downloaded: asset.size + 1 },
@@ -327,12 +328,12 @@ it("does not authorize a confirmed download against untyped status, phase, progr
       s.overrideActive({ ...base, ...patch });
       await act_(() => findButton(card, i18n.t("ipaDictionary.refresh"))!.click());
       expect(card.textContent).toContain(i18n.t("ipaDictionary.statusFailed"));
-      expect(confirm.disabled).toBe(true);
+      const start = findButton(card, install())!;
+      expect(start.disabled).toBe(true);
+      await act_(() => start.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
       expect(card.querySelector('[role="progressbar"]')).toBeNull();
       expect(s.writes).toEqual([]);
     }
-    await escape();
-    expect(s.writes).toEqual([]);
   } finally { await m.close(); }
 });
 
@@ -378,7 +379,7 @@ it("opens the dictionary card over the real Delivery editor and leaves the selec
     expect(readPage()).not.toContain("ˈmukʊ");
 
     await personClick(findButton(card, install())!);
-    await personClick(findButton(card.querySelector('[role="alertdialog"]')!, install())!);
+    expect(card.querySelector('[role="alertdialog"]')).toBeNull();
     const privatePath = "C:\\Users\\SampleUser\\private-model-data\\stress-ru.ucd";
     for (const raw of [privatePath, { path: privatePath }]) {
       s.overrideActive({ ...job("failed"), errorCode: "hash_mismatch", error: raw, other_detail: { path: privatePath } });

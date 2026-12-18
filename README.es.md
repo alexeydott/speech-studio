@@ -245,7 +245,7 @@ Elige la voz en **Reparto** y comprueba los ajustes propios del bloque. Usa el *
 
 **IPA rusa en versiones de desarrollo:** las [notas de pronunciación](docs/IPA-ANNOTATIONS.md) se vinculan a una aparición exacta sin cambiar el texto ni la síntesis normal. El editor ofrece sugerencias parciales sin conexión; solo guarda las que confirma el autor. Duplicar bloques en el editor conserva sus notas de pronunciación, pero no las tomas previas. Los diccionarios locales opcionales muestran variantes de acento y de е/ё sin elegir ni editar.
 
-En las versiones de Windows que ofrecen las descargas, los [diccionarios opcionales del repositorio derivado](docs/IPA-ANNOTATIONS.md#optional-dictionary-hints-for-word-stress) están en **Ajustes → Modelos → Preparación del texto · acentos**. La instalación no activa las indicaciones de la vista previa.
+En las versiones de Windows que ofrecen las descargas, los [diccionarios opcionales del repositorio derivado](docs/IPA-ANNOTATIONS.md#optional-dictionary-hints-for-word-stress) están en **Ajustes → Modelos → Preparación del texto · acentos**. La instalación no activa las indicaciones de la vista previa. Pulsa **Descargar** junto al diccionario elegido para iniciar la descarga.
 
 ## Herramientas experimentales de interpretación
 

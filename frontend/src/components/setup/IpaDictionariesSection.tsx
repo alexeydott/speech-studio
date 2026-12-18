@@ -7,7 +7,6 @@ import {
   IPA_DICTIONARY_SETTINGS_PART, ipaDictionaryDownload,
   type DownloadableIpaDictionary, type IpaDictionaryDownloadStatus,
 } from "../../lib/ipaDictionaryDownload";
-import ConfirmDialog from "../ConfirmDialog";
 import DownloadProgress from "../DownloadProgress";
 
 const button = "inline-flex items-center gap-1 rounded-md border border-[var(--color-border)] px-2 py-1 text-[11px] hover:border-[var(--color-accent)] disabled:opacity-50";
@@ -21,15 +20,11 @@ const errors = {
 } as const;
 const unknown = { start: "ipaDictionary.startUnknown", stop: "ipaDictionary.stopUnknown" } as const;
 type ControlError = typeof errors[keyof typeof errors] | typeof unknown[keyof typeof unknown];
-const sameAsset = (a: DownloadableIpaDictionary, b: DownloadableIpaDictionary) =>
-  a.id === b.id && a.name === b.name && a.size === b.size && a.sha256 === b.sha256 && a.source === b.source &&
-  a.sourceUrl === b.sourceUrl && a.license === b.license && a.licenseUrl === b.licenseUrl;
 
 export default function IpaDictionariesSection() {
   const { t, i18n } = useTranslation();
   const title = useId();
   const [status, setStatus] = useState<IpaDictionaryDownloadStatus>();
-  const [pending, setPending] = useState<DownloadableIpaDictionary>();
   const [loading, setLoading] = useState(true);
   const [readFailed, setReadFailed] = useState(false);
   const [working, setWorking] = useState<string>();
@@ -96,15 +91,9 @@ export default function IpaDictionariesSection() {
     }
   };
 
-  const confirmed = async (asset: DownloadableIpaDictionary) => {
-    const current = status?.components.find(c => c.id === asset.id);
-    if (!current || !sameAsset(asset, current) || !available(current)) {
-      setPending(undefined);
-      setError({ id: asset.id, reason: errors.unknown_component });
-      return;
-    }
-    setPending(undefined);
-    await transaction(asset.id, async () => {
+  const startDownload = (asset: DownloadableIpaDictionary) => {
+    if (!available(asset)) return;
+    void transaction(asset.id, async () => {
       const active = await ipaDictionaryDownload.start(asset);
       if (mounted.current) setStatus(s => s && { ...s, active });
     }, unknown.start);
@@ -121,7 +110,6 @@ export default function IpaDictionariesSection() {
   const byteCount = (n: number) => new Intl.NumberFormat(i18n.resolvedLanguage ?? i18n.language).format(n);
   const nameOf = (component: DownloadableIpaDictionary) => component.id === "ipa-ruaccent-homographs" ? t("ipaDictionary.ruaccentHomographs") :
     component.id === "ipa-ruaccent-yo-homographs" ? t("ipaDictionary.ruaccentYo") : component.name;
-  const pendingCurrent = pending && status?.components.find(c => c.id === pending.id);
 
   return <section aria-labelledby={title} data-settings-part={IPA_DICTIONARY_SETTINGS_PART}
     className="space-y-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-2)] px-2.5 py-2 text-[11px]">
@@ -151,7 +139,7 @@ export default function IpaDictionariesSection() {
           <div><strong>{name}</strong> · {t(statuses[component.status])}</div>
           {component.status === "missing" && status.canDownload && (!job || job.status === "completed") &&
             <button type="button" {...PERSON_ONLY} className={button} disabled={!available(component)}
-              onClick={e => { if (byPerson(e) && !writing.current && available(component)) setPending(component); }}>
+              onClick={e => { if (byPerson(e)) startDownload(component); }}>
               <Download size={12} />{t("ipaDictionary.install", { name })}
             </button>}
         </div>
@@ -167,7 +155,7 @@ export default function IpaDictionariesSection() {
         {error?.id === component.id && <p role="alert" className="text-[var(--color-warn)]">{t(error.reason)}</p>}
         {job && (job.status !== "completed" || component.status === "installed") &&
           <DownloadProgress job={job} onPause={() => stop(component.id, job.id)}
-            onResume={() => { if (!writing.current && available(component)) setPending(component); }}
+            onResume={() => startDownload(component)}
             authorActions={{
               stop: t("ipaDictionary.stop"), stopping: t("ipaDictionary.stopping"), stopped: t("ipaDictionary.stopped"),
               retry: t("ipaDictionary.retry", { name }),
@@ -175,10 +163,5 @@ export default function IpaDictionariesSection() {
             }} />}
       </div>;
     })}
-    {pending && <ConfirmDialog confirmByPerson title={t("ipaDictionary.confirmTitle", { name: nameOf(pending) })}
-      message={t("ipaDictionary.confirmMessage", { source: pending.source, size: byteCount(pending.size), license: pending.license })}
-      confirmLabel={t("ipaDictionary.install", { name: nameOf(pending) })}
-      disabled={!pendingCurrent || !sameAsset(pending, pendingCurrent) || !available(pendingCurrent)}
-      onConfirm={() => confirmed(pending)} onCancel={() => setPending(undefined)} />}
   </section>;
 }
