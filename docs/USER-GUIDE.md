@@ -264,6 +264,8 @@ and ordinary synthesis do not change. A compatible experimental Drama 3 profile 
 eligible saved note in a separate audition. An agent can request permission to make a proposal,
 but only you save notes and decide whether to use a take. Optional installed dictionary hints list stress and е/ё readings without resolving them by context or changing the script. **Duplicate block** in the context menu carries saved pronunciation notes to the new block without the old takes. The original and the copy can be edited independently. See [Saved pronunciation notes](IPA-ANNOTATIONS.md).
 
+**Download optional Russian stress dictionaries.** In a Windows build with this option, open **Settings → Models → Text preparation · stress** («Подготовка текста · ударения») or follow **Manage optional dictionaries** next to the IPA hint checkbox. Choose **stress-ru**, **RUAccent homographs** or **RUAccent e/ё spellings**. Review the size, source, license and checksum, then confirm the named **Download** action for that dictionary. You can stop it and retry from the beginning. The transcription tool is already built in; these are data files, not models. Installing them changes neither projects nor settings. To see their hints, select **Include hints from installed dictionaries** separately for an IPA preview.
+
 Open **How to speak…** («Как произносить…» opens «Подача блока») from the row menu or block
 properties. The two IPA controls are directly beneath the large text field. For suggestions, select
 a passage or explicitly choose the whole block. The controls use the saved script only. If you

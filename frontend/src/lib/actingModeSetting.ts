@@ -1,4 +1,5 @@
 import { apiFetch, getCoded } from "./api";
+import { desktopSettingsCredential, inDesktopWebView } from "./settingsAuthority";
 
 export interface ActingModeStatus {
   enabled: boolean;
@@ -7,14 +8,6 @@ export interface ActingModeStatus {
   lineActive: boolean;
   restartRequired: boolean;
   canWrite: boolean;
-}
-
-type DesktopWindow = Window & { __SPEECH_ACTING_SETTINGS_TOKEN__?: unknown; __TAURI_INTERNALS__?: unknown };
-
-function appToken() {
-  if (!/^http:\/\/127\.0\.0\.1(?::\d+)?$/u.test(window.location.origin)) return undefined;
-  const token = (window as DesktopWindow).__SPEECH_ACTING_SETTINGS_TOKEN__;
-  return typeof token === "string" && /^[0-9a-f]{64}$/u.test(token) ? token : undefined;
 }
 
 function readStatus(value: unknown): ActingModeStatus {
@@ -28,12 +21,12 @@ function readStatus(value: unknown): ActingModeStatus {
     throw new Error("acting mode status");
   }
   return {enabled: status.enabled,partial: status.partial,active: status.active,lineActive: status.lineActive,
-    restartRequired: status.restartRequired, canWrite: status.canWrite && !!appToken()};
+    restartRequired: status.restartRequired, canWrite: status.canWrite && !!desktopSettingsCredential()};
 }
 
 export const actingModeSetting = {
   async get(signal?: AbortSignal) {
-    if (!appToken() && !(window as DesktopWindow).__TAURI_INTERNALS__) {
+    if (!desktopSettingsCredential() && !inDesktopWebView()) {
       return readStatus(await getCoded<unknown>("/settings/acting", signal));
     }
     // Read the same desktop-owned server to which this window can write, regardless of VITE_API.
@@ -42,7 +35,7 @@ export const actingModeSetting = {
     return readStatus(await response.json());
   },
   async set(enabled: boolean) {
-    const token = appToken();
+    const token = desktopSettingsCredential();
     if (!token) throw new Error("acting mode requires the desktop");
     // This desktop credential must never follow a config override or redirect.
     const response = await apiFetch("/settings/acting", {

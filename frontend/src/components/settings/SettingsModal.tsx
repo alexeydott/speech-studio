@@ -1,8 +1,11 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { Boxes, Cloud, Gauge, Globe, Info, Languages, Plug, Terminal, X, type LucideIcon, BarChart3, Fingerprint } from "lucide-react";
 import { parseSettingsTarget, type SettingsSection } from "../../lib/settingsNav";
+import { IPA_DICTIONARY_SETTINGS_TARGET } from "../../lib/ipaDictionaryDownload";
 import { useEscapeLayer } from "../../lib/escape";
+import { matches } from "../../lib/shortcuts";
 import QualitySection from "./QualitySection";
 import InterfaceSection from "./InterfaceSection";
 import VoiceGateSection from "./VoiceGateSection";
@@ -52,7 +55,10 @@ export default function SettingsModal({ target, request, panes, onClose }: { tar
   const [focus, setFocus] = useState<{ part: string } | null>(initial?.part ? { part: initial.part } : null);
   const [seenRequest, setSeenRequest] = useState(request);
   const body = useRef<HTMLDivElement>(null);
+  const dialog = useRef<HTMLDivElement>(null);
+  const close = useRef<HTMLButtonElement>(null);
   const titleId = useId();
+  const overEditor = target === IPA_DICTIONARY_SETTINGS_TARGET;
 
   if (request !== seenRequest) {
     setSeenRequest(request);
@@ -61,6 +67,16 @@ export default function SettingsModal({ target, request, panes, onClose }: { tar
   }
 
   useEscapeLayer(onClose);
+  useLayoutEffect(() => {
+    if (!overEditor) return;
+    const opener = document.activeElement;
+    const current = dialog.current;
+    close.current?.focus({ preventScroll: true });
+    return () => queueMicrotask(() => {
+      if (opener instanceof HTMLElement && opener.isConnected && (!document.activeElement?.isConnected ||
+          document.activeElement === document.body || current?.contains(document.activeElement))) opener.focus({ preventScroll: true });
+    });
+  }, [overEditor]);
 
   // Раздел может дорисоваться позже (ждёт ответа сервера): ждём появления блока, а не один кадр.
   useEffect(() => {
@@ -70,7 +86,8 @@ export default function SettingsModal({ target, request, panes, onClose }: { tar
       const el = root.querySelector<HTMLElement>(`[data-settings-part="${focus.part}"]`);
       if (!el) return false;
       el.scrollIntoView({ block: "center" });
-      el.querySelector<HTMLElement>("input, select, textarea, button")?.focus();
+      (el.querySelector<HTMLElement>("[data-settings-focus]") ??
+        el.querySelector<HTMLElement>("input, select, textarea, button"))?.focus({ preventScroll: true });
       return true;
     };
     if (reveal()) return;
@@ -82,10 +99,24 @@ export default function SettingsModal({ target, request, panes, onClose }: { tar
   const choose = (id: SettingsSection) => { setSection(id); setFocus(null); };
   const [label, hint] = LABEL[section];
 
-  return (
-    <div className="fixed inset-0 z-[68] grid place-items-center glass-scrim anim-fade" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-labelledby={titleId}
-        className="w-[min(94vw,900px)] h-[min(88vh,760px)] flex rounded-xl glass-panel anim-pop overflow-hidden" onClick={(e) => e.stopPropagation()}>
+  const overlay = (
+    <div className={`fixed inset-0 ${overEditor ? "z-[90]" : "z-[68]"} grid place-items-center glass-scrim anim-fade`} onClick={onClose}>
+      <div ref={dialog} role="dialog" aria-modal="true" aria-labelledby={titleId}
+        className="w-[min(94vw,900px)] h-[min(88vh,760px)] flex rounded-xl glass-panel anim-pop overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={e => {
+          if (!overEditor || e.defaultPrevented) return;
+          e.stopPropagation();
+          if (matches(e.nativeEvent, "search")) { e.preventDefault(); return; }
+          if (e.key !== "Tab" || e.ctrlKey || e.altKey || e.metaKey) return;
+          const controls = [...e.currentTarget.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, a[href]")]
+            .filter(el => el.getClientRects().length && !el.closest("[hidden], [inert]"));
+          const first = controls[0], last = controls.at(-1);
+          if (e.shiftKey ? e.target === first : e.target === last) {
+            e.preventDefault();
+            (e.shiftKey ? last : first)?.focus();
+          }
+        }}>
         <nav aria-label={t("prefs.title")} className="hidden sm:flex w-56 shrink-0 flex-col gap-1 border-r border-[var(--color-border)] p-3 overflow-y-auto">
           <h2 className="px-2 pt-1 pb-2 font-semibold">{t("prefs.title")}</h2>
           {available.map(({ id, icon: Icon }) => (
@@ -103,7 +134,7 @@ export default function SettingsModal({ target, request, panes, onClose }: { tar
               <h3 id={titleId} className="truncate font-semibold">{t(label)}</h3>
               <p className="text-[11px] text-[var(--color-muted)]">{t(hint)}</p>
             </div>
-            <button type="button" onClick={onClose} aria-label={t("prefs.close")} title={t("prefs.close")}
+            <button ref={close} type="button" onClick={onClose} aria-label={t("prefs.close")} title={t("prefs.close")}
               className="shrink-0 p-1.5 rounded-md text-[var(--color-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-2)] transition-colors"><X size={16} /></button>
           </div>
 
@@ -139,4 +170,6 @@ export default function SettingsModal({ target, request, panes, onClose }: { tar
       </div>
     </div>
   );
+  // The shortcut is also used inside the Delivery dialog, which stays mounted below the settings.
+  return overEditor ? createPortal(overlay, document.body) : overlay;
 }

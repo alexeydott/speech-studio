@@ -245,6 +245,8 @@ Choisissez la voix dans **Distribution**, puis vérifiez les réglages propres a
 
 **API russe dans les versions de développement :** les [notes de prononciation](docs/IPA-ANNOTATIONS.md) s’attachent à une occurrence précise sans modifier le texte ni la synthèse habituelle. Les suggestions partielles sont produites hors ligne et seules celles validées par l’auteur sont enregistrées. Dupliquer un bloc dans l’éditeur conserve ses notes de prononciation, mais pas les prises précédentes. Les dictionnaires locaux facultatifs affichent des variantes d’accent et de е/ё sans choisir ni modifier le texte.
 
+Dans les versions de Windows qui proposent les téléchargements, les [dictionnaires facultatifs du dépôt dérivé](docs/IPA-ANNOTATIONS.md#optional-dictionary-hints-for-word-stress) se trouvent dans **Paramètres → Modèles → Préparation du texte · accents**. L’installation n’active pas les indications dans l’aperçu.
+
 ## Outils expérimentaux de jeu vocal
 
 Le mode de jeu est désactivé par défaut. Consultez [comment l’activer dans votre version](docs/USER-GUIDE.md#experimental-acting-tools). **Comment lire…** ouvre les essais de style. La **revue de direction** donne accès aux scènes et aux essais par chapitre. Un exemple de style ne clone pas la voix et ne remplace pas le texte. Le son de session est temporaire ; le conserver dans le projet exige une action distincte et vérifiée.

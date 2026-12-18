@@ -85,6 +85,7 @@ export default function HelpModal({ onClose }: { onClose: () => void }) {
             <p>{t("ipaLayer.helpReading")}</p>
             <p>{t("ipaLayer.helpEngine")}</p>
             <p>{t("ipaSuggest.help")}</p>
+            <p>{t("ipaDictionary.help", { section: t("settings.roleText") })}</p>
             <a className="text-[var(--color-accent)] underline" href={`${BASE}/about/ipa-notices`} target="_blank" rel="noreferrer">{t("ipaSuggest.notices")}</a>
           </div>
         </HelpSection>

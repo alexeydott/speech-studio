@@ -24,6 +24,7 @@ import HiggsModel from "./HiggsModel";
 import HiggsMerge from "./HiggsMerge";
 import ConfirmDialog from "../ConfirmDialog";
 import Hint from "../Hint";
+import IpaDictionariesSection from "./IpaDictionariesSection";
 import { takenFromLabel } from "../../lib/programs";
 
 // Модели и компоненты в настройках: список из /setup/status с кнопками скачки/докачки и прогрессом.
@@ -585,7 +586,10 @@ export default function ModelsSection({ part = "models", focus }: { part?: "mode
         <p className="text-[11px] leading-relaxed text-[var(--color-muted)]">{t("audioTools.actingChecksHint")}</p>
         {rowOf("wespeaker")}
       </>)}
-      {group(t("settings.roleText"), <>{rowOf("ruaccent")}{rowOf("ruaccent-omograph-big")}</>)}
+      {group(t("settings.roleText"), <>
+        {rowOf("ruaccent")}{rowOf("ruaccent-omograph-big")}
+        <IpaDictionariesSection />
+      </>)}
       {group(t("settings.roleAsr"), <>
         {/* Модель ASR — одна кнопка на модель: Parakeet-TDT и Nemotron 3.5 на transcribe.cpp, CrisperWhisper в audiocpp_server, OpenRouter (облако). */}
         <div className="flex gap-1 mb-1.5">

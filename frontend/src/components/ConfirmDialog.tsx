@@ -2,17 +2,19 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Loader2, TriangleAlert } from "lucide-react";
 import { useEscapeLayer } from "../lib/escape";
+import { byPerson, personOnly } from "../lib/person";
 
 // Подтверждение необратимого действия вместо window.confirm: своё окно в стиле студии, Escape и клик по
 // подложке отменяют, Enter подтверждает. onConfirm может быть асинхронным: пока он идёт, окно ждёт, а его
 // ошибка показывается здесь же, и окно остаётся открытым.
-export default function ConfirmDialog({ title, message, confirmLabel, danger = false, disabled = false, onConfirm, onCancel }: {
+export default function ConfirmDialog({ title, message, confirmLabel, danger = false, disabled = false, confirmByPerson = false, onConfirm, onCancel }: {
   title: string;
   message: string;
   confirmLabel: string;
   danger?: boolean;
   /** The action cannot go ahead now (the message says why): only Cancel. */
   disabled?: boolean;
+  confirmByPerson?: boolean;
   onConfirm: () => void | Promise<void>;
   onCancel: () => void;
 }) {
@@ -20,6 +22,7 @@ export default function ConfirmDialog({ title, message, confirmLabel, danger = f
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
   const titleId = useId();
   const messageId = useId();
 
@@ -35,13 +38,33 @@ export default function ConfirmDialog({ title, message, confirmLabel, danger = f
     }
   };
 
-  useEffect(() => { confirmRef.current?.focus(); }, []);
+  useEffect(() => {
+    const opener = document.activeElement;
+    const cancel = cancelRef.current;
+    const confirm = confirmRef.current;
+    (confirmByPerson ? cancel : confirm)?.focus();
+    if (!confirmByPerson) return;
+    return () => queueMicrotask(() => {
+      if (opener instanceof HTMLElement && opener.isConnected && (document.activeElement === document.body ||
+          document.activeElement === cancel || document.activeElement === confirm)) opener.focus({ preventScroll: true });
+    });
+  }, [confirmByPerson]);
   useEscapeLayer(() => { if (!busy) onCancel(); });
 
   return (
     <div className="fixed inset-0 z-[70] grid place-items-center glass-scrim anim-fade" onClick={(e) => { e.stopPropagation(); if (!busy) onCancel(); }}>
       <div role="alertdialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={messageId}
-        className="w-[min(92vw,420px)] rounded-xl glass-panel anim-pop p-5" onClick={(e) => e.stopPropagation()}>
+        className="w-[min(92vw,420px)] rounded-xl glass-panel anim-pop p-5" onClick={(e) => e.stopPropagation()}
+        onKeyDown={e => {
+          if (!confirmByPerson || e.key !== "Tab" || e.ctrlKey || e.altKey || e.metaKey) return;
+          e.stopPropagation();
+          const enabled = [cancelRef.current, confirmRef.current].filter(button => button && !button.disabled);
+          const first = enabled[0], last = enabled.at(-1);
+          if (e.shiftKey ? e.target === first : e.target === last) {
+            e.preventDefault();
+            (e.shiftKey ? last : first)?.focus();
+          }
+        }}>
         <div className="flex items-start gap-3">
           {danger && <TriangleAlert size={18} className="shrink-0 mt-0.5 text-[var(--color-warn)]" />}
           <div className="min-w-0 flex-1">
@@ -51,11 +74,12 @@ export default function ConfirmDialog({ title, message, confirmLabel, danger = f
         </div>
         {error && <p role="alert" className="mt-3 mono text-[11px] text-[var(--color-warn)] break-words">{error}</p>}
         <div className="mt-5 flex justify-end gap-2">
-          <button type="button" onClick={onCancel} disabled={busy}
+          <button ref={cancelRef} type="button" onClick={onCancel} disabled={busy}
             className="px-3.5 py-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-2)] text-[13px] text-[var(--color-text)] hover:border-[#3a414c] disabled:opacity-40 transition-colors">
             {t("common.cancel")}
           </button>
-          <button ref={confirmRef} type="button" onClick={() => { void runConfirm(); }} disabled={busy || disabled}
+          <button ref={confirmRef} type="button" {...personOnly(confirmByPerson)}
+            onClick={e => { if (!confirmByPerson || byPerson(e)) void runConfirm(); }} disabled={busy || disabled}
             className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-[13px] font-semibold disabled:opacity-60 transition ${danger ? "bg-[#ef4444] text-white hover:brightness-110" : "bg-[var(--color-accent)] text-[var(--color-on-accent)] hover:brightness-105"}`}>
             {busy && <Loader2 size={13} className="animate-spin" />}{confirmLabel}
           </button>

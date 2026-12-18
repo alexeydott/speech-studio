@@ -4,6 +4,8 @@ import { ApiError } from "../../lib/api";
 import { useEscapeLayer } from "../../lib/escape";
 import { MCP_PRIVATE } from "../../lib/mcpBridge";
 import { byPerson, PERSON_ONLY } from "../../lib/person";
+import { openSettings } from "../../lib/settingsNav";
+import { IPA_DICTIONARY_SETTINGS_TARGET } from "../../lib/ipaDictionaryDownload";
 import {
   ipaApi, projectIpaMarks, validateIpaSuggestions,
   type IpaAnchor, type IpaAnnotation, type IpaChange, type IpaChangeResult, type IpaDraft, type IpaPieceState,
@@ -149,12 +151,16 @@ export default function IpaSuggestions({pid,revision,limits,targets,isCurrent,co
   return <div {...MCP_PRIVATE} className="space-y-2 text-[11px]">
     <p>{t("ipaSuggest.hint", {bytes:limits.max_selection_bytes, words:limits.max_words})}</p>
     <p className="text-[var(--color-muted)]">{t("ipaSuggest.linguistic")}</p>
-    {limits.local_stress_hints === true && <label className="block">
-      <input {...PERSON_ONLY} type="checkbox" disabled={busy || applying} checked={withStress} onChange={e=>{
-        if (!byPerson(e) || busy || applying || writing.current || request.current) return;
-        setWithStress(e.target.checked);setError(undefined);
-      }} /> {t("ipaSuggest.stressOptIn")}
-    </label>}
+    {limits.local_stress_hints === true && <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <label>
+        <input {...PERSON_ONLY} type="checkbox" disabled={busy || applying} checked={withStress} onChange={e=>{
+          if (!byPerson(e) || busy || applying || writing.current || request.current) return;
+          setWithStress(e.target.checked);setError(undefined);
+        }} /> {t("ipaSuggest.stressOptIn")}
+      </label>
+      <button type="button" className="text-[var(--color-accent)] underline"
+        onClick={() => openSettings(IPA_DICTIONARY_SETTINGS_TARGET)}>{t("ipaDictionary.open")}</button>
+    </div>}
     {withStress && <p className="text-[var(--color-muted)]">{t("ipaSuggest.stressScope")}</p>}
     {targets.length > 1 && <p>{t("ipaSuggest.perBlock", {n:targets.length})}</p>}
     {(!current || (result && !unchanged)) && <p role="status" className="text-[var(--color-warn)]">{t("ipaSuggest.stale")}</p>}

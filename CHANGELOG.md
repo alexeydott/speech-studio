@@ -8,6 +8,7 @@ release notes on GitHub are taken from the release's section.
 
 ### Added
 
+- **Optional Russian stress dictionaries** can be downloaded individually from the fork under **Settings → Models → Text preparation · stress**. The Windows app checks each file size and SHA-256 before installing it. Installation does not enable dictionary hints or change projects or takes.
 - **Russian stress audition in block properties** lets the author choose a vowel in one occurrence, inspect the exact engine input, and compare a separate trial take with the current one. Using the trial is explicit; it keeps the original take and the spelling of the block. Manual IPA is a separate option on the verified experimental Windows Drama 3 engine.
 - **Experimental Russian pronunciation check in Drama 3** adds a plain-text control and two explicit phonetic modes to the Windows difficult-phrase test. In a separate test project, the block properties show the exact input for the saved block and distinguish it from a predicted rewrite. The phonetic modes require a verified experimental engine; stress still needs listening. Ordinary projects and the default hard-phrase test are unchanged.
 

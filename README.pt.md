@@ -245,6 +245,8 @@ Escolha a voz no **Elenco** e confira os ajustes específicos do bloco. Use o **
 
 **IPA russo em versões de desenvolvimento:** as [notas de pronúncia](docs/IPA-ANNOTATIONS.md) ficam ligadas a uma ocorrência exata sem alterar o texto nem a síntese normal. As sugestões parciais funcionam sem internet; apenas as que o autor confirmar são salvas. Duplicar blocos no editor conserva as notas de pronúncia, mas não as tomadas anteriores. Os dicionários locais opcionais mostram variantes de acento e de е/ё sem escolher nem editar.
 
+Nas versões para Windows que oferecem os downloads, os [dicionários opcionais do fork](docs/IPA-ANNOTATIONS.md#optional-dictionary-hints-for-word-stress) ficam em **Configurações → Modelos → Preparação do texto · acentos**. A instalação não ativa as indicações da prévia.
+
 ## Ferramentas experimentais de interpretação
 
 O modo de interpretação vem desativado. Consulte [como ativá-lo na sua versão](docs/USER-GUIDE.md#experimental-acting-tools). **Como ler…** abre os testes de estilo. A **revisão de direção** reúne cenas e testes por capítulo. Uma amostra de estilo não clona a voz nem substitui o texto. O áudio da sessão é temporário; mantê-lo no projeto exige uma ação separada e verificada.
