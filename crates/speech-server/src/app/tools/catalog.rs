@@ -691,6 +691,7 @@ pub(crate) fn annotations(name: &str) -> Value {
         "speech_live_watch",
         "job_events",
         "book_preview",
+        "drama_ipa_preview",
         "book_chapter",
         "project_take_file",
         "project_take_peaks",
