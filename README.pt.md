@@ -239,6 +239,8 @@ Escolha a voz no **Elenco** e confira os ajustes específicos do bloco. Use o **
 
 **Somente em versões de desenvolvimento:** o [teste de acento tónico](docs/STRESS-AUDITION.md) compara uma tomada salva com uma nova tentativa para uma ocorrência específica. A entrada exata exibida antes da síntese não é a entrada da gravação anterior. O [conjunto fixo do Drama 3](docs/USER-GUIDE.md#test-an-engine-on-hard-phrases) é um teste separado, sem conversão automática de `+` em IPA. Se Jev estiver disponível, ele dá sugestões de escuta. O agente precisa de permissão para esse teste; o autor ouve e escolhe no editor.
 
+**IPA russo em versões de desenvolvimento:** as [notas de pronúncia](docs/IPA-ANNOTATIONS.md) ficam ligadas a uma ocorrência exata sem alterar o texto nem a síntese normal. As sugestões parciais funcionam sem internet; apenas as que o autor confirmar são salvas.
+
 ## Ferramentas experimentais de interpretação
 
 O modo de interpretação vem desativado. Consulte [como ativá-lo na sua versão](docs/USER-GUIDE.md#experimental-acting-tools). **Como ler…** abre os testes de estilo. A **revisão de direção** reúne cenas e testes por capítulo. Uma amostra de estilo não clona a voz nem substitui o texto. O áudio da sessão é temporário; mantê-lo no projeto exige uma ação separada e verificada.

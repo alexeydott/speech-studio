@@ -239,6 +239,8 @@ Elige la voz en **Reparto** y comprueba los ajustes propios del bloque. Usa el *
 
 **Solo en versiones de desarrollo:** la [prueba de acento](docs/STRESS-AUDITION.md) compara una toma guardada con otra para una aparición concreta de una palabra. Puedes ver la entrada exacta antes de sintetizar; no es la entrada histórica de la toma guardada. El [conjunto fijo de Drama 3](docs/USER-GUIDE.md#test-an-engine-on-hard-phrases) es una comprobación aparte y no convierte `+` a IPA automáticamente. Si Jev está disponible, ofrece pistas para la escucha. El agente necesita permiso para esa prueba y el autor escucha y elige en el editor.
 
+**IPA rusa en versiones de desarrollo:** las [notas de pronunciación](docs/IPA-ANNOTATIONS.md) se vinculan a una aparición exacta sin cambiar el texto ni la síntesis normal. El editor ofrece sugerencias parciales sin conexión; solo guarda las que confirma el autor.
+
 ## Herramientas experimentales de interpretación
 
 El modo de interpretación está desactivado por defecto. Consulta [cómo activarlo en tu versión](docs/USER-GUIDE.md#experimental-acting-tools). **Cómo leer…** permite probar estilos. **Revisión de dirección** reúne escenas y pruebas por capítulo. Una muestra de estilo no clona la voz ni sustituye el texto. El audio de sesión es temporal; conservarlo en el proyecto requiere una acción independiente y verificada.

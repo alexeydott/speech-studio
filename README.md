@@ -244,6 +244,8 @@ Choose the voice in **Cast**, then check the block's own settings. Use **Diction
 
 **Development builds only:** [Stress audition](docs/STRESS-AUDITION.md) compares a saved take with a separate trial for one occurrence. Inspect the exact input before rendering; it is not the input of the old recording. The [Drama 3 fixed test set](docs/USER-GUIDE.md#test-an-engine-on-hard-phrases) is a separate check, not automatic IPA conversion. When available, Jev offers listening hints. An agent needs permission from the author for that trial; the author listens and decides in the editor.
 
+**Saved Russian IPA (development builds):** [Pronunciation notes](docs/IPA-ANNOTATIONS.md) attach to one exact occurrence without changing the script or ordinary synthesis. **Suggest transcription** offers partial offline drafts for review; it neither saves them nor sends them to an engine.
+
 ## Experimental acting tools
 
 The acting editor is off by default. Follow the [setup for your version](docs/USER-GUIDE.md#experimental-acting-tools). **How to speak…** opens style trials. **Director review** opens scene and chapter audition tools. A style example is not a voice clone or replacement text. Session audio is temporary, and keeping a recording in the project requires a separate checked action.

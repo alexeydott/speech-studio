@@ -244,6 +244,16 @@ it does not verify every nearby word. Missing or uncertain feedback is not a fai
 Recognition can help spot changed words, not confirm stress. Read the [audition steps and limits](STRESS-AUDITION.md)
 and [agent guide](mcp-skill.md) for the installed workflow.
 
+**Save a Russian pronunciation without editing the text (development builds).** In a saved
+Russian block, select one whole occurrence, then open **Pronunciation notes (IPA) → Insert IPA**.
+Preview the note and save it. You can display it above that word without including it when you
+copy the script. If the saved line changes, select the word again to reattach the note. **Suggest
+transcription** offers partial offline drafts for a selection or block explicitly set to Russian.
+Unknown words may be left unmarked. Review and save only the notes you want; the text, dictionary,
+and ordinary synthesis do not change. A compatible experimental Drama 3 profile can use one
+eligible saved note in a separate audition. An agent can request permission to make a proposal,
+but only you save notes and decide whether to use a take. See [Saved pronunciation notes](IPA-ANNOTATIONS.md).
+
 ### Checking and exporting a multilingual book
 
 With one take per block and recognition checks off, Speech Studio can still request a
