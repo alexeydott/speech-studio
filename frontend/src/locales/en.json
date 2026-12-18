@@ -3836,6 +3836,7 @@
     "deliveryTrialDraft": "Click “{{apply}}” or discard the unsaved delivery changes before opening the stress audition.",
     "deliveryReadOnly": "This block is protected. You can view saved notes here without changing the script or take.",
     "deliveryIpaDraft": "Save or discard the open pronunciation edits before applying delivery changes or opening an audition.",
+    "deliveryOtherBusy": "Finish the current delivery action before editing IPA.",
     "discardDrafts": "Discard unsaved IPA edits",
     "readOnlyStale": "This note is no longer attached to the current text.",
     "deliverySuggestionUnavailable": "Suggestions need a block explicitly set to Russian and the local pronunciation tool.",

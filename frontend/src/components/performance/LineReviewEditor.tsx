@@ -3,7 +3,7 @@ import { ActingHelpNotes } from "./ActingHelp";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { Block } from "../../lib/speech";
-import { useMeasuredActingStyle, type ActingScope } from "../../lib/performance/editor";
+import { useMeasuredActingStyle, type ActingScope, type BeginEditorWrite } from "../../lib/performance/editor";
 import type { StyleRevision } from "../../lib/performance/types";
 import { canPlanLine, checkLineReview, sameRevision, stylePauseClasses, verifyAudioRange,
   type AnchorEdit, type LineIssue, type LineProfile, type LineReview, type LineScope, type StyleMeasureRole, type StyleTimingAnalysis } from "../../lib/performance/lineEditor";
@@ -16,11 +16,11 @@ import SampleCapture from "./SampleCapture";
 import VoiceConversionUnavailable from "./VoiceConversionUnavailable";
 import { reviewButton } from "../speech/directorReviewUi";
 
-type Props = { startOpen?: boolean; initialProfile?: LineProfile; pid: string; block: Block; scope: ActingScope; onCompare?: (take: number) => void; onMeasuredStyle?: (style: StyleRevision) => void };
+type Props = { beginWrite?:BeginEditorWrite; writeBlocked?:boolean; startOpen?: boolean; initialProfile?: LineProfile; pid: string; block: Block; scope: ActingScope; onCompare?: (take: number) => void; onMeasuredStyle?: (style: StyleRevision) => void };
 const profiles: LineProfile[] = ["ru@1","zh@1"];
 const inputStyle = "rounded border border-[var(--color-border)] p-1 bg-[var(--color-surface)]";
 
-export default function LineReviewEditor({ pid, block, scope, onCompare, onMeasuredStyle, startOpen, initialProfile }: Props) {
+export default function LineReviewEditor({ pid, block, scope, onCompare, onMeasuredStyle, startOpen, initialProfile, beginWrite, writeBlocked }: Props) {
   const help = useActingHelp("line");
   const { t } = useTranslation();
   const [open, setOpen] = useState(!!startOpen);
@@ -28,13 +28,13 @@ export default function LineReviewEditor({ pid, block, scope, onCompare, onMeasu
     <ActingHelpNotes help={help} visible={open ? undefined : "line"} />
     <button {...help.control("line")} type="button" className={reviewButton} aria-expanded={open} onClick={() => setOpen(!open)}>{t("actingLine.title")}</button>
     {open && <>
-      <LineSetup key={scope.key} initialProfile={initialProfile} pid={pid} block={block} scope={scope} onCompare={onCompare} onMeasuredStyle={onMeasuredStyle} />
+      <LineSetup key={scope.key} initialProfile={initialProfile} pid={pid} block={block} scope={scope} onCompare={onCompare} onMeasuredStyle={onMeasuredStyle} beginWrite={beginWrite} writeBlocked={writeBlocked} />
       <VoiceConversionUnavailable />
     </>}
   </section>;
 }
 
-function LineSetup({ pid, block, scope, onCompare, onMeasuredStyle, initialProfile }: Props) {
+function LineSetup({ pid, block, scope, onCompare, onMeasuredStyle, initialProfile, beginWrite, writeBlocked }: Props) {
   const help = useActingHelp("line");
   const { t } = useTranslation();
   const [profile, setProfile] = useState<LineProfile | "">(initialProfile ?? "");
@@ -55,7 +55,7 @@ function LineSetup({ pid, block, scope, onCompare, onMeasuredStyle, initialProfi
     finally { op.current = null; if (!request.signal.aborted) setBusy(false); }
   }
   const line = opened ?? (initialProfile ? undefined : scope.line);
-  if (line) return <LineWorkspace pid={pid} block={block} scope={{ ...scope,line }} onCompare={onCompare} onMeasuredStyle={onMeasuredStyle} />;
+  if (line) return <LineWorkspace pid={pid} block={block} scope={{ ...scope,line }} onCompare={onCompare} onMeasuredStyle={onMeasuredStyle} beginWrite={beginWrite} writeBlocked={writeBlocked} />;
   return <section className="grid gap-2">
     <ActingHelpNotes help={help} visible="line" />
     <label>{t("actingLine.profile")} <select {...help.control("line")} value={profile} disabled={busy} onChange={e => setProfile(e.target.value as typeof profile)}>
@@ -66,7 +66,7 @@ function LineSetup({ pid, block, scope, onCompare, onMeasuredStyle, initialProfi
   </section>;
 }
 
-function LineWorkspace({ pid, block, scope, onCompare, onMeasuredStyle }: Props & {scope: ActingScope & {line: LineScope}}) {
+function LineWorkspace({ pid, block, scope, onCompare, onMeasuredStyle, beginWrite, writeBlocked }: Props & {scope: ActingScope & {line: LineScope}}) {
   const line = scope.line;
   const measuredProject = useMeasuredActingStyle(pid);
   const help = useActingHelp("line", "anchors", "retain", "losses");
@@ -130,15 +130,17 @@ function LineWorkspace({ pid, block, scope, onCompare, onMeasuredStyle }: Props 
     setLanguage(false); setPronunciation(false);
   }
 
-  async function run(work: (signal: AbortSignal) => Promise<void>, keepReviewNotice = false) {
+  async function run(work: (signal: AbortSignal) => Promise<void>, keepReviewNotice = false, mutating = false) {
     if (op.current) return;
+    const release=mutating ? beginWrite?.() : undefined;
+    if (mutating && beginWrite && !release) return;
     const request = new AbortController();
     op.current = request;
     setBusy(true);
     if (!keepReviewNotice) { setIssue(undefined); setError(""); }
     try { await work(request.signal); }
     catch (e) { if (!request.signal.aborted) setError(errorText(e)); }
-    finally { if (op.current === request) { op.current = null; if (!request.signal.aborted) setBusy(false); } }
+    finally { release?.(); if (op.current === request) { op.current = null; if (!request.signal.aborted) setBusy(false); } }
   }
 
   function addAnchor(kind: AnchorEdit["kind"]) {
@@ -245,7 +247,7 @@ function LineWorkspace({ pid, block, scope, onCompare, onMeasuredStyle }: Props 
     {!line.live?.retained && <button {...help.control("line")} type="button" className={reviewButton} disabled={busy} onClick={() => {
       invalidate(); setProjectConsent(false); setSessionRecording(false); setReady(false); setReview(undefined); setCapture(!capture);
     }}>{capture ? t("common.cancel") : t("actingCapture.line")}</button>}
-    {capture && <SampleCapture driver={line.capture} scopeKey={scope.key + ":line"} personOnly={scope.personOnly} reading={line.reading.reading}
+    {capture && <SampleCapture driver={line.capture} scopeKey={scope.key + ":line"} personOnly={scope.personOnly} reading={line.reading.reading} beginWrite={beginWrite} writeBlocked={writeBlocked}
       fixedSampleLang={line.live?.sampleLang} allowProject={line.live?.canRetain}
       take={block.active ? { block: block.id, take: block.active } : undefined} onConfirmed={storage => { measuredProject?.set?.(); setCapture(false); setReady(true); setProjectConsent(storage === "project"); setSessionRecording(storage === "session"); }} />}
     {controls(<>
@@ -298,7 +300,7 @@ function LineWorkspace({ pid, block, scope, onCompare, onMeasuredStyle }: Props 
           {(!line.live || line.live.retained) && <button {...help.control("line")} type="button" className={reviewButton} disabled={!language || !pronunciation}
             onClick={() => void run(plan)}>{t("styleEditor.preview")}</button>}
           {line.retain && projectConsent && !line.live?.retained && <button {...help.control("retain")} type="button" className={reviewButton} {...PERSON_ONLY}
-            disabled={!language || !pronunciation} onClick={e => { if (byPerson(e)) void run(signal => line.retain!(review.id,signal)); }}>
+            disabled={writeBlocked || !language || !pronunciation} onClick={e => { if (byPerson(e)) void run(signal => line.retain!(review.id,signal),false,true); }}>
             {t("actingLine.retain")}</button>}
         </>}
         {line.measureStyle && onMeasuredStyle && sessionRecording && !dirty && canPlanLine(review) && <section className="grid gap-1 rounded border p-2">
@@ -340,10 +342,10 @@ function LineWorkspace({ pid, block, scope, onCompare, onMeasuredStyle }: Props 
           {preview.plan.losses.length > 0 && <label><input {...help.control("losses")} type="checkbox" {...trusted} checked={accepted}
             onChange={e => { if (!scope.personOnly || byPerson(e)) setAccepted(e.target.checked); }} /> {t("styleEditor.losses")}</label>}
           {preview.canAudition && line.audition && onCompare && <button {...help.control("line")} type="button" className={reviewButton} {...PERSON_ONLY}
-            disabled={preview.plan.losses.length > 0 && !accepted} onClick={e => { if (byPerson(e)) void run(async signal => {
+            disabled={writeBlocked || (preview.plan.losses.length > 0 && !accepted)} onClick={e => { if (byPerson(e)) void run(async signal => {
               const take = await line.audition!(preview.plan.id,preview.plan.losses,signal);
               if (!signal.aborted) onCompare(take);
-            }); }}>{t("directorReview.newCandidate")}</button>}
+            },false,true); }}>{t("directorReview.newCandidate")}</button>}
         </div>}
       </>}
     </>)}

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { byPerson, PERSON_ONLY } from "../../lib/person";
 import { errorText } from "../../lib/voices";
+import type { BeginEditorWrite } from "../../lib/performance/editor";
 import type { AudioSlice, Storage, TextRevision } from "../../lib/performance/types";
 
 type Intent = {
@@ -41,14 +42,14 @@ interface Props {
   fixedSampleLang?: string;
   allowProject?: boolean;
   take?: { block: string; take: number };
-  onConfirmed: (storage: Storage) => void;
+  onConfirmed: (storage: Storage) => void; beginWrite?:BeginEditorWrite; writeBlocked?:boolean;
 }
 
 export default function SampleCapture(props: Props) {
   return <Editor key={props.scopeKey} {...props} />;
 }
 
-function Editor({ driver, reading, take, personOnly, onConfirmed, fixedSampleLang, allowProject }: Props) {
+function Editor({ driver, reading, take, personOnly, onConfirmed, fixedSampleLang, allowProject, beginWrite, writeBlocked }: Props) {
   const help = useActingHelp("storage", "recording", "trim");
   const { t } = useTranslation();
   const [devices, setDevices] = useState<string[]>([]);
@@ -171,13 +172,15 @@ function Editor({ driver, reading, take, personOnly, onConfirmed, fixedSampleLan
   async function commitSample() {
     const op = active.current;
     if (!op || !preview || saving || !allowed || !(trim[0] < trim[1])) return;
+    const release=beginWrite?.();
+    if (beginWrite && !release) return;
     setSaving(true);
     try {
       await op.driver.saveSample(preview.assetId, trim, true);
       if (op === active.current) { active.current = { ...op, token: undefined }; discard(); onConfirmed(storage); }
     } catch (e) {
       if (op === active.current) { discard(); setError(errorText(e)); }
-    }
+    } finally { release?.(); }
   }
 
   return <section className="space-y-3 text-sm">
@@ -225,7 +228,7 @@ function Editor({ driver, reading, take, personOnly, onConfirmed, fixedSampleLan
           void audio.current.play().catch((e: unknown) => setError(errorText(e)));
         }
       }}>{t("actingCapture.listen")}</button>
-      <button {...help.control("trim")} type="button" disabled={preview.quality.includes("silence")} {...(personOnly ? PERSON_ONLY : {})} onClick={e => { if (!personOnly || byPerson(e)) void commitSample(); }}>{t("actingCapture.confirm")}</button>
+      <button {...help.control("trim")} type="button" disabled={writeBlocked || preview.quality.includes("silence")} {...(personOnly ? PERSON_ONLY : {})} onClick={e => { if (!personOnly || byPerson(e)) void commitSample(); }}>{t("actingCapture.confirm")}</button>
     </fieldset>}
     {(preview || busy || mic) && <button {...help.control("trim")} type="button" disabled={saving} onClick={discard}>{t("actingCapture.discard")}</button>}
     {error && <p role="alert">{error}</p>}

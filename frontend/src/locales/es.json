@@ -3836,6 +3836,7 @@
     "deliveryTrialDraft": "Pulsa «{{apply}}» o descarta los cambios de lectura sin guardar antes de abrir la prueba de acentuación.",
     "deliveryReadOnly": "Este bloque está protegido. Puedes consultar las notas guardadas sin cambiar el texto ni la toma.",
     "deliveryIpaDraft": "Guarda o descarta las ediciones de pronunciación antes de aplicar cambios de interpretación o abrir una prueba.",
+    "deliveryOtherBusy": "Espera a que termine la acción de interpretación antes de editar IPA.",
     "discardDrafts": "Descartar cambios de IPA sin guardar",
     "readOnlyStale": "Esta nota ya no está vinculada al texto actual.",
     "deliverySuggestionUnavailable": "Las sugerencias requieren que el idioma del bloque sea ruso y que la herramienta local de pronunciación esté disponible.",

@@ -3836,6 +3836,7 @@
     "deliveryTrialDraft": "Cliquez sur « {{apply}} » ou annulez les modifications non enregistrées avant d’ouvrir l’essai d’accentuation.",
     "deliveryReadOnly": "Ce bloc est protégé. Vous pouvez consulter les notes enregistrées sans modifier le texte ni la prise.",
     "deliveryIpaDraft": "Enregistrez ou abandonnez les modifications de prononciation avant d’appliquer une consigne ou d’ouvrir un essai.",
+    "deliveryOtherBusy": "Attendez la fin de l’action en cours avant de modifier l’API.",
     "discardDrafts": "Abandonner les modifications API non enregistrées",
     "readOnlyStale": "Cette note n’est plus rattachée au texte actuel.",
     "deliverySuggestionUnavailable": "Pour obtenir des propositions, choisissez explicitement le russe comme langue du bloc. L’outil local de prononciation doit être disponible.",

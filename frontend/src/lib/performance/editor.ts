@@ -124,6 +124,9 @@ export function useMeasuredActingStyle(pid: string) {
   return editor?.pid === pid ? { style: editor.measuredStyle, set: editor.setMeasuredStyle } : undefined;
 }
 
+/** Obtain an exclusive local editor lease before a write or navigating away. Release only when it settles. */
+export type BeginEditorWrite = () => (() => void) | undefined;
+
 export function useActing(pid: string, blockId: string) {
   const editor = useContext(ActingContext);
   return editor?.pid === pid ? editor.blocks.get(blockId) : undefined;

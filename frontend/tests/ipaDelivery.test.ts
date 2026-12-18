@@ -3,6 +3,9 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import DeliveryDialog from "../src/components/speech/DeliveryDialog";
 import type { IpaEditorScope } from "../src/components/speech/IpaAnnotationsPanel";
+import { ActingContext, type ActingScope, type StylePreview } from "../src/lib/performance/editor";
+import type { LineReview, LineScope } from "../src/lib/performance/lineEditor";
+import type { LanguagePlan } from "../src/lib/performance/types";
 import { blockInputText } from "../src/components/speech/blockRows";
 import i18n from "../src/lib/i18n";
 import { ipaApi, ipaFullBlock, type IpaAnnotation, type IpaPreview, type IpaSnapshot, type IpaTrial } from "../src/lib/ipaAnnotations";
@@ -39,18 +42,20 @@ function type(el:HTMLTextAreaElement|HTMLInputElement,value:string) {
   });
 }
 
-async function mount(row=block("b8",{text:script}), snap=preTake, onIpaTrial?:(trial:IpaTrial)=>void) {
+async function mount(row=block("b8",{text:script}), snap=preTake, onIpaTrial?:(trial:IpaTrial)=>void, acting?:ActingScope) {
   const opener=document.body.appendChild(document.createElement("button"));
   opener.focus();
   const box=document.body.appendChild(document.createElement("div")), root=createRoot(box);
   const get=vi.spyOn(ipaApi,"get").mockResolvedValue(snap);
   const change=vi.spyOn(ipaApi,"change").mockResolvedValue({revision:10,source:script,annotations:[note]});
   const tryAudio=vi.spyOn(ipaApi,"trial");
-  const onApply=vi.fn();
+  const onApply=vi.fn(), onCompare=vi.fn(), onClose=vi.fn(()=>root.render(null));
   const scope:IpaEditorScope={revision:9,activity:idleProjectActivity,isCurrent:()=>true,refresh:vi.fn(),commit:req=>req()};
-  const draw=(b:Block=row, current=scope)=>act_(()=>root.render(h(DeliveryDialog,{
-    pid:"book",block:b,engine:"drama3",voice:"Voice",number:8,onApply,onClose:()=>root.render(null),onCompare:vi.fn(),ipaScope:current,returnFocus:opener,onIpaTrial,
-  })));
+  const draw=(b:Block=row, current=scope)=>act_(()=>root.render(h(ActingContext.Provider,{
+    value:acting ? {pid:"book",blocks:new Map([[b.id,acting]])} : null,
+  },h(DeliveryDialog,{
+    pid:"book",block:b,engine:"drama3",voice:"Voice",number:8,onApply,onClose,onCompare,ipaScope:current,returnFocus:opener,onIpaTrial,
+  }))));
   await draw();
   const text=()=>box.querySelector<HTMLTextAreaElement>("#delivery-words")!;
   const select=()=>act_(()=>{
@@ -58,7 +63,7 @@ async function mount(row=block("b8",{text:script}), snap=preTake, onIpaTrial?:(t
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(text(),dom);
     text().setSelectionRange(at,at+4);
   });
-  return {box,opener,text,select,get,change,tryAudio,onApply,draw,scope,
+  return {box,opener,text,select,get,change,tryAudio,onApply,onCompare,onClose,draw,scope,
     click:(key:string)=>act_(()=>button(box,key)!.click()),close:async()=>{await act_(()=>root.unmount());box.remove();opener.remove();}};
 }
 
@@ -142,7 +147,7 @@ it("stops using the old saved anchor as soon as the text or expression tags chan
     expect(m.change).not.toHaveBeenCalled();
     expect(m.onApply).not.toHaveBeenCalled();
     await type(m.text(),dom);
-    expect(button(m.box,"ipaLayer.insert")?.disabled).toBe(false);
+    expect(button(m.box,"ipaLayer.insert")?.disabled).toBe(true);
     expect(m.box.querySelector<HTMLInputElement>('[data-mcp-private] input[type="text"]')?.value).toBe(note.ipa);
     const tag=m.box.querySelector<HTMLButtonElement>('button[title="[pause 500ms]"]')!;
     await act_(()=>tag.click());
@@ -315,4 +320,117 @@ it("keeps the ordinary Delivery textarea public but hides a focused IPA draft fr
     expect(JSON.parse(String(init.body)).error).toContain("private comparison");
     expect(screenshot).not.toHaveBeenCalled();
   } finally {await m.close();}
+});
+
+const actingTake = block("b8",{text:script,active:2,takes:[take(2)]});
+const savedNotes:IpaSnapshot={...preTake,annotations:[note],capability:{status:"experimental_trial",manual_annotation:true}};
+
+function actingEditors() {
+  const reading={id:"b8",rev:1,digest:"a".repeat(64)};
+  const lang={selected:"ru",effective:"ru",source:"block" as const};
+  const languages:LanguagePlan={sourceLang:lang,textLang:lang,speechLang:lang,
+    profile:{id:"ru",version:"1",rules:[],segmenter:"word",alignmentUnit:"word",metricUnit:"word",pronunciation:[]},segments:[]};
+  const lineReading={reading,original:script,selected:script,prepared:script,languages};
+  const snapshot={blockId:"b8",projectId:"book",revision:9,voiceFingerprint:"voice",transition:{source:"library"},
+    reading:{selected:reading},languagePlan:languages};
+  const style=()=>({plan:{id:"style",route:"tts_style",engine:"drama3",voiceId:"Voice",commands:[],losses:[],snapshot},
+    affected:["b8"],axes:[],blocked:[],canApply:true,canAudition:true} as unknown as StylePreview);
+  const transcript:LineReview={id:"review",projectId:"book",blockId:"b8",revision:9,reading,transcript:script,
+    audio:{hash:"b".repeat(64),format:"pcm_s16le_mono",from:0,to:8000,sampleRate:16000},
+    timings:[{id:"w",expected:{from:anchor.start,to:anchor.end,expected:"муку"},from:100,to:4900,required:true,status:"matched"}],issues:[]};
+  const line:LineScope={
+    reading:lineReading,voiceFingerprint:"voice",live:{retained:true,canRetain:true,sampleLang:"ru"},
+    capture:{devices:vi.fn(),start:vi.fn(),pulse:vi.fn(),stop:vi.fn(),stage:vi.fn(),listen:vi.fn(),cancel:vi.fn(),saveSample:vi.fn()},
+    analyze:vi.fn(async()=>transcript),recheck:vi.fn(),listen:vi.fn(),
+    preview:vi.fn(async()=>({plan:{id:"line",route:"tts_line",engine:"drama3",voiceId:"Voice",commands:[],losses:[],sample:{purpose:"line"},snapshot},
+      limitations:[],canAudition:true} as unknown as Awaited<ReturnType<LineScope["preview"]>>)),
+    audition:vi.fn(async()=>4),
+  };
+  return {key:"exact",revision:9,source:"library",styles:[],analyze:vi.fn(),preview:vi.fn(async()=>style()),
+    apply:vi.fn(async()=>undefined),audition:vi.fn(async()=>3),line} satisfies ActingScope;
+}
+
+it("keeps one local IPA draft and refuses unrelated note edits, removal and history while it is open",async()=>{
+  vi.spyOn(person,"byPerson").mockReturnValue(true);
+  const other:IpaAnnotation={...note,id:"other",start:2,end:6,source:"Муку",ipa:"ˈmuku"};
+  const m=await mount(actingTake,{...savedNotes,annotations:[note,other]},vi.fn());
+  try{
+    await m.draw(actingTake,{...m.scope,receipt:{revision:9,source:script,annotations:[note,other],undo_token:"undo",redo_token:"redo"}});
+    await m.click("ipaLayer.edit");
+    const field=m.box.querySelector<HTMLInputElement>('[data-mcp-private] input[type="text"]')!;
+    await type(field,"mʊˈku");
+    for(const key of ["ipaLayer.insert","ipaSuggest.title","ipaLayer.edit","ipaLayer.remove","ipaLayer.undo","ipaLayer.redo","ipaLayer.trial"]) {
+      for(const b of [...m.box.querySelectorAll<HTMLButtonElement>("button")].filter(b=>b.textContent===i18n.t(key))) {
+        expect(b.disabled).toBe(true);
+        await act_(()=>b.dispatchEvent(new MouseEvent("click",{bubbles:true,detail:1})));
+      }
+    }
+    expect(m.box.querySelector('[data-mcp-private] input[type="text"]')).toBe(field);
+    expect(field.value).toBe("mʊˈku");
+    expect(m.change).not.toHaveBeenCalled();
+    expect(m.tryAudio).not.toHaveBeenCalled();
+    await m.click("ipaLayer.discardDrafts");
+    await m.select();await m.click("ipaSuggest.title");
+    expect(button(m.box,"ipaSuggest.generate")).toBeDefined();
+    expect(button(m.box,"ipaLayer.insert")?.disabled).toBe(true);
+    expect(button(m.box,"ipaLayer.remove")?.disabled).toBe(true);
+    await m.click("ipaLayer.discardDrafts");
+    await m.click("ipaLayer.remove");
+    expect(m.change).toHaveBeenCalledExactlyOnceWith("book","b8",9,{op:"remove",id:note.id});
+  }finally{await m.close();}
+});
+
+it("serializes IPA against real Style apply and both Acting audition paths without replacing a staged preview",async()=>{
+  vi.spyOn(person,"byPerson").mockReturnValue(true);
+  const s=actingEditors();
+  const m=await mount(actingTake,savedNotes,undefined,s);
+  const area=(key:string)=>button(m.box,key)!.closest("section")!;
+  const click=(box:ParentNode,key:string)=>act_(()=>button(box,key)!.click());
+  try{
+    await m.click("styleEditor.title");
+    await m.click("actingLine.title");
+    const style=area("styleEditor.title"), line=area("actingLine.title");
+    const intent=[...style.querySelectorAll("label")].find(label=>label.textContent?.includes(i18n.t("styleEditor.intent")))!.querySelector("input")!;
+    await type(intent,"Говори тихо");
+    await click(style,"styleEditor.preview");
+    await click(line,"actingLine.align");
+    for(const key of ["actingLine.confirmLanguages","actingLine.confirmPronunciation"]) {
+      const label=[...line.querySelectorAll("label")].find(el=>el.textContent?.includes(i18n.t(key)))!;
+      await act_(()=>label.querySelector("input")!.click());
+    }
+    await click(line,"styleEditor.preview");
+    const styleApply=button(style,"styleEditor.apply")!, styleTry=button(style,"directorReview.newCandidate")!, lineTry=button(line,"directorReview.newCandidate")!;
+    for(const b of [styleApply,styleTry,lineTry]) expect(b.disabled).toBe(false);
+    await m.select(); await m.click("ipaLayer.insert");
+    await type(m.box.querySelector<HTMLInputElement>('[data-mcp-private] input[type="text"]')!,note.ipa);
+    for(const b of [styleApply,styleTry,lineTry]) {
+      expect(b.disabled).toBe(true);
+      await act_(()=>b.dispatchEvent(new MouseEvent("click",{bubbles:true,detail:1})));
+    }
+    expect(s.apply).not.toHaveBeenCalled();
+    expect(s.audition).not.toHaveBeenCalled();
+    expect(s.line.audition).not.toHaveBeenCalled();
+    expect(m.onClose).not.toHaveBeenCalled();
+    expect(m.onCompare).not.toHaveBeenCalled();
+    expect(intent.value).toBe("Говори тихо");
+    await m.click("ipaLayer.discardDrafts");
+    expect(button(style,"styleEditor.apply")).toBe(styleApply);
+    expect(button(line,"directorReview.newCandidate")).toBe(lineTry);
+    let finish!:(take:number)=>void;
+    vi.mocked(s.line.audition!).mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+    await act_(()=>lineTry.click());
+    expect(s.line.audition).toHaveBeenCalledOnce();
+    expect(button(m.box,"ipaLayer.insert")).toBeUndefined();
+    expect(m.box.textContent).toContain(i18n.t("ipaLayer.deliveryOtherBusy"));
+    expect(button(style,"styleEditor.apply")?.disabled).toBe(true);
+    await act_(()=>finish(4));
+    expect(m.onCompare).toHaveBeenCalledExactlyOnceWith(4);
+    expect(button(m.box,"ipaLayer.insert")?.disabled).toBe(false);
+    await act_(()=>styleTry.click());
+    expect(s.audition).toHaveBeenCalledOnce();
+    expect(m.onCompare.mock.calls).toEqual([[4],[3]]);
+    await act_(()=>styleApply.click());
+    expect(s.apply).toHaveBeenCalledOnce();
+    expect(m.onClose).toHaveBeenCalledOnce();
+  }finally{await m.close();}
 });

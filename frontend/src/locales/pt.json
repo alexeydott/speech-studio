@@ -3836,6 +3836,7 @@
     "deliveryTrialDraft": "Clique em “{{apply}}” ou descarte as alterações de interpretação não salvas antes de abrir o teste de tonicidade.",
     "deliveryReadOnly": "Este bloco está protegido. Você pode consultar as notas salvas sem alterar o texto ou a tomada.",
     "deliveryIpaDraft": "Salve ou descarte as alterações de pronúncia antes de aplicar mudanças de interpretação ou abrir um teste.",
+    "deliveryOtherBusy": "Aguarde a conclusão da ação de interpretação antes de editar IPA.",
     "discardDrafts": "Descartar alterações de IPA não salvas",
     "readOnlyStale": "Esta nota já não está vinculada ao texto atual.",
     "deliverySuggestionUnavailable": "As sugestões precisam de um bloco com o idioma russo selecionado explicitamente e da ferramenta local de pronúncia.",

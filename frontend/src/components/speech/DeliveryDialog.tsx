@@ -8,7 +8,7 @@ import { useEscapeLayer } from "../../lib/escape";
 import { useEngines } from "../../lib/engines";
 import type { IpaTrial } from "../../lib/ipaAnnotations";
 import type { Block } from "../../lib/speech";
-import { useActing, useMeasuredActingStyle, type AuditionPair } from "../../lib/performance/editor";
+import { useActing, useMeasuredActingStyle, type AuditionPair, type BeginEditorWrite } from "../../lib/performance/editor";
 import type { ProposalDestination } from "../../lib/performance/proposals";
 import ReadingEditor from "../performance/ReadingEditor";
 import LineReviewEditor from "../performance/LineReviewEditor";
@@ -54,6 +54,24 @@ export default function DeliveryDialog({ initialActingPane, actingLeaseNotice, p
   },[]);
   const dialog = useRef<HTMLFormElement>(null);
   const close = useRef<HTMLButtonElement>(null);
+  const readyToWrite = useRef(false);
+  const writeOwner = useRef<"ipa" | "acting" | undefined>(undefined);
+  const [writer,setWriter] = useState<typeof writeOwner.current>();
+  const begin = useCallback((owner:"ipa" | "acting") => {
+    if (!dialog.current || writeOwner.current ||
+        (owner === "acting" && (ipaDraftOpen.current || !readyToWrite.current))) return;
+    writeOwner.current=owner;
+    setWriter(owner);
+    return () => { writeOwner.current=undefined; setWriter(undefined); };
+  },[]);
+  const beginIpaWrite:BeginEditorWrite = useCallback(()=>begin("ipa"),[begin]);
+  const beginActingWrite:BeginEditorWrite = useCallback(()=>begin("acting"),[begin]);
+  const canLeaveForActing = () => !!dialog.current && !ipaDraftOpen.current && writeOwner.current !== "ipa";
+  const compareFromActing = (take:number, pair?:AuditionPair) => {
+    if (!canLeaveForActing()) return;
+    if (pair === undefined) onCompare(take);
+    else onCompare(take,pair);
+  };
   useLayoutEffect(() => {
     const form=dialog.current, opener=returnFocus ?? document.activeElement;
     input.current?.setSelectionRange(0,0);
@@ -83,20 +101,27 @@ export default function DeliveryDialog({ initialActingPane, actingLeaseNotice, p
   if (fx !== (start.block?.fx ?? "")) patch.fx = fx;
   const protectedBlock = !!scope?.protectedBlock || block?.review === "approved" || block?.approved_take != null;
   const dirty = Object.keys(patch).length > 0;
-  const canApply = !protectedBlock && !changed && text.trim().length > 0 && dirty && !ipaDraft;
-  useLayoutEffect(()=>{handoffReady.current=!dirty && !protectedBlock && !changed;});
-  const updateText=(value:string)=>{if(value!==text) handoffReady.current=false;setText(value);};
-  const updateDirection=(value:string)=>{if(value!==direction) handoffReady.current=false;setDirection(value);};
-  const updateFx=(value:string)=>{if(value!==fx) handoffReady.current=false;setFx(value);};
+  const canApply = !protectedBlock && !changed && text.trim().length > 0 && dirty && !ipaDraft && !writer;
+  useLayoutEffect(()=>{
+    readyToWrite.current=!dirty && !changed;
+    handoffReady.current=readyToWrite.current && !protectedBlock;
+  });
+  const changedDeliveryDraft=()=>{handoffReady.current=false;readyToWrite.current=false;};
+  const updateText=(value:string)=>{if(writeOwner.current === "acting") return;if(value!==text) changedDeliveryDraft();setText(value);};
+  const updateDirection=(value:string)=>{if(writeOwner.current === "acting") return;if(value!==direction) changedDeliveryDraft();setDirection(value);};
+  const updateFx=(value:string)=>{if(writeOwner.current === "acting") return;if(value!==fx) changedDeliveryDraft();setFx(value);};
   // Temporarily editing this field suspends the IPA tools without dropping their local work. The DOM check also
   // closes the window before React has processed an input event. Only the exact acknowledged source can be used.
-  const ipaSuspended = changed || textDirty;
-  const ipaFault = changed ? "ipaLayer.stale" : textDirty ? "ipaLayer.deliveryDraft" : protectedBlock ? "ipaLayer.deliveryReadOnly" : undefined;
+  const actingWriting = writer === "acting";
+  const actingWriteBlocked = ipaDraft || !!writer;
+  const ipaSuspended = changed || textDirty || (actingWriting && !protectedBlock);
+  const ipaFault = changed ? "ipaLayer.stale" : textDirty ? "ipaLayer.deliveryDraft" : protectedBlock ? "ipaLayer.deliveryReadOnly" :
+    actingWriting ? "ipaLayer.deliveryOtherBusy" : undefined;
   useEscapeLayer(onClose);
   return (
     <div className="fixed inset-0 z-[80] grid place-items-center glass-scrim anim-fade">
       <form ref={dialog} role="dialog" aria-modal="true" aria-labelledby="delivery-heading" className="glass-panel anim-pop flex flex-col w-[min(94vw,680px)] max-h-[92vh] rounded-xl shadow-xl"
-        onSubmit={(e) => { e.preventDefault(); if (canApply && !ipaDraftOpen.current) onApply(patch); }}>
+        onSubmit={(e) => { e.preventDefault(); if (canApply && !ipaDraftOpen.current && !writeOwner.current) onApply(patch); }}>
         <div className="flex items-center gap-2 px-5 py-3 border-b border-[var(--color-border)]">
           <AudioLines size={18} className="text-[var(--color-accent)]" />
           <h2 id="delivery-heading" className="font-semibold">{t("speech.deliveryTitle", { n: index })}</h2>
@@ -105,7 +130,7 @@ export default function DeliveryDialog({ initialActingPane, actingLeaseNotice, p
         </div>
         <div className="overflow-y-auto px-5 py-4 space-y-4 text-xs">
           {actingLeaseNotice}
-          <fieldset className="space-y-1.5" disabled={protectedBlock}>
+          <fieldset className="space-y-1.5" disabled={protectedBlock || actingWriting}>
             <label className="font-medium" htmlFor="delivery-words">{t("speech.blockText", { n: index })}</label>
             <textarea id="delivery-words" ref={input} rows={3} readOnly={protectedBlock} onChange={(e) => { if (!protectedBlock) updateText(e.target.value); }}
               value={text} className={`${field} resize-y`} />
@@ -119,18 +144,19 @@ export default function DeliveryDialog({ initialActingPane, actingLeaseNotice, p
               if (e.key === "Enter" && !e.nativeEvent.isComposing && e.target instanceof HTMLInputElement && e.target.type === "text") e.preventDefault();
             }}>
               <IpaAnnotationsPanel pid={pid} bid={block.id} source={block.text} engine={engine} input={input} activeTake={block.active}
-                suspended={ipaSuspended} readOnly={protectedBlock} onDraftChange={noteDraft}
+                suspended={ipaSuspended} readOnly={protectedBlock} onDraftChange={noteDraft} beginWrite={beginIpaWrite}
                 trialBlocked={dirty} openTrial={!protectedBlock && onIpaTrial ? trial=>{
                   // A new delivery or IPA draft while this preparation was loading must not be discarded.
-                  if (dialog.current?.isConnected && handoffReady.current && !ipaDraftOpen.current && ipaScope.isCurrent()) onIpaTrial(trial);
+                  if (dialog.current?.isConnected && handoffReady.current && !ipaDraftOpen.current && !writeOwner.current && ipaScope.isCurrent()) onIpaTrial(trial);
                 } : undefined}
                 scope={{...ipaScope,isCurrent:()=>{
                   const value=input.current?.value;
-                  return ipaScope.isCurrent() && (value === undefined || blockInputText(value) === blockInputText(block.text));
+                  return (protectedBlock || writeOwner.current !== "acting") && ipaScope.isCurrent() &&
+                    (value === undefined || blockInputText(value) === blockInputText(block.text));
                 }}} />
             </div>
           </section>}
-          <fieldset className="space-y-4" disabled={protectedBlock}>
+          <fieldset className="space-y-4" disabled={protectedBlock || actingWriting}>
           <div className="space-y-2">
             <label htmlFor="delivery-cue" className="font-medium">{t("speech.deliveryTone")}</label>
             <input id="delivery-cue" value={direction} disabled={!allowsDirection} className={`${field} disabled:opacity-60`}
@@ -152,11 +178,14 @@ export default function DeliveryDialog({ initialActingPane, actingLeaseNotice, p
           <BlockVoiceFx value={fx} onChange={updateFx} />
           <p className="text-[var(--color-muted)]">{t("hint.voiceFx")}</p>
           </fieldset>
-          {scope && block && !changed && !Object.keys(patch).length &&
-            <StyleEditor measuredStyle={timingStyle} startOpen={!!timingStyle || (proposal?.section ?? initialActingPane) === "style"} initialGoal={proposal?.section === "style" ? proposal.goal : undefined} referenceCard={referenceCard} roleManners={roleManners} key={scope.key} pid={pid} scope={scope} block={block} input={input} onSaved={onClose} onCompare={onCompare} />}
-          {block && <ReadingEditor focusOpen={proposal?.section === "reading"} action={!changed && !Object.keys(patch).length && block.review !== "approved" && !scope?.protectedBlock ? scope?.reading : undefined} />}
-          {(scope?.line || scope?.openLine) && block && !changed && !Object.keys(patch).length &&
-            <LineReviewEditor startOpen={(proposal?.section ?? initialActingPane) === "line"} initialProfile={proposal?.section === "line" ? proposal.profile : undefined} key={scope.key + ":line-review"} pid={pid} block={block} scope={scope} onCompare={onCompare} onMeasuredStyle={style => setMeasuredDraft({scope: scope.key,style})} />}
+          {/* Keep other panes mounted and leave playback/capture stop available. Only writes and handoffs wait. */}
+          {scope && block && !changed && !dirty &&
+            <StyleEditor measuredStyle={timingStyle} startOpen={!!timingStyle || (proposal?.section ?? initialActingPane) === "style"} initialGoal={proposal?.section === "style" ? proposal.goal : undefined} referenceCard={referenceCard} roleManners={roleManners} key={scope.key} pid={pid} scope={scope} block={block} input={input} beginWrite={beginActingWrite} writeBlocked={actingWriteBlocked}
+              onSaved={()=>{if(canLeaveForActing()) onClose();}} onCompare={compareFromActing} />}
+          {block && <ReadingEditor focusOpen={proposal?.section === "reading"} beginWrite={beginActingWrite} writeBlocked={actingWriteBlocked} action={!changed && !dirty && block.review !== "approved" && !scope?.protectedBlock ? scope?.reading : undefined} />}
+          {(scope?.line || scope?.openLine) && block && !changed && !dirty &&
+            <LineReviewEditor startOpen={(proposal?.section ?? initialActingPane) === "line"} initialProfile={proposal?.section === "line" ? proposal.profile : undefined} key={scope.key + ":line-review"} pid={pid} block={block} scope={scope} beginWrite={beginActingWrite} writeBlocked={actingWriteBlocked}
+              onCompare={compareFromActing} onMeasuredStyle={style => setMeasuredDraft({scope: scope.key,style})} />}
         </div>
         <div className="flex items-center gap-3 px-5 py-3 border-t border-[var(--color-border)]">
           {changed ? <p role="alert" className="text-xs text-[var(--color-warn)]">{t("speech.deliveryChanged")}</p>

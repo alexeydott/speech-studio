@@ -6,7 +6,7 @@ import { styleAxis, styleDetail, styleError } from "../../lib/performance/styleL
 import { ActingHelpNotes } from "./ActingHelp";
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
-import { useMeasuredActingStyle, type ActingScope, type AuditionPair, type RhythmPauseResult, type RhythmPauseSuggestion, type StyleEdit, type StylePreview } from "../../lib/performance/editor";
+import { useMeasuredActingStyle, type ActingScope, type AuditionPair, type BeginEditorWrite, type RhythmPauseResult, type RhythmPauseSuggestion, type StyleEdit, type StylePreview } from "../../lib/performance/editor";
 import type { Source, StyleRevision } from "../../lib/performance/types";
 import { fromSelection } from "../../lib/performance/ranges";
 import { errorText } from "../../lib/voices";
@@ -37,7 +37,7 @@ type Props = {
   referenceCard?: ReferenceCard;
   roleManners?: readonly SavedRoleManners[];
   pid: string; block: Block; scope: ActingScope; input: RefObject<HTMLTextAreaElement | null>;
-  onSaved: () => void; onCompare: (take: number, pair?: AuditionPair) => void;
+  onSaved: () => void; onCompare: (take: number, pair?: AuditionPair) => void; beginWrite?:BeginEditorWrite; writeBlocked?:boolean;
 };
 
 export default function StyleEditor(props: Props) {
@@ -57,7 +57,7 @@ export default function StyleEditor(props: Props) {
   </section>;
 }
 
-function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, referenceCard, roleManners, measuredStyle }: Props) {
+function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, referenceCard, roleManners, measuredStyle, beginWrite, writeBlocked }: Props) {
   const help = useActingHelp("style", "source", "losses");
   const { t } = useTranslation();
   const b = scope.binding;
@@ -245,6 +245,9 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
   }
   async function run(action: "analyze" | "preview" | "apply" | "audition") {
     if (active.current || (action === "preview" && (!canPreviewReference || emptyRoleReset || !trialCurrent || (!!trial && !!preview)))) return;
+    const mutating=action !== "preview";
+    const release=mutating ? beginWrite?.() : undefined;
+    if (mutating && beginWrite && !release) return;
     const op = new AbortController();
     active.current = op;
     activeReference.current = explicitReference ? referenceKey : undefined;
@@ -310,6 +313,7 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
         } else {setPreview(undefined); setError(errorText(e));}
       }
     } finally {
+      release?.();
       if (activeTrial.current===op) activeTrial.current=null;
       if (active.current === op) {
         if (op.signal.aborted && trial && (action==="preview" || action==="audition")) {
@@ -327,11 +331,11 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
     {scope.capture && <button {...help.control("style")} type="button" className={control} disabled={busy} onClick={() => {
       change({}); setCapture(!capture);
     }}>{capture ? t("common.cancel") : t("actingCapture.style")}</button>}
-    {capture && scope.capture && <SampleCapture personOnly={scope.personOnly} driver={scope.capture} scopeKey={scope.key}
+    {capture && scope.capture && <SampleCapture personOnly={scope.personOnly} driver={scope.capture} scopeKey={scope.key} beginWrite={beginWrite} writeBlocked={writeBlocked}
       take={block.active ? { block: block.id, take: block.active } : undefined}
       onConfirmed={() => { measuredProject?.set?.(); setSample(true); setCapture(false); }} />}
     <fieldset disabled={busy || capture} className="grid gap-2">
-      {sample && <button {...help.control("style")} type="button" className={control} onClick={() => void run("analyze")}>{t("styleEditor.analyze")}</button>}
+      {sample && <button {...help.control("style")} type="button" className={control} disabled={writeBlocked} onClick={() => void run("analyze")}>{t("styleEditor.analyze")}</button>}
       <label><input {...help.control("style")} type="checkbox" checked={character} onChange={e => {
         if (e.target.checked) change({ target: "character", mode: "explicit", styleRev: selected ? edit.styleRev : scope.characterStyle ?? scope.effectiveStyle,
           intensity: undefined, intent: undefined, focus: undefined, pauses: undefined, addressee: undefined, unlink: false });
@@ -478,8 +482,8 @@ function Workspace({ pid, block, scope, input, onSaved, onCompare, initialGoal, 
         {[...rendered?.commands ?? [], ...rendered?.constraints ?? [], ...plan.losses, ...preview.blocked]
           .map((item,i) => <p key={i}>{styleDetail(t, item, [...preview.affected, block.id])}</p>)}
         {plan.losses.length > 0 && <label><input {...help.control("losses")} type="checkbox" checked={accepted} onChange={e => setAccepted(e.target.checked)} /> {t("styleEditor.losses")}</label>}
-        <button {...help.control("style")} type="button" className={control} {...(scope.personOnly ? PERSON_ONLY : {})} disabled={!!trial || !!rendered?.provenance?.style_quiet_request || explicitReference || scope.protectedBlock || !canProceed || !preview.canApply || !!preview.blocked.length} onClick={e => { if (!scope.personOnly || byPerson(e)) void run("apply"); }}>{t("styleEditor.apply")}</button>
-        <button {...help.control("style")} type="button" className={control} disabled={!canProceed || !preview.canAudition || !!manual || !!preview.blocked.length} {...(personAudition ? PERSON_ONLY : {})} onClick={e => { if (!personAudition || byPerson(e)) void run("audition"); }}>{t("directorReview.newCandidate")}</button>
+        <button {...help.control("style")} type="button" className={control} {...(scope.personOnly ? PERSON_ONLY : {})} disabled={writeBlocked || !!trial || !!rendered?.provenance?.style_quiet_request || explicitReference || scope.protectedBlock || !canProceed || !preview.canApply || !!preview.blocked.length} onClick={e => { if (!scope.personOnly || byPerson(e)) void run("apply"); }}>{t("styleEditor.apply")}</button>
+        <button {...help.control("style")} type="button" className={control} disabled={writeBlocked || !canProceed || !preview.canAudition || !!manual || !!preview.blocked.length} {...(personAudition ? PERSON_ONLY : {})} onClick={e => { if (!personAudition || byPerson(e)) void run("audition"); }}>{t("directorReview.newCandidate")}</button>
       </>}
     </fieldset>
     {busy && <button {...help.control("style")} type="button" className={control} onClick={() => {

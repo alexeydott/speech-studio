@@ -3836,6 +3836,7 @@
     "deliveryTrialDraft": "打开重音试听前，请点击“{{apply}}”或取消未保存的朗读修改。",
     "deliveryReadOnly": "此段落已受保护。你可以查看已保存的发音备注，不会更改文本或音频。",
     "deliveryIpaDraft": "应用演绎更改或打开重音试听前，请先保存或放弃未完成的发音编辑。",
+    "deliveryOtherBusy": "请等当前演绎操作完成后再编辑 IPA。",
     "discardDrafts": "放弃未保存的 IPA 编辑",
     "readOnlyStale": "这条备注已不再对应当前文本。",
     "deliverySuggestionUnavailable": "生成建议需要明确将段落语言设为俄语，且本地发音工具可用。",
