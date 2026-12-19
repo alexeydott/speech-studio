@@ -579,7 +579,10 @@ async fn combining_stress_in_the_selected_word_requires_explicit_reanchor_to_the
     assert_eq!(block.text, edited);
     assert_eq!(block.active, original.active);
     assert_eq!(block.approved_take, original.approved_take);
-    assert_eq!(serde_json::to_value(&block.takes).unwrap(), serde_json::to_value(&original.takes).unwrap());
+    assert_eq!(
+        serde_json::to_value(&block.takes).unwrap(),
+        serde_json::to_value(&original.takes).unwrap()
+    );
 }
 
 fn selection(text: &str, needle: &str) -> Value {
@@ -914,6 +917,106 @@ async fn ipa_annotations_manual_and_batch_share_whole_word_boundaries() {
 }
 
 #[tokio::test]
+async fn drama3_profile_drafts_only_supplement_exact_unlisted_russian_words() {
+    let text = "Сначала луна, потом луна́ и мука́.";
+    for engine in ["drama3", "supertonic"] {
+        let f = Fixture::new(text, engine);
+        let original = f.load();
+        let r = original.1;
+        let (_, answer) = f
+            .ipa(
+                "POST",
+                "/suggest",
+                json!({
+                    "revision":r,"selection":whole_selection(text)
+                }),
+            )
+            .await;
+        let pieces = answer["pieces"].as_array().unwrap();
+        let word = |spelling: &str| pieces.iter().find(|p| p["source"] == spelling).unwrap();
+        assert_eq!(word("мука́")["status"], "candidate"); // ordinary audited reading wins
+        if engine == "drama3" {
+            assert_eq!(word("луна")["status"], "needs_stress");
+            assert_eq!(word("луна")["choices"], json!([0, 1]));
+            assert_eq!(word("луна́")["status"], "profile_draft");
+            assert_eq!(
+                word("луна́")["origin"],
+                speech_ipa_proposal::drama3::PROVIDER
+            );
+            assert_eq!(word("луна́")["vowel"], 1);
+            assert!(!word("луна́")["ipa"].as_str().unwrap().is_empty());
+            assert!(word("луна́").get("wire").is_none());
+            // The later accented occurrence begins with the same four scalars.
+            // Reuse the exact earlier range returned by the editor, not a substring search.
+            let first = word("луна");
+            let exact =
+                json!({"start":first["start"], "end":first["end"], "source":first["source"]});
+            let mut choice = exact.clone();
+            choice["vowel"] = json!(0);
+            let (status, picked) = f
+                .ipa(
+                    "POST",
+                    "/suggest",
+                    json!({
+                        "revision":r, "selection":exact, "choices":[choice]
+                    }),
+                )
+                .await;
+            assert_eq!(status, StatusCode::OK, "{picked}");
+            assert_eq!(picked["pieces"][0]["status"], "profile_draft", "{picked}");
+            assert_eq!(picked["pieces"][0]["vowel"], 0);
+            assert_ne!(picked["pieces"][0]["ipa"], word("луна́")["ipa"]);
+            assert!(!picked.to_string().contains("<|phoneme"));
+            assert_eq!(
+                f.ipa(
+                    "POST",
+                    "/suggest",
+                    json!({
+                        "revision":r+1, "selection":exact
+                    })
+                )
+                .await
+                .0,
+                StatusCode::CONFLICT
+            );
+        } else {
+            assert_eq!(word("луна")["status"], "unsupported");
+            assert_eq!(word("луна́")["status"], "unsupported");
+        }
+        assert_eq!(f.load(), original); // unchanged source, approved take, notes and revision
+    }
+    let text = "Тут луна́, потом лун+а и ООН.";
+    let f = Fixture::new(text, "drama3");
+    let r = f.load().1;
+    let (_, note) = f.change(r, set(text, "луна́", "luˈna")).await;
+    let saved = f.load();
+    let (_, held) = f
+        .ipa(
+            "POST",
+            "/suggest",
+            json!({
+                "revision":note["revision"],"selection":whole_selection(text)
+            }),
+        )
+        .await;
+    for (word, status) in [
+        ("луна́", "preserved"),
+        ("лун+а", "unsupported"),
+        ("ООН", "unsupported"),
+    ] {
+        let piece = held["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["source"] == word)
+            .unwrap();
+        assert_eq!(piece["status"], status, "{piece}");
+        assert!(piece.get("ipa").is_none());
+    }
+    assert_eq!(f.load(), saved);
+}
+
+#[tokio::test]
 async fn ipa_annotations_agent_proposal_is_scoped_and_private_over_real_streamable_http() {
     const CHILD: &str = "SPEECH_TEST_PROPOSAL_MCP_NESTED";
     if std::env::var_os(CHILD).is_none() {
@@ -928,8 +1031,8 @@ async fn ipa_annotations_agent_proposal_is_scoped_and_private_over_real_streamab
         );
         return;
     }
-    let text = "Ма́ма, потом ма́ма.";
-    let f = Fixture::new(text, "supertonic");
+    let text = "Ма́ма, потом ма́ма луна́.";
+    let f = Fixture::new(text, "drama3");
     let original = f.load();
     let r = original.1;
     let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -974,7 +1077,7 @@ async fn ipa_annotations_agent_proposal_is_scoped_and_private_over_real_streamab
     }
     let (tx, mut steps) = tokio::sync::mpsc::channel(16);
     let _visible = crate::app::agent::follow_agent_steps(tx);
-    let selected = selection(text, "ма́ма");
+    let selected = selection(text, "ма́ма луна́");
     let proposed = tool(
         "block_ipa_suggest_request",
         json!({"pid":f.pid,"bid":f.bid,"revision":r,"selection":selected}),
@@ -1076,6 +1179,15 @@ async fn ipa_annotations_agent_proposal_is_scoped_and_private_over_real_streamab
     assert_eq!(proposal["status"], "linguistic_only");
     assert_eq!(proposal["pieces"][0]["source"], "ма́ма");
     assert_eq!(proposal["pieces"][0]["status"], "candidate");
+    let broader = proposal["pieces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["source"] == "луна́")
+        .unwrap();
+    assert_eq!(broader["status"], "profile_draft");
+    assert_eq!(broader["origin"], speech_ipa_proposal::drama3::PROVIDER);
+    assert!(!proposal.to_string().contains("<|phoneme"));
     assert_eq!(proposal["pieces"][0]["stress_hint"]["status"], "manual");
     assert_eq!(proposal["stress_sources"][0]["status"], "not_requested");
     assert!(proposal.get("wire").is_none());

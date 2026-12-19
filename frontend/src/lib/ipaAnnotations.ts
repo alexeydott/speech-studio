@@ -71,7 +71,7 @@ export type StressPreview = { token: string; current_preparation: string; wire: 
 export type IpaTrial = StressPreview & { mode: "drama_ipa"; selection: Pick<IpaAnnotation, "start" | "end" | "ipa"> & {vowel:number} };
 
 export type IpaStressChoice = IpaAnchor & { vowel: number };
-export type IpaPieceState = "candidate" | "lexical_option" | "context_option" | "conflict" | "needs_stress" | "unsupported" | "preserved" | "gap";
+export type IpaPieceState = "candidate" | "profile_draft" | "lexical_option" | "context_option" | "conflict" | "needs_stress" | "unsupported" | "preserved" | "gap";
 export const stressSources = ["uccharan_stress_ru", "ruaccent_homographs", "ruaccent_yo_homographs"] as const;
 export type StressSource = typeof stressSources[number];
 export type IpaStressSourceState = { id:StressSource; status:"not_requested"|"no_unmarked_words"|"available"|"unavailable"|"busy" };

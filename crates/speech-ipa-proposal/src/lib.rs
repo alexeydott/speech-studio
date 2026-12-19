@@ -8,6 +8,7 @@ use uccharan::cyr::{self, Kind, Style};
 use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
 use unicode_segmentation::UnicodeSegmentation;
 
+pub mod drama3;
 pub mod stress_ru;
 
 pub const PROVENANCE: &str = "uccharan-1.2.2/audited-ru-word-ipa-v1";

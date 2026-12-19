@@ -3973,6 +3973,7 @@
     "blockN": "Bloco {{n}}",
     "batchHint": "Selecione até {{n}} blocos visíveis configurados explicitamente com o idioma russo.",
     "review": "Sugestões de pronúncia",
+    "profileDraft": "Rascunho fonético do Drama 3: confira antes de salvar",
     "candidate": "sugestão",
     "lexical": "opção lexical",
     "context": "opção dependente do contexto",

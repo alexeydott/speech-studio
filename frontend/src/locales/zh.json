@@ -3973,6 +3973,7 @@
     "blockN": "第 {{n}} 段",
     "batchHint": "最多选择 {{n}} 个可见且已明确设为俄语的段落。",
     "review": "发音建议",
+    "profileDraft": "Drama 3 语音草稿：保存前请核对",
     "candidate": "建议",
     "lexical": "词汇备选",
     "context": "依赖上下文的备选",

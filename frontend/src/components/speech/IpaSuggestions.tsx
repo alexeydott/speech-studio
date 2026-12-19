@@ -25,11 +25,11 @@ type ReviewState = {words:Record<number,WordReview>; applied:IpaStressChoice[]; 
 const emptyReview:ReviewState = {words:{},applied:[],show:false};
 const faults={stale:"ipaSuggest.stale",failed:"ipaSuggest.failed",limit:"ipaSuggest.limit",save:"ipaSuggest.saveUnknown"} as const;
 const labels = {
-  candidate:"ipaSuggest.candidate", lexical_option:"ipaSuggest.lexical", context_option:"ipaSuggest.context",
+  candidate:"ipaSuggest.candidate", profile_draft:"ipaSuggest.profileDraft", lexical_option:"ipaSuggest.lexical", context_option:"ipaSuggest.context",
   conflict:"ipaSuggest.conflict", needs_stress:"ipaSuggest.needsStress", unsupported:"ipaSuggest.unsupported",
   preserved:"ipaSuggest.preserved", gap:"ipaSuggest.gap",
 } as const satisfies Record<IpaPieceState,string>;
-const permitted = (state:IpaPieceState, ipa?:string) => !!ipa && (state === "candidate" || state === "lexical_option" || state === "context_option");
+const permitted = (state:IpaPieceState, ipa?:string) => !!ipa && (state === "candidate" || state === "profile_draft" || state === "lexical_option" || state === "context_option");
 const annotationOverlaps = (a:IpaAnchor, b:IpaAnnotation) => b.state === "current" && a.start < b.end && b.start < a.end;
 const sourceLabels = {
   uccharan_stress_ru:"ipaSuggest.stressSourceUcd", ruaccent_homographs:"ipaSuggest.stressSourceHomographs",

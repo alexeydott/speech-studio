@@ -211,6 +211,8 @@ shows **Stress audition** («Проба ударения»), pick the exact occu
 block, then choose **Show engine input**. The trial shows both current preparation without the
 trial mark and the exact text for the proposed request. Neither is proof of how the word sounds.
 
+**Get an IPA draft for a Russian Drama 3 block.** Open **How to speak…**, select a complete word in the saved text, and choose **Suggest transcription**. An unlisted word such as «луна́» can get a phonetic draft from the written stress. For «луна» without a mark, choose a vowel and recheck. Review the draft before saving it as a note. Generating or saving the note does not replace a take or change ordinary synthesis. See [saved pronunciation notes](IPA-ANNOTATIONS.md) for limits.
+
 **Compare one word without editing the book.** The [Windows stress-audition pilot](STRESS-AUDITION.md)
 is for one eligible saved line and its current take. Supertonic 3 uses its supported text stress
 mark. Drama 3 requires the admitted experimental Windows build and explicit, manually supplied

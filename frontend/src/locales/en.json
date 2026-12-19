@@ -3973,6 +3973,7 @@
     "blockN": "Block {{n}}",
     "batchHint": "Select up to {{n}} visible blocks set explicitly to Russian.",
     "review": "Pronunciation suggestions",
+    "profileDraft": "Drama 3 phonetic draft; review before saving",
     "candidate": "suggested",
     "lexical": "word-based option",
     "context": "context-dependent option",

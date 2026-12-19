@@ -300,6 +300,7 @@ fn proposal(
         stress_hints::has_words(&result.pieces),
         hints.current,
     );
+    let drama3 = project.engine_of(block) == crate::engines::models::DRAMA_TTS;
     let pieces: Vec<_> = result
         .pieces
         .into_iter()
@@ -308,7 +309,26 @@ fn proposal(
                 .iter()
                 .find(|choice| choice.range == piece.scalar_range);
             let hint = stress_hints::hint(&lexicons, &piece, chosen.map(|choice| choice.vowel));
-            let mut value = describe(piece.kind);
+            // The built-in audited candidate, explicit conflict, dictionary evidence and
+            // protected author annotation always win. The fork cannot render Russian IPA.
+            use speech_ipa_proposal::drama3::{Suggestion, PROVIDER};
+            let draft = if drama3 {
+                speech_ipa_proposal::drama3::unlisted(&block.text, &piece, chosen.map(|c| c.vowel))
+            } else {
+                None
+            };
+            let mut value = match draft {
+                // A suggested transcription must also satisfy the existing annotation
+                // validator. Do not widen the renderer's separate sound allowlist.
+                Some(Suggestion::Draft { ipa, vowel })
+                    if ipa_annotation_vowel(piece.original, &ipa) == Some(vowel) => json!({
+                        "status":"profile_draft", "origin":PROVIDER, "ipa":ipa, "vowel":vowel
+                    }),
+                Some(Suggestion::ChooseVowel { count }) => json!({
+                    "status":"needs_stress", "origin":PROVIDER, "choices":(0..count).collect::<Vec<_>>()
+                }),
+                _ => describe(piece.kind),
+            };
             if let Some(hint) = hint {
                 value["stress_hint"] = hint;
             }
@@ -780,7 +800,7 @@ pub(crate) async fn agent(
 /// Embedded with the EXE rather than loaded from an optional runtime folder.
 pub(crate) async fn notices() -> impl IntoResponse {
     const TEXT: &str = concat!(
-        "Speech Studio | uccharan 1.2.2\n\n",
+        "Speech Studio | uccharan 1.2.2 (alexeydott/uccharan fork, Drama 3 pronunciation profile)\n\n",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../speech-ipa-proposal/third_party/uccharan-1.2.2/NOTICE"

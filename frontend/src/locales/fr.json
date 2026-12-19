@@ -3973,6 +3973,7 @@
     "blockN": "Bloc {{n}}",
     "batchHint": "Sélectionnez jusqu’à {{n}} blocs visibles auxquels la langue russe est explicitement attribuée.",
     "review": "Propositions de prononciation",
+    "profileDraft": "Brouillon phonétique Drama 3 : à vérifier avant d’enregistrer",
     "candidate": "proposition",
     "lexical": "option lexicale",
     "context": "option dépendant du contexte",
