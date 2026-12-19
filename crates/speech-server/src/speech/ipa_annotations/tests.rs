@@ -544,6 +544,44 @@ fn anchors_must_be_complete_speech_words_and_keep_unicode_scalars() {
     assert!(ipa_annotation_vowel("замок", "<|phoneme_start|>ˈzamək").is_none());
 }
 
+#[tokio::test]
+async fn combining_stress_in_the_selected_word_requires_explicit_reanchor_to_the_new_spelling() {
+    let f = Fixture::new("Хлопок рос на поле.", "drama3");
+    let (initial, revision) = f.load();
+    let (status, saved) = f
+        .change(revision, set("Хлопок рос на поле.", "Хлопок", "ˈxlopək"))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let id = &saved["annotations"][0]["id"];
+    let edited = "Хло́пок рос на поле.";
+    let (_, mut whole) = f.send("GET", "", json!(null), f.window, false).await;
+    whole["chapters"][0]["blocks"][0]["text"] = json!(edited);
+    let (status, project) = f.send("PUT", "", whole, f.window, false).await;
+    assert_eq!(status, StatusCode::OK, "{project}");
+    let stale = &project["ipa_annotations"][&f.bid]["annotations"][0];
+    assert_eq!(&stale["id"], id);
+    assert_eq!(stale["state"], "needs_reanchor");
+    assert_eq!(stale["trial_eligible"], false);
+    let rev = f.load().1;
+    let mut mark = set(edited, "Хло́пок", "ˈxlopək");
+    mark["id"] = id.clone();
+    let (status, anchored) = f.change(rev, mark).await;
+    assert_eq!(status, StatusCode::OK, "{anchored}");
+    let notes = anchored["annotations"].as_array().unwrap();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(&notes[0]["id"], id);
+    assert_eq!(notes[0]["state"], "current");
+    assert_eq!(notes[0]["end"], "Хло́пок".chars().count());
+    assert_eq!(notes[0]["vowel"], 0);
+    let (reopened, _) = f.load();
+    let original = only_block(&initial, &f.bid).unwrap();
+    let block = only_block(&reopened, &f.bid).unwrap();
+    assert_eq!(block.text, edited);
+    assert_eq!(block.active, original.active);
+    assert_eq!(block.approved_take, original.approved_take);
+    assert_eq!(serde_json::to_value(&block.takes).unwrap(), serde_json::to_value(&original.takes).unwrap());
+}
+
 fn selection(text: &str, needle: &str) -> Value {
     let (a, b) = at(text, needle);
     json!({"start":a,"end":b,"source":needle})
