@@ -118,6 +118,8 @@ pub(super) fn private_error(error: Error) -> Error {
     match error.1 {
         "stress_audition_changed" => Error::stale(),
         "stress_audition_scope" => Error::scope(),
+        "mandarin_pinyin_scope" => Error::scope_for("zh"),
+        "mandarin_pinyin_selection" => Error(StatusCode::BAD_REQUEST,"mandarin_pinyin_selection",t!("mandarin-pinyin-selection")),
         "stress_audition_selection" => Error::selection(),
         "stress_audition_engine" => Error::unavailable(),
         "stress_audition_busy" => Error::busy(),

@@ -55,6 +55,7 @@ fn shown(p: &SpeechPaths, pid: &str, project: &SpeechProject) -> Value {
     thin.director_baselines.clear();
     thin.director_annotations = Default::default();
     thin.pronunciation_annotations.clear();
+    thin.pinyin_receipts.clear();
     if thin.settings.drama_ipa_trial.is_some() {
         super::drama_ipa_provenance::prune(&mut thin, pid, Some(&speech_jobs::takes_dir(p, pid)));
         for take in thin.chapters.iter_mut().flat_map(|c| &mut c.blocks).flat_map(|b| &mut b.takes) {
@@ -686,6 +687,8 @@ pub async fn put(State(st): State<AppState>, AxPath(pid): AxPath<String>, agent:
             project.director_baselines = std::mem::take(&mut was.director_baselines);
             project.director_annotations = std::mem::take(&mut was.director_annotations);
             project.pronunciation_annotations = std::mem::take(&mut was.pronunciation_annotations);
+            project.pinyin_receipts = std::mem::take(&mut was.pinyin_receipts);
+            super::stress_audition::pinyin_receipt::retain_existing(&mut project);
             project.kind = sp::KIND.into();
             *was = project;
             Ok(shown_to(&p, &pid, was, agent))

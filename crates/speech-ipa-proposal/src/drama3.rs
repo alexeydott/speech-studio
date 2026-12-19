@@ -17,9 +17,34 @@ pub fn mandarin_wire(
     if source.get(begin..stop)? != literal { return None; }
     let trim = source.len() - source.trim_start().len();
     let bytes = begin.checked_sub(trim)?..stop.checked_sub(trim)?;
-    let preview = preview_tagged(prepared, Selection { bytes, expected: literal },
-        Reading::MandarinPinyin(&[reading])).ok()?;
-    Some(preview.tagged_text())
+    let syllable=[reading];
+    let choose=||Reading::MandarinPinyin(&syllable);
+    match preview_tagged(prepared, Selection { bytes:bytes.clone(), expected:literal },choose()) {
+        Ok(preview) => Some(preview.tagged_text()),
+        Err(uccharan::profile::drama3::PreviewError::IncompleteSelection) => {
+            // The pinned profile's boundary list predates Chinese book quotes and compact mixed
+            // text. Only extend it for well-defined standalone punctuation/digits/Latin letters;
+            // never detach a combining mark, VS or ZWJ, nor bypass the whole-source markup check.
+            use unicode_segmentation::UnicodeSegmentation;
+            if !prepared.grapheme_indices(true).any(|(i,g)| i==bytes.start && g==literal){return None;}
+            let mut copy=prepared.to_string();
+            let mut substitutions=Vec::new();
+            if let Some((i,c))=prepared[..bytes.start].char_indices().next_back(){substitutions.push((i,c));}
+            if let Some(c)=prepared[bytes.end..].chars().next(){substitutions.push((bytes.end,c));}
+            if !substitutions.iter().any(|(_,c)|c.is_ascii_alphanumeric() || "《》〈〉【】〔〕".contains(*c)){return None;}
+            // Use a one-byte placeholder per original byte to keep the same verified byte range.
+            for (i,c) in substitutions.into_iter().rev() {
+                if c.is_ascii_alphanumeric() || "《》〈〉【】〔〕".contains(c) {
+                    copy.replace_range(i..i+c.len_utf8(), &" ".repeat(c.len_utf8()));
+                }
+            }
+            let vetted=preview_tagged(&copy,Selection{bytes:bytes.clone(),expected:literal},choose()).ok()?;
+            let mut exact=prepared.to_string();
+            exact.replace_range(bytes,vetted.tagged_replacement());
+            Some(exact)
+        }
+        Err(_) => None,
+    }
 }
 
 /// Stable API provenance for the separate draft; the dependency revision is in both lockfiles.

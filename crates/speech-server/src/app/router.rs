@@ -255,6 +255,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/projects/{pid}/blocks/{bid}/director-review/pronunciation", post(crate::speech::director_review::pronunciation))
         .route("/projects/{pid}/blocks/{bid}/director-review/compare", post(crate::speech::director_review::compare))
         .route("/projects/{pid}/blocks/{bid}/director-review/accept", post(crate::speech::director_review::accept))
+        .route("/projects/{pid}/blocks/{bid}/stress-audition/pinyin-receipt", post(crate::speech::stress_audition::pinyin_receipt::read))
+        .route("/projects/{pid}/blocks/{bid}/stress-audition/pinyin-heard", post(crate::speech::stress_audition::pinyin_receipt::assess))
         .route("/projects/{pid}/blocks/{bid}/stress-audition/words", post(crate::speech::stress_audition::list_route))
         .route("/projects/{pid}/blocks/{bid}/stress-audition/preview", post(crate::speech::stress_audition::preview_route))
         .route("/projects/{pid}/blocks/{bid}/stress-audition/render", post(crate::speech::stress_audition::render_route))

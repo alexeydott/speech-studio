@@ -1,5 +1,14 @@
 {
   "pinyinTrial": {
+    "record": "Registro de pronunciación de la toma seleccionada",
+    "requested": "Pronunciación solicitada: {{requested}}. Sugerencia del diccionario: {{lexical}}.",
+    "heard": "El oyente ha oído: {{reading}}",
+    "uncertain": "El oyente no está seguro",
+    "notHeard": "Aún no se han evaluado de oído la pronunciación ni el tono.",
+    "reportHint": "Escucha la toma entera. Introduce la sílaba y el tono que tú o una persona nativa de mandarín habéis oído, aunque sean distintos de los solicitados.",
+    "saveHeard": "Guardar lo que se ha oído",
+    "clear": "Borrar evaluación",
+    "missing": "No hay un registro local de pronunciación para esta toma. El audio sigue disponible.",
     "title": "Prueba de pinyin mandarín (experimental)",
     "hint": "Selecciona un carácter en el texto guardado o elige su posición abajo. Escribe una sílaba pinyin en minúsculas y el tono 1–5 (5 es neutro). El texto y la toma seleccionada no cambian.",
     "character": "Carácter y posición",

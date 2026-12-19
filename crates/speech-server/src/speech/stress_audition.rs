@@ -5,6 +5,7 @@ pub(crate) mod agent;
 pub(crate) mod jev;
 mod words;
 mod mandarin;
+pub(crate) mod pinyin_receipt;
 
 use axum::{
     body::Bytes,
@@ -61,6 +62,9 @@ impl Error {
             "stress_audition_scope",
             t!("stress-audition-scope"),
         )
+    }
+    fn scope_for(lang:&str)->Self {
+        if lang=="zh" { Self(StatusCode::UNPROCESSABLE_ENTITY,"mandarin_pinyin_scope",t!("mandarin-pinyin-scope")) } else { Self::scope() }
     }
     fn selection() -> Self {
         Self(
@@ -454,7 +458,7 @@ fn identity(
         || block.text.chars().count() > MAX_SOURCE
         || (project.lang_of(block) != "zh" && !crate::text::stress::is_russian(&block.text, project.lang_of(block)))
     {
-        return Err(Error::scope());
+        return Err(Error::scope_for(project.lang_of(block)));
     }
     let engine = project.engine_of(block);
     let (method, drama_model) = provisional_method(p, engine, project.lang_of(block))?;
@@ -513,7 +517,7 @@ fn identity(
     params.checked().map_err(Error::detail)?;
     let ref_limit = speech::synth_ref_limit(p, engine);
     if !ref_limit.is_finite() || !(1.0..=60.0).contains(&ref_limit) {
-        return Err(Error::scope());
+        return Err(Error::scope_for(project.lang_of(block)));
     }
     let voice_tag = if engine == supertonic::ENGINE {
         String::new()
@@ -562,17 +566,17 @@ fn source_audio(
 
 fn one_phrase(value: &str, engine: &str, lang: &str) -> Result<String> {
     let [Piece::Say(say)]: [Piece; 1] =
-        text::pieces(value).try_into().map_err(|_| Error::scope())?
+        text::pieces(value).try_into().map_err(|_| Error::scope_for(lang))?
     else {
-        return Err(Error::scope());
+        return Err(Error::scope_for(lang));
     };
     let (wire, _) = text::for_engine(&say, lang, engine);
     let manifest = engines::get(engine).ok_or_else(Error::unavailable)?;
     let [(phrase, 0)]: [(String, u32); 1] = text::phrases(&wire, manifest.max_chars)
         .try_into()
-        .map_err(|_| Error::scope())?
+        .map_err(|_| Error::scope_for(lang))?
     else {
-        return Err(Error::scope());
+        return Err(Error::scope_for(lang));
     };
     Ok(phrase)
 }
@@ -901,6 +905,11 @@ fn adopt(p: &SpeechPaths, scope: &Scope, token: Uuid) -> Result<Value> {
         block.review = "approved".into();
         block.pinned = block.pinned.map(|_| number);
         block.error = None;
+        if let Selection::Mandarin(selection) = &plan.selection {
+            // Metadata and the new take share one revision-checked, atomic project save.
+            project.pinyin_receipts.entry(scope.bid.clone()).or_default().insert(number,
+                pinyin_receipt::Record::new(selection,&plan,&sound,&take.file));
+        }
         let saved = storage::save_checked_revision(
             &p.workspace,
             &scope.pid,
@@ -961,7 +970,7 @@ pub(crate) async fn list_route(
             }
             let (_, baseline) = baseline_of(&p, &project, block, &id)?;
             let fits = if id.method == Method::DramaPinyin { block.text.trim() == baseline } else { words::compatible(&block.text, &baseline) };
-            if !fits {return Err(Error::scope());}
+            if !fits {return Err(Error::scope_for(&id.language));}
             original(&p, &scope, take)?;
             if crate::app::revision(&scope.pid) != req.revision {return Err(Error::stale());}
         }

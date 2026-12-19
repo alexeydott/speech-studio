@@ -1392,3 +1392,4 @@ speech-clone-selection = Choose distinct existing blocks to copy.
 speech-clone-limit = Copy at most 4,096 blocks at a time.
 
 mandarin-pinyin-selection = Select one Han character and enter a valid lowercase pinyin syllable with tone 1–5.
+mandarin-pinyin-scope = This trial needs a verified Windows Drama 3 DLL and a current take of one plain Mandarin phrase.

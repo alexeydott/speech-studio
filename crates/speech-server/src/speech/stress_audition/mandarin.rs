@@ -13,10 +13,12 @@ pub(super) struct Selection {
 }
 
 impl Selection {
+    pub(super) fn hint(&self,source:&str)->Option<&'static str>{
+        options(source).into_iter().find(|v|v.start==self.start && v.end==self.end).and_then(|v|v.suggestion)
+    }
     /// Lexical hints and the authored request are not observations of speech.
     pub(super) fn evidence(&self, source: &str) -> serde_json::Value {
-        let hint = options(source).into_iter().find(|v| v.start==self.start && v.end==self.end)
-            .and_then(|v|v.suggestion);
+        let hint = self.hint(source);
         serde_json::json!({"requested_pinyin":self.pinyin, "lexical_hint":hint,
             "heard_pinyin":null, "heard_tone":null, "assessment":"not_listened"})
     }
@@ -76,5 +78,10 @@ mod tests {
         }
         assert_eq!(super::options("银行走。")[1].suggestion,None);
         assert_eq!(super::options("𠮷银行。")[2].start,2);
+        let one=|s:&str| super::options(s).into_iter().filter(|o|o.text=="行").count();
+        assert_eq!(one("请看《银行》。"),1);
+        assert_eq!(one("AI行走。"),1);
+        assert_eq!(one("A行\u{fe00}走。"),0);
+        assert_eq!(one("A行<|injected|>。"),0);
     }
 }

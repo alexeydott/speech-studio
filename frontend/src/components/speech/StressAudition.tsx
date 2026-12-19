@@ -22,6 +22,7 @@ export type StressAuditionScope = {
   activity: ProjectSnapshotActivity;
   isCurrent: () => boolean;
   adopt: (request: () => Promise<unknown>) => Promise<void>;
+  saveHearing?: (request: () => Promise<unknown>) => Promise<void>;
 };
 
 const button = "rounded border border-[var(--color-border)] px-2 py-1 text-[11px] hover:border-[var(--color-accent)] disabled:opacity-50";
@@ -387,7 +388,7 @@ function AuditionForm({pid, bid, text, snapshot, scope, onSelected, initial, ini
         </label>}
         {mandarin && <label className="block">{t("pinyinTrial.reading")}
           <input className={control} type="text" autoCapitalize="off" autoComplete="off" spellCheck={false} value={ipa}
-            maxLength={12} disabled={!!busy} onChange={e=>{setIpa(e.target.value);reset();}} placeholder="hang2" />
+            maxLength={12} disabled={!!busy} onChange={e=>{setIpa(e.target.value);reset();}} />
           {word.suggestion && <span className="block text-[var(--color-muted)]">{t("pinyinTrial.suggestion",{reading:word.suggestion})}</span>}
         </label>}
         {vowelIndex !== "" && <p role="status">{t("stressAudition.vowelShows", {word:displayStress(word.text, Number(vowelIndex))})}</p>}

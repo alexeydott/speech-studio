@@ -1386,3 +1386,4 @@ speech-clone-selection = Escolha blocos existentes e distintos para copiar.
 speech-clone-limit = Copie no máximo 4096 blocos por vez.
 
 mandarin-pinyin-selection = Selecione um caractere e digite uma sílaba pinyin válida em minúsculas com tom de 1 a 5.
+mandarin-pinyin-scope = O teste requer uma DLL do Drama 3 verificada para Windows e uma tomada atual de uma frase em mandarim sem instruções ou alterações de texto.

@@ -1,5 +1,14 @@
 {
   "pinyinTrial": {
+    "record": "Selected take: pronunciation record",
+    "requested": "Requested: {{requested}}. Dictionary hint: {{lexical}}.",
+    "heard": "Listener reported: {{reading}}",
+    "uncertain": "Listener is unsure",
+    "notHeard": "No listening assessment yet.",
+    "reportHint": "Play this take to the end. Enter the syllable and tone that you or a Mandarin speaker actually heard, not the requested reading.",
+    "saveHeard": "Save what was heard",
+    "clear": "Clear assessment",
+    "missing": "No local pronunciation record is available for this take. Its audio is still available.",
     "title": "Experimental Mandarin pinyin trial",
     "hint": "Select a Han character in the saved text or choose its position below. Enter one lowercase pinyin syllable with tone 1–5 (5 is neutral). The script and active take stay unchanged.",
     "character": "Character occurrence",
