@@ -80,6 +80,41 @@ audio but does not transfer the local proof of the synthesis request. Audio with
 playable old or imported take, is not a verified test result. The receipt binds the DLL, reference audio and
 text, and request; it does not hash the model weights.
 
+## Mandarin listening cases
+
+Create a new built-in practice project with `project_create` and
+`{"corpus":"zh_acting","engine":"drama3"}`; add the author's chosen library voice
+explicitly when testing a clone. Existing projects are not rewritten. On a fresh
+project, blocks 19–24 cover 十四/四十, 花儿, neutral 子 in 桌子 and the voiced
+买米/想买米 third-tone pair/chain; 25–32 cover 一/不, the surname 单 and other
+polyphone contrasts. Record dictionary tone separately from what was heard.
+After freezing the engine, weights, reference cut, seed and sampling, use the
+**same** `project_create` with `corpus:"zh_acting_holdout"` to select only the
+four withheld lines. Use a fresh project/key for this stage; reapply the fixed
+voice and settings before rendering. Do not tune on it or mix trials.
+First generate the plain readings, without whispers;
+do not send the answer key to synthesis. See the [listener's targets](USER-GUIDE.md#test-an-engine-on-hard-phrases).
+
+Keep separate records for ASR **content**, native Mandarin **pronunciation**,
+**naturalness**, and **speaker likeness**. CER in the Mandarin acting profile counts
+character insertions/deletions/substitutions, not tone errors. The normal project
+quality response exposes generic take QC (`text_checked`, `heard`, `wer`): for
+Han text its units are individual characters, but Latin spans use different
+segmentation. Do not treat this as a tone score or pool it with the acting-profile CER.
+For optional voice verification enable the normal clone similarity check:
+`qc.similarity` on a checked take is a WeSpeaker cosine against the synthesis
+reference, not independent enrollment. Jev pronunciation hints are not a native
+listener or speaker verification. Compare cloned speech separately against an
+independent, consented recording; mark unavailable or uncertain evidence as such.
+
+[PolyBench](https://www.isca-archive.org/interspeech_2026/lu26_interspeech.html)
+distinguishes character recognition from the realized pronunciation;
+[g2pW](https://www.isca-archive.org/interspeech_2022/chen22d_interspeech.html)
+predicts a contextual reading from text, not what the listener heard. A
+[cross-language TTS experiment](https://www.isca-archive.org/interspeech_2020/liu20n_interspeech.html)
+also measures target accent and speaker similarity separately. None validates
+a particular Drama 3 DLL, voice or seed.
+
 ## Ground rules
 
 - **Start with `studio_status`**: what runs now, what finished last, whether the required models are there.

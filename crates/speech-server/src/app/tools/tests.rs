@@ -57,7 +57,7 @@ fn scoped_stress_status_does_not_claim_request_creation_is_read_only() {
 fn engine_check_corpora_are_exposed_by_mcp_and_use_the_project_route() {
     let tool = tools().iter().find(|tool| tool.name == "project_create").unwrap();
     let schema = (tool.schema)();
-    let choices = ["ru_hard", "ru_acting", "zh_acting", "ru_prosody", "ru_drama_ipa"];
+    let choices = ["ru_hard", "ru_acting", "zh_acting", "ru_prosody", "ru_drama_ipa", "zh_acting_holdout"];
     assert_eq!(schema["properties"]["corpus"]["enum"], json!(choices));
     for corpus in choices {
         let args = json!({"corpus": corpus, "engine": "qwen3-tts", "voice": "vivian"});

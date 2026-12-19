@@ -37,6 +37,31 @@ contract cases on the real single and batch paths; they are not Drama rules.
 
 ## Blind audition
 
+For Mandarin ZH19–ZH32, record the engine build, settings, seed, reference language
+and exact reference cut on the private manifest/receipt. Use ordinary speaking
+voice for both arms; vary only the declared control. If comparing native-ZH with
+RU/EN clone references, report each speaker and reference language separately.
+Keep A/B on the same sentence; ZH19 and ZH20 are separate trials. Use `words`
+for a transcript or number, then `mandarin_pronunciation` for a native listener's
+short account of what each side sounded like (`leftText` and `rightText` required
+for any non-skip; “unclear” is valid). The existing `lexical_tone` instrument is
+an alternative for tone alone. Run `naturalness` and `identity` separately. Never reveal the case notes or
+reference text before a vote. For identity supply a separate, consented recording
+of the speaker, not the conditioning sample. See the [target key](../../docs/USER-GUIDE.md#test-an-engine-on-hard-phrases);
+a tie, “both bad”, disagreement or missing native listener must not be reported
+as passing. A CER of zero is compatible with a tone error. “Not assessed” is valid.
+
+For the four disjoint ZHA01–ZHA04 rows, use `zh_acting_holdout` instead of
+`zh_acting` in the same project creation flow. Lock the settings before opening
+or rendering them; if the evaluator already tuned on these public fixtures,
+record the loss of independence and use different material. Blind packet
+manifests for this split must set `"stage":"holdout"` and `"frozenSettings"` to
+the ID/digest of the actual saved settings receipt; the harness rejects mixed
+splits but cannot attest when parameters were locked. Only the private key and
+journal include the receipt ID. Keep the target's dictionary reading separate
+from the listener's account, particularly for 一/不 and three-tone sequences.
+The older ZH18 still serves its separate Qwen reference-mode control.
+
 Prepare one local manifest per fluent listener, session, profile, route, engine,
 mode, stage and question. Use a fresh private seed for each session. Example shape
 (paths relative to current directory, no recordings shipped):

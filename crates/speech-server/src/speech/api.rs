@@ -3370,7 +3370,8 @@ mod route_tests {
         for (id, lang, count, first) in [
             ("ru_hard", "ru", crate::speech::corpus::phrases().len(), crate::speech::corpus::phrases()[0].text),
             ("ru_acting", "ru", 24, "Я же сказал, что вернусь."),
-            ("zh_acting", "zh", 18, "我明天回来。"),
+            ("zh_acting", "zh", 32, "我明天回来。"),
+            ("zh_acting_holdout", "zh", 4, "她点了一份饭。"),
             ("ru_prosody", "ru", 5, "Да какая разница, в общем-то, что я надену?"),
         ] {
             let mut body = json!({"name": "Catalog test", "corpus": id, "text": "never read this", "key": id});
@@ -3395,6 +3396,22 @@ mod route_tests {
             assert!(!raw.contains("never read this"));
             if id != "ru_hard" {
                 assert!(p["settings"]["voice"].is_null());
+                if id == "zh_acting" {
+                    assert_eq!(texts[18..].iter().map(|r| r.1.as_str()).collect::<Vec<_>>(), [
+                        "我订了十四张票。", "我订了四十张票。", "这朵花儿开了。", "桌子放在门边。", "她买米。", "她想买米。",
+                        "他要一杯茶。", "请再说一次。", "她不会去。", "她不喝茶。", "单先生到了。", "这是单人票。", "她在听音乐。", "她今天很快乐。",
+                    ]);
+                    for key in ["ZH19", "ZH24", "shí sì", "xiǎng mǎi mǐ", "Нейтральная разговорная речь", "ZHA01", "曾先生来了。"] {
+                        assert!(!raw.contains(key), "leaked Mandarin listening key: {key}");
+                    }
+                }
+                if id == "zh_acting_holdout" {
+                    assert_eq!(texts.iter().map(|r| r.1.as_str()).collect::<Vec<_>>(),
+                        ["她点了一份饭。", "他不坐这趟车。", "曾先生来了。", "这个乐团刚刚到。"]);
+                    for key in ["ZH19", "ZHA03", "她想买米。", "zēng", "yī fèn", "holdout\":true"] {
+                        assert!(!raw.contains(key), "leaked Mandarin case or answer: {key}");
+                    }
+                }
                 if id == "ru_prosody" {
                     assert_eq!(texts.iter().map(|r| r.1.as_str()).collect::<Vec<_>>(),
                         crate::speech::corpus::RU_PROSODY.map(|(_, text)| text));

@@ -674,7 +674,8 @@ desktop HTML fallback.
 This is a trial UI, not a quality certification. Saved performance metadata and checked-take guards remain
 in force when disabled. An incompatible client must refresh or open a separate compatible copy, never strip metadata.
 
-`POST /projects` also accepts the embedded spoken-only corpora `ru_acting` (24 blocks), `zh_acting` (18),
+`POST /projects` also accepts the embedded spoken-only corpora `ru_acting` (24 blocks), `zh_acting` (32 practice blocks),
+`zh_acting_holdout` (the separate four-line acceptance split of the same Mandarin fixture),
 and `ru_prosody` (five Russian listening prompts, one per block).
 The prosody prompts are fixed literal text, with server-owned case IDs remaining outside project output.
 Registered corpora ignore caller `text` and `files`. The corpus supplies the default project language

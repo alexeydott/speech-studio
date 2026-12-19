@@ -29,8 +29,62 @@ test('baseline K9 unchanged, A12 cases, matrix and synthetic U projects', () => 
   assert.notEqual(drama.renders[0].source, drama.renders[1].source)
 })
 
+test('Mandarin contrasts use clean voiced lines and private listening keys', () => {
+  const { entry, c } = corpora.find(x => x.c.corpus === 'zh_acting')
+  assert.equal(entry.metric, 'CER')
+  assert.deepEqual(c.cases.filter(x => !x.holdout).map(x => x.id), Array.from({length: 32}, (_, i) => 'ZH' + String(i + 1).padStart(2, '0')))
+  const added = c.cases.filter(x => !x.holdout).slice(18)
+  assert.deepEqual(added.map(x => slice(x.text, x.range)), ['十四', '四十', '花儿', '桌子', '买米', '想买米', '一杯', '一次', '不会', '不喝', '单', '单人票', '音乐', '快乐'])
+  assert.equal(added[0].text.replace('十四', '四十'), added[1].text)
+  for (const x of added) {
+    assert.match(x.text, /^\p{Script=Han}+[。]$/u)
+    assert.ok(x.note && !x.text.includes(x.note))
+  }
+  assert.equal(byId.get('ZH24').text.replace('想', ''), byId.get('ZH23').text)
+  const pairs = added.map(x => ({id: x.id, a: 'A', b: 'B', independent: 'R', consent: true}))
+  for (const question of ['mandarin_pronunciation', 'lexical_tone', 'naturalness', 'identity']) {
+    const {listener, key} = packet({seed: 17, lang: 'zh', fluent: entry.variant, question, pairs}, wav)
+    assert.equal(key.pairs.length, added.length)
+    assert.equal(listener.tasks.length, added.length)
+    assert.doesNotMatch(JSON.stringify(listener), /ZH(?:19|2[0-4])|花儿|mǎi|huār/)
+    assert.ok(listener.tasks.every(t => Boolean(t.context) === (question === 'identity')))
+    if (question === 'mandarin_pronunciation') {
+      const code = listener.tasks[0].code
+      assert.throws(() => journal(key, [{code, choice: 'tie'}]))
+      const result = journal(key, [{code, choice: 'both_bad', leftText: 'unclear', rightText: 'separate ér'}])
+      assert.equal(result.totals.both_bad, 1)
+      assert.equal(result.totals.skip, added.length - 1)
+      assert.equal(result.mannerScore, null)
+    }
+  }
+  assert.throws(() => packet({seed: 17, lang: 'ru', fluent: 'Русский', question: 'mandarin_pronunciation',
+    pairs: [{id: 'RU01', a: 'A', b: 'B', consent: true}]}, wav))
+})
+
+test('held-out Mandarin lines are a private disjoint split, never mixed with tuning or exposed to the listener', () => {
+  const {entry, c} = corpora.find(x => x.c.corpus === 'zh_acting')
+  const holdout = c.cases.filter(x => x.holdout)
+  assert.deepEqual(holdout.map(x => x.id), ['ZHA01','ZHA02','ZHA03','ZHA04'])
+  const trainingTexts = new Set(c.cases.filter(x => !x.holdout).map(x => x.text))
+  assert.ok(holdout.every(x => !trainingTexts.has(x.text) && x.dictionary_pinyin && x.note &&
+    /^\p{Script=Han}+[。]$/u.test(x.text)))
+  assert.deepEqual(c.cases.filter(x => x.dictionary_pinyin && !x.holdout).map(x => x.dictionary_pinyin),
+    ['shí sì','sì shí','huār','zhuōzi','mǎi mǐ','xiǎng mǎi mǐ','yī bēi','yī cì','bù huì','bù hē','shàn','dān rén piào','yīn yuè','kuài lè'])
+  const pairs=holdout.map(x => ({id:x.id, a:'A', b:'B', consent:true}))
+  const request={seed:17, lang:'zh', fluent:entry.variant, question:'mandarin_pronunciation', pairs}
+  assert.throws(() => packet(request, wav))
+  assert.throws(() => packet({...request, stage:'holdout'}, wav))
+  const frozen={...request,stage:'holdout',frozenSettings:'take-configuration-17'}
+  assert.throws(() => packet({...frozen,pairs:[...pairs,{...pairs[0],id:'ZH25'}]},wav))
+  const {key,listener}=packet(frozen,wav)
+  assert.equal(listener.tasks.length,4)
+  assert.doesNotMatch(JSON.stringify(listener), /holdout|ZHA0|yī|zēng|take-configuration/)
+  assert.equal(journal(key,[]).frozenSettings,'take-configuration-17')
+  assert.equal(journal(key,[]).totals.skip,4)
+})
+
 test('exact scalar spans, grapheme boundaries and third listener-only configuration', () => {
-  assert.equal(byId.size, 42)
+  assert.equal(byId.size, 60)
   const fr = { id: 'fr_trial', profile: 'fr-pilot-1', metric: 'manual', unit: 'listener',
     lang: 'fr', variant: 'Français', protocol: 'Transcribe independently', file: 'trial.json' }
   const pilot = { schema: 1, spec_revision: '1.4', corpus: fr.id, profile: fr.profile, lang: fr.lang,
