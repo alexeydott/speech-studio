@@ -444,8 +444,8 @@ pub(crate) fn engine_tag(p: &SpeechPaths, project: &SpeechProject, engine: &str)
 
 // The provider voice selects dictionary rules independently of the local cast.
 fn engine_identity(p: &SpeechPaths, project: &SpeechProject, engine: &str) -> (String, Option<String>) {
-    if engine == "drama3" && project.settings.drama_ipa_trial.is_some() {
-        return (super::drama_ipa::runtime::projected_model(&p.models_root).unwrap_or_else(||"drama3:unverified".into()),None);
+    if let Some(mode) = project.settings.drama_ipa_trial.filter(|_| engine == "drama3") {
+        return (super::drama_ipa::runtime::projected_model(&p.models_root, mode).unwrap_or_else(||"drama3:unverified".into()),None);
     }
     if engine == "openrouter" {
         let (m, v) = crate::app::voice_synthesis::model_and_voice(&p.models_root, &project.settings.cloud_model, &project.settings.cloud_voice).unwrap_or_default();

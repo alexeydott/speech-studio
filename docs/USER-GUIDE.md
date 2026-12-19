@@ -57,7 +57,7 @@ properties and expand **How it will be read** to check the saved wording and the
 preview. If a dictionary rule changes a fixed phrase, the app reports the conflict rather than silently
 skipping the rule. Refresh the panel if the project changed. It does not show the audio of a previous take.
 
-Both phonetic modes require a verified experimental Windows Drama 3 build. The published
+For the two phonetic modes, install the optional Windows engine `engine-0.3.2-dot.1` through **Settings → Models → Drama 3**. The older
 `engine-0.1.3-dot.1` runs the plain-text control only. A preview does not check the installed engine, start
 synthesis, or alter existing takes. An unsupported mode produces an error; it is never retried as plain text.
 For a side-by-side comparison, keep the experimental build, model files, voice recording, and settings the same

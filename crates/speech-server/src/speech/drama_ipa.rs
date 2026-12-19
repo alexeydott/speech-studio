@@ -7,10 +7,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 pub(crate) const CORPUS: &str = "ru_drama_ipa";
-pub(crate) const DLL_EXPERIMENT: &str =
-    "a62d813270a142a70587421ccc41c2c84a36f53e08c30994a42a29ae3f7a9a75";
-pub(crate) const DLL_STABLE: &str =
-    "eedb63c735e99596c18437291bd31434a6f703a374f0d735271890e92f16bbfd";
+#[cfg(test)]
+pub(crate) const DLL_EXPERIMENT: &str = speech_setup::drama_windows::AUDITED_LOCAL.sha256;
+#[cfg(test)]
+pub(crate) const DLL_STABLE: &str = speech_setup::drama_windows::DOT_1.sha256;
 pub(crate) const WIRE_VERSION: &str = "drama-ru-fixture/2";
 pub(crate) fn sha256(data: impl AsRef<[u8]>) -> String {
     use sha2::Digest;
@@ -58,7 +58,13 @@ impl Mode {
     }
 
     pub(crate) fn allows(self, sha: &str) -> bool {
-        sha == DLL_EXPERIMENT || (self == Self::Plain && sha == DLL_STABLE)
+        speech_setup::drama_windows::AUDITED
+            .iter()
+            .any(|b| b.sha256 == sha && self.allows_build(*b))
+    }
+
+    fn allows_build(self, build: speech_setup::drama_windows::Build) -> bool {
+        self == Self::Plain || build.phoneme_trials
     }
 
     pub(crate) fn id(self) -> &'static str {

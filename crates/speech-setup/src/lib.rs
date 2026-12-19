@@ -31,6 +31,7 @@
 extern crate speech_i18n;
 
 pub mod build;
+pub mod drama_windows;
 mod installed;
 mod selection;
 pub use installed::{component_inventory_status, component_status};
@@ -419,7 +420,7 @@ mod platform {
 
     // Движок Drama 3 из Windows CI alexeydott/drama-rs (C ABI 0.1.0), CUDA 13.3, sm 75/80/86/89/90/100/120 без PTX:
     // импортирует cublas64_13.dll (ставит cuda-runtime), cudart слинкован статически.
-    pub const DRAMA_ENGINE: FileSpec = FileSpec { url: "https://github.com/alexeydott/drama-rs/releases/download/engine-0.1.3-dot.1/drama_engine.dll", dest_rel: super::WINDOWS_DRAMA_ENGINE_REL, size: 32_099_328, sha256: "eedb63c735e99596c18437291bd31434a6f703a374f0d735271890e92f16bbfd", extract: Extract::None };
+    pub const DRAMA_ENGINE: FileSpec = super::drama_windows::DOWNLOAD;
 
     // transcribe.cpp (fork timoncool/transcribe.cpp, branch studio, scripts/build-engine-windows.cmd): transcribe.dll,
     // ggml, a ggml-cpu per instruction level and the device's backend module, unpacked flat. CUDA 13, sm

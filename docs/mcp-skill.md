@@ -61,7 +61,7 @@ explains the conflict; do not change a dictionary or retry with different rules 
 The refresh tracks project and dictionary changes in the running app. It is not an attestation against external
 file edits or changes after the preview; synthesis validates its own inputs again.
 
-The two phonetic modes require a verified experimental Windows Drama 3 build. The standard
+For the two phonetic modes, install the optional Windows Drama 3 engine `engine-0.3.2-dot.1` through **Settings → Models**. The older
 `engine-0.1.3-dot.1` runs the plain-text control only. `"ipa"` requests no rewrite; `"compat"` asks only
 for the narrow correction to the spelling of «ч». Compare the modes on the same verified experimental DLL,
 unchanged weights, the same reference recording, and the same settings. Do not compare compatibility on and off

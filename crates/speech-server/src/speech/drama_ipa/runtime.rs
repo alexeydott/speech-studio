@@ -1,5 +1,6 @@
 //! Strict opt-in input for the controlled comparison. Ordinary books never call this code.
-use super::{sha256, Mode, DLL_EXPERIMENT, DLL_STABLE, WIRE_VERSION};
+use super::{sha256, Mode, WIRE_VERSION};
+use speech_setup::drama_windows::{Build, AUDITED};
 use std::{
     fs::File,
     io::Read,
@@ -28,11 +29,51 @@ pub(crate) struct Assets {
     _job_dir: tempfile::TempDir,
 }
 
-fn expected(size: u64) -> Option<&'static str> {
-    match size {
-        32_099_328 => Some(DLL_STABLE),
-        41_653_760 => Some(DLL_EXPERIMENT),
-        _ => None,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SizeMatch {
+    Unknown,
+    Unique(Build),
+    Ambiguous,
+}
+
+fn by_size(builds: &[Build], size: u64) -> SizeMatch {
+    let mut matching = builds.iter().filter(|b| b.bytes == size);
+    match (matching.next(), matching.next()) {
+        (None, _) => SizeMatch::Unknown,
+        (Some(&only), None) => SizeMatch::Unique(only),
+        _ => SizeMatch::Ambiguous,
+    }
+}
+
+fn by_bytes(builds: &[Build], size: u64, sha: &str) -> Option<Build> {
+    builds
+        .iter()
+        .copied()
+        .find(|b| b.bytes == size && b.sha256 == sha)
+}
+
+fn projection(
+    builds: &[Build],
+    size: u64,
+    cached: impl FnOnce() -> Option<Build>,
+) -> Option<Build> {
+    match by_size(builds, size) {
+        SizeMatch::Unknown => None,
+        SizeMatch::Unique(build) => Some(build),
+        SizeMatch::Ambiguous => by_bytes(builds, size, cached()?.sha256),
+    }
+}
+
+// A fast projection, never used as evidence for loading. An exact check of
+// an ambiguous-size DLL may seed it. A replaced file has a different revision.
+static VERIFIED_REVISIONS: std::sync::Mutex<std::collections::VecDeque<(String, Build)>> =
+    std::sync::Mutex::new(std::collections::VecDeque::new());
+
+fn remember(revision: &str, build: Build) {
+    if let Ok(mut cache) = VERIFIED_REVISIONS.lock() {
+        cache.retain(|(r, _)| r != revision);
+        cache.push_front((revision.to_owned(), build));
+        cache.truncate(8);
     }
 }
 
@@ -76,27 +117,65 @@ fn digest(f: &mut File) -> Result<String, String> {
 }
 
 #[cfg(windows)]
-fn tag(f: &File, sha: &str) -> Option<String> {
-    Some(format!(
-        "drama3:{WIRE_VERSION}:{sha}:{}",
-        sha256(speech_setup::windows_file_revision(f)?)
-    ))
+fn revision(f: &File) -> Option<String> {
+    speech_setup::windows_file_revision(f).map(sha256)
 }
 #[cfg(not(windows))]
-fn tag(_: &File, _: &str) -> Option<String> {
+fn revision(_: &File) -> Option<String> {
     None
+}
+
+fn tag(revision: &str, build: Build) -> String {
+    format!("drama3:{WIRE_VERSION}:{}:{revision}", build.sha256)
 }
 
 /// Key projection only, never a claim that the binary was verified. No reads of
 /// binary contents on project open/list; compare the same native file identity
 /// used for the actual checked render. Unknown identities fail closed in trials.
-pub(crate) fn projected_model(root: &Path) -> Option<String> {
+pub(crate) fn projected_model(root: &Path, mode: Mode) -> Option<String> {
+    projected_audited(root, mode, AUDITED)
+}
+
+fn projected_audited(root: &Path, mode: Mode, builds: &[Build]) -> Option<String> {
     let file = opened(&crate::engines::models::drama_dll(root)).ok()?;
-    tag(&file, expected(file.metadata().ok()?.len())?)
+    let size = file.metadata().ok()?.len();
+    let revision = revision(&file)?;
+    let build = projection(builds, size, || {
+        VERIFIED_REVISIONS
+            .lock()
+            .ok()?
+            .iter()
+            .find_map(|(r, b)| (r == &revision).then_some(*b))
+    })?;
+    mode.allows_build(build).then(|| tag(&revision, build))
+}
+
+/// Only an explicitly requested audition may prime an ambiguous inventory projection.
+/// Ordinary project reads and writer-lock currentness checks never hash a DLL here.
+pub(in crate::speech) fn resolve_for_audition(root: &Path) -> Result<(), String> {
+    // Most releases have no length collision; avoid even opening the file then.
+    if !cfg!(windows)
+        || !AUDITED
+            .iter()
+            .any(|b| by_size(AUDITED, b.bytes) == SizeMatch::Ambiguous)
+    {
+        return Ok(());
+    }
+    let file = opened(&crate::engines::models::drama_dll(root))?;
+    let size = file.metadata().map_err(|_| t!("drama-ipa-runtime"))?.len();
+    if by_size(AUDITED, size) == SizeMatch::Ambiguous && projected_model(root, Mode::Ipa).is_none()
+    {
+        Dll::verify(root, Mode::Ipa)?;
+    }
+    Ok(())
 }
 
 impl Dll {
     pub(crate) fn verify(root: &Path, mode: Mode) -> Result<Self, String> {
+        Self::verify_audited(root, mode, AUDITED)
+    }
+
+    fn verify_audited(root: &Path, mode: Mode, builds: &[Build]) -> Result<Self, String> {
         if !cfg!(windows) {
             return Err(t!("drama-ipa-runtime"));
         }
@@ -112,24 +191,33 @@ impl Dll {
                         .ok_or_else(|| t!("drama-ipa-runtime"))?,
                 );
         let mut handle = opened(&path)?;
-        let sha = expected(
-            handle
-                .metadata()
-                .map_err(|_| t!("drama-ipa-runtime"))?
-                .len(),
-        )
-        .ok_or_else(|| t!("drama-ipa-runtime"))?;
-        if !mode.allows(sha) {
-            return Err(t!("drama-ipa-unavailable"));
-        }
-        if digest(&mut handle)? != sha {
+        let size = handle
+            .metadata()
+            .map_err(|_| t!("drama-ipa-runtime"))?
+            .len();
+        let hint = by_size(builds, size);
+        if hint == SizeMatch::Unknown {
             return Err(t!("drama-ipa-runtime"));
         }
-        let tag = tag(&handle, sha).ok_or_else(|| t!("drama-ipa-runtime"))?;
+        if !builds
+            .iter()
+            .any(|b| b.bytes == size && mode.allows_build(*b))
+        {
+            return Err(t!("drama-ipa-unavailable"));
+        }
+        let build =
+            by_bytes(builds, size, &digest(&mut handle)?).ok_or_else(|| t!("drama-ipa-runtime"))?;
+        if !mode.allows_build(build) {
+            return Err(t!("drama-ipa-unavailable"));
+        }
+        let revision = revision(&handle).ok_or_else(|| t!("drama-ipa-runtime"))?;
+        if hint == SizeMatch::Ambiguous {
+            remember(&revision, build);
+        }
         Ok(Self {
             path,
-            sha,
-            tag,
+            sha: build.sha256,
+            tag: tag(&revision, build),
             _read_lease: handle,
         })
     }
@@ -176,15 +264,73 @@ impl Assets {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{DLL_EXPERIMENT, DLL_STABLE};
     use super::*;
     #[test]
     fn version_inventory_is_not_permission_to_load() {
-        assert_eq!(expected(0), None);
-        assert_eq!(expected(41_653_760), Some(DLL_EXPERIMENT));
+        assert_eq!(by_size(AUDITED, 0), SizeMatch::Unknown);
+        assert!(by_bytes(AUDITED, 41_653_760, DLL_EXPERIMENT).is_some());
         assert!(Mode::Plain.allows(DLL_STABLE));
         assert!(!Mode::Ipa.allows(DLL_STABLE));
         assert!(!Mode::Compat.allows(DLL_STABLE));
         assert!(!Mode::Plain.allows(&sha256(b"unknown")));
+    }
+
+    #[test]
+    fn equal_lengths_require_an_exact_size_and_digest_and_keep_modes_distinct() {
+        use speech_setup::drama_windows::{AUDITED_LOCAL, DOT_1};
+        let plain = Build { bytes: 17, ..DOT_1 };
+        let ipa = Build {
+            bytes: 17,
+            ..AUDITED_LOCAL
+        };
+        for catalog in [[plain, ipa], [ipa, plain]] {
+            assert_eq!(by_size(&catalog, 17), SizeMatch::Ambiguous);
+            assert_eq!(projection(&catalog, 17, || None), None);
+            assert_eq!(projection(&catalog, 17, || Some(plain)), Some(plain));
+            assert_eq!(projection(&catalog, 17, || Some(ipa)), Some(ipa));
+            assert_eq!(by_bytes(&catalog, 17, plain.sha256), Some(plain));
+            assert_eq!(by_bytes(&catalog, 17, ipa.sha256), Some(ipa));
+            assert!(by_bytes(&catalog, 18, ipa.sha256).is_none());
+            assert!(by_bytes(&catalog, 17, "unknown").is_none());
+            assert!(!Mode::Ipa.allows_build(plain) && Mode::Ipa.allows_build(ipa));
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn ambiguous_file_is_not_identified_before_a_check_and_replacement_invalidates_the_hint() {
+        let make = |bytes: &[u8], phoneme_trials| Build {
+            bytes: bytes.len() as u64,
+            sha256: Box::leak(sha256(bytes).into_boxed_str()),
+            phoneme_trials,
+        };
+        let builds = [make(b"old", false), make(b"new", true)];
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let path = crate::engines::models::drama_dll(root);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"old").unwrap();
+        assert!(projected_audited(root, Mode::Plain, &builds).is_none());
+        assert!(Dll::verify_audited(root, Mode::Ipa, &builds).is_err());
+        let plain = Dll::verify_audited(root, Mode::Plain, &builds).unwrap();
+        assert_eq!(plain.sha, builds[0].sha256);
+        assert_eq!(
+            projected_audited(root, Mode::Plain, &builds).as_ref(),
+            Some(&plain.tag)
+        );
+        assert!(projected_audited(root, Mode::Ipa, &builds).is_none());
+        drop(plain);
+        // The old file still exists under a different name, so its file ID cannot be reused.
+        std::fs::rename(&path, root.join("old-runtime")).unwrap();
+        std::fs::write(&path, b"new").unwrap();
+        assert!(projected_audited(root, Mode::Ipa, &builds).is_none());
+        let ipa = Dll::verify_audited(root, Mode::Ipa, &builds).unwrap();
+        assert_eq!(ipa.sha, builds[1].sha256);
+        assert_eq!(
+            projected_audited(root, Mode::Ipa, &builds).as_ref(),
+            Some(&ipa.tag)
+        );
     }
     #[cfg(windows)]
     #[test]

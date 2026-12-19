@@ -354,6 +354,7 @@ fn propose(
 ) -> Result<Value> {
     let project = read_project(p, &scope, snapshot)?;
     let (block, take) = find(&project, &scope, snapshot)?;
+    resolve_trial_inventory(p, project.engine_of(block))?;
     let id = identity(p, &project, block, take)?;
     // Only validate the caller's own suggestion here. Do not return any private text or engine preparation.
     if words::overlay(

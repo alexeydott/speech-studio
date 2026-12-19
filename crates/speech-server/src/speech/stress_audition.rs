@@ -378,8 +378,7 @@ fn provisional_method(p: &SpeechPaths, engine: &str) -> Result<(Method, Option<S
             Ok((Method::Stress, None))
         }
         engines::models::DRAMA_TTS => {
-            let tag = runtime::projected_model(&p.models_root)
-                .filter(|t| t.contains(drama_ipa::DLL_EXPERIMENT))
+            let tag = runtime::projected_model(&p.models_root, Mode::Ipa)
                 .ok_or_else(Error::unavailable)?;
             Ok((Method::DramaIpa, Some(tag)))
         }
@@ -403,6 +402,13 @@ fn linked_successor(project: &SpeechProject, bid: &str) -> bool {
             )
         })
         .unwrap_or(false)
+}
+
+fn resolve_trial_inventory(p: &SpeechPaths, engine: &str) -> Result<()> {
+    if engine == engines::models::DRAMA_TTS {
+        runtime::resolve_for_audition(&p.models_root).map_err(Error::detail)?;
+    }
+    Ok(())
 }
 
 fn identity(
@@ -550,6 +556,7 @@ fn one_phrase(value: &str, engine: &str, lang: &str) -> Result<String> {
 fn prepare_preview(p: &SpeechPaths, scope: &Scope, req: Preview, drama_only: bool) -> Result<Plan> {
     let project = read_project(p, scope, req.snapshot)?;
     let (block, take) = find(&project, scope, req.snapshot)?;
+    resolve_trial_inventory(p, project.engine_of(block))?;
     let id = identity(p, &project, block, take)?;
     if drama_only && id.method != Method::DramaIpa {
         return Err(Error::unavailable());
@@ -921,6 +928,9 @@ pub(crate) async fn list_route(
             _ => return Err(Error::selection()),
         };
         let (block, take) = find(&project, &scope, req)?;
+        if query.verify_available || agent_read {
+            resolve_trial_inventory(&p, project.engine_of(block))?;
+        }
         let id = identity(&p, &project, block, take)?;
         if query.verify_available && !agent_read && id.method == Method::DramaIpa {
             if runtime::Dll::verify(&p.models_root, Mode::Ipa).map_err(Error::detail)?.tag != id.model {
