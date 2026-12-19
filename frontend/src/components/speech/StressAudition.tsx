@@ -9,9 +9,9 @@ import { byPerson, PERSON_ONLY } from "../../lib/person";
 import type { IpaTrial, StressPreview as Preview } from "../../lib/ipaAnnotations";
 import StressAuditionReview from "./StressAuditionReview";
 
-type Method = "stress" | "drama_ipa";
+type Method = "stress" | "drama_ipa" | "drama_pinyin";
 type Snapshot = { revision: number; take: number };
-type Word = { start: number; end: number; text: string; vowels: string[] };
+type Word = { start: number; end: number; text: string; vowels?: string[]; suggestion?: string | null };
 type Options = Snapshot & { source: string; mode: Method; words: Word[] };
 type Pair = { original: string; candidate: string };
 type AgentGrant = {token: string; public_id: string};
@@ -53,9 +53,9 @@ function HighlightedLine({text, word}: {text: string; word: Word}) {
   </p>;
 }
 
-export default function StressAudition({ pid, bid, text, scope, engine, initialTrial }: Props & {engine?: string; initialTrial?: IpaTrial}) {
+export default function StressAudition({ pid, bid, text, scope, engine, initialTrial, mandarin=false, selectedHan }: Props & {engine?: string; initialTrial?: IpaTrial; mandarin?:boolean; selectedHan?:number}) {
   const { t } = useTranslation();
-  const [open, setOpen] = useState(!!initialTrial);
+  const [open, setOpen] = useState(!!initialTrial || mandarin);
   const [epoch, setEpoch] = useState(0);
   const [latest, setLatest] = useState<number>();
   const [selected, setSelected] = useState(false);
@@ -84,46 +84,48 @@ export default function StressAudition({ pid, bid, text, scope, engine, initialT
     const endpoint = "/projects/" + encodeURIComponent(pid) + "/blocks/" + encodeURIComponent(bid) + "/stress-audition/words";
     postCoded<Options>(endpoint, {revision,take,verify_available:true}, request.signal).then(options => {
       if (request.signal.aborted) return;
-      if (options.revision === revision && options.take === take && options.source === text && options.mode === "drama_ipa") {
+      if (options.revision === revision && options.take === take && options.source === text && options.mode === (mandarin ? "drama_pinyin" : "drama_ipa")) {
         setVerification({key,options});
       } else setVerification({key});
     // This status is outside the private comparison. Never display raw paths or
     // voice/dictionary errors in an automatically visible readiness hint.
     }, () => {if (!request.signal.aborted) setVerification({key});});
     return () => request.abort();
-  }, [drama, current, key, pid, bid, text, revision, take]);
+  }, [drama, current, key, pid, bid, text, revision, take, mandarin]);
   const checked = current && verification?.key === key ? verification : undefined;
   const prepared = checked?.options;
   // Only reuse the saved annotation's token for the still-current block and take. Never render automatically.
   const passedTrial = epoch === 0 && initialTrial?.revision === revision && initialTrial?.take === take ? initialTrial : undefined;
   if (drama && !selected && (!prepared || !prepared.words.length)) {
     const message = !current ? t("stressAudition.needsTake") : !checked ? t("stressAudition.dramaChecking")
-      : prepared ? t("stressAudition.noWords") : t("stressAudition.dramaUnavailable");
+      : mandarin ? t("pinyinTrial.unavailable") : prepared ? t("stressAudition.noWords") : t("stressAudition.dramaUnavailable");
     return <p role="status" className="text-[11px] text-[var(--color-muted)]">{message}</p>;
   }
   return <div className="border-t border-[var(--color-border)] pt-2 space-y-2">
-    {drama && prepared && <p id={hint} className="text-[11px] text-[var(--color-muted)]">{t("stressAudition.dramaNext")}</p>}
-    {(!drama || prepared) && <button type="button" {...PERSON_ONLY} className={button} aria-expanded={open} aria-describedby={drama ? hint : undefined} title={t("stressAudition.hint")}
+    {drama && !mandarin && prepared && <p id={hint} className="text-[11px] text-[var(--color-muted)]">{t("stressAudition.dramaNext")}</p>}
+    {!mandarin && (!drama || prepared) && <button type="button" {...PERSON_ONLY} className={button} aria-expanded={open} aria-describedby={drama ? hint : undefined} title={t("stressAudition.hint")}
       onClick={e => { if (byPerson(e)) {setOpen(!open); setSelected(false);} }}>{t("stressAudition.title")}</button>}
     {selected && <p role="status">{t("stressAudition.selected")}</p>}
     {open && (!current ? <p role="status" className="text-[11px]">{t("stressAudition.needsTake")}</p>
-      : (!drama || prepared) && <AuditionForm key={key} initial={prepared}
+      : (!drama || prepared) && <AuditionForm key={key + ":" + (selectedHan ?? "")} selectedHan={selectedHan} initial={prepared}
           initialTrial={passedTrial} pid={pid} bid={bid} text={text} snapshot={{revision, take}} scope={scope} onSelected={() => setSelected(true)} />)}
   </div>;
 }
 
-function AuditionForm({pid, bid, text, snapshot, scope, onSelected, initial, initialTrial}: Props & {
-  snapshot: Snapshot; onSelected: () => void; initial?: Options; initialTrial?: IpaTrial;
+function AuditionForm({pid, bid, text, snapshot, scope, onSelected, initial, initialTrial, selectedHan}: Props & {
+  snapshot: Snapshot; onSelected: () => void; initial?: Options; initialTrial?: IpaTrial; selectedHan?:number;
 }) {
   const { t, i18n } = useTranslation();
   const root = "/projects/" + encodeURIComponent(pid) + "/blocks/" + encodeURIComponent(bid) + "/stress-audition";
   const [list, setList] = useState<Options | undefined>(initial);
   const admittedWord = initialTrial && initial?.mode === "drama_ipa" ? initial.words.findIndex(w =>
-    w.start === initialTrial.selection.start && w.end === initialTrial.selection.end && w.vowels[initialTrial.selection.vowel] !== undefined) : -1;
+    w.start === initialTrial.selection.start && w.end === initialTrial.selection.end && w.vowels?.[initialTrial.selection.vowel] !== undefined) : -1;
   const prefill = admittedWord >= 0 ? initialTrial : undefined;
-  const [wordIndex, setWord] = useState(prefill ? String(admittedWord) : "");
+  const mandarin = initial?.mode === "drama_pinyin";
+  const han = mandarin ? initial.words.findIndex(w=>w.start === selectedHan) : -1;
+  const [wordIndex, setWord] = useState(prefill ? String(admittedWord) : han>=0 ? String(han) : "");
   const [vowelIndex, setVowel] = useState(prefill ? String(prefill.selection.vowel) : "");
-  const [ipa, setIpa] = useState(prefill?.selection.ipa ?? "");
+  const [ipa, setIpa] = useState(prefill?.selection.ipa ?? (han>=0 ? initial?.words[han]?.suggestion : "") ?? "");
   const [preview, setPreview] = useState<Preview | undefined>(prefill);
   const [pair, setPair] = useState<Pair>();
   const [mediaReady, setMediaReady] = useState({original: false, candidate: false});
@@ -200,9 +202,9 @@ function AuditionForm({pid, bid, text, snapshot, scope, onSelected, initial, ini
   };
 
   const word = list?.words[Number(wordIndex)];
-  const keepsYo = word?.vowels.some(isYo) ?? false;
+  const keepsYo = word?.vowels?.some(isYo) ?? false;
   const choose = async () => {
-    if (!list || !word || wordIndex === "" || vowelIndex === "") return;
+    if (!list || !word || wordIndex === "" || (mandarin ? !ipa : vowelIndex === "")) return;
     const req = watch("preview");
     if (!req) return;
     try {
@@ -213,7 +215,7 @@ function AuditionForm({pid, bid, text, snapshot, scope, onSelected, initial, ini
       setPair(undefined);
       setRendered(false);
       const value = await postCoded<Preview>(root + "/preview", {
-        snapshot, selection: {start: word.start, end: word.end, vowel: Number(vowelIndex),
+        snapshot, selection: mandarin ? {start:word.start,end:word.end,literal:word.text,pinyin:ipa} : {start: word.start, end: word.end, vowel: Number(vowelIndex),
           ...(list.mode === "drama_ipa" ? {ipa} : {})},
       }, req.signal);
       if (!req.signal.aborted && scope.isCurrent() && value.mode === list.mode && value.original_audio_origin === "saved_take" &&
@@ -357,16 +359,16 @@ function AuditionForm({pid, bid, text, snapshot, scope, onSelected, initial, ini
   const audioFailed = () => setMediaError(true);
 
   return <div {...MCP_PRIVATE} className="space-y-2 text-[11px]">
-    <p className="text-[var(--color-muted)]">{t("stressAudition.hint")}</p>
+    <p className="text-[var(--color-muted)]">{t(mandarin ? "pinyinTrial.hint" : "stressAudition.hint")}</p>
     {error && <p role="alert" className="text-[var(--color-warn)] break-words">{error}</p>}
     {notice && <p role="status">{notice}</p>}
     {!list && !error && <p role="status">{t("dramaIpa.loading")}</p>}
     {list && <>
-      <p>{list.mode === "stress" ? t("stressAudition.mode_stress") : t("stressAudition.mode_drama_ipa")}</p>
+      {!mandarin && <p>{list.mode === "stress" ? t("stressAudition.mode_stress") : t("stressAudition.mode_drama_ipa")}</p>}
       {list.words.length === 0 ? <p role="status">{t("stressAudition.noWords")}</p> :
-        <label className="block">{t("stressAudition.word")}
-          <select className={control} value={wordIndex} disabled={!!busy} title={t("stressAudition.wordHint")} onChange={e => {
-            setWord(e.target.value); setVowel(""); setIpa(""); reset();
+        <label className="block">{t(mandarin ? "pinyinTrial.character" : "stressAudition.word")}
+          <select className={control} value={wordIndex} disabled={!!busy} title={t(mandarin ? "pinyinTrial.hint" : "stressAudition.wordHint")} onChange={e => {
+            setWord(e.target.value); setVowel(""); setIpa(mandarin && e.target.value ? list.words[Number(e.target.value)]?.suggestion ?? "" : ""); reset();
           }}>
             <option value="">{t("stressAudition.choose")}</option>
             {list.words.map((w, i) => <option value={i} key={w.start}>{t("stressAudition.occurrence", {word: w.text, position: number.format(w.start + 1)})}</option>)}
@@ -374,15 +376,20 @@ function AuditionForm({pid, bid, text, snapshot, scope, onSelected, initial, ini
         </label>}
       {wordIndex !== "" && word && <>
         {!pair && <HighlightedLine text={text} word={word} />}
-        <label className="block">{t("stressAudition.vowel")}
+        {!mandarin && <label className="block">{t("stressAudition.vowel")}
           <select className={control} value={vowelIndex} disabled={!!busy} title={t("stressAudition.vowelHint")}
             onChange={e => { setVowel(e.target.value); reset(); }}>
             <option value="">{t("stressAudition.choose")}</option>
-            {word.vowels.map((v, i) => <option key={i} value={i} disabled={keepsYo && !isYo(v)}>
+            {word.vowels?.map((v, i) => <option key={i} value={i} disabled={keepsYo && !isYo(v)}>
               {number.format(i + 1)}. {v} · {displayStress(word.text, i)}
             </option>)}
           </select>
-        </label>
+        </label>}
+        {mandarin && <label className="block">{t("pinyinTrial.reading")}
+          <input className={control} type="text" autoCapitalize="off" autoComplete="off" spellCheck={false} value={ipa}
+            maxLength={12} disabled={!!busy} onChange={e=>{setIpa(e.target.value);reset();}} placeholder="hang2" />
+          {word.suggestion && <span className="block text-[var(--color-muted)]">{t("pinyinTrial.suggestion",{reading:word.suggestion})}</span>}
+        </label>}
         {vowelIndex !== "" && <p role="status">{t("stressAudition.vowelShows", {word:displayStress(word.text, Number(vowelIndex))})}</p>}
         {list.mode === "drama_ipa" && <label className="block">{t("stressAudition.ipa")}
           <input className={control} type="text" value={ipa} aria-required="true" spellCheck={false} autoComplete="off" disabled={!!busy}
@@ -390,7 +397,7 @@ function AuditionForm({pid, bid, text, snapshot, scope, onSelected, initial, ini
           <span className="block text-[var(--color-muted)]">{t("stressAudition.ipaRequired")}</span>
           <span className="block text-[var(--color-muted)]">{t("stressAudition.ipaHint")}</span>
         </label>}
-        <button type="button" {...PERSON_ONLY} className={button} disabled={!!busy || vowelIndex === "" || (list.mode === "drama_ipa" && !ipa)}
+        <button type="button" {...PERSON_ONLY} className={button} disabled={!!busy || (mandarin ? !ipa : vowelIndex === "" || (list.mode === "drama_ipa" && !ipa))}
           onClick={e => { if (byPerson(e)) void choose(); }}>{t("stressAudition.preview")}</button>
       </>}
     </>}
@@ -400,7 +407,7 @@ function AuditionForm({pid, bid, text, snapshot, scope, onSelected, initial, ini
         <dt>{t("stressAudition.wire")}</dt><dd className="font-mono whitespace-pre-wrap">{preview.wire}</dd>
       </dl>
       <p>{t("stressAudition.settings", {voice: preview.voice, seed: number.format(preview.seed)})}</p>
-      <p className="text-[var(--color-muted)]">{t("stressAudition.listenLimit")}</p>
+      <p className="text-[var(--color-muted)]">{t(mandarin ? "pinyinTrial.listen" : "stressAudition.listenLimit")}</p>
       {!pair && <button type="button" {...PERSON_ONLY} className={button} disabled={!!busy || rendered || !!agentAccess}
         onClick={e => { if (byPerson(e)) void render(); }}>{t("stressAudition.render")}</button>}
       {!pair && !rendered && !agentOffered && !agentAccess && <button type="button" {...PERSON_ONLY} className={button} disabled={!!busy} title={t("stressAudition.agentHint")}
@@ -437,8 +444,10 @@ function AuditionForm({pid, bid, text, snapshot, scope, onSelected, initial, ini
         onCanPlay={e => playable("candidate", e.currentTarget)} onError={audioFailed} onPlay={() => audioA.current?.pause()} />
       {mediaError && <p role="alert" className="text-[var(--color-warn)]">{t("stressAudition.decodeError")}</p>}
       {preview.mode === "drama_ipa" && <p className="text-[var(--color-muted)]">{t("stressAudition.dramaAdoptOnly")}</p>}
+      {mandarin ? <button type="button" {...PERSON_ONLY} className={button} disabled={!!busy || mediaError || !mediaReady.original || !mediaReady.candidate}
+        onClick={e=>{if(byPerson(e) && scope.isCurrent()) void adopt();}}>{t("stressAudition.adopt")}</button> :
       <StressAuditionReview key={preview.token} endpoint={root + "/jev"} token={preview.token} revision={snapshot.revision} take={snapshot.take}
-        playable={!mediaError && mediaReady.original && mediaReady.candidate} busy={!!busy} isCurrent={scope.isCurrent} onAdopt={() => void adopt()} />
+        playable={!mediaError && mediaReady.original && mediaReady.candidate} busy={!!busy} isCurrent={scope.isCurrent} onAdopt={() => void adopt()} />}
     </>}
   </div>;
 }

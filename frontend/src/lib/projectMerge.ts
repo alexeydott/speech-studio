@@ -574,7 +574,7 @@ export function afterStressAdoption(before: SpeechProject, current: SpeechProjec
     ...c, blocks: c.blocks.map(old => old.id === bid ? a : old),
   }));
   if (!same(prior, {...fresh, chapters: replaceBlock(fresh.chapters)}) || !same(scrubTakes(a), scrubTakes(b))) return null;
-  const selected = b.takes.find(t => t.n === b.active && t.source === "stress_audition");
+  const selected = b.takes.find(t => t.n === b.active && (t.source === "stress_audition" || t.source === "pinyin_audition"));
   if (!selected || a.takes.some(t => t.n === selected.n) ||
     !same(a.takes, b.takes.filter(t => t.n !== selected.n))) return null;
 

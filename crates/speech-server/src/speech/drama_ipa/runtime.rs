@@ -125,8 +125,9 @@ fn revision(_: &File) -> Option<String> {
     None
 }
 
-fn tag(revision: &str, build: Build) -> String {
-    format!("drama3:{WIRE_VERSION}:{}:{revision}", build.sha256)
+fn tag(revision: &str, build: Build, mode: Mode) -> String {
+    let wire = if mode == Mode::MandarinPinyin { "zh-pinyin/1" } else { WIRE_VERSION };
+    format!("drama3:{wire}:{}:{revision}", build.sha256)
 }
 
 /// Key projection only, never a claim that the binary was verified. No reads of
@@ -147,7 +148,7 @@ fn projected_audited(root: &Path, mode: Mode, builds: &[Build]) -> Option<String
             .iter()
             .find_map(|(r, b)| (r == &revision).then_some(*b))
     })?;
-    mode.allows_build(build).then(|| tag(&revision, build))
+    mode.allows_build(build).then(|| tag(&revision, build, mode))
 }
 
 /// Only an explicitly requested audition may prime an ambiguous inventory projection.
@@ -217,7 +218,7 @@ impl Dll {
         Ok(Self {
             path,
             sha: build.sha256,
-            tag: tag(&revision, build),
+            tag: tag(&revision, build, mode),
             _read_lease: handle,
         })
     }
@@ -271,6 +272,11 @@ mod tests {
         assert_eq!(by_size(AUDITED, 0), SizeMatch::Unknown);
         assert!(by_bytes(AUDITED, 41_653_760, DLL_EXPERIMENT).is_some());
         assert!(Mode::Plain.allows(DLL_STABLE));
+        assert!(Mode::MandarinPinyin.allows(DLL_EXPERIMENT));
+        assert!(!Mode::MandarinPinyin.allows(DLL_STABLE));
+        assert!(!Mode::MandarinPinyin.allows(speech_setup::drama_windows::DOT_032_1.sha256));
+        assert_eq!(Mode::MandarinPinyin.option(), Some(false));
+        assert!(serde_json::from_str::<Mode>("\"mandarin_pinyin\"").is_err());
         assert!(!Mode::Ipa.allows(DLL_STABLE));
         assert!(!Mode::Compat.allows(DLL_STABLE));
         assert!(!Mode::Plain.allows(&sha256(b"unknown")));

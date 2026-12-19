@@ -1104,7 +1104,9 @@ pub(crate) fn synth_trial(engine: &Tts, req: &Request, wire: &str, assets: &Arc<
 fn synth_bounded(engine: &Tts, req: &Request, policy: super::acpp::Attempts, trial: Option<(&str, &Arc<crate::speech::drama_ipa::runtime::Assets>)>) -> Result<Synth, String> {
     match (engine, trial) {
         (Tts::Drama(e), input) if e.ipa_mode() != input.and_then(|(_, a)| a.mode.option()) => return Err(t!("drama-ipa-scope")),
-        (_, Some(_)) if !matches!(engine, Tts::Drama(_)) || req.lang != "ru" || req.instruct.is_some() => return Err(t!("drama-ipa-scope")),
+        (_, Some((_, a))) if !matches!(engine, Tts::Drama(_))
+            || req.lang != (if a.mode == crate::speech::drama_ipa::Mode::MandarinPinyin { "zh" } else { "ru" })
+            || req.instruct.is_some() => return Err(t!("drama-ipa-scope")),
         _ => {}
     }
     req.params.checked()?;

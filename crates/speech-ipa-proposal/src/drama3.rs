@@ -3,6 +3,25 @@
 use super::{letter_vowel, russian, KindOfPiece, Piece, Review};
 use uccharan::profile::drama3::{preview_russian, RussianPreview, RussianUncertainty, Selection};
 
+/// Produce the native Fish request for exactly one selected Han scalar.
+/// Reject stale ranges, markup, text rewrites, non-Han, and invalid tone-number syllables.
+pub fn mandarin_wire(
+    source: &str, prepared: &str, start: usize, end: usize, literal: &str, reading: &str,
+) -> Option<String> {
+    use uccharan::profile::drama3::{preview_tagged, Reading};
+    if source.trim() != prepared || start.checked_add(1)? != end || literal.chars().count() != 1 {
+        return None;
+    }
+    let begin = source.char_indices().nth(start)?.0;
+    let stop = begin.checked_add(literal.len())?;
+    if source.get(begin..stop)? != literal { return None; }
+    let trim = source.len() - source.trim_start().len();
+    let bytes = begin.checked_sub(trim)?..stop.checked_sub(trim)?;
+    let preview = preview_tagged(prepared, Selection { bytes, expected: literal },
+        Reading::MandarinPinyin(&[reading])).ok()?;
+    Some(preview.tagged_text())
+}
+
 /// Stable API provenance for the separate draft; the dependency revision is in both lockfiles.
 pub const PROVIDER: &str = "alexeydott/uccharan/drama3-ru-draft-v1";
 

@@ -1183,3 +1183,5 @@ speech-clone-notes = 无法连同发音备注一起复制这些文本块，项�
 speech-clone-error = 无法保存复制的文本块。
 speech-clone-selection = 请选择已存在且不重复的文本块。
 speech-clone-limit = 每次最多可复制 4096 个文本块。
+
+mandarin-pinyin-selection = 请选择一个汉字，输入有效的小写拼音音节，以声调数字 1 至 5 结尾。

@@ -49,10 +49,15 @@ fn stress_grant_schema() -> Value {
 
 fn stress_proposal_schema() -> Value {
     let mut schema = stress_grant_schema();
-    schema["properties"]["selection"] = json!({"type":"object","properties":{
+    let ru = json!({"type":"object","properties":{
         "start":{"type":"integer","minimum":0},"end":{"type":"integer","minimum":1},
         "vowel":{"type":"integer","minimum":0},"ipa":{"type":"string","maxLength":96,"description":"Optional untagged manual IPA, required for Drama 3, never generated from +"}},
         "required":["start","end","vowel"],"additionalProperties":false});
+    let zh = json!({"type":"object","properties":{
+        "start":{"type":"integer","minimum":0},"end":{"type":"integer","minimum":1},
+        "literal":{"type":"string","minLength":1,"maxLength":1},"pinyin":{"type":"string","maxLength":12}},
+        "required":["start","end","literal","pinyin"],"additionalProperties":false});
+    schema["properties"]["selection"] = json!({"oneOf":[ru,zh]});
     schema["required"] = json!(["pid","bid","revision","take"]);
     schema["oneOf"] = json!([{"required":["selection"]},{"required":["request_id"]}]);
     schema
@@ -119,7 +124,7 @@ pub(super) fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "block_stress_words",
-            description: "Read the eligible word occurrences and their ordered vowels for a current plain Russian block. Ranges count Unicode characters, not bytes. A revision and take may be supplied together to check an existing snapshot. Does not render or choose a take. Tell the author which occurrence to try under Block properties → How it will be read → Stress audition.",
+            description: "Read eligible Russian words and vowels or Mandarin Han occurrences and optional context suggestions for a current plain Mandarin Drama 3 block. Mandarin trials are under How to pronounce. Ranges count Unicode characters, not bytes. A revision and take may be supplied together to check an existing snapshot. Does not render or choose a take. Tell the author which occurrence to try under Block properties → How it will be read → Stress audition.",
             schema: || object(json!({"pid":pid(),"bid":{"type":"string"},"revision":{"type":"integer","minimum":0},"take":{"type":"integer","minimum":1}}), &["pid","bid"]),
             call: |args| {
                 let bid = segment(&text(args, "bid")?);
@@ -128,7 +133,7 @@ pub(super) fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "block_stress_agent_preview",
-            description: "With selection:{start,end,vowel,ipa?}, propose one exact Russian stress trial on pid/bid/revision/take. Share only the display_code, not request_id. The author must prepare the identical preview and approve that displayed request in the editor. With request_id instead of selection, read the exact input only after approval; pending returns no text or audio. See studio_guide stress-audition.",
+            description: "Propose a single occurrence on pid/bid/revision/take: Russian selection:{start,end,vowel,ipa?} or Mandarin Drama 3 selection:{start,end,literal,pinyin} (one Han character, one lowercase syllable, tone 1–5). Share only the display_code, not request_id. The author must prepare the identical preview and approve that displayed request in the editor. With request_id instead of selection, read the exact input only after approval; pending returns no text or audio. See studio_guide stress-audition.",
             schema: stress_proposal_schema,
             call: |args| stress_grant_call(args, "preview"),
         },
@@ -140,7 +145,7 @@ pub(super) fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "block_stress_agent_jev",
-            description: "Ask installed local Jev to assess the two complete takes of this authorized, ready trial. No downloads or take selection. Use the same request_id and snapshot; retrieve the separately scoped advice with block_stress_agent_status, not studio_wait. It is a listening hint, not proof of stress or intelligibility.",
+            description: "Russian stress only: ask installed local Jev to assess the two complete takes of this authorized, ready trial. This is not a Mandarin tone score. No downloads or take selection. Use the same request_id and snapshot; retrieve the separately scoped advice with block_stress_agent_status, not studio_wait. It is a listening hint, not proof of stress or intelligibility.",
             schema: stress_grant_schema,
             call: |args| stress_grant_call(args, "jev"),
         },

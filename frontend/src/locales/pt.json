@@ -1,4 +1,15 @@
 {
+  "pinyinTrial": {
+    "title": "Teste de pinyin em mandarim (experimental)",
+    "hint": "Selecione um caractere no texto salvo ou escolha sua posição abaixo. Digite uma sílaba pinyin em minúsculas e o tom de 1 a 5 (5 é neutro). O texto e a tomada selecionada não mudam.",
+    "character": "Caractere e posição",
+    "reading": "Sílaba e tom",
+    "suggestion": "Sugestão pelo contexto: {{reading}}. Você pode alterá-la.",
+    "dirty": "Aplique ou descarte as alterações antes do teste.",
+    "unavailable": "O teste requer uma DLL do Drama 3 verificada para Windows e uma tomada atual de uma frase em mandarim sem instruções ou alterações de texto.",
+    "listen": "Ouça a frase com um falante nativo de mandarim. O texto reconhecido não confirma a leitura nem o tom.",
+    "historyNoRepeat": "Para testar a leitura novamente, abra Como pronunciar. Repetir não envia o pinyin."
+  },
   "stressAudition": {
     "title": "Teste de acento tónico",
     "hint": "Teste o acento numa só ocorrência. O texto e a tomada atual só mudam se escolher a tomada de teste.",

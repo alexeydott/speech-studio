@@ -1390,3 +1390,5 @@ speech-clone-notes = These blocks cannot be copied with their pronunciation note
 speech-clone-error = Could not save the copied blocks.
 speech-clone-selection = Choose distinct existing blocks to copy.
 speech-clone-limit = Copy at most 4,096 blocks at a time.
+
+mandarin-pinyin-selection = Select one Han character and enter a valid lowercase pinyin syllable with tone 1–5.

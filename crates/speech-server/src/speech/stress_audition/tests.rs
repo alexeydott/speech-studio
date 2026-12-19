@@ -505,22 +505,22 @@ async fn cancellation_stale_revision_or_modified_audio_cannot_publish() {
 #[tokio::test]
 async fn refuses_a_legacy_dll_and_unrelated_engine_before_voicing() {
     let f = Fixture::make();
-    assert!(provisional_method(&f.paths, "higgs").is_err());
-    assert!(provisional_method(&f.paths, "openrouter").is_err());
-    assert!(provisional_method(&f.paths, crate::engines::qwen_tts::ENGINE_STRESS).is_err());
+    assert!(provisional_method(&f.paths, "higgs", "ru").is_err());
+    assert!(provisional_method(&f.paths, "openrouter", "ru").is_err());
+    assert!(provisional_method(&f.paths, crate::engines::qwen_tts::ENGINE_STRESS, "ru").is_err());
     let dll = crate::engines::models::drama_dll(&f.paths.models_root);
     std::fs::create_dir_all(dll.parent().unwrap()).unwrap();
     std::fs::File::create(&dll)
         .unwrap()
         .set_len(32_099_328)
         .unwrap();
-    assert!(provisional_method(&f.paths, "drama3").is_err());
+    assert!(provisional_method(&f.paths, "drama3", "ru").is_err());
     std::fs::File::create(&dll)
         .unwrap()
         .set_len(41_653_760)
         .unwrap();
     assert!(
-        provisional_method(&f.paths, "drama3").is_ok(),
+        provisional_method(&f.paths, "drama3", "ru").is_ok(),
         "inventory is not byte proof"
     );
     assert!(

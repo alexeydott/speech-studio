@@ -170,7 +170,7 @@ fn evaluate(
         check_run(slot, &plan, *run).map_err(convert)?;
     }
     jobs::check_cancelled()?;
-    let report = inspect(p, &plan.listening, &original, &sound.flac);
+    let report = inspect(p, plan.listening.as_ref().ok_or_else(|| convert(Error::scope()))?, &original, &sound.flac);
     jobs::check_cancelled()?;
     current_pair(p, scope, *token).map_err(convert)?;
     let mut entries = cache().map_err(convert)?;
@@ -258,7 +258,7 @@ pub(super) async fn start(
             let (plan, _, _) = current_pair(&p, &scope, token)?;
             Ok::<_, Error>(
                 audio_jev::locally_available(&p.repo_root, &p.models_root)
-                    && (2..=SYLLABLES.len()).contains(&plan.listening.vowels),
+                    && plan.listening.as_ref().is_some_and(|v| (2..=SYLLABLES.len()).contains(&v.vowels)),
             )
         }))
         .await

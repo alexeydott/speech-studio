@@ -4,6 +4,7 @@ mod tests;
 pub(crate) mod agent;
 pub(crate) mod jev;
 mod words;
+mod mandarin;
 
 use axum::{
     body::Bytes,
@@ -190,13 +191,36 @@ pub(crate) struct WordQuery {
 enum Method {
     Stress,
     DramaIpa,
+    DramaPinyin,
+}
+
+impl Method {
+    fn native(self) -> Option<Mode> {
+        match self { Self::DramaIpa => Some(Mode::Ipa), Self::DramaPinyin => Some(Mode::MandarinPinyin), Self::Stress => None }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(untagged)]
+enum Selection {
+    Russian(words::Selection),
+    Mandarin(mandarin::Selection),
+}
+impl Selection {
+    fn overlay(&self, method: Method, source: &str, prepared: &str) -> Option<String> {
+        match (self,method) {
+            (Self::Russian(s), Method::Stress | Method::DramaIpa) => words::overlay(source, prepared, s, method == Method::DramaIpa),
+            (Self::Mandarin(s), Method::DramaPinyin) => s.overlay(source,prepared),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Preview {
     snapshot: Snapshot,
-    selection: words::Selection,
+    selection: Selection,
 }
 
 #[derive(Deserialize)]
@@ -243,8 +267,8 @@ struct Plan {
     baseline: String,
     lexical: String,
     identity: Identity,
-    listening: words::ListeningTarget,
-    selection: words::Selection,
+    listening: Option<words::ListeningTarget>,
+    selection: Selection,
 }
 
 #[derive(Clone)]
@@ -369,18 +393,18 @@ fn read_project(p: &SpeechPaths, scope: &Scope, req: Snapshot) -> Result<SpeechP
     Ok(project)
 }
 
-fn provisional_method(p: &SpeechPaths, engine: &str) -> Result<(Method, Option<String>)> {
+fn provisional_method(p: &SpeechPaths, engine: &str, lang: &str) -> Result<(Method, Option<String>)> {
     if !cfg!(windows) {
         return Err(Error::unavailable());
     }
     match engine {
-        supertonic::ENGINE if engines::get(engine).is_some_and(|m| m.reads.stress) => {
+        supertonic::ENGINE if lang != "zh" && engines::get(engine).is_some_and(|m| m.reads.stress) => {
             Ok((Method::Stress, None))
         }
         engines::models::DRAMA_TTS => {
-            let tag = runtime::projected_model(&p.models_root, Mode::Ipa)
-                .ok_or_else(Error::unavailable)?;
-            Ok((Method::DramaIpa, Some(tag)))
+            let (method, mode) = if lang == "zh" { (Method::DramaPinyin, Mode::MandarinPinyin) } else { (Method::DramaIpa, Mode::Ipa) };
+            let tag = runtime::projected_model(&p.models_root, mode).ok_or_else(Error::unavailable)?;
+            Ok((method, Some(tag)))
         }
         _ => Err(Error::unavailable()),
     }
@@ -426,19 +450,19 @@ fn identity(
         || block.end.is_some()
         || take.cut.is_some()
         || super::project::acting::binding(project, block).is_some()
-        || block.text.len() > 2 * MAX_SOURCE
+        || block.text.len() > (if project.lang_of(block) == "zh" { 4 } else { 2 }) * MAX_SOURCE
         || block.text.chars().count() > MAX_SOURCE
-        || !crate::text::stress::is_russian(&block.text, project.lang_of(block))
+        || (project.lang_of(block) != "zh" && !crate::text::stress::is_russian(&block.text, project.lang_of(block)))
     {
         return Err(Error::scope());
     }
     let engine = project.engine_of(block);
-    let (method, drama_model) = provisional_method(p, engine)?;
+    let (method, drama_model) = provisional_method(p, engine, project.lang_of(block))?;
     let language = project.lang_of(block).to_owned();
     if method == Method::DramaIpa && language != "ru" {
         return Err(Error::detail(t!("stress-audition-language")));
     }
-    if method == Method::DramaIpa && linked_successor(project, &block.id) {
+    if method.native().is_some() && linked_successor(project, &block.id) {
         return Err(Error::detail(t!("stress-audition-linked")));
     }
     let preparation_voice = project.voice_of(block);
@@ -561,23 +585,22 @@ fn prepare_preview(p: &SpeechPaths, scope: &Scope, req: Preview, drama_only: boo
     if drama_only && id.method != Method::DramaIpa {
         return Err(Error::unavailable());
     }
-    if id.method == Method::DramaIpa
-        && runtime::Dll::verify(&p.models_root, Mode::Ipa)
-            .map_err(Error::detail)?
-            .tag
-            != id.model
-    {
-        return Err(Error::stale());
+    if let Some(mode) = id.method.native() {
+        if runtime::Dll::verify(&p.models_root, mode).map_err(Error::detail)?.tag != id.model {
+            return Err(Error::stale());
+        }
     }
     let (prepared, baseline) = baseline_of(p, &project, block, &id)?;
-    let exact = match id.method {
-        Method::Stress => {
-            let overlay = words::overlay(&block.text, &prepared, &req.selection, false)
-                .ok_or_else(Error::selection)?;
-            one_phrase(&overlay, &id.engine, id.render_language())?
-        }
-        Method::DramaIpa => words::overlay(&block.text, &baseline, &req.selection, true)
-            .ok_or_else(Error::selection)?,
+    let overlay_input = if id.method == Method::Stress { &prepared } else { &baseline };
+    let overlay = req.selection.overlay(id.method, &block.text, overlay_input).ok_or_else(|| {
+        if id.method == Method::DramaPinyin {
+            Error(StatusCode::BAD_REQUEST, "mandarin_pinyin_selection", t!("mandarin-pinyin-selection"))
+        } else { Error::selection() }
+    })?;
+    let exact = if id.method == Method::Stress { one_phrase(&overlay, &id.engine, id.render_language())? } else { overlay };
+    let listening = match &req.selection {
+        Selection::Russian(s) => Some(words::listening_target(&block.text, s).ok_or_else(Error::selection)?),
+        Selection::Mandarin(_) => None, // Russian syllable stress scoring is not a Mandarin tone judge.
     };
     if exact == baseline {
         return Err(Error::selection());
@@ -594,15 +617,18 @@ fn prepare_preview(p: &SpeechPaths, scope: &Scope, req: Preview, drama_only: boo
         baseline,
         exact,
         identity: id,
-        listening: words::listening_target(&block.text, &req.selection).ok_or_else(Error::selection)?,
+        listening,
         selection: req.selection,
     })
 }
 
 fn store_prepared_preview(scope: Scope, plan: Plan) -> Result<Value> {
     let token = Uuid::new_v4();
-    let response = json!({"token":token.to_string(),"current_preparation":plan.baseline,"wire":plan.exact,"original_audio_origin":"saved_take","mode":plan.identity.method,
+    let mut response = json!({"token":token.to_string(),"current_preparation":plan.baseline,"wire":plan.exact,"original_audio_origin":"saved_take","mode":plan.identity.method,
         "seed":plan.identity.params.seed,"voice":plan.identity.voice,"revision":plan.snapshot.revision,"take":plan.snapshot.take});
+    if let Selection::Mandarin(selected) = &plan.selection {
+        response["pronunciation"] = selected.evidence(&plan.source);
+    }
     let mut entries = cache()?;
     store_preview(
         &mut entries,
@@ -682,7 +708,7 @@ pub(super) fn ipa_annotation_preview(
 ) -> Result<Value> {
     let req = Preview {
         snapshot: Snapshot { revision, take },
-        selection: words::Selection { start, end, vowel, ipa: Some(ipa.clone()) },
+        selection: Selection::Russian(words::Selection { start, end, vowel, ipa: Some(ipa.clone()) }),
     };
     let plan = prepare_preview(p, &scope, req, true)?;
     if !create_plan {
@@ -703,8 +729,8 @@ fn baseline_of(p: &SpeechPaths, project: &SpeechProject, block: &Block, id: &Ide
 
 fn synth(p: &SpeechPaths, plan: &Plan) -> std::result::Result<tts_host::Synth, String> {
     let id = &plan.identity;
-    let drama = (id.method == Method::DramaIpa)
-        .then(|| runtime::Assets::prepare(p, Mode::Ipa, &id.voice, id.ref_limit, &id.params))
+    let drama = id.method.native()
+        .map(|mode| runtime::Assets::prepare(p, mode, &id.voice, id.ref_limit, &id.params))
         .transpose()?
         .map(Arc::new);
     let engine = match id.engine.as_str() {
@@ -743,7 +769,7 @@ fn synth(p: &SpeechPaths, plan: &Plan) -> std::result::Result<tts_host::Synth, S
         recommended: &recommended,
         fresh_seed: id.params.seed,
         live: None,
-        operation: "manual-stress-audition",
+        operation: if id.method == Method::DramaPinyin { "manual-pinyin-audition" } else { "manual-stress-audition" },
         phrase_index: 1,
         phrase_count: 1,
     };
@@ -828,13 +854,10 @@ fn adopt(p: &SpeechPaths, scope: &Scope, token: Uuid) -> Result<Value> {
     storage::with_writer(&p.workspace, &scope.pid, || {
         let mut project = read_project(p, scope, plan.snapshot)?;
         source_audio(p, scope, &project, &plan)?;
-        if plan.identity.method == Method::DramaIpa
-            && runtime::Dll::verify(&p.models_root, Mode::Ipa)
-                .map_err(Error::detail)?
-                .tag
-                != plan.identity.model
-        {
-            return Err(Error::stale());
+        if let Some(mode) = plan.identity.method.native() {
+            if runtime::Dll::verify(&p.models_root, mode).map_err(Error::detail)?.tag != plan.identity.model {
+                return Err(Error::stale());
+            }
         }
         let mut entries = cache()?;
         let e = entry(&mut entries, scope, token)?;
@@ -848,7 +871,7 @@ fn adopt(p: &SpeechPaths, scope: &Scope, token: Uuid) -> Result<Value> {
             n: number,
             file: format!("{}-{number}.flac", block.id),
             created: super::project::now(),
-            source: "stress_audition".into(),
+            source: if plan.identity.method == Method::DramaPinyin { "pinyin_audition" } else { "stress_audition" }.into(),
             duration: sound.samples as f64 / f64::from(SR),
             tidy: Some(sound.tidy),
             tidy_pauses: Some(sound.tidy),
@@ -932,14 +955,19 @@ pub(crate) async fn list_route(
             resolve_trial_inventory(&p, project.engine_of(block))?;
         }
         let id = identity(&p, &project, block, take)?;
-        if query.verify_available && !agent_read && id.method == Method::DramaIpa {
-            if runtime::Dll::verify(&p.models_root, Mode::Ipa).map_err(Error::detail)?.tag != id.model {
+        if let Some(mode) = id.method.native().filter(|_| query.verify_available || id.method == Method::DramaPinyin) {
+            if runtime::Dll::verify(&p.models_root, mode).map_err(Error::detail)?.tag != id.model {
                 return Err(Error::stale());
             }
             let (_, baseline) = baseline_of(&p, &project, block, &id)?;
-            if !words::compatible(&block.text, &baseline) {return Err(Error::scope());}
+            let fits = if id.method == Method::DramaPinyin { block.text.trim() == baseline } else { words::compatible(&block.text, &baseline) };
+            if !fits {return Err(Error::scope());}
             original(&p, &scope, take)?;
             if crate::app::revision(&scope.pid) != req.revision {return Err(Error::stale());}
+        }
+        if id.method == Method::DramaPinyin {
+            let words = mandarin::options(&block.text);
+            return Ok(json!({"mode":id.method,"source":block.text,"words":words,"take":take.n,"revision":req.revision}));
         }
         let words: Vec<_> = words::words(&block.text).ok_or_else(Error::scope)?.into_iter().filter(words::Word::eligible).collect();
         Ok(json!({"mode":id.method,"source":block.text,"words":words,"take":take.n,"revision":req.revision}))

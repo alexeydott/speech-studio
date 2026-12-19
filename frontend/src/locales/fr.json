@@ -1,4 +1,15 @@
 {
+  "pinyinTrial": {
+    "title": "Essai de pinyin mandarin (expérimental)",
+    "hint": "Sélectionnez un caractère dans le texte enregistré ou choisissez sa position ci-dessous. Saisissez une syllabe pinyin en minuscules suivie du ton 1 à 5 (5 : ton neutre). Le texte et la prise choisie restent intacts.",
+    "character": "Caractère et position",
+    "reading": "Syllabe et ton",
+    "suggestion": "Suggestion selon le contexte : {{reading}}. Vous pouvez la modifier.",
+    "dirty": "Appliquez ou annulez vos modifications avant l’essai.",
+    "unavailable": "Il faut une DLL Drama 3 vérifiée pour Windows et une prise à jour d’une phrase en mandarin sans indication ni modification du texte.",
+    "listen": "Écoutez toute la phrase avec une personne de langue maternelle mandarine. La reconnaissance du texte ne valide ni la lecture ni le ton.",
+    "historyNoRepeat": "Pour refaire cet essai, ouvrez Comment prononcer. La répétition ordinaire ne transmet pas le pinyin."
+  },
   "stressAudition": {
     "title": "Essai d’accent tonique",
     "hint": "Essayez l’accent sur une seule occurrence. Le texte et la prise actuelle ne changent pas tant que vous ne sélectionnez pas la prise d’essai.",

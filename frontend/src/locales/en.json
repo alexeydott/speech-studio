@@ -1,4 +1,15 @@
 {
+  "pinyinTrial": {
+    "title": "Experimental Mandarin pinyin trial",
+    "hint": "Select a Han character in the saved text or choose its position below. Enter one lowercase pinyin syllable with tone 1–5 (5 is neutral). The script and active take stay unchanged.",
+    "character": "Character occurrence",
+    "reading": "Syllable and tone",
+    "suggestion": "Context suggestion: {{reading}}. You can change it.",
+    "dirty": "Apply or discard unsaved delivery changes before the trial.",
+    "unavailable": "This trial needs a verified Windows Drama 3 DLL and a current take of one plain Mandarin phrase.",
+    "listen": "Listen to the whole sentence with a native Mandarin speaker. Recognized text does not confirm the reading or tone.",
+    "historyNoRepeat": "Try this reading again in How to pronounce. Ordinary Repeat omits the pinyin."
+  },
   "stressAudition": {
     "title": "Stress audition",
     "hint": "Try stress on one occurrence. The source text and current take stay unchanged until you select the trial take.",

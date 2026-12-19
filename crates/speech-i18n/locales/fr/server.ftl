@@ -1384,3 +1384,5 @@ speech-clone-notes = Impossible de copier ces blocs avec leurs notes de prononci
 speech-clone-error = Impossible d’enregistrer les blocs copiés.
 speech-clone-selection = Sélectionnez des blocs existants et distincts à copier.
 speech-clone-limit = Copiez au maximum 4096 blocs à la fois.
+
+mandarin-pinyin-selection = Choisissez un seul caractère et saisissez une syllabe pinyin valide en minuscules suivie du ton 1 à 5.
