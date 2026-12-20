@@ -138,7 +138,7 @@ export default function DeliveryDialog({ initialActingPane, actingLeaseNotice, p
         </div>
         <div className="overflow-y-auto px-5 py-4 space-y-4 text-xs">
           {actingLeaseNotice}
-          <fieldset className="space-y-1.5" disabled={protectedBlock || actingWriting}>
+          <fieldset className="space-y-1.5" disabled={actingWriting || (protectedBlock && !pinyinScope)}>
             <label className="font-medium" htmlFor="delivery-words">{t("speech.blockText", { n: index })}</label>
             <textarea id="delivery-words" ref={input} rows={3} onSelect={e=>selectHan(e.currentTarget)} onMouseUp={e=>selectHan(e.currentTarget)} onKeyUp={e=>selectHan(e.currentTarget)} readOnly={protectedBlock} onChange={(e) => { if (!protectedBlock) updateText(e.target.value); }}
               value={text} className={`${field} resize-y`} />

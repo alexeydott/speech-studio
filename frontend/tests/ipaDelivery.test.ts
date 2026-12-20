@@ -437,24 +437,28 @@ it("serializes IPA against real Style apply and both Acting audition paths witho
   }finally{await m.close();}
 });
 
-it("selects the second 行 after CRLF and a supplementary Han, not the earlier bank occurrence",async()=>{
+it.each([false,true])("selects the second 行 after CRLF and a supplementary Han without editing the source (approved: %s)",async(approved)=>{
   const source="𠮷\r\n银行行走。", rendered=source.replace("\r\n","\n");
   const opts={revision:9,take:2,source,mode:"drama_pinyin",words:[
     {text:"行",start:4,end:5,suggestion:"hang2"},{text:"行",start:5,end:6,suggestion:"xing2"}]};
   const http=vi.spyOn(apiClient,"postCoded").mockResolvedValue(opts);
   const ctx:StressAuditionScope={revision:9,take:2,activity:idleProjectActivity,isCurrent:()=>true,adopt:async()=>{}};
-  const m=await mount(block("zh",{text:source,active:2,takes:[take(2)]}),preTake,undefined,undefined,ctx);
+  const m=await mount(block("zh",{text:source,active:2,takes:[take(2)],...(approved?{review:"approved" as const,approved_take:2}:{})}),preTake,undefined,undefined,ctx);
   try{
     const panel=m.box.querySelector<HTMLElement>('section[aria-label="'+i18n.t("pinyinTrial.title")+'"]')!;
+    expect(m.text().closest("fieldset")!.disabled).toBe(false);
+    expect(document.activeElement).toBe(m.text());
+    expect(m.text().readOnly).toBe(approved);
     await act_(()=>{
       const area=m.text();
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(area,rendered);
       const second=rendered.lastIndexOf("行");
       area.setSelectionRange(second,second+1);
-      area.dispatchEvent(new MouseEvent("mouseup",{bubbles:true}));
+      area.dispatchEvent(approved ? new KeyboardEvent("keyup",{key:"ArrowLeft",shiftKey:true,bubbles:true}) : new MouseEvent("mouseup",{bubbles:true}));
     });
     expect(panel.querySelector<HTMLSelectElement>("select")!.value).toBe("1");
     expect(panel.querySelector<HTMLInputElement>('input[type="text"]')!.value).toBe("xing2");
+    expect(m.text().value).toBe(rendered);
     expect(m.onApply).not.toHaveBeenCalled();
     expect(http.mock.calls.every(([p])=>p.endsWith("/words"))).toBe(true);
   }finally{await m.close();}

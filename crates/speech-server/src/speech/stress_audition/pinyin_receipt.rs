@@ -249,6 +249,11 @@ mod tests {
                 .oneshot(f.call(Method::POST, suffix, body, f.scope.window))
         };
         let snapshot = || json!({"take":1,"revision":rev()});
+        let sound_identity = || {
+            crate::speech::director_review::fingerprint(&f.paths, &f.scope.pid, &f.project(), &[])
+                .unwrap()
+        };
+        let original_sound = sound_identity();
         let before = snapshot();
         let read = request("pinyin-receipt", before.clone()).await.unwrap();
         assert_eq!(read.status(), StatusCode::OK);
@@ -290,6 +295,7 @@ mod tests {
         assert_eq!(view["requested_pinyin"], "xing2");
         assert_eq!(view["lexical_hint"], "xing2");
         assert_eq!(view["assessment"], "listener_reported");
+        assert_eq!(sound_identity(), original_sound);
         let reopened = f.project();
         assert_eq!(reopened.blocks().next().unwrap().text, source);
         assert_eq!(reopened.blocks().next().unwrap().takes.len(), 1);
@@ -348,10 +354,12 @@ mod tests {
                 .is_null()
         );
         assert_eq!(std::fs::read(&f.source).unwrap(), original);
+        assert_eq!(sound_identity(), original_sound);
         let mut different = original;
         let last = different.len() - 1;
         different[last] ^= 1;
         std::fs::write(&f.source, different).unwrap();
+        assert_ne!(sound_identity(), original_sound);
         assert_eq!(
             request("pinyin-receipt", snapshot())
                 .await

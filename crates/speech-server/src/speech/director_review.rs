@@ -115,6 +115,7 @@ fn sound_snapshot(
         settings.remove("director_baselines");
         settings.remove("director_annotations");
         settings.remove("pronunciation_annotations");
+        settings.remove("pinyin_receipts");
     }
     let fingerprint = digest(&(SCHEMA, settings, &files))?;
     Ok((fingerprint, hashes, files))
