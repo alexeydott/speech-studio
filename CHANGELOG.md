@@ -4,6 +4,12 @@ What changed, newest first. Dates are release dates; the app is versioned by its
 build. Every change a user can see is written here in the commit that makes it, and the
 release notes on GitHub are taken from the release's section.
 
+## Unreleased
+
+### Fixed
+
+- **Standalone Windows startup.** Updating the EXE now keeps a complete, newer Microsoft-signed VC++ 14 x64 runtime in `models/higgs-engine`. Mixed, damaged or incompatible DLLs still stop startup without being overwritten.
+
 ## 0.6.1-preview.11 — 2026-12-20
 
 ### Added

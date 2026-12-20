@@ -1,4 +1,7 @@
 //! Windows raw-EXE assets. No installer, shell call or network here.
+mod compatible_crt;
+mod version;
+
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -320,12 +323,13 @@ impl std::fmt::Display for StageError {
 }
 
 fn crt(root: &Path, files: &[(&str, &[u8])]) -> Result<(), StageError> {
-    crt_with(root, files, publish_new)
+    crt_with(root, files, EMBEDDED_CRT_VERSION, publish_new)
 }
 
 fn crt_with(
     root: &Path,
     files: &[(&str, &[u8])],
+    embedded: Option<version::Version>,
     mut publish_file: impl FnMut(&Path, &Path) -> io::Result<()>,
 ) -> Result<(), StageError> {
     if files.len() != CRT_NAMES.len()
@@ -379,16 +383,26 @@ fn crt_with(
 
     let conflict = |e| StageError::new("crt_existing_conflict", e);
     let mut present = Vec::new();
+    let mut differs = false;
     for &(name, bytes) in files {
         let path = dir.join(name);
         if regular(&path).map_err(conflict)? {
-            if !same(&path, bytes).map_err(conflict)? {
-                return Err(conflict(fail(
-                    "existing VC++ runtime differs; use a fresh EXE folder or the regular Speech Studio installer",
-                )));
-            }
+            differs |= !same(&path, bytes).map_err(conflict)?;
             present.push(name);
         }
+    }
+    if differs {
+        if present.len() != files.len() {
+            return Err(conflict(fail(
+                "incomplete VC++ runtime differs from the embedded set. Use a fresh EXE folder or the regular Speech Studio installer",
+            )));
+        }
+        let version = embedded.ok_or_else(|| conflict(fail("unknown embedded VC++ version")))?;
+        return compatible_crt::verify(&dir, version).map_err(|e| {
+            conflict(io::Error::other(format!(
+                "{e}. Use a fresh EXE folder or the regular Speech Studio installer"
+            )))
+        });
     }
     if present.len() == files.len() {
         return Ok(());
@@ -570,7 +584,7 @@ mod tests {
             .map(|n| (*n, b"fixture microsoft dll".as_slice()))
             .collect();
         let mut n = 0;
-        let failure = crt_with(&root, &files, |from, to| {
+        let failure = crt_with(&root, &files, None, |from, to| {
             n += 1;
             if n == 2 {
                 Err(fail("simulated sharing violation"))
@@ -626,7 +640,7 @@ mod tests {
             let files_first = &files;
             let first = scope.spawn(move || {
                 let mut n = 0;
-                crt_with(root_first, files_first, |from, to| {
+                crt_with(root_first, files_first, None, |from, to| {
                     n += 1;
                     if n == 1 {
                         publish_new(from, to)?;
@@ -660,6 +674,76 @@ mod tests {
         assert!(files
             .iter()
             .all(|(name, bytes)| same(&dir.join(name), bytes).unwrap()));
+    }
+
+    #[test]
+    #[cfg(standalone_crt)]
+    fn signed_runtime_must_be_complete_newer_and_unchanged() {
+        let root = scratch("signed-crt");
+        let dir = root.join("models/higgs-engine");
+        crt(&root, EMBEDDED_CRT).unwrap();
+        let actual = EMBEDDED_CRT_VERSION.unwrap();
+        let older = [14, 0, 0, 0];
+        // Simulate a previous release without checking a second kit into git.
+        let previous: Vec<_> = CRT_NAMES
+            .iter()
+            .map(|n| (*n, b"previous".as_slice()))
+            .collect();
+        let check = |floor| {
+            crt_with(&root, &previous, Some(floor), |_, _| {
+                panic!("unexpected write")
+            })
+        };
+        check(older).unwrap();
+        assert_eq!(verify_staged_crt(&root).unwrap(), 6);
+        for floor in [actual, [14, u16::MAX, 0, 0], [13, 0, 0, 0]] {
+            assert_eq!(check(floor).unwrap_err().code(), "crt_existing_conflict");
+        }
+        let path = dir.join(CRT_NAMES[0]);
+        let rejected = |bytes: &[u8], reason: &str| {
+            fs::write(&path, bytes).unwrap();
+            let error = check(older).unwrap_err();
+            assert_eq!(error.code(), "crt_existing_conflict");
+            assert!(error.to_string().contains(reason), "{error}");
+            assert!(same(&path, bytes).unwrap());
+        };
+        rejected(EMBEDDED_CRT[1].1, "original filename");
+        let mut damaged = EMBEDDED_CRT[0].1.to_vec();
+        damaged[0x500] ^= 1;
+        rejected(&damaged, "Authenticode");
+        let pe = u32::from_le_bytes(damaged[60..64].try_into().unwrap()) as usize;
+        damaged[pe + 4..pe + 6].copy_from_slice(&0x14cu16.to_le_bytes());
+        rejected(&damaged, "x64");
+        fs::remove_file(&path).unwrap();
+        assert_eq!(check(older).unwrap_err().code(), "crt_existing_conflict");
+        assert!(!path.exists());
+        crt(&root, EMBEDDED_CRT).unwrap();
+        assert_eq!(verify_staged_crt(&root).unwrap(), 6);
+    }
+
+    #[cfg(standalone_crt)]
+    #[test]
+    #[ignore = "requires SPEECH_STUDIO_TEST_NEWER_CRT containing a newer signed x64 VC++ 14 kit"]
+    fn reuse_newer_signed_runtime_without_mixing_kits() {
+        let source = PathBuf::from(std::env::var_os("SPEECH_STUDIO_TEST_NEWER_CRT").unwrap());
+        let root = scratch("newer-crt");
+        let dir = root.join("models/higgs-engine");
+        fs::create_dir_all(&dir).unwrap();
+        for name in CRT_NAMES {
+            fs::copy(source.join(name), dir.join(name)).unwrap();
+        }
+        crt(&root, EMBEDDED_CRT).unwrap();
+        assert!(verify_staged_crt(&root).is_err());
+        for name in CRT_NAMES {
+            assert!(same(&dir.join(name), &fs::read(source.join(name)).unwrap()).unwrap());
+        }
+        let (name, bytes) = EMBEDDED_CRT[5];
+        fs::write(dir.join(name), bytes).unwrap();
+        let err = crt(&root, EMBEDDED_CRT).unwrap_err();
+        assert_eq!(err.code(), "crt_existing_conflict");
+        let err = compatible_crt::verify(&dir, [14, 0, 0, 0]).unwrap_err();
+        assert!(err.to_string().contains("mixed"), "{err}");
+        assert!(same(&dir.join(name), bytes).unwrap());
     }
 
     #[test]

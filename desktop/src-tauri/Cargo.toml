@@ -27,6 +27,16 @@ speech-server = { path = "../../crates/speech-server" }
 
 [target.'cfg(windows)'.dependencies]
 sha2 = "0.11"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security_Cryptography_Catalog",
+    "Win32_Security_Cryptography_Sip",
+    "Win32_Security_WinTrust",
+    "Win32_Storage_FileSystem",
+] }
+
+[target.'cfg(windows)'.build-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
 
 [profile.dev]
 debug = "line-tables-only"
