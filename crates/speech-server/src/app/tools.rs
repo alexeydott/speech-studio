@@ -22,10 +22,11 @@ mod routing;
 mod speech_tools;
 mod studio_tools;
 mod summaries;
+mod voice_transfer;
 mod window;
 
 use activity::*;
-pub(crate) use activity::{agent_present, name_agent, seen, status};
+pub(crate) use activity::{agent_name, agent_present, name_agent, seen, status};
 pub(crate) use atomic::ENGINE_SETTINGS;
 use catalog::*;
 pub(crate) use catalog::{annotations, resource};

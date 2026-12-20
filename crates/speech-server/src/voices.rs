@@ -30,7 +30,7 @@ pub(crate) mod http {
     pub(crate) use super::api::export_zip;
     pub(crate) use super::api::{
         asr_options, clean, delete, denoise, design, design_keep, design_sample, enqueue, export, import,
-        import_zip_route, level, list, listing, photo, ref_apply, ref_candidates, ref_keep, ref_select, rename, restore, transfer, transfer_keep, transfer_sample, sample, set_card, set_photo, set_transcript,
+        import_zip_route, level, list, listing, photo, ref_apply, ref_candidates, ref_keep, ref_select, rename, restore, transfer, transfer_keep, transfer_reference, transfer_sample, sample, set_card, set_photo, set_transcript,
         transcribe,
     };
 }

@@ -1,3 +1,5 @@
+mod assistant;
+
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -6,7 +8,8 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::{library as lib, prepare_reference};
+use super::{library as lib, namespace::Writer, ref_selection::source_hash};
+use crate::engines::{acpp, audio8, models, voxcpm, DRAMA_TTS};
 use crate::engines::{qwen_tts, tts_host};
 
 const MAX_CHARS: usize = 240;
@@ -14,11 +17,61 @@ const PREVIEW_ID_LEN: usize = 20;
 const PREVIEW_LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
 const AUDIO_FILE: &str = "sample.wav";
 const METADATA_FILE: &str = "sample.json";
+const REFERENCE_FILE: &str = "reference.json";
+const REF_LIMIT: f64 = 12.;
+
+#[derive(Deserialize, Serialize)]
+struct Origin {
+    name: String,
+    stamp: lib::VoiceStamp,
+    parent: Option<(String, lib::VoiceStamp)>,
+}
+
+impl Origin {
+    fn capture(voices: &Path, name: &str) -> Result<Self, String> {
+        let stamp = lib::VoiceStamp::capture(voices, name)?;
+        if lib::audio_path(voices, name).is_none() {
+            return Err(t!("voice-ref-source-changed"));
+        }
+        let parent = lib::read_card(voices, name)?.variant_of;
+        let parent = if parent.is_empty() {
+            None
+        } else {
+            Some((parent.clone(), lib::VoiceStamp::capture(voices, &parent)?))
+        };
+        Ok(Self {
+            name: name.to_owned(),
+            stamp,
+            parent,
+        })
+    }
+
+    fn verify(&self, voices: &Path, writer: &Writer<'_>) -> Result<(), String> {
+        writer.require(&self.name)?;
+        self.stamp.verify_raw(voices, &self.name)?;
+        if let Some((parent, stamp)) = &self.parent {
+            writer.require(parent)?;
+            stamp.verify_raw(voices, parent)?;
+        }
+        Ok(())
+    }
+
+    fn base_name(&self) -> &str {
+        self.parent.as_ref().map_or(&self.name, |(name, _)| name)
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+struct Clip {
+    origin: Origin,
+    hash: String,
+}
 
 #[derive(Deserialize, Serialize)]
 struct Preview {
     card: lib::VoiceCard,
     text: String,
+    clip: Clip,
 }
 
 pub(super) fn model_installed(models: &Path) -> bool {
@@ -30,15 +83,75 @@ pub(super) fn model_installed(models: &Path) -> bool {
     )
 }
 
-pub(super) fn validate_text(lang: &str, text: &str) -> Result<(), String> {
-    if !qwen_tts::LANGS.contains(&lang) {
+const FISH: &str = "fish-audio";
+
+#[derive(Serialize)]
+pub(super) struct Choice {
+    pub id: &'static str,
+    name: &'static str,
+    languages: &'static [&'static str],
+    max_chars: usize,
+    requires_text: bool,
+    max_reference_secs: f64,
+    pub unavailable: Option<String>,
+}
+
+pub(super) fn choices(models: &Path) -> Vec<Choice> {
+    let mut choices = Vec::new();
+    let available = crate::engines::for_window(models);
+    for &id in ENGINES {
+        let Some(e) = available.iter().find(|e| e.id == id) else {
+            continue;
+        };
+        let missing = if id == qwen_tts::ENGINE {
+            (!model_installed(models)).then(|| t!("voice-transfer-model"))
+        } else {
+            e.unavailable.clone()
+        };
+        choices.push(Choice {
+            id: e.id,
+            name: e.name,
+            languages: e.languages,
+            max_chars: e.max_chars.min(MAX_CHARS),
+            requires_text: e.ref_text_required,
+            max_reference_secs: if id == qwen_tts::ENGINE_STRESS {
+                qwen_tts::STRESS_REF_SECS
+            } else {
+                REF_LIMIT
+            },
+            unavailable: missing,
+        });
+    }
+    choices.push(Choice {
+        id: FISH,
+        name: "Fish Audio S2 Pro",
+        languages: &[],
+        max_chars: MAX_CHARS,
+        requires_text: true,
+        max_reference_secs: REF_LIMIT,
+        unavailable: crate::app::audio_tools::fish_model(models).err(),
+    });
+    choices
+}
+
+pub(super) fn validate_language(engine: &Choice, lang: &str) -> Result<(), String> {
+    if !(2..=3).contains(&lang.len())
+        || !lang.bytes().all(|c| c.is_ascii_lowercase())
+        || lang == "und"
+        || (!engine.languages.is_empty() && !engine.languages.contains(&lang))
+    {
         return Err(t!("voice-transfer-language"));
     }
-    if text.chars().count() > MAX_CHARS
+    Ok(())
+}
+
+pub(super) fn validate_text(engine: &Choice, lang: &str, text: &str) -> Result<(), String> {
+    validate_language(engine, lang)?;
+    if text.chars().count() > engine.max_chars
         || text.contains('\0')
         || !text.chars().any(char::is_alphanumeric)
     {
-        return Err(t!("voice-transfer-text", max = MAX_CHARS as i64));
+        return Err(t!("voice-transfer-text", max = engine.max_chars as i64));
     }
     Ok(())
 }
@@ -76,68 +189,494 @@ fn prune_previews(root: &Path) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn generate(
-    models: &Path,
-    voices: &Path,
-    source: &str,
-    lang: &str,
-    text: &str,
-    progress: &dyn Fn(Value),
-) -> Result<Value, String> {
-    progress(json!({ "stage": "voice_transfer", "msg": t!("voice-transfer-preparing"), "pct": 5 }));
-    let original = lib::read_card(voices, source)?;
-    let (reference, _) = prepare_reference(voices, source, 12.0, 1)?;
-    crate::jobs::check_cancelled()?;
-
-    progress(
-        json!({ "stage": "voice_transfer", "msg": t!("voice-transfer-generating"), "pct": 25 }),
-    );
-    let engine = tts_host::qwen(models, true, false)?;
-    let params =
-        crate::engines::recommended_sampling(qwen_tts::ENGINE, &tts_host::Params::default());
-    let audio = tts_host::synth(
-        &engine,
-        &tts_host::Request {
-            pace: 1.0,
-            text,
-            lang,
-            ref_wav: Some(&reference),
-            // Conditioning on the speaker alone keeps the source language out of the spoken prompt.
-            ref_text: None,
-            preset: None,
-            instruct: None,
-            params: &params,
-            recommended: &params,
-            fresh_seed: uuid::Uuid::new_v4().as_u128() as u64,
-            live: None,
-            operation: "voice-transfer",
-            phrase_index: 1,
-            phrase_count: 1,
-        },
-    )?;
-    if let Some(defect) = audio.flawed {
-        return Err(tts_host::defect_name(defect));
-    }
-    crate::jobs::check_cancelled()?;
-
-    progress(
-        json!({ "stage": "voice_transfer", "msg": t!("voice-transfer-finishing"), "pct": 90 }),
-    );
+fn preview_dir(voices: &Path) -> Result<tempfile::TempDir, String> {
     let root = preview_root(voices);
     fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
     if let Err(e) = prune_previews(&root) {
         tracing::warn!("voice transfer preview cleanup: {}: {e}", root.display());
     }
-    let dir = tempfile::Builder::new()
+    tempfile::Builder::new()
         .prefix("")
         .rand_bytes(PREVIEW_ID_LEN)
         .tempdir_in(&root)
-        .map_err(|e| format!("{}: {e}", root.display()))?;
-    let raw_dir = tempfile::tempdir_in(&root).map_err(|e| format!("{}: {e}", root.display()))?;
-    let raw = raw_dir.path().join(AUDIO_FILE);
-    crate::audio::wavio::write_mono_f32(&raw, &audio.samples, audio.sr as u32)?;
-    lib::normalize_reference(&raw, &dir.path().join(AUDIO_FILE))?;
+        .map_err(|e| format!("{}: {e}", root.display()))
+}
 
+fn publish(voices: &Path, dir: tempfile::TempDir, origin: &Origin) -> Result<String, String> {
+    let writer = Writer::lock(voices)?;
+    origin.verify(voices, &writer)?;
+    if let Some(job) = crate::jobs::current() {
+        job.begin_commit()?;
+    }
+    let dir = dir.keep();
+    Ok(dir
+        .file_name()
+        .expect("temporary directory has a name")
+        .to_string_lossy()
+        .into_owned())
+}
+
+pub(super) fn prepare(
+    models: &Path,
+    voices: &Path,
+    source: &str,
+    revision: Option<&str>,
+    window: Option<(f64, f64)>,
+    for_engine: Option<&str>,
+) -> Result<Value, String> {
+    let choices = choices(models);
+    let limit = match for_engine {
+        Some(id) => {
+            choices
+                .iter()
+                .find(|e| e.id == id)
+                .ok_or_else(|| t!("voice-transfer-options"))?
+                .max_reference_secs
+        }
+        None => REF_LIMIT,
+    };
+    let origin = Origin::capture(voices, source)?;
+    let snapshot = lib::reference_snapshot(voices, source)?;
+    if revision.is_some_and(|rev| rev != snapshot.voice.audio_revision) {
+        return Err(t!("voice-ref-source-changed"));
+    }
+    let dir = preview_dir(voices)?;
+    let work = super::jobs::work_dir(voices, source, "transfer")?;
+    let audio = dir.path().join(AUDIO_FILE);
+    let revision = snapshot.voice.audio_revision.clone();
+    let excerpt = super::reference::render(snapshot, work.path(), &audio, limit, 0, window)?;
+    let clip = Clip {
+        origin,
+        hash: source_hash(&audio)?,
+    };
+    let data = serde_json::to_vec(&clip).map_err(|e| e.to_string())?;
+    fs::write(dir.path().join(REFERENCE_FILE), data).map_err(|e| e.to_string())?;
+    let id = publish(voices, dir, &clip.origin)?;
+    Ok(
+        json!({"id": id, "transcript": excerpt.text, "base":clip.origin.base_name(), "engines": choices, "assistant": assistant::resolve(models),
+            "audio_revision":revision, "start":excerpt.start, "end":excerpt.end, "duration":excerpt.duration, "limit":REF_LIMIT}),
+    )
+}
+
+const ENGINES: &[&str] = &[
+    qwen_tts::ENGINE,
+    qwen_tts::ENGINE_STRESS,
+    DRAMA_TTS,
+    "higgs",
+    audio8::ENGINE,
+    voxcpm::ENGINE,
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Mode {
+    AudioOnly,
+    WithTranscript,
+}
+
+fn model_key(models: &Path, engine: &str) -> Result<String, String> {
+    Ok(match engine {
+        qwen_tts::ENGINE | qwen_tts::ENGINE_STRESS => models::qwen_quant(models),
+        "higgs" => models::higgs_source(models)?.1,
+        voxcpm::ENGINE => models::voxcpm_adapter_key(
+            models::voxcpm_lora_source(models)
+                .map_err(|path| t!("render-voxcpm-lora-missing", path = path))?
+                .as_ref(),
+        ),
+        DRAMA_TTS => models::drama_vram_limit_mb(models).to_string(),
+        FISH => {
+            let (build, model) = crate::app::audio_tools::fish_model(models)?;
+            format!("{build:?}:{}", json!(model.session_options))
+        }
+        audio8::ENGINE => audio8::ENGINE.to_string(),
+        _ => return Err(t!("voice-transfer-options")),
+    })
+}
+
+pub(super) struct Transfer {
+    engine: &'static str,
+    origin: Origin,
+    reference: Option<(PathBuf, String)>,
+    transcript: Option<String>,
+    mode: Mode,
+    seed: Option<u64>,
+    operation: Operation,
+}
+
+enum Operation {
+    Synthesize(String),
+    Assist(assistant::Request),
+}
+
+impl Transfer {
+    pub(super) fn plan(
+        models: &Path,
+        voices: &Path,
+        source: &str,
+        engine: &Choice,
+        body: &Value,
+    ) -> Result<Self, String> {
+        let invalid = || t!("voice-transfer-options");
+        let mode = match body.get("reference_mode") {
+            None => Mode::AudioOnly,
+            Some(v) => serde_json::from_value(v.clone()).map_err(|_| invalid())?,
+        };
+        let text = body
+            .get("reference_text")
+            .map(|v| v.as_str().ok_or_else(invalid))
+            .transpose()?
+            .map(str::trim);
+        let phrase = body["action"] == "phrase";
+        if (mode == Mode::AudioOnly && (text.is_some() || (engine.requires_text && !phrase)))
+            || (mode == Mode::WithTranscript && text.is_none())
+            || text.is_some_and(|s| {
+                s.contains('\0')
+                    || s.chars().count() > 1024
+                    || !s.chars().any(char::is_alphanumeric)
+            })
+        {
+            return Err(invalid());
+        }
+        let seed = body
+            .get("seed")
+            .map(|v| {
+                v.as_u64()
+                    .filter(|v| *v < tts_host::SEED_RANGE)
+                    .ok_or_else(invalid)
+            })
+            .transpose()?;
+        let (origin, reference) = if let Some(id) = body.get("reference_id") {
+            let path = preview_audio(voices, id.as_str().ok_or_else(invalid)?)
+                .ok_or_else(|| t!("voice-transfer-gone"))?;
+            let data = fs::read(path.with_file_name(REFERENCE_FILE))
+                .map_err(|_| t!("voice-transfer-gone"))?;
+            let clip: Clip = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
+            if clip.origin.name != source {
+                return Err(t!("voice-ref-source-changed"));
+            }
+            if engine.id == qwen_tts::ENGINE_STRESS
+                && body.get("action").is_none()
+                && crate::audio::media::duration(&path)? > engine.max_reference_secs
+            {
+                return Err(t!("voice-transfer-stress-length"));
+            }
+            clip.origin.verify(voices, &Writer::lock(voices)?)?;
+            (clip.origin, Some((path, clip.hash)))
+        } else {
+            if mode == Mode::WithTranscript
+                || engine.id != qwen_tts::ENGINE
+                || body.get("action").is_some()
+            {
+                return Err(invalid());
+            }
+            (Origin::capture(voices, source)?, None)
+        };
+        Ok(Self {
+            engine: engine.id,
+            origin,
+            reference,
+            transcript: text.map(str::to_owned),
+            mode,
+            seed,
+            operation: if body.get("action").is_some() {
+                let revision = body["assistant_revision"].as_str().ok_or_else(invalid)?;
+                let confirm = body["confirm_send"] == true;
+                assistant::check(models, revision, confirm)?;
+                let input = match body["action"].as_str() {
+                    Some("draft") if mode == Mode::WithTranscript => text.ok_or_else(invalid)?,
+                    Some("phrase") if mode == Mode::AudioOnly => {
+                        body["text"].as_str().ok_or_else(invalid)?.trim()
+                    }
+                    _ => return Err(invalid()),
+                };
+                Operation::Assist(assistant::Request {
+                    revision: revision.into(),
+                    confirm,
+                    phrase,
+                    input: input.to_owned(),
+                })
+            } else {
+                Operation::Synthesize(model_key(models, engine.id)?)
+            },
+        })
+    }
+}
+
+pub(super) fn draft(
+    paths: &super::jobs::VoicePaths,
+    llama_bin: &Path,
+    plan: Transfer,
+    lang: &str,
+) -> Result<Value, String> {
+    let Operation::Assist(request) = plan.operation else {
+        return Err(t!("voice-transfer-options"));
+    };
+    let engine = choices(&paths.models_root)
+        .into_iter()
+        .find(|e| e.id == plan.engine)
+        .ok_or_else(|| t!("voice-transfer-options"))?;
+    request.run(
+        paths,
+        llama_bin,
+        plan.origin,
+        plan.reference.ok_or_else(|| t!("voice-transfer-options"))?,
+        &engine,
+        lang,
+    )
+}
+
+fn compare_sound(
+    models: &Path,
+    work: &Path,
+    reference: &Path,
+    sample: &Path,
+) -> Result<Value, String> {
+    let analyze = |path: &Path, file: &str| -> Result<_, String> {
+        let mono = work.join(file);
+        crate::audio::media::to_16k_mono(path, &mono)?;
+        let (pcm, sr) = crate::audio::wavio::read_mono_f32(&mono)?;
+        let signal = crate::performance::features::analyze_until(&pcm, sr, crate::jobs::cancelled)
+            .map_err(|e| format!("{e:?}"))?;
+        let pitch = signal.melody.as_ref().ok().map(|p| {
+            json!({
+                "median_hz": p.median_hz, "span_st": p.span_st, "coverage": p.coverage,
+            })
+        });
+        let quiet_ms: usize = signal
+            .gaps(&[], &[])
+            .map_err(|e| format!("{e:?}"))?
+            .into_iter()
+            .filter(|gap| matches!(gap.kind, crate::performance::features::GapKind::Unconfirmed))
+            .map(|gap| gap.samples.len() * 1000 / crate::performance::features::RATE)
+            .filter(|ms| *ms >= 200)
+            .sum();
+        let stats =
+            json!({"seconds": pcm.len() as f64 / sr as f64, "pitch": pitch, "quiet_ms":quiet_ms});
+        Ok((stats, pcm))
+    };
+    let (original, a) = analyze(reference, "ref16.wav")?;
+    let (generated, b) = analyze(sample, "take16.wav")?;
+    let path = dub_faces::wespeaker_path(models);
+    let mut out = json!({"reference":original, "sample":generated, "similarity":null});
+    if path.is_file() {
+        let score = (|| -> Result<_, String> {
+            let mut net = dub_faces::VoiceEmbedder::load(&path).map_err(|e| e.to_string())?;
+            let x = net.embed_samples(&a).map_err(|e| e.to_string())?;
+            let y = net.embed_samples(&b).map_err(|e| e.to_string())?;
+            crate::performance::score::cosine(&x, &y).ok_or_else(|| t!("voice-transfer-score"))
+        })();
+        match score {
+            Ok(score) => out["similarity"] = json!(score),
+            Err(e) => out["error"] = json!(e),
+        }
+    }
+    Ok(out)
+}
+
+fn fish(
+    paths: &super::jobs::VoicePaths,
+    request: &tts_host::Request<'_>,
+    work: &Path,
+) -> Result<(Vec<f32>, u32, u64), String> {
+    let (build, model) = crate::app::audio_tools::fish_model(&paths.models_root)?;
+    let transcript = request
+        .ref_text
+        .ok_or_else(|| t!("voice-transfer-options"))?;
+    let reference = acpp::prepared_reference(
+        work,
+        request
+            .ref_wav
+            .ok_or_else(|| t!("voice-transfer-options"))?,
+    )?;
+    let seed = if request.params.seed_mode == "fixed" {
+        request.params.seed
+    } else {
+        request.fresh_seed % tts_host::SEED_RANGE
+    };
+    let body = json!({"model": FISH, "input":request.text, "response_format":"wav",
+        "voice_ref":{"type":"path","path":reference}, "reference_text":transcript,
+        "options":{"max_tokens":1200, "seed":seed}});
+    let ctl = crate::jobs::current();
+    let local = std::sync::atomic::AtomicBool::new(false);
+    let stop = ctl.as_ref().map_or(&local, |job| job.cancellation_flag());
+    tts_host::unload();
+    acpp::wait_pending_unloads(acpp::unload_class(build.backend()))?;
+    let _gate = acpp::one_at_a_time_or_cancel(acpp::backend_key(build.backend()), stop)?;
+    let server = acpp::start_audio_tool(&paths.repo_root, build, model)?;
+    let url = format!("{}/v1/audio/speech", acpp::loopback_base(&server)?);
+    let (audio, sr) = acpp::request_wav_with_rate(&url, &body, Duration::from_secs(480), stop)?;
+    let chars = request.text.chars().filter(|c| c.is_alphanumeric()).count();
+    if let Some(defect) = tts_host::defect(&audio, sr as i32, chars, request.lang, 1., 0.) {
+        return Err(tts_host::defect_name(defect));
+    }
+    Ok((audio, sr, seed))
+}
+
+// RUAccent honours a plus before a vowel. Accept the equivalent pasted combining acute, too.
+fn russian_marks(text: &str) -> String {
+    let mut marked = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if speech_text::stress::is_vowel(c) && chars.peek() == Some(&'\u{301}') {
+            chars.next();
+            if !marked.ends_with('+') {
+                marked.push('+');
+            }
+        }
+        marked.push(c);
+    }
+    marked
+}
+
+fn stress_text(
+    text: &str,
+    auto: bool,
+    annotate: impl FnOnce(&str) -> Result<speech_text::stress::Stressed, String>,
+) -> Result<(String, String), String> {
+    let opts = speech_engines::prepare::Opts {
+        lang: "ru",
+        voice: None,
+        engine: qwen_tts::ENGINE_STRESS,
+        entries: &[],
+        normalize: true,
+        normalize_off: &[],
+        stress: auto,
+    };
+    let prepared = speech_engines::prepare::prepare(&russian_marks(text), &opts, annotate)?;
+    let spoken = prepared.engine_text.replace('\u{301}', "");
+    if !spoken.chars().any(char::is_alphanumeric)
+        || spoken.chars().count() > MAX_CHARS
+        || !prepared.ignored.unknown_tags.is_empty()
+        || prepared.ignored.phonemes
+    {
+        return Err(t!("voice-transfer-options"));
+    }
+    Ok((prepared.engine_text, spoken))
+}
+
+pub(super) fn generate(
+    paths: &super::jobs::VoicePaths,
+    plan: Transfer,
+    lang: &str,
+    text: &str,
+    progress: &dyn Fn(Value),
+) -> Result<Value, String> {
+    let (repo, models, voices) = (&paths.repo_root, &paths.models_root, &paths.voices_dir);
+    let Transfer {
+        engine: id,
+        origin,
+        reference,
+        transcript,
+        seed,
+        mode,
+        operation,
+    } = plan;
+    let Operation::Synthesize(key) = operation else {
+        return Err(t!("voice-transfer-options"));
+    };
+    if key != model_key(models, id)? {
+        return Err(t!("voice-transfer-options"));
+    }
+    progress(json!({ "stage": "voice_transfer", "msg": t!("voice-transfer-preparing"), "pct": 5 }));
+    origin.verify(voices, &Writer::lock(voices)?)?;
+    let work = super::jobs::work_dir(voices, &origin.name, "transfer")?;
+    let original = lib::read_card(voices, &origin.name)?;
+    let reviewed = reference.is_some();
+    let reference = match reference {
+        Some((path, hash)) => super::ref_selection::copy_checked(&path, work.path(), &hash)?,
+        None => {
+            let wav = work.path().join("input.wav");
+            super::reference::render(
+                lib::reference_snapshot(voices, &origin.name)?,
+                work.path(),
+                &wav,
+                REF_LIMIT,
+                0,
+                None,
+            )?;
+            wav
+        }
+    };
+    crate::jobs::check_cancelled()?;
+    progress(
+        json!({ "stage": "voice_transfer", "msg": t!("voice-transfer-generating"), "pct": 25 }),
+    );
+    let stressed = id == qwen_tts::ENGINE_STRESS;
+    let auto = stressed && crate::engines::stress::installed(repo);
+    let (engine_text, spoken) = if stressed {
+        if lang != "ru" || crate::audio::media::duration(&reference)? > qwen_tts::STRESS_REF_SECS {
+            return Err(t!("voice-transfer-stress-length"));
+        }
+        stress_text(text, auto, |input| {
+            crate::engines::stress::shared(models)?.annotate(input)
+        })?
+    } else if lang == "ru" && reviewed && speech_text::markup::has_stress(&russian_marks(text)) {
+        return Err(t!("voice-transfer-stress-engine"));
+    } else {
+        (text.to_owned(), text.to_owned())
+    };
+    let mut params = crate::engines::recommended_sampling(id, &tts_host::Params::default());
+    if let Some(seed) = seed {
+        params.seed_mode = "fixed".into();
+        params.seed = seed;
+    }
+    crate::jobs::check_cancelled()?;
+    let request = tts_host::Request {
+        pace: 1.0,
+        text: &engine_text,
+        lang,
+        ref_wav: Some(&reference),
+        ref_text: transcript.as_deref(),
+        preset: None,
+        instruct: None,
+        params: &params,
+        recommended: &params,
+        fresh_seed: uuid::Uuid::new_v4().as_u128() as u64,
+        live: None,
+        operation: "voice-transfer",
+        phrase_index: 1,
+        phrase_count: 1,
+    };
+    let (samples, rate, actual_seed) = if id == FISH {
+        fish(paths, &request, work.path())?
+    } else {
+        let engine = match id {
+            qwen_tts::ENGINE | qwen_tts::ENGINE_STRESS => {
+                tts_host::qwen_at(models, true, id == qwen_tts::ENGINE_STRESS, Some(&key))?
+            }
+            DRAMA_TTS => tts_host::drama(models)?,
+            "higgs" => tts_host::higgs_at(repo, models, Some(&key))?,
+            voxcpm::ENGINE => tts_host::voxcpm_at(repo, models, Some(&key))?,
+            audio8::ENGINE => tts_host::audio8(repo, models)?,
+            _ => return Err(t!("voice-transfer-options")),
+        };
+        let audio = if seed.is_some() {
+            tts_host::synth_once(&engine, &request)?
+        } else {
+            tts_host::synth(&engine, &request)?
+        };
+        if let Some(defect) = audio.flawed {
+            return Err(tts_host::defect_name(defect));
+        }
+        (audio.samples, audio.sr as u32, audio.seed)
+    };
+    crate::jobs::check_cancelled()?;
+    progress(
+        json!({ "stage": "voice_transfer", "msg": t!("voice-transfer-finishing"), "pct": 90 }),
+    );
+    let dir = preview_dir(voices)?;
+    let raw = work.path().join("raw.wav");
+    let output = dir.path().join(AUDIO_FILE);
+    crate::audio::wavio::write_mono_f32(&raw, &samples, rate)?;
+    lib::normalize_reference(&raw, &output)?;
+    let metrics = reviewed.then(|| {
+        compare_sound(models, work.path(), &reference, &output)
+            .unwrap_or_else(|error| json!({"error": error}))
+    });
+    crate::jobs::check_cancelled()?;
+    if key != model_key(models, id)? {
+        return Err(t!("voice-transfer-options"));
+    }
     let card = lib::VoiceCard {
         lang: lang.into(),
         source: "transfer".into(),
@@ -148,45 +687,81 @@ pub(super) fn generate(
         license: original.license,
         description: original.description,
         birth_year: original.birth_year,
-        duration_s: Some(audio.samples.len() as f64 / f64::from(audio.sr)),
+        duration_s: Some(crate::audio::media::duration(&output)?),
         ..Default::default()
     };
-    let metadata = serde_json::to_vec(&Preview {
+    let preview = Preview {
         card,
-        text: text.into(),
-    })
-    .map_err(|e| e.to_string())?;
+        text: spoken,
+        clip: Clip {
+            origin,
+            hash: source_hash(&output)?,
+        },
+    };
+    let metadata = serde_json::to_vec(&preview).map_err(|e| e.to_string())?;
     let path = dir.path().join(METADATA_FILE);
     fs::write(&path, metadata).map_err(|e| format!("{}: {e}", path.display()))?;
-    crate::jobs::check_cancelled()?;
-    let dir = dir.keep();
-    let id = dir
-        .file_name()
-        .expect("temporary directory has a name")
-        .to_string_lossy();
-    Ok(json!({ "id": id }))
+    let sample_id = publish(voices, dir, &preview.clip.origin)?;
+    Ok(
+        json!({ "id": sample_id, "engine":id, "reference_mode":mode, "seed":actual_seed, "engine_text":engine_text, "auto_stress":auto, "metrics":metrics }),
+    )
 }
 
-pub(super) fn keep(voices: &Path, id: &str, name: &str) -> Result<lib::Voice, String> {
+pub(super) fn keep(
+    voices: &Path,
+    id: &str,
+    name: &str,
+    variant: Option<&str>,
+) -> Result<lib::Voice, String> {
     let sample = preview_audio(voices, id).ok_or_else(|| t!("voice-transfer-gone"))?;
     let path = sample.with_file_name(METADATA_FILE);
-    let bytes = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let preview: Preview =
+    let bytes = fs::read(&path).map_err(|e| match e.kind() {
+        io::ErrorKind::NotFound => t!("voice-transfer-gone"),
+        _ => format!("{}: {e}", path.display()),
+    })?;
+    let mut preview: Preview =
         serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    if let Some(variant) = variant.map(str::trim) {
+        if variant.is_empty()
+            || variant.chars().count() > 32
+            || variant.chars().any(char::is_control)
+        {
+            return Err(t!("voice-transfer-options"));
+        }
+        preview.card.variant_of = preview.clip.origin.base_name().into();
+        preview.card.variant = variant.into();
+    }
     let card = serde_json::to_vec_pretty(&preview.card).map_err(|e| e.to_string())?;
     let stage = tempfile::tempdir_in(voices).map_err(|e| e.to_string())?;
-    for (leaf, bytes) in [("voice.json", card.as_slice()), ("voice.txt", preview.text.as_bytes())] {
+    for (leaf, bytes) in [
+        ("voice.json", card.as_slice()),
+        ("voice.txt", preview.text.as_bytes()),
+    ] {
         fs::write(stage.path().join(leaf), bytes).map_err(|e| e.to_string())?;
     }
     let staged_audio = stage.path().join("voice.wav");
     fs::copy(&sample, &staged_audio).map_err(|e| format!("{}: {e}", sample.display()))?;
-    {
-        let writer = super::namespace::Writer::lock(voices)?;
-        writer.require_unused(name)?;
-        let paths = ["json", "txt", "wav"].into_iter().map(|ext| {
-            Ok((stage.path().join(format!("voice.{ext}")), writer.checked_path(&format!("{name}.{ext}"))?))
-        }).collect::<Result<Vec<_>, String>>()?;
-        super::namespace::link_new(&paths)?;
+    if source_hash(&staged_audio)? != preview.clip.hash {
+        return Err(t!("voice-transfer-gone"));
     }
-    lib::get(voices, name)
+    {
+        let writer = Writer::lock(voices)?;
+        preview.clip.origin.verify(voices, &writer)?;
+        writer.require_unused(name)?;
+        lib::check_variant(voices, name, &preview.card)?;
+        let paths = ["json", "txt", "wav"]
+            .into_iter()
+            .map(|ext| {
+                Ok((
+                    stage.path().join(format!("voice.{ext}")),
+                    writer.checked_path(&format!("{name}.{ext}"))?,
+                ))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        super::namespace::link_new(&paths)?;
+        lib::raw_get(voices, name)
+    }
 }
+
+#[cfg(test)]
+mod tests;

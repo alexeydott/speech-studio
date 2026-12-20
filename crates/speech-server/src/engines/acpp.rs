@@ -332,6 +332,10 @@ impl Drop for TtsClient {
 
 /// Drop an in-flight WAV request on cancellation before releasing the shared backend gate.
 pub(super) fn request_wav(url: &str, body: &Value, timeout: Duration, cancel: &AtomicBool) -> Result<Vec<f32>, String> {
+    request_wav_with_rate(url, body, timeout, cancel).map(|(pcm, _)| pcm)
+}
+
+pub(crate) fn request_wav_with_rate(url: &str, body: &Value, timeout: Duration, cancel: &AtomicBool) -> Result<(Vec<f32>, u32), String> {
     let mut file = tempfile::Builder::new().suffix(".wav").tempfile().map_err(|e| e.to_string())?;
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
     runtime.block_on(async {
@@ -357,9 +361,9 @@ pub(super) fn request_wav(url: &str, body: &Value, timeout: Duration, cancel: &A
             result = receive => result,
         }
     })?;
-    let (samples, _) = crate::audio::wavio::read_mono_f32(file.path())?;
+    let audio = crate::audio::wavio::read_mono_f32(file.path())?;
     if cancel.load(Ordering::SeqCst) { return Err(crate::jobs::CANCELLED.into()); }
-    Ok(samples)
+    Ok(audio)
 }
 
 fn check_executable(repo_root: &Path, build: Build, executable: &Path) -> Result<(), String> {

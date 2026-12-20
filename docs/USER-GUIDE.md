@@ -111,6 +111,18 @@ After the merge and any active render finish, choose **Use this model**. For a m
 
 For agent control, open `studio://guide/higgs-lora` or call `studio_guide` with `{"topic":"higgs-lora"}`. The guide covers the offline command and `higgs_lora_merge` and the MCP calls to select, verify and restore a model.
 
+## Cross-language voice transfer
+
+For a Russian target, choose Qwen3-TTS with the stress adapter when installed. Pass `"engine":"qwen3-tts-ru"` to both `voice_transfer_reference` and `voice_transfer` and use `"lang":"ru"` for synthesis. The clip must fit 10 seconds including padding. Check `ruaccent` for automatic stress. Mark individual words with + before a vowel or a combining acute (U+0301) after it, e.g. `з+амок` and `замо́к`. Manual marks also work without RUAccent. Review `engine_text` and `auto_stress`, then listen. The stored transcript omits the stress marks.
+
+In the voice library, open **Quick voice transfer** on a recording, a ready-made voice or one of its variants. Play the source clip. If it starts or ends mid-sentence, expand **Clip range**, enter start and end times in seconds from the original and prepare a new clip. The library recording stays intact. Check the transcript against exactly what you hear, including the last words. If a cut crosses a word or there are no word timings, you may need to type the transcript.
+
+Choose the target language, engine and a short, natural sentence. **Assistant** is optional. The selected text provider can translate the source or suggest pauses in the target text. Review the suggestion before using it. For an external destination, the first request shows the text and recipient. The window remembers the choice for the current recipient. Confirming a new destination replaces the old choice. No audio goes to the text assistant.
+
+Compare **Audio with transcript** and **Audio only** where available. Keep the same sentence and seed to compare modes. Switch engines without losing the takes. Use **New seed** to test another reading. A higher speaker score may come with a stronger accent. Check timbre, register, pace, stress, pauses and word endings by ear. Select a take, choose a fresh name and save a variant under the original base or an independent voice. Test another sentence in the book before using it for a chapter.
+
+The [agent workflow](VOICE-TRANSFER.md) covers the same steps and includes examples for all five MCP tools.
+
 ## An audiobook from a text file
 
 1. **Home → «Новый проект» / New project → «Из текста» / From text.** Paste the text into the field,

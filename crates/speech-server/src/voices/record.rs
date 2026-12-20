@@ -1021,7 +1021,7 @@ fn publish_voice_files(stage: &std::path::Path, staged: &[(std::path::PathBuf, s
         let publication = (|| {
             let stamp = super::namespace::file_stamp(source)?
                 .ok_or_else(|| format!("staged catalog file is missing: {}", source.display()))?;
-            std::fs::hard_link(source, target).map_err(|e| format!("{}: {e}", target.display()))?;
+            crate::platform::fs::move_new(source, target).map_err(|e| format!("{}: {e}", target.display()))?;
             Ok(stamp)
         })();
         let stamp = match publication {
@@ -1069,7 +1069,7 @@ fn rollback_voice_files(
         if backup.exists() {
             // Restoring via rename may replace a new occupant on Unix. Keep
             // both the foreign file and our backup if the path is not free.
-            if let Err(e) = std::fs::hard_link(backup, target).and_then(|()| std::fs::remove_file(backup)) {
+            if let Err(e) = crate::platform::fs::move_new(backup, target) {
                 errors.push(format!("restore {} from {}: {e}", target.display(), backup.display()));
             }
         }
@@ -1423,7 +1423,7 @@ mod tests {
         let target = dir.path().join("voice.mp3");
         std::fs::write(&backup, b"previous catalog audio").unwrap();
         std::fs::write(&published, b"new catalog audio").unwrap();
-        std::fs::hard_link(&published, &target).unwrap();
+        crate::platform::fs::move_new(&published, &target).unwrap();
         let tracked = super::super::namespace::file_stamp(&target).unwrap().unwrap();
         std::fs::remove_file(&target).unwrap();
         std::fs::write(&target, b"foreign occupant").unwrap();

@@ -98,9 +98,7 @@ fn start_gemma(o: &LlmOpen, with_mmproj: bool) -> Result<LlmProvider, String> {
 
 /// Локальный OpenAI-совместимый сервер: адрес, модель стадии, ключ из хранилища секретов — если он сохранён для
 /// этого адреса.
-fn open_server(o: &LlmOpen, mode: LlmMode) -> Result<LlmProvider, String> {
-    let url = crate::engines::models::server_url(o.models_root);
-    let model = crate::engines::models::server_model(o.models_root, mode.stage());
+fn open_server(mode: LlmMode, url: String, model: String) -> Result<LlmProvider, String> {
     if model.trim().is_empty() {
         return Err(match mode {
             LlmMode::Text => t!("llm-local-no-text-model", url = url.clone()),
@@ -113,9 +111,8 @@ fn open_server(o: &LlmOpen, mode: LlmMode) -> Result<LlmProvider, String> {
 }
 
 /// OpenRouter: ключ, модель стадии из настроек, запись каталога (что модель принимает и как думает).
-fn open_openrouter(o: &LlmOpen, mode: LlmMode) -> Result<LlmProvider, String> {
+fn open_openrouter(o: &LlmOpen, mode: LlmMode, model: String) -> Result<LlmProvider, String> {
     let key = crate::engines::models::openrouter_key().ok_or_else(|| t!("llm-openrouter-no-key"))?;
-    let model = crate::engines::models::openrouter_model(o.models_root, mode.stage());
     if model.trim().is_empty() {
         return Err(match mode {
             LlmMode::Text => t!("llm-openrouter-no-text-model"),
@@ -158,11 +155,38 @@ fn open_agent(mode: LlmMode, connected: bool) -> Result<LlmProvider, String> {
 /// Открыть провайдер одной стадии: Text — перевод (своя Gemma без mmproj), Vision — кадры (своя Gemma с
 /// mmproj). Err — человекочитаемая причина.
 pub fn open(o: &LlmOpen, mode: LlmMode) -> Result<LlmProvider, String> {
-    match crate::engines::models::llm_backend(o.models_root, mode.stage()) {
-        LlmBackend::Local => start_gemma(o, mode == LlmMode::Vision),
-        LlmBackend::Server => open_server(o, mode),
-        LlmBackend::OpenRouter => open_openrouter(o, mode),
-        LlmBackend::Agent => open_agent(mode, crate::app::tools::agent_present()),
+    Target::resolve(o.models_root, mode).open(o)
+}
+
+/// Keep the destination that was inspected before sending text, even if settings change mid-job.
+pub(crate) struct Target {
+    mode: LlmMode,
+    pub backend: LlmBackend,
+    pub url: String,
+    pub model: String,
+}
+
+impl Target {
+    pub fn resolve(root: &Path, mode: LlmMode) -> Self {
+        use crate::engines::models;
+        let stage = mode.stage();
+        let backend = models::llm_backend(root, stage);
+        let (url, model) = match backend {
+            LlmBackend::Server => (models::server_url(root), models::server_model(root, stage)),
+            LlmBackend::OpenRouter => (String::new(), models::openrouter_model(root, stage)),
+            LlmBackend::Agent => (String::new(), crate::app::tools::agent_name().unwrap_or_default()),
+            _ => (String::new(), String::new()),
+        };
+        Self { mode, backend, url, model }
+    }
+
+    pub fn open(self, o: &LlmOpen) -> Result<LlmProvider, String> {
+        match self.backend {
+            LlmBackend::Local => start_gemma(o, self.mode == LlmMode::Vision),
+            LlmBackend::Server => open_server(self.mode, self.url, self.model),
+            LlmBackend::OpenRouter => open_openrouter(o, self.mode, self.model),
+            LlmBackend::Agent => open_agent(self.mode, crate::app::tools::agent_present()),
+        }
     }
 }
 

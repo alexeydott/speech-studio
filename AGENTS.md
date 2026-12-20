@@ -4,6 +4,14 @@ This is a native Windows desktop app for AI voicing of text (and for AI video du
 shell, a Rust/axum service (`crates/speech-server`) and native C++/CUDA and ONNX engines, with a React 19 + Vite +
 Tailwind single-page UI (`frontend/`).
 
+## Cross-language voice transfer
+
+Start with `studio_status`, `voices_list` and `studio_guide` with `{"topic":"voice-transfer"}`. Follow the [MCP examples](docs/VOICE-TRANSFER.md) or [Russian guide](docs/VOICE-TRANSFER-RU.md). Use `voice_transfer_reference` on the exact voice or variant and review its audio via `voice_transfer_sample`. Correct the transcript for that excerpt only.
+
+For Russian with Qwen use `"engine":"qwen3-tts-ru"` when installed on both reference and synthesis calls. Keep the clip within 10 seconds. Check `ruaccent`, explicit + before a vowel or U+0301 after it, then `engine_text` and `auto_stress`.
+
+Use `voice_transfer_suggest` only for an optional text draft. Get permission once for an external recipient and reuse it while the recipient stays unchanged. Compare `voice_transfer` jobs on the same excerpt, target text and seed. Use `studio_wait`, then play each result with `voice_transfer_sample`. Call `voice_transfer_keep` with `selected_by_user:true` only after the person chooses a specific take. Use a new name and supply `variant` to group the voice with its base. No score or assistant response constitutes a selection.
+
 ## Matching a Drama 3 transition
 
 Use `project_get` to identify the adjacent same-speaker blocks and active take. Call `block_director_candidate` with `{"pid":"project","bid":"b2","match_previous":{"block":"b1","take":3}}`, then `studio_wait`. Check QC and compare in `neighbors` mode. Only call `block_director_accept` on explicit selection with `can_accept` true and fresh comparison tokens. See [manual review](docs/mcp-skill.md). Accepting a matched take sets the block field `match_previous: true`. Each render uses the preceding visible block’s current take in place of `own_ref`. After changing voices, render the source first. An unavailable or stale source stops the render. Set the field to `false` to unlink.

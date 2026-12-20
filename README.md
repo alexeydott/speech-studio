@@ -59,6 +59,7 @@ Set the recording language on each voice variant. The block editor offers matchi
 
 | MCP tools | What they do |
 | --- | --- |
+| [`voice_transfer_reference`, `voice_transfer_suggest`, `voice_transfer`, `voice_transfer_sample`, `voice_transfer_keep`](docs/VOICE-TRANSFER.md) | Compare languages in the voice library. Review the source and optional assistant suggestions, audition the samples and save your choice as a variant. |
 | `voice_ref_select`, `voice_ref_keep` | Shortlist fragments and save a selected clip as a separate reference with its transcript and word timings. When enabled, Jev listens for a clear single speaker. |
 | `project_director_analyze`, `project_director_report` | Read the pace of each block, flag changes between neighbors and listen to join previews. Set `jev:true` to assess eligible joins by ear. |
 | `project_director_tempo_mark_set`, `project_director_tempo_mark_delete` | Set or remove a target pace for a range of blocks. |

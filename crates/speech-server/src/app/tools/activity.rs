@@ -39,6 +39,9 @@ pub(super) const JOURNAL: &[(&str, &str, &str)] = &[
     ("voice_level", "update", "voice"),
     ("voice_design", "create", "voice"),
     ("voice_design_keep", "create", "voice"),
+    ("voice_transfer", "synth", "voice"),
+    ("voice_transfer_suggest", "write", "voice"),
+    ("voice_transfer_keep", "create", "voice"),
     ("voice_restore", "restore", "voice"),
     ("voice_ref_apply", "update", "voice"),
     ("voice_ref_keep", "import", "voice"),
@@ -185,4 +188,8 @@ pub async fn status() -> Json<Value> {
 
 pub(crate) fn name_agent(name: &str) {
     *agent().name.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(name.chars().take(60).collect());
+}
+
+pub(crate) fn agent_name() -> Option<String> {
+    agent().name.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
 }

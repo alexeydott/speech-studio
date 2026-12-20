@@ -49,7 +49,7 @@ fn lines_schema(speakers: Option<&[String]>) -> Value {
 }
 
 /// Ответ модели в JSON: по схеме, если сервер её держит, иначе первый JSON-объект в тексте.
-fn ask_json<T: DeserializeOwned>(llm: &ChatClient, system: &str, user: &str, schema: &Value, max_tokens: u32) -> Result<T, String> {
+pub(crate) fn ask_json<T: DeserializeOwned>(llm: &ChatClient, system: &str, user: &str, schema: &Value, max_tokens: u32) -> Result<T, String> {
     let messages = [Message::system(system), Message::user_text(user)];
     let sampling = Sampling::new(0.6, 0.9, max_tokens);
     let use_schema = llm.structured_output() != StructuredOutput::Unsupported;

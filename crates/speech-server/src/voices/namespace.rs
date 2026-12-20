@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::speech::archive_import::{NamespaceGuard, lock_voice_namespace, voice_slot};
+use crate::speech::archive_import::{lock_voice_namespace, voice_slot, NamespaceGuard};
 
 const SIDECARS: &[&str] = &[
     "wav",
@@ -266,7 +266,7 @@ pub(super) fn checked_path(dir: &Path, relative: &str) -> Result<PathBuf, String
     Ok(path)
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) struct FileStamp {
     identity: (u64, u64),
     len: u64,
@@ -297,7 +297,7 @@ fn file_identity(_file: &fs::File, metadata: &fs::Metadata) -> io::Result<(u64, 
 fn file_identity(file: &fs::File, _metadata: &fs::Metadata) -> io::Result<(u64, u64)> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
     };
     let mut id = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::uninit();
     // SAFETY: the borrowed handle and writable output live across the call.
@@ -312,45 +312,59 @@ fn file_identity(file: &fs::File, _metadata: &fs::Metadata) -> io::Result<(u64, 
     ))
 }
 
-pub(super) fn same_file(source: &Path, dest: &Path) -> io::Result<bool> {
-    let identity = |p| {
-        file_stamp(p).map_err(io::Error::other).and_then(|stamp| {
-            stamp
-                .map(|stamp| stamp.identity)
-                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "voice file disappeared"))
-        })
-    };
-    Ok(identity(source)? == identity(dest)?)
+fn publish_new(source: &Path, dest: &Path) -> Result<FileStamp, String> {
+    let stamp =
+        file_stamp(source)?.ok_or_else(|| format!("missing staged file: {}", source.display()))?;
+    match fs::hard_link(source, dest) {
+        Ok(()) => Ok(stamp),
+        #[cfg(windows)]
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::PermissionDenied | io::ErrorKind::Unsupported
+            ) =>
+        {
+            // Some Windows volumes and restricted sessions disallow creating hard links.
+            // A private copy on the same volume can still be published with a no-replace rename.
+            tracing::warn!(
+                "hard link unavailable for {} ({e}), publishing a private copy",
+                dest.display()
+            );
+            let parent = dest.parent().ok_or_else(|| dest.display().to_string())?;
+            let copy = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
+            fs::copy(source, copy.path()).map_err(|e| format!("{}: {e}", dest.display()))?;
+            let stamp = file_stamp(copy.path())?.ok_or_else(|| dest.display().to_string())?;
+            copy.persist_noclobber(dest)
+                .map_err(|e| format!("{}: {e}", dest.display()))?;
+            Ok(stamp)
+        }
+        Err(e) => Err(format!("{}: {e}", dest.display())),
+    }
 }
 
 pub(super) fn link_new(files: &[(PathBuf, PathBuf)]) -> Result<(), String> {
-    let mut done: Vec<(&Path, &Path)> = Vec::new();
+    let mut done: Vec<(FileStamp, &Path)> = Vec::new();
     for (source, dest) in files {
-        let result = regular_file(source).and_then(|found| {
-            if !found {
-                return Err(format!(
-                    "staged voice file is missing: {}",
-                    source.display()
-                ));
-            }
-            fs::hard_link(source, dest).map_err(|e| format!("{}: {e}", dest.display()))
-        });
-        if let Err(mut message) = result {
-            for (source, dest) in done.into_iter().rev() {
-                let rollback = match same_file(source, dest) {
-                    Ok(true) => fs::remove_file(dest),
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-                    _ => Err(io::Error::other(
-                        "published voice name no longer belongs to this operation",
-                    )),
-                };
-                if let Err(e) = rollback {
-                    message.push_str(&format!("; rollback {}: {e}", dest.display()));
+        match publish_new(source, dest) {
+            Ok(stamp) => done.push((stamp, dest)),
+            Err(mut message) => {
+                for (stamp, dest) in done.into_iter().rev() {
+                    let rollback = match file_stamp(dest) {
+                        Ok(Some(actual)) if actual.identity == stamp.identity => {
+                            fs::remove_file(dest)
+                        }
+                        Ok(None) => Ok(()),
+                        _ => Err(io::Error::other(
+                            "published voice name no longer belongs to this operation",
+                        )),
+                    };
+                    if let Err(e) = rollback {
+                        message.push_str(&format!("; rollback {}: {e}", dest.display()));
+                    }
                 }
+                return Err(message);
             }
-            return Err(message);
         }
-        done.push((source, dest));
     }
     Ok(())
 }
@@ -400,7 +414,7 @@ mod tests {
 
     #[test]
     fn pending_voice_and_sidecar_aliases_refuse_legacy_mutators() {
-        use crate::speech::archive_import::{ArchiveStores, reserve_fixture_pending};
+        use crate::speech::archive_import::{reserve_fixture_pending, ArchiveStores};
         let dirs = tempfile::tempdir().unwrap();
         let voices = dirs.path().join("voices");
         fs::create_dir(&voices).unwrap();
@@ -465,7 +479,7 @@ mod tests {
 
     #[test]
     fn another_process_contends_on_the_namespace_and_observes_the_lease() {
-        use crate::speech::archive_import::{ArchiveStores, reserve_fixture_pending};
+        use crate::speech::archive_import::{reserve_fixture_pending, ArchiveStores};
         use std::{
             process::Command,
             time::{Duration, Instant},

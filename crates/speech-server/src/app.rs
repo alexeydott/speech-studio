@@ -117,7 +117,7 @@ pub(crate) mod google {
 }
 
 pub(crate) mod llm {
-    pub(crate) use super::llm_provider::{open, LlmMode, LlmOpen, LlmProvider};
+    pub(crate) use super::llm_provider::{open, LlmMode, LlmOpen, LlmProvider, Target};
 }
 
 pub(crate) mod voice_synthesis {

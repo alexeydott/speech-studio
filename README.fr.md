@@ -59,6 +59,7 @@ Indiquez la langue de l’enregistrement de chaque variante. L’éditeur privil
 
 | Outils MCP | Fonction |
 | --- | --- |
+| [`voice_transfer_reference`, `voice_transfer_suggest`, `voice_transfer`, `voice_transfer_sample`, `voice_transfer_keep`](docs/VOICE-TRANSFER.md) | Comparez les langues dans la bibliothèque de voix. Vérifiez l’extrait et les suggestions facultatives, écoutez les prises et enregistrez votre choix comme variante. |
 | `voice_ref_select`, `voice_ref_keep` | Présélectionnent des extraits et enregistrent celui que vous choisissez comme référence distincte avec sa transcription et ses repères temporels par mot. Si Jev est activé, il évalue la clarté de la voix d’un seul locuteur. |
 | `project_director_analyze`, `project_director_report` | Affichent le débit de chaque bloc et ses variations entre blocs voisins et préparent des raccords à écouter. Activez `jev:true` pour évaluer les raccords admissibles. |
 | `project_director_tempo_mark_set`, `project_director_tempo_mark_delete` | Définissent ou retirent un débit cible pour une plage de blocs. |

@@ -1,4 +1,4 @@
-﻿use super::*;
+use super::*;
 
 #[test]
 fn models_status_keeps_optional_engine_update_and_download_result_in_compact_mode() {
@@ -241,21 +241,6 @@ const NOT_TOOLS: &[(&str, &str, &str)] = &[
         "POST",
         "/listen/record/start",
         "the microphone is turned on only by the person, with their button in the window",
-    ),
-    (
-        "POST",
-        "/voices/transfer",
-        "a voice transfer is an interactive window flow: the person picks the voices and listens before keeping anything",
-    ),
-    (
-        "GET",
-        "/voices/transfer/sample",
-        "the transfer sample is audio for the person's ears in the window, not a result an agent can judge",
-    ),
-    (
-        "POST",
-        "/voices/transfer/keep",
-        "keeping a transferred voice is the person's decision in the window after they have listened",
     ),
 ];
 

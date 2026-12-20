@@ -122,6 +122,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/voices/design/sample", get(voice_api::design_sample))
         .route("/voices/design/keep", post(voice_api::design_keep))
         .route("/voices/transfer", post(voice_api::transfer))
+        .route("/voices/transfer/reference", post(voice_api::transfer_reference))
         .route("/voices/transfer/sample", get(voice_api::transfer_sample))
         .route("/voices/transfer/keep", post(voice_api::transfer_keep))
         .route("/voices/restore", post(voice_api::restore))

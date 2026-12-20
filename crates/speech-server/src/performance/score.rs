@@ -236,7 +236,7 @@ pub struct Identity<'a> {
     pub calibration: Option<Calibration<'a>>,
 }
 
-fn cosine(a: &[f32], b: &[f32]) -> Option<f64> {
+pub(crate) fn cosine(a: &[f32], b: &[f32]) -> Option<f64> {
     if a.len() != b.len() || a.is_empty() || a.len() > 4096 {
         return None;
     }

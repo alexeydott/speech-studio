@@ -181,26 +181,74 @@ pub async fn design_keep(State(st): State<AppState>, Json(body): Json<Value>) ->
     }
 }
 
-/// POST /voices/transfer {source, lang, text} — образец голоса `source` в другом языке задачей (VoiceTransfer).
+pub async fn transfer_reference(State(st): State<AppState>, Json(body): Json<Value>) -> Response {
+    let source = match exact_name(&body, "source") { Ok(n) => n, Err(e) => return bad(e) };
+    let window = match (body.get("start"), body.get("end")) {
+        (None, None) => None,
+        (Some(start), Some(end)) if start.is_number() && end.is_number() => start.as_f64().zip(end.as_f64()),
+        _ => return bad(t!("voice-transfer-options")),
+    };
+    if body.get("engine").is_some_and(|v| !v.is_string()) || body.get("audio_revision").is_some_and(|rev| !rev.is_string()) {
+        return bad(t!("voice-transfer-options"));
+    }
+    let paths = paths(&st);
+    match joined(tokio::task::spawn_blocking(crate::app::carry(move || {
+        let mut reference = voice_transfer::prepare(&paths.models_root, &paths.voices_dir, &source, body["audio_revision"].as_str(), window, body["engine"].as_str())?;
+        reference["ruaccent"] = json!(crate::engines::stress::installed(&paths.repo_root));
+        Ok::<_, String>(reference)
+    })).await) {
+        Ok(Ok(clip)) => Json(clip).into_response(),
+        Ok(Err(e)) => bad(e),
+        Err(r) => r,
+    }
+}
+
 pub async fn transfer(State(st): State<AppState>, Json(body): Json<Value>) -> Response {
     let source = match exact_name(&body, "source") { Ok(n) => n, Err(e) => return bad(e) };
     let lang = body["lang"].as_str().unwrap_or("").trim().to_string();
     let text = body["text"].as_str().unwrap_or("").trim().to_string();
-    if let Err(e) = voice_transfer::validate_text(&lang, &text) {
-        return bad(e);
-    }
+    let draft = match body.get("action").and_then(Value::as_str) {
+        None if body.get("action").is_none() => false,
+        Some("draft") if body["reference_mode"] == "with_transcript" => true,
+        Some("phrase") if body["reference_mode"] == "audio_only" => true,
+        _ => return bad(t!("voice-transfer-options")),
+    };
     if lib::audio_path(&st.voices_dir, &source).is_none() {
         return missing(&source);
     }
-    if let Err(e) = crate::engines::qwen_tts::build(&st.models_root) {
-        return bad(e);
-    }
-    if !voice_transfer::model_installed(&st.models_root) {
-        return refuse(StatusCode::CONFLICT, "transfer_model_missing", t!("voice-transfer-model"));
-    }
-    let models = st.models_root.clone();
-    let voices = st.voices_dir.clone();
-    let job: jobs::JobFn = Box::new(move |progress| voice_transfer::generate(&models, &voices, &source, &lang, &text, &|event| progress(event)));
+    let p = paths(&st);
+    let plan = tokio::task::spawn_blocking(crate::app::carry(move || {
+        let id = match body.get("engine") {
+            None => crate::engines::qwen_tts::ENGINE,
+            Some(v) => v.as_str().ok_or_else(|| bad(t!("voice-transfer-options")))?,
+        };
+        let engine = voice_transfer::choices(&p.models_root).into_iter().find(|e| e.id == id)
+            .ok_or_else(|| bad(t!("voice-transfer-options")))?;
+        voice_transfer::validate_language(&engine, &lang).map_err(bad)?;
+        if body["action"] != "draft" {
+            voice_transfer::validate_text(&engine, &lang, &text).map_err(bad)?;
+        }
+        if !draft {
+            if let Some(e) = engine.unavailable {
+                return Err(refuse(StatusCode::CONFLICT, "transfer_model_missing", e));
+            }
+        }
+        let plan = voice_transfer::Transfer::plan(&p.models_root, &p.voices_dir, &source, &engine, &body).map_err(bad)?;
+        Ok((plan, lang, text))
+    })).await;
+    let (plan, lang, text) = match joined(plan) {
+        Ok(Ok(p)) => p,
+        Ok(Err(r)) | Err(r) => return r,
+    };
+    let p = paths(&st);
+    let llama = st.llama_bin.clone();
+    let job: jobs::JobFn = Box::new(move |progress| {
+        if draft {
+            voice_transfer::draft(&p, &llama, plan, &lang)
+        } else {
+            voice_transfer::generate(&p, plan, &lang, &text, &|event| progress(event))
+        }
+    });
     match st.jobs.enqueue(jobs::JobMeta::new(jobs::JobKind::VoiceTransfer, Some("voice:transfer")), job).await {
         Ok(job_id) => Json(json!({ "job_id": job_id })).into_response(),
         Err(e) => crate::app::enqueue_error(e),
@@ -228,7 +276,12 @@ pub async fn transfer_keep(State(st): State<AppState>, Json(body): Json<Value>) 
         return bad(t!("voice-transfer-name"));
     }
     let dir = st.voices_dir.clone();
-    match joined(tokio::task::spawn_blocking(move || voice_transfer::keep(&dir, &id, &name)).await) {
+    let variant = match body.get("variant") {
+        Some(Value::String(v)) => Some(v.clone()),
+        None => None,
+        _ => return bad(t!("voice-transfer-options")),
+    };
+    match joined(tokio::task::spawn_blocking(crate::app::carry(move || voice_transfer::keep(&dir, &id, &name, variant.as_deref()))).await) {
         Ok(Ok(voice)) => {
             crate::app::publish(json!({ "changed": "voices" }));
             Json(json!({ "voice": voice })).into_response()

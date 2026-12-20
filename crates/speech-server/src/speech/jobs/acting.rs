@@ -1841,7 +1841,7 @@ fn execute(
                     job.begin_commit()?
                 }
             }
-            std::fs::hard_link(&tmp, &destination).map_err(|e| e.to_string())?;
+            crate::platform::fs::move_new(&tmp, &destination).map_err(|e| e.to_string())?;
             moved.push(destination);
             // The rollback list now owns this newly linked file; compare with the
             // measured digest, not with a fresh authority from the staging path.

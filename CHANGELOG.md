@@ -6,6 +6,15 @@ release notes on GitHub are taken from the release's section.
 
 ## Unreleased
 
+### Added
+
+- **Cross-language voice comparisons.** Audition a library voice or variant with Qwen3-TTS Base, Drama 3, Higgs, Audio8, VoxCPM2 or Fish Audio S2 Pro. Review the excerpt and its transcript, compare takes and save a chosen sample as a variant or independent voice. The selected text assistant can suggest a translation or punctuation. Russian Qwen samples support manual stress and optional RUAccent with the stress adapter. The same workflow is available through MCP.
+
+### Fixed
+
+- **Reference integrity.** Timed excerpts respect CJK sentence boundaries. A missing cached transcript triggers regeneration. Changing the source or replacing a preview prevents a stale save.
+- **Voice library on restricted Windows volumes.** Saving and restoring voice files no longer depends on permission to create hard links.
+
 ## 0.6.1-preview.10 — 2026-12-19
 
 ### Added

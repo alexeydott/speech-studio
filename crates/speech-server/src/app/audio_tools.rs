@@ -153,28 +153,23 @@ fn model(
     }
 }
 
-pub(super) async fn fish(State(st): State<AppState>, Json(body): Json<FishBatch>) -> ApiResult {
-    if !(1..=4).contains(&body.requests.len())
-        || body.requests.iter().any(|r| !bounded_text(&r.text, 1200))
-    {
-        return Err(bad(t!("audio-tools-fish-invalid")));
-    }
-    let weights = st.models_root.join(
+fn fish_weights(models_root: &std::path::Path) -> PathBuf {
+    models_root.join(
         crate::setup::FISH_AUDIO_FILE
             .dest_rel
             .trim_start_matches("models/"),
-    );
+    )
+}
+
+pub(crate) fn fish_model(models_root: &std::path::Path) -> Result<(Build, ModelEntry), String> {
+    let weights = fish_weights(models_root);
     if !weights.is_file() {
-        return Err(error(
-            StatusCode::CONFLICT,
-            t!("audio-tools-missing", model = "Fish Audio S2 Pro"),
-        ));
+        return Err(t!("audio-tools-missing", model = "Fish Audio S2 Pro"));
     }
-    let selections = models::load_selection(&st.models_root);
-    let build = acpp::build_for(selections["fish_audio_backend"].as_str().unwrap_or("auto"))
-        .map_err(bad)?;
+    let selections = models::load_selection(models_root);
+    let build = acpp::build_for(selections["fish_audio_backend"].as_str().unwrap_or("auto"))?;
     if !matches!(build, Build::Cuda13 | Build::Cuda12) {
-        return Err(bad(t!("audio-tools-fish-cuda")));
+        return Err(t!("audio-tools-fish-cuda"));
     }
     let window = selections["fish_audio_codec_window"]
         .as_str()
@@ -184,9 +179,35 @@ pub(super) async fn fish(State(st): State<AppState>, Json(body): Json<FishBatch>
     if selections["fish_audio_cache"].as_str() == Some("1") {
         session.insert(
             "fish_audio.reference_cache_dir".into(),
-            json!(st.models_root.join("fish-audio/reference-codes")),
+            json!(models_root.join("fish-audio/reference-codes")),
         );
     }
+    Ok((
+        build,
+        model(
+            "fish-audio",
+            "fish_audio",
+            weights,
+            "tts",
+            Mode::Offline,
+            session,
+        ),
+    ))
+}
+
+pub(super) async fn fish(State(st): State<AppState>, Json(body): Json<FishBatch>) -> ApiResult {
+    if !(1..=4).contains(&body.requests.len())
+        || body.requests.iter().any(|r| !bounded_text(&r.text, 1200))
+    {
+        return Err(bad(t!("audio-tools-fish-invalid")));
+    }
+    let (build, model) = fish_model(&st.models_root).map_err(|message| {
+        if fish_weights(&st.models_root).is_file() {
+            bad(message)
+        } else {
+            error(StatusCode::CONFLICT, message)
+        }
+    })?;
     let voices = st.voices_dir.clone();
     let cache = acpp::reference_cache(&st.repo_root);
     let requests = tokio::task::spawn_blocking(crate::app::carry(move || {
@@ -200,9 +221,12 @@ pub(super) async fn fish(State(st): State<AppState>, Json(body): Json<FishBatch>
                 if let Some(name) = row.voice.filter(|name| !name.is_empty()) {
                     let name = crate::voices::check_name(&name)?;
                     let mut snapshot = crate::voices::reference_snapshot(&voices, &name)?;
-                    let transcript = snapshot.voice.transcript.take()
-                        .ok_or_else(|| t!("audio-tools-fish-transcript", name = name.clone()))?;
-                    request["voice_ref"] = json!(acpp::prepared_library_reference(&cache, &mut snapshot)?);
+                    let transcript =
+                        snapshot.voice.transcript.take().ok_or_else(|| {
+                            t!("audio-tools-fish-transcript", name = name.clone())
+                        })?;
+                    request["voice_ref"] =
+                        json!(acpp::prepared_library_reference(&cache, &mut snapshot)?);
                     request["options"]["reference_text"] = json!(transcript);
                 }
                 Ok::<_, String>(request)
@@ -214,14 +238,7 @@ pub(super) async fn fish(State(st): State<AppState>, Json(body): Json<FishBatch>
     .map_err(bad)?;
     let call = ToolCall {
         build,
-        model: model(
-            "fish-audio",
-            "fish_audio",
-            weights,
-            "tts",
-            Mode::Offline,
-            session,
-        ),
+        model,
         endpoint: "/v1/tasks/batch",
         body: json!({"model":"fish-audio","requests":requests}),
         done_type: "task.batch.done",
@@ -233,7 +250,10 @@ pub(super) async fn fish(State(st): State<AppState>, Json(body): Json<FishBatch>
 pub(super) async fn jev(State(st): State<AppState>, mut form: Multipart) -> ApiResult {
     use crate::engines::audio_jev;
     if !audio_jev::weights(&st.models_root).is_file() {
-        return Err(error(StatusCode::CONFLICT, t!("audio-tools-missing", model = "Qwen-Audio-Jev Tiny")));
+        return Err(error(
+            StatusCode::CONFLICT,
+            t!("audio-tools-missing", model = "Qwen-Audio-Jev Tiny"),
+        ));
     }
     let recording = tempfile::Builder::new()
         .prefix("audio-jev-")

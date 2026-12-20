@@ -1343,7 +1343,13 @@ speech-fragment-edited = The block changed in another window while the phrase wa
 
 llm-unreachable = no connection to { $host }: check the internet connection, or set a proxy in Settings → Network ({ $error })
 
-voice-transfer-language = Choose a target language supported by Qwen3-TTS.
+voice-transfer-language = Choose a language supported by the selected engine.
+voice-transfer-stress-length = For Qwen with stress, prepare and review a clip of up to 10 seconds.
+voice-transfer-stress-engine = Choose Qwen3-TTS with Russian stress or remove manual stress marks.
+voice-transfer-options = Check the engine, mode, reference transcript and transfer options.
+voice-transfer-provider = The assistant changed or sending was not confirmed. Reopen voice transfer and check the recipient.
+voice-transfer-changed-words = The assistant changed words while adjusting pauses. The suggestion was discarded.
+voice-transfer-score = Could not measure voice similarity.
 
 voice-transfer-text = Enter a sample with letters or numbers, up to { $max } characters.
 

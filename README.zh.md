@@ -59,6 +59,7 @@ Speech Studio 打开时，会在 `http://127.0.0.1:8797/mcp` 提供 MCP。Claude
 
 | MCP 工具 | 功能 |
 | --- | --- |
+| [`voice_transfer_reference`, `voice_transfer_suggest`, `voice_transfer`, `voice_transfer_sample`, `voice_transfer_keep`](docs/VOICE-TRANSFER.md) | 在声音库中对比不同语言的声音。核对片段和可选的助手建议，试听后将选中的版本保存为变体。 |
 | `voice_ref_select`, `voice_ref_keep` | 筛选片段，并将选中的片段连同转写文本和逐词时间戳另存为参考音频。启用 Jev 后，还可判断单人语音是否清晰。 |
 | `project_director_analyze`, `project_director_report` | 查看各文本块的语速和相邻块的语速变化，并生成接缝试听。使用 `jev:true` 可让模型评估符合条件的接缝。 |
 | `project_director_tempo_mark_set`, `project_director_tempo_mark_delete` | 为一组连续文本块设置或删除目标语速。 |

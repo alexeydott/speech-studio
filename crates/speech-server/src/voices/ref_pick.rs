@@ -33,11 +33,27 @@ const CLIPPED_SHARE: f64 = 0.001;
 const FRAME_SECS: f64 = 0.020;
 
 fn cjk_sentence_end(text: &str) -> bool {
-    text.trim_end().ends_with(['。', '！', '？', '；', '：', '｡', '．'])
+    text.trim_end().trim_end_matches(['”', '’', '»', '」', '』', '）', '】', '"']).ends_with(['。', '！', '？', '；', '：', '｡', '．'])
 }
 
 pub(super) fn cjk_timed_reference(words: &[Word]) -> bool {
     words.iter().any(|w| cjk_sentence_end(&w.word))
+}
+
+/// Keep ASCII clause separators from timestamped transcripts without splitting Han words.
+pub(super) fn join_reference_words<'a>(words: impl IntoIterator<Item = &'a str>) -> String {
+    let mut groups = Vec::new();
+    let mut current = Vec::new();
+    for word in words.into_iter().map(str::trim).filter(|s| !s.is_empty()) {
+        if current.last().is_some_and(|prev: &&str| prev.ends_with([',', '.', '?', '!', ':', ';']))
+            && word.starts_with(char::is_alphabetic)
+        {
+            groups.push(dub_asr::join_text(current.drain(..)));
+        }
+        current.push(word);
+    }
+    groups.push(dub_asr::join_text(current));
+    groups.join(" ")
 }
 
 fn valid_span(word: &Word, total: f64) -> bool {
@@ -159,7 +175,7 @@ fn find_candidates(words: &[Word], samples: &[f32], sr: u32, min_len: f64, max_l
         let start = spoken_start - lead;
         let end = spoken_end + tail;
         // Never solve a floating-point padding overrun by shortening spoken audio.
-        let (start, end) = if cjk && end - start > max_len { (spoken_start, spoken_end) } else { (start, end) };
+        let (start, end) = if (cjk || bound_padding) && end - start > max_len { (spoken_start, spoken_end) } else { (start, end) };
         let max_pause = (i + 1..=j).map(|k| (words[k].start - words[k - 1].end).max(0.0)).fold(0.0, f64::max);
         let snr = snr_db(samples, sr, start, end);
         let clip = clipping(samples, sr, start, end);
@@ -178,7 +194,7 @@ fn find_candidates(words: &[Word], samples: &[f32], sr: u32, min_len: f64, max_l
             issues.push("short");
         }
         let score = duration / max_len * 40.0 + snr.min(40.0) - max_pause * 10.0 - clip * 2000.0;
-        let text = words[i..=j].iter().map(|w| w.word.trim()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+        let text = join_reference_words(words[i..=j].iter().map(|w| w.word.as_str()));
         all.push(Candidate { start, end, duration, max_pause, snr_db: snr, clipping: clip, text, score, issues });
     }
     all.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
@@ -210,6 +226,12 @@ pub fn words_within(words: &[Word], start: f64, end: f64) -> Vec<Word> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reference_keeps_ascii_clause_spacing_and_joins_han_tokens() {
+        assert_eq!(join_reference_words(["去", "银行,", "再", "回家。"]), "去银行, 再回家。");
+        assert_eq!(join_reference_words(["  Hello,", " ", "world!"]), "Hello, world!");
+    }
 
     #[test]
     fn mandarin_clause_timing_preserves_whole_units_with_short_gaps() {
@@ -389,6 +411,18 @@ mod tests {
         let x = audio(&words, 2.0, 16_000, 0.001);
         assert!(candidates(&words, &x, 16_000, 4.0, 12.0, 3).is_empty());
         assert!(candidates(&[], &x, 16_000, 4.0, 12.0, 3).is_empty());
+    }
+
+    #[test]
+    fn mandarin_sentences_without_pauses_keep_words_and_closing_quotes_together() {
+        let words = ["去", "银行", "。", "行走", "吗", "？」", "等", "一", "下"]
+            .into_iter().enumerate().map(|(i, token)| w(token, i as f64, (i + 1) as f64)).collect::<Vec<_>>();
+        let audio = audio(&words, 9., 16000, 0.001);
+        let pieces = candidates(&words, &audio, 16000, 2.5, 3., 4);
+        assert_eq!(pieces.len(), 3);
+        for text in ["去银行。", "行走吗？」", "等一下"] {
+            assert!(pieces.iter().any(|p| p.text == text), "{pieces:?}");
+        }
     }
 
     #[test]

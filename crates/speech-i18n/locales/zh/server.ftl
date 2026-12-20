@@ -1136,7 +1136,13 @@ speech-fragment-edited = 短语配音期间，块在另一个窗口中被修改�
 
 llm-unreachable = 无法连接 { $host }：请检查网络连接，或在“设置 → 网络”中设置代理（{ $error }）
 
-voice-transfer-language = 请选择 Qwen3-TTS 支持的目标语言。
+voice-transfer-language = 请选择当前引擎支持的目标语言。
+voice-transfer-stress-length = 请为带俄语重音的 Qwen 准备并试听不超过 10 秒的片段。
+voice-transfer-stress-engine = 请选择支持俄语重音的 Qwen3-TTS，或移除手动重音标记。
+voice-transfer-options = 请检查引擎、模式、参考片段的转写文本和迁移设置。
+voice-transfer-provider = 助手已更改或未确认发送。请重新打开声音迁移并核对接收方。
+voice-transfer-changed-words = 助手调整停顿时改变了用词，已丢弃此建议。
+voice-transfer-score = 无法测量声音相似度。
 
 voice-transfer-text = 请输入包含文字或数字的样本文本，最多 { $max } 个字符。
 

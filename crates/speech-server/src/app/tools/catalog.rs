@@ -13,8 +13,8 @@ pub(super) fn tools() -> &'static [Tool] {
             },
             Tool {
                 name: "studio_wait",
-                description: "Wait for work to finish instead of polling: a job (job_id, as project_synth, project_export, project_cast_characters, project_enrich, podcast_write, listen_transcribe, listen_cut, voice_transcribe, voice_clean, voices_download_pack or a one-call tool answering done false returned it, or the fetch.id of a download by link), or until one kind of work is over - synth, export, analyze (recognition), remix (cut by text), write (podcast script), cast (characters), enrich (the director's tags), voice_transcript, voice_clean, separate, download, voices_pack - or everything (until: idle, the default). Returns when it is done or after seconds (30 by default, at most 55, under the minute clients allow a call) with how far it got; call it again to keep waiting.",
-                schema: || object(json!({ "job_id": { "type": "string" }, "until": { "type": "string", "enum": ["idle", "synth", "export", "analyze", "remix", "write", "cast", "enrich", "music", "voice_transcript", "voice_clean", "voice_design", "higgs_merge", "separate", "download", "voices_pack"] }, "seconds": { "type": "integer" } }), &[]),
+                description: "Wait for work to finish instead of polling: a job (job_id, as project_synth, project_export, project_cast_characters, project_enrich, podcast_write, listen_transcribe, listen_cut, voice_transcribe, voice_clean, voice_transfer, voices_download_pack or a one-call tool answering done false returned it, or the fetch.id of a download by link), or until one kind of work is over - synth, export, analyze (recognition), remix (cut by text), write (podcast script), cast (characters), enrich (the director's tags), voice_transcript, voice_clean, separate, download, voices_pack - or everything (until: idle, the default). Returns when it is done or after seconds (30 by default, at most 55, under the minute clients allow a call) with how far it got; call it again to keep waiting.",
+                schema: || object(json!({ "job_id": { "type": "string" }, "until": { "type": "string", "enum": ["idle", "synth", "export", "analyze", "remix", "write", "cast", "enrich", "music", "voice_transcript", "voice_clean", "voice_design", "voice_transfer", "higgs_merge", "separate", "download", "voices_pack"] }, "seconds": { "type": "integer" } }), &[]),
                 call: |_| composite("wait"),
             },
             Tool {
@@ -608,6 +608,7 @@ pub(super) fn tools() -> &'static [Tool] {
         all.extend(atomic::tools());
         all.extend(window::tools());
         all.extend(studio_tools::tools());
+        all.extend(voice_transfer::tools());
         all.extend(guides::tools());
         all.extend(assistant::tools());
         all
@@ -682,6 +683,7 @@ pub(crate) fn annotations(name: &str) -> Value {
         "engine_tags",
         "voice_sample",
         "voice_design_sample",
+        "voice_transfer_sample",
         "dictionary_try_file",
         "project_dictionary_counts",
         "project_unknown_words",
@@ -763,6 +765,7 @@ pub(crate) fn annotations(name: &str) -> Value {
                 | "cloud_set_key"
                 | "assistant_chat"
                 | "assistant_models"
+                | "voice_transfer_suggest"
         );
     let title = name.replace('_', " ");
     // a one-call tool on a file finds its project again and answers from the finished work

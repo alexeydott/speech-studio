@@ -314,6 +314,14 @@ fn cjk_pair_never_reads_an_orphan_and_keeps_a_concurrent_complete_pair() {
 }
 
 #[test]
+fn incomplete_cache_cannot_silently_switch_the_clone_to_speaker_only() {
+    let (dir, _) = timed_voice(false);
+    let (path, text) = prepare_reference(dir.path(), NAME, 3., 1).unwrap();
+    fs::remove_file(path.with_extension("txt")).unwrap();
+    assert_eq!(prepare_reference(dir.path(), NAME, 3., 1).unwrap().1, text);
+}
+
+#[test]
 fn missing_voice_returns_the_original_error_without_creating_a_cache() {
     let dir = tempfile::tempdir().unwrap();
     assert_eq!(

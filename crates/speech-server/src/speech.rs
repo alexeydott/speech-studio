@@ -64,7 +64,7 @@ pub(crate) use live::{level_for_test, unduck_for_test};
 #[cfg(test)]
 pub(crate) use project::{from_text, SpeechProject};
 
-pub(crate) use director::{casting_rules, podcast_rules};
+pub(crate) use director::{ask_json, casting_rules, podcast_rules};
 
 pub(crate) mod http {
     pub(crate) use super::api::archive_project_guard;

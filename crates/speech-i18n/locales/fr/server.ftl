@@ -1337,7 +1337,13 @@ speech-fragment-edited = Le bloc a changé dans une autre fenêtre pendant que l
 
 llm-unreachable = pas de connexion à { $host } : vérifiez la connexion internet ou indiquez un proxy dans Paramètres → Réseau ({ $error })
 
-voice-transfer-language = Choisissez une langue cible prise en charge par Qwen3-TTS.
+voice-transfer-language = Choisissez une langue prise en charge par le moteur sélectionné.
+voice-transfer-stress-length = Pour Qwen avec accents, préparez et écoutez un extrait de 10 secondes maximum.
+voice-transfer-stress-engine = Choisissez Qwen3-TTS avec accents toniques russes ou retirez les marques manuelles.
+voice-transfer-options = Vérifiez le moteur, le mode, la transcription de l’extrait et les options de transfert.
+voice-transfer-provider = L’assistant a changé ou l’envoi n’a pas été confirmé. Rouvrez le transfert et vérifiez le destinataire.
+voice-transfer-changed-words = L’assistant a modifié des mots en ajustant les pauses. La suggestion a été écartée.
+voice-transfer-score = Impossible de mesurer la ressemblance des voix.
 
 voice-transfer-text = Saisissez un texte avec des lettres ou des chiffres, limité à { $max } caractères.
 

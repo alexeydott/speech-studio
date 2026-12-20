@@ -610,7 +610,7 @@ pub fn default_voice(dir: &Path, lang: &str, needs_text: bool) -> Option<String>
 /// Cheap file-object/metadata check across expensive private preparation. The
 /// bytes/digests are still checked outside the lock; cooperating writers replace
 /// file objects (never edit the same inode in place).
-#[derive(PartialEq, Eq)]
+#[derive(PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct VoiceStamp(Vec<(String, namespace::FileStamp)>);
 
 impl VoiceStamp {
@@ -720,7 +720,7 @@ fn variant_updates(writer: &Writer<'_>, dir: &Path, parent: &str, to: Option<&st
 }
 
 /// A variant points at a voice of its own that exists, and a voice with variants is not one itself.
-fn check_variant(dir: &Path, name: &str, card: &VoiceCard) -> Result<(), String> {
+pub(super) fn check_variant(dir: &Path, name: &str, card: &VoiceCard) -> Result<(), String> {
     if card.variant_of.is_empty() {
         return Ok(());
     }
@@ -1103,8 +1103,10 @@ fn publish_voice(writer: &Writer<'_>, stage: tempfile::TempDir, changes: Vec<Str
             }
             undo.push((target.clone(), exists.then_some(old), None));
             if source.try_exists()? {
-                std::fs::hard_link(&source, &target)?;
-                undo.last_mut().expect("undo already recorded").2 = Some(source);
+                let stamp = namespace::file_stamp(&source).map_err(std::io::Error::other)?
+                    .ok_or_else(|| std::io::Error::other("missing voice stage"))?;
+                crate::platform::fs::move_new(&source, &target)?;
+                undo.last_mut().expect("undo already recorded").2 = Some(stamp);
             }
         }
         Ok(())
@@ -1114,8 +1116,8 @@ fn publish_voice(writer: &Writer<'_>, stage: tempfile::TempDir, changes: Vec<Str
         let mut failed = false;
         for (path, old, owned) in undo.into_iter().rev() {
             let result = (|| {
-                if let Some(source) = owned {
-                    if namespace::same_file(&source, &path)? {
+                if let Some(stamp) = owned {
+                    if namespace::file_stamp(&path).map_err(std::io::Error::other)? == Some(stamp) {
                         std::fs::remove_file(&path)?;
                     } else {
                         return Err(std::io::Error::other("voice destination was replaced outside the app"));
@@ -1123,7 +1125,7 @@ fn publish_voice(writer: &Writer<'_>, stage: tempfile::TempDir, changes: Vec<Str
                 }
                 if let Some(saved) = old {
                     // Never overwrite a third party's new occupant while rolling back.
-                    std::fs::hard_link(saved, &path)?;
+                    crate::platform::fs::move_new(&saved, &path)?;
                 }
                 Ok(())
             })();
@@ -1201,7 +1203,7 @@ pub fn apply_ref(dir: &Path, name: &str, start: f64, end: f64, expected: Option<
     card.lufs = None;
     raw_write_card(stage.path(), name, &card)?;
     raw_write_words(stage.path(), name, &inside)?;
-    let text = inside.iter().map(|w| w.word.trim()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+    let text = ref_pick::join_reference_words(inside.iter().map(|w| w.word.as_str()));
     raw_write_transcript(stage.path(), name, &text)?;
     let mut changes = Vec::new();
     stage_original(dir, stage.path(), name, &audio, &hash, &mut changes)?;

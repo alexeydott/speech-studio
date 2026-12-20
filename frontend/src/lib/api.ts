@@ -332,6 +332,21 @@ export type VoiceCard = {
   lufs?: number;
 };
 // `audio` is the current library file extension returned by /voices (for example "wav"), not a path.
+export type TransferMode = "with_transcript" | "audio_only";
+export type TransferEngine = { max_reference_secs: number; id: string; name: string; languages: string[]; max_chars: number; requires_text: boolean; unavailable: string | null };
+export type TransferAction = "draft" | "phrase";
+export type TransferReference = {
+  ruaccent: boolean;
+  id: string; base: string; transcript: string | null; engines: TransferEngine[];
+  audio_revision: string; start: number; end: number; duration: number; limit: number;
+  assistant: { label: string; external: boolean; revision: string };
+};
+export type TransferSound = { seconds: number; quiet_ms: number; pitch: { median_hz: number; span_st: number; coverage: number } | null };
+export type TransferResult = {
+  engine_text: string; auto_stress: boolean;
+  id: string; engine: string; reference_mode: TransferMode; seed: number;
+  metrics: { reference?: TransferSound; sample?: TransferSound; similarity?: number | null; error?: string } | null;
+};
 export type VoiceEntry = { name: string; audio: string; size: number; audio_revision?: string; transcript: string | null; photo: string | null; original: boolean;
   /** Its reference is measured quiet: its clones would come out quiet. */
   quiet?: boolean; card: VoiceCard };
@@ -607,9 +622,14 @@ export const api = {
   voiceDesign: (description: string, sample: string, lang: string, count: number) => postCoded<{ job_id: string }>("/voices/design", { description, sample, lang, count }),
   voiceDesignSampleUrl: (id: string, k: number) => `${BASE}/voices/design/sample?id=${encodeURIComponent(id)}&k=${k}`,
   voiceDesignKeep: (body: { id: string; k: number; name: string; description: string; sample: string; lang: string }) => postCoded<{ voice: VoiceEntry }>("/voices/design/keep", body),
-  voiceTransfer: (source: string, lang: string, text: string) => postCoded<{ job_id: string }>("/voices/transfer", { source, lang, text }),
+  voiceTransferReference: (source: string, audio_revision?: string, range?: { start: number; end: number }, engine?: string) =>
+    postCoded<TransferReference>("/voices/transfer/reference", { source, audio_revision, ...range, engine }),
+  voiceTransfer: (source: string, lang: string, text: string, options?: {
+    engine: string; reference_id: string; reference_mode: TransferMode; reference_text?: string; seed?: number;
+    action?: TransferAction; assistant_revision?: string; confirm_send?: boolean;
+  }) => postCoded<{ job_id: string }>("/voices/transfer", { source, lang, text, ...options }),
   voiceTransferSampleUrl: (id: string) => `${BASE}/voices/transfer/sample?id=${encodeURIComponent(id)}`,
-  voiceTransferKeep: (id: string, name: string) => postCoded<{ voice: VoiceEntry }>("/voices/transfer/keep", { id, name }),
+  voiceTransferKeep: (id: string, name: string, variant?: string) => postCoded<{ voice: VoiceEntry }>("/voices/transfer/keep", { id, name, variant }),
   voiceRestore: (name: string) => postCoded<{ voice: VoiceEntry }>("/voices/restore", { name }),
   /** The reference's loudness; `measure` only measures it, otherwise it is brought to -20 LUFS (the original kept). */
   voiceLevel: (name: string, measure: boolean) => postCoded<{ name: string; lufs: number; quiet: boolean; voice?: VoiceEntry }>("/voices/level", { name, measure }),

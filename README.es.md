@@ -59,6 +59,7 @@ Indica en cada variante el idioma de su grabación. El editor muestra primero la
 
 | Herramientas MCP | Función |
 | --- | --- |
+| [`voice_transfer_reference`, `voice_transfer_suggest`, `voice_transfer`, `voice_transfer_sample`, `voice_transfer_keep`](docs/VOICE-TRANSFER.md) | Compara idiomas en la biblioteca de voces. Revisa el fragmento y las sugerencias opcionales, escucha las tomas y guarda la que elijas como variante. |
 | `voice_ref_select`, `voice_ref_keep` | Seleccionan fragmentos y guardan el elegido como referencia independiente con su transcripción y los tiempos de cada palabra. Si está activado, Jev evalúa la claridad de una sola voz. |
 | `project_director_analyze`, `project_director_report` | Muestran el ritmo de cada bloque y los cambios entre bloques consecutivos, y preparan las transiciones para escucharlas. Usa `jev:true` para que Jev evalúe las transiciones aptas. |
 | `project_director_tempo_mark_set`, `project_director_tempo_mark_delete` | Fijan o eliminan el ritmo objetivo de un tramo de bloques. |
