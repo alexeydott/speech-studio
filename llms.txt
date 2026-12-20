@@ -15,7 +15,7 @@ For an agent given this repository: install the Windows fork from its download p
 ## Docs
 
 - [Agent skill](https://raw.githubusercontent.com/alexeydott/speech-studio/main/docs/mcp-skill.md): every tool by area and the ground rules (the same text the server serves as `studio://skill`)
-- [Mandarin pinyin trial](docs/STRESS-AUDITION.md#mandarin-pinyin-in-how-to-pronounce): select the exact Han occurrence on a saved Mandarin take with a verified Drama 3 adapter. Preview the exact payload; only the author may adopt the trial and record a listening judgment. A requested tone is not an observed tone.
+- [Mandarin pinyin trial](docs/STRESS-AUDITION.md#mandarin-pinyin-in-how-to-pronounce): select the exact Han occurrence on a saved Mandarin take with an admitted Windows Drama 3 DLL; the fork’s pinned engine-0.3.2-dot.1 is supported. Preview the exact payload; only the author may adopt the trial and record a listening judgment. A requested tone is not an observed tone.
 - [Mandarin listening cases](docs/mcp-skill.md#mandarin-listening-cases): `zh_acting` blocks 19–32 and its independent `zh_acting_holdout` split; check content, tones, naturalness and speaker likeness separately.
 - [Character pronunciation](docs/USER-GUIDE.md#character-pronunciation): cast and block settings, dictionary scope, prepared text and listening choices.
 - [Stress audition](docs/STRESS-AUDITION.md) (development builds): exact trial input, separate A/B takes and manual approval; also `studio://guide/stress-audition` in builds that serve it.

@@ -7,7 +7,7 @@ export const STRINGS = {
   en: {
     forkPreviewTitle: "Windows fork preview",
     forkVoiceGuide: "Merge Higgs LoRA in Studio, with the CLI or via MCP",
-    forkPreviewNote: "Windows x64: standalone speech-studio.exe, NSIS installer or portable ZIP. These downloads belong to the fork, not the upstream project. Compare a voice in another language and keep only the sample you choose. The Mandarin hard-phrase set now has 32 practice lines and four separate acceptance lines. With a verified Drama 3 adapter, try tone-number pinyin on one character without changing the original text. Listen to judge the tone; recognition alone cannot verify it.",
+    forkPreviewNote: "Windows x64: standalone speech-studio.exe, NSIS installer or portable ZIP. These downloads belong to the fork, not the upstream project. Compare a voice in another language and keep only the sample you choose. The Mandarin hard-phrase set now has 32 practice lines and four separate acceptance lines. With the supported Windows Drama 3 engine (engine-0.3.2-dot.1 from this fork), try tone-number pinyin on one character without changing the original text. Listen to judge the tone; recognition alone cannot verify it.",
     forkDramaUpdateNote: "On Windows, open Settings → Models → Voice · TTS and choose Update engine next to Drama 3 when it is offered. Speech Studio checks the files and downloads only missing or changed files. Verified model files, projects and voices stay in place. If the engine is in use, restart the app and update before starting synthesis.",
     label: 'English',
     title: 'Speech Studio — free offline AI voice studio: text to speech, voice cloning, transcription',
@@ -108,7 +108,7 @@ export const STRINGS = {
   ru: {
     forkPreviewTitle: "Предварительный выпуск форка для Windows",
     forkVoiceGuide: "Слияние LoRA с Higgs в Студии, командной строке и через MCP",
-    forkPreviewNote: "Windows x64: отдельный speech-studio.exe, установщик NSIS или портативный ZIP. Это сборки форка; выше приведены загрузки исходного проекта. Сравните, как голос звучит на другом языке, и сохраните только выбранный образец. В проверке трудных фраз на путунхуа теперь 32 тренировочные реплики и четыре отдельные для приёмки. С проверенным адаптером Drama 3 можно задать пиньинь с номером тона для одного иероглифа, не меняя исходный текст. Проверяйте тон на слух: распознавание его не подтверждает.",
+    forkPreviewNote: "Windows x64: отдельный speech-studio.exe, установщик NSIS или портативный ZIP. Это сборки форка; выше приведены загрузки исходного проекта. Сравните, как голос звучит на другом языке, и сохраните только выбранный образец. В проверке трудных фраз на путунхуа теперь 32 тренировочные реплики и четыре отдельные для приёмки. С совместимой сборкой Drama 3 для Windows (engine-0.3.2-dot.1 из этого форка) можно задать пиньинь с номером тона для одного иероглифа, не меняя исходный текст. Проверяйте тон на слух: распознавание его не подтверждает.",
     forkDramaUpdateNote: "В Windows откройте Настройки → Модели → Озвучка · TTS и нажмите Обновить движок рядом с Drama 3, если появилась эта кнопка. Speech Studio проверит файлы и скачает только недостающие или изменённые. Проверенные файлы модели, проекты и голоса останутся на месте. Если движок занят, перезапустите программу и обновите его до запуска озвучки.",
     label: 'Русский',
     title: 'Speech Studio — бесплатная офлайн-студия озвучки: синтез речи, клонирование голоса, распознавание',
@@ -209,7 +209,7 @@ export const STRINGS = {
   es: {
     forkPreviewTitle: "Versión preliminar del fork para Windows",
     forkVoiceGuide: "Integrar una LoRA en Higgs desde Studio, la línea de comandos o MCP",
-    forkPreviewNote: "Windows x64: speech-studio.exe independiente, instalador NSIS o ZIP portátil. Son descargas del fork, no del proyecto original. Compara cómo suena una voz en otro idioma y guarda la muestra que elijas. La prueba de frases difíciles en mandarín incluye 32 frases de práctica y cuatro de evaluación por separado. Con un adaptador Drama 3 verificado puedes probar pinyin con número de tono en un solo carácter sin cambiar el texto original. Comprueba el tono de oído: el reconocimiento por sí solo no lo verifica.",
+    forkPreviewNote: "Windows x64: speech-studio.exe independiente, instalador NSIS o ZIP portátil. Son descargas del fork, no del proyecto original. Compara cómo suena una voz en otro idioma y guarda la muestra que elijas. La prueba de frases difíciles en mandarín incluye 32 frases de práctica y cuatro de evaluación por separado. Con la versión compatible de Drama 3 para Windows (engine-0.3.2-dot.1 de este fork) puedes probar pinyin con número de tono en un solo carácter sin cambiar el texto original. Comprueba el tono de oído: el reconocimiento por sí solo no lo verifica.",
     forkDramaUpdateNote: "En Windows, abre Ajustes → Modelos → Voz · TTS y elige Actualizar motor junto a Drama 3 cuando aparezca. Speech Studio comprobará los archivos y descargará solo los que falten o hayan cambiado. Los archivos verificados del modelo, los proyectos y las voces no se modifican. Si el motor está en uso, reinicia la aplicación y actualízalo antes de sintetizar.",
     label: 'Español',
     title: 'Speech Studio — estudio de voz con IA gratuito y sin conexión: texto a voz, clonación de voz, transcripción',
@@ -310,7 +310,7 @@ export const STRINGS = {
   fr: {
     forkPreviewTitle: "Version préliminaire Windows du fork",
     forkVoiceGuide: "Fusionner une LoRA avec Higgs dans Studio, en ligne de commande ou via MCP",
-    forkPreviewNote: "Windows x64 : fichier autonome speech-studio.exe, installeur NSIS ou ZIP portable. Ces téléchargements proviennent du fork et non du projet d’origine. Comparez une voix dans une autre langue et conservez l’échantillon de votre choix. Le test de phrases difficiles en mandarin comprend désormais 32 phrases d’entraînement et quatre phrases d’évaluation distinctes. Un adaptateur Drama 3 vérifié permet d’essayer le pinyin avec numéro de ton sur un seul caractère sans modifier le texte d’origine. Vérifiez le ton à l’écoute : la reconnaissance seule ne suffit pas.",
+    forkPreviewNote: "Windows x64 : fichier autonome speech-studio.exe, installeur NSIS ou ZIP portable. Ces téléchargements proviennent du fork et non du projet d’origine. Comparez une voix dans une autre langue et conservez l’échantillon de votre choix. Le test de phrases difficiles en mandarin comprend désormais 32 phrases d’entraînement et quatre phrases d’évaluation distinctes. La version compatible de Drama 3 pour Windows (engine-0.3.2-dot.1 de ce fork) permet d’essayer le pinyin avec numéro de ton sur un seul caractère sans modifier le texte d’origine. Vérifiez le ton à l’écoute : la reconnaissance seule ne suffit pas.",
     forkDramaUpdateNote: "Sous Windows, ouvrez Paramètres → Modèles → Voix · TTS et choisissez Mettre à jour le moteur à côté de Drama 3 si le bouton apparaît. Speech Studio vérifie les fichiers et télécharge uniquement ceux qui manquent ou ont changé. Les fichiers vérifiés du modèle, les projets et les voix restent en place. Si le moteur est utilisé, redémarrez l’application et mettez à jour avant la synthèse.",
     label: 'Français',
     title: 'Speech Studio — studio vocal IA gratuit et hors ligne : synthèse vocale, clonage de voix, transcription',
@@ -411,7 +411,7 @@ export const STRINGS = {
   pt: {
     forkPreviewTitle: "Versão prévia do fork para Windows",
     forkVoiceGuide: "Incorporar uma LoRA ao Higgs no Studio, na linha de comando ou via MCP",
-    forkPreviewNote: "Windows x64: speech-studio.exe independente, instalador NSIS ou ZIP portátil. Esses arquivos são do fork, não do projeto original. Compare a mesma voz em outro idioma e salve a amostra que escolher. O teste de frases difíceis em mandarim agora tem 32 frases de prática e quatro reservadas para avaliação. Com um adaptador Drama 3 verificado, experimente o pinyin com número de tom em um único caractere sem mudar o texto original. Confira o tom de ouvido: o reconhecimento por si só não o confirma.",
+    forkPreviewNote: "Windows x64: speech-studio.exe independente, instalador NSIS ou ZIP portátil. Esses arquivos são do fork, não do projeto original. Compare a mesma voz em outro idioma e salve a amostra que escolher. O teste de frases difíceis em mandarim agora tem 32 frases de prática e quatro reservadas para avaliação. Com a versão compatível do Drama 3 para Windows (engine-0.3.2-dot.1 deste fork), experimente o pinyin com número de tom em um único caractere sem mudar o texto original. Confira o tom de ouvido: o reconhecimento por si só não o confirma.",
     forkDramaUpdateNote: "No Windows, abra Configurações → Modelos → Voz · TTS e escolha Atualizar o motor ao lado de Drama 3, se o botão estiver disponível. O Speech Studio verifica os arquivos e baixa somente os ausentes ou alterados. Os arquivos verificados do modelo, os projetos e as vozes ficam intactos. Se o motor estiver em uso, reinicie o aplicativo e atualize antes de iniciar a síntese.",
     label: 'Português',
     title: 'Speech Studio — estúdio de voz com IA gratuito e offline: texto para fala, clonagem de voz, transcrição',
@@ -512,7 +512,7 @@ export const STRINGS = {
   zh: {
     forkPreviewTitle: "Windows 分支预览版",
     forkVoiceGuide: "在 Studio 中、通过命令行或 MCP 将 LoRA 合并到 Higgs",
-    forkPreviewNote: "Windows x64：提供独立的 speech-studio.exe、NSIS 安装程序及便携 ZIP。这些下载来自本分支，并非上游项目的版本。 试听同一个声音在另一种语言中的效果，只保存自己选中的样本。普通话难句测试现有 32 条练习句和 4 条单独的验收句。使用已验证的 Drama 3 适配器时，可以为原文中的某一个汉字试用带声调数字的拼音，不改动原文。声调是否正确要靠听辨，不能仅凭语音识别判断。",
+    forkPreviewNote: "Windows x64：提供独立的 speech-studio.exe、NSIS 安装程序及便携 ZIP。这些下载来自本分支，并非上游项目的版本。 试听同一个声音在另一种语言中的效果，只保存自己选中的样本。普通话难句测试现有 32 条练习句和 4 条单独的验收句。使用本分支兼容的 Windows 版 Drama 3（engine-0.3.2-dot.1）时，可以为原文中的某一个汉字试用带声调数字的拼音，不改动原文。声调是否正确要靠听辨，不能仅凭语音识别判断。",
     forkDramaUpdateNote: "在 Windows 上，打开设置 → 模型 → 配音 · TTS。如果 Drama 3 旁显示更新引擎，请选择它。Speech Studio 会校验文件，只下载缺失或已更改的文件。已通过校验的模型文件、项目和声音保持不变。如果引擎正在使用，请重启应用并在开始合成之前更新。",
     label: '中文',
     title: 'Speech Studio — 免费离线 AI 语音工作室：文本转语音、声音克隆、语音识别',

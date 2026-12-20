@@ -228,7 +228,7 @@ On an NVIDIA machine the only thing you install by hand is a recent **[NVIDIA dr
 ## Quick start
 
 <!-- fork-release:start -->
-**Windows fork preview: [v0.6.1-preview.11](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.11).** Compare a voice in another language and keep only the sample you choose. The Mandarin hard-phrase set now has 32 practice lines and four separate acceptance lines. With a verified Drama 3 adapter, try tone-number pinyin on one character without changing the original text. Listen to judge the tone; recognition alone cannot verify it.
+**Windows fork preview: [v0.6.1-preview.11](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.11).** Compare a voice in another language and keep only the sample you choose. The Mandarin hard-phrase set now has 32 practice lines and four separate acceptance lines. With the supported Windows Drama 3 engine (engine-0.3.2-dot.1 from this fork), try tone-number pinyin on one character without changing the original text. Listen to judge the tone; recognition alone cannot verify it.
 
 The acting editor remains optional. Recorded delivery and pause comparisons are listening aids, not voice conversion. The hard-phrase test adds Russian and Mandarin practice sets; **Compare recognized text** in the quality report shows saved recognition differences without rechecking or approving a take.
 

@@ -223,7 +223,7 @@ Numa máquina NVIDIA, a única coisa instalada à mão é um **[driver NVIDIA](h
 ## Início rápido
 
 <!-- fork-release:start -->
-**Versão prévia do fork para Windows: [v0.6.1-preview.11](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.11).** Compare a mesma voz em outro idioma e salve a amostra que escolher. O teste de frases difíceis em mandarim agora tem 32 frases de prática e quatro reservadas para avaliação. Com um adaptador Drama 3 verificado, experimente o pinyin com número de tom em um único caractere sem mudar o texto original. Confira o tom de ouvido: o reconhecimento por si só não o confirma.
+**Versão prévia do fork para Windows: [v0.6.1-preview.11](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.11).** Compare a mesma voz em outro idioma e salve a amostra que escolher. O teste de frases difíceis em mandarim agora tem 32 frases de prática e quatro reservadas para avaliação. Com a versão compatível do Drama 3 para Windows (engine-0.3.2-dot.1 deste fork), experimente o pinyin com número de tom em um único caractere sem mudar o texto original. Confira o tom de ouvido: o reconhecimento por si só não o confirma.
 
 O editor de interpretação continua opcional. Comparar a interpretação gravada e as pausas ajuda a ouvir as variantes, mas não faz conversão de voz. O teste de frases difíceis inclui exercícios em russo e mandarim. **Comparar o texto reconhecido** mostra as diferenças guardadas no relatório sem repetir a verificação nem aprovar a tomada.
 

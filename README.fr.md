@@ -223,7 +223,7 @@ Sur une machine NVIDIA, la seule chose à installer à la main est un **[pilote 
 ## Démarrage rapide
 
 <!-- fork-release:start -->
-**Version préliminaire Windows du fork: [v0.6.1-preview.11](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.11).** Comparez une voix dans une autre langue et conservez l’échantillon de votre choix. Le test de phrases difficiles en mandarin comprend désormais 32 phrases d’entraînement et quatre phrases d’évaluation distinctes. Un adaptateur Drama 3 vérifié permet d’essayer le pinyin avec numéro de ton sur un seul caractère sans modifier le texte d’origine. Vérifiez le ton à l’écoute : la reconnaissance seule ne suffit pas.
+**Version préliminaire Windows du fork: [v0.6.1-preview.11](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.11).** Comparez une voix dans une autre langue et conservez l’échantillon de votre choix. Le test de phrases difficiles en mandarin comprend désormais 32 phrases d’entraînement et quatre phrases d’évaluation distinctes. La version compatible de Drama 3 pour Windows (engine-0.3.2-dot.1 de ce fork) permet d’essayer le pinyin avec numéro de ton sur un seul caractère sans modifier le texte d’origine. Vérifiez le ton à l’écoute : la reconnaissance seule ne suffit pas.
 
 L’éditeur de jeu vocal reste facultatif. Comparer le jeu enregistré et les pauses aide à écouter les variantes, sans convertir la voix. Le test de phrases difficiles ajoute des exercices en russe et en mandarin. Dans le rapport de qualité, **Comparer le texte reconnu** affiche les écarts enregistrés sans relancer la vérification ni valider la prise.
 
