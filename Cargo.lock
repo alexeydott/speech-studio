@@ -5944,8 +5944,7 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 [[package]]
 name = "uccharan"
 version = "1.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "041582efda16c68ae29f15883c14040cebacd8efffbf9eb50ab843d6a190ac09"
+source = "git+https://github.com/alexeydott/uccharan?rev=d9ca4bc84fd3495da21cfc37f867153e277841d6#d9ca4bc84fd3495da21cfc37f867153e277841d6"
 
 [[package]]
 name = "unic-langid"

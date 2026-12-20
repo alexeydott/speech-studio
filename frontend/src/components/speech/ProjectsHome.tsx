@@ -35,7 +35,7 @@ const WAYS: { id: Way; icon: typeof Type }[] = [
 ];
 const WAY = "speech.start.way";
 const CORPORA = ["ru_hard", "ru_acting", "zh_acting", "ru_prosody", "ru_drama_ipa"] as const;
-type Corpus = NonNullable<Parameters<typeof speechApi.create>[0]["corpus"]>;
+type Corpus = (typeof CORPORA)[number];
 
 function savedWay(): Way {
   try {
@@ -69,6 +69,7 @@ export default function ProjectsHome({ onOpen }: { onOpen: (pid: string) => void
   const [lang, setLang] = useState("auto");
   const [busy, setBusy] = useState(false);
   const [corpus, setCorpus] = useState<Corpus>("ru_hard");
+  const [mandarinHoldout, setMandarinHoldout] = useState(false);
   const corpusRequest = useRef<symbol | null>(null);
   const corpusHintId = useId();
   useEffect(() => () => { corpusRequest.current = null; }, []);
@@ -194,6 +195,7 @@ export default function ProjectsHome({ onOpen }: { onOpen: (pid: string) => void
   };
   const createCorpus = async (drama?: { mode: DramaIpaMode; voice: string | null }) => {
     if (busy || corpusRequest.current || (corpus === "ru_drama_ipa") !== !!drama) return;
+    const holdout = corpus === "zh_acting" && mandarinHoldout;
     const request = Symbol();
     corpusRequest.current = request;
     setBusy(true);
@@ -203,8 +205,8 @@ export default function ProjectsHome({ onOpen }: { onOpen: (pid: string) => void
         text: "", corpus: "ru_drama_ipa", engine: "drama3", lang: "ru", voice: drama.voice,
         drama_ipa_mode: drama.mode, name: `${t("speech.corpusSets.ru_drama_ipa")} · ${t(`dramaIpa.modes.${drama.mode}`)}`,
       } : {
-        text: "", corpus, voice, engine,
-        ...(corpus === "ru_hard" ? {} : { name: t(`speech.corpusSets.${corpus}`) }),
+        text: "", corpus: holdout ? "zh_acting_holdout" : corpus, voice, engine,
+        ...(corpus === "ru_hard" ? {} : { name: holdout ? t("speech.corpusMandarinHoldout") : t(`speech.corpusSets.${corpus}`) }),
       });
       if (corpusRequest.current === request) onOpen(r.project_id);
     } catch (e) {
@@ -304,7 +306,7 @@ export default function ProjectsHome({ onOpen }: { onOpen: (pid: string) => void
                     <span>{t("speech.corpusSet")}</span>
                     <select value={corpus} disabled={busy} aria-describedby={corpusHintId} className={pick} onChange={(e) => {
                       const choice = CORPORA.find((id) => id === e.target.value);
-                      if (choice) setCorpus(choice);
+                      if (choice) { setCorpus(choice); setMandarinHoldout(false); }
                     }}>
                       {CORPORA.map((id) => <option key={id} value={id}>{t(`speech.corpusSets.${id}`)}</option>)}
                     </select>
@@ -312,10 +314,17 @@ export default function ProjectsHome({ onOpen }: { onOpen: (pid: string) => void
                   <p id={corpusHintId} className="text-[11px] text-[var(--color-muted)]">
                     {corpus !== "ru_drama_ipa" && <>{t("speech.corpusHint")} </>}{t("speech.corpusCheckHint")}
                     {corpus === "ru_prosody" && <> {t("speech.corpusProsodyHint")}</>}
-                    {corpus === "zh_acting" && <> {t("speech.corpusMandarinHint")} {t("speech.corpusMandarinAsrHint", {
+                    {corpus === "zh_acting" && <> {t(mandarinHoldout ? "speech.corpusMandarinHoldoutHint" : "speech.corpusMandarinHint")} {t("speech.corpusMandarinAsrHint", {
                       settings: t("prefs.title"), models: t("prefs.sections.models"), asr: t("settings.roleAsr"),
                     })}</>}
                   </p>
+                  {corpus === "zh_acting" && (
+                    <label className="flex items-center gap-2 text-[13px]">
+                      <input type="checkbox" checked={mandarinHoldout} disabled={busy} aria-describedby={corpusHintId}
+                        onChange={e => setMandarinHoldout(e.target.checked)} />
+                      {t("speech.corpusMandarinHoldout")}
+                    </label>
+                  )}
                   {corpus === "ru_drama_ipa" ? <DramaIpaCorpus initialVoice={engine === "drama3" ? voice : null} busy={busy}
                     onCreate={(mode, selectedVoice) => void createCorpus({mode, voice: selectedVoice})} /> :
                   <button type="button" onClick={() => void createCorpus()} disabled={busy} aria-describedby={corpusHintId} className={`${start} w-full`}>

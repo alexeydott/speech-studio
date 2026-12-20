@@ -49,10 +49,15 @@ fn stress_grant_schema() -> Value {
 
 fn stress_proposal_schema() -> Value {
     let mut schema = stress_grant_schema();
-    schema["properties"]["selection"] = json!({"type":"object","properties":{
+    let ru = json!({"type":"object","properties":{
         "start":{"type":"integer","minimum":0},"end":{"type":"integer","minimum":1},
         "vowel":{"type":"integer","minimum":0},"ipa":{"type":"string","maxLength":96,"description":"Optional untagged manual IPA, required for Drama 3, never generated from +"}},
         "required":["start","end","vowel"],"additionalProperties":false});
+    let zh = json!({"type":"object","properties":{
+        "start":{"type":"integer","minimum":0},"end":{"type":"integer","minimum":1},
+        "literal":{"type":"string","minLength":1,"maxLength":1},"pinyin":{"type":"string","maxLength":12}},
+        "required":["start","end","literal","pinyin"],"additionalProperties":false});
+    schema["properties"]["selection"] = json!({"oneOf":[ru,zh]});
     schema["required"] = json!(["pid","bid","revision","take"]);
     schema["oneOf"] = json!([{"required":["selection"]},{"required":["request_id"]}]);
     schema
@@ -119,7 +124,7 @@ pub(super) fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "block_stress_words",
-            description: "Read the eligible word occurrences and their ordered vowels for a current plain Russian block. Ranges count Unicode characters, not bytes. A revision and take may be supplied together to check an existing snapshot. Does not render or choose a take. Tell the author which occurrence to try under Block properties → How it will be read → Stress audition.",
+            description: "Read eligible Russian words and vowels or Mandarin Han occurrences and optional context suggestions for a current plain Mandarin Drama 3 block. Mandarin trials are under How to pronounce. Ranges count Unicode characters, not bytes. A revision and take may be supplied together to check an existing snapshot. Does not render or choose a take. Tell the author which occurrence to try under Block properties → How it will be read → Stress audition.",
             schema: || object(json!({"pid":pid(),"bid":{"type":"string"},"revision":{"type":"integer","minimum":0},"take":{"type":"integer","minimum":1}}), &["pid","bid"]),
             call: |args| {
                 let bid = segment(&text(args, "bid")?);
@@ -128,7 +133,7 @@ pub(super) fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "block_stress_agent_preview",
-            description: "With selection:{start,end,vowel,ipa?}, propose one exact Russian stress trial on pid/bid/revision/take. Share only the display_code, not request_id. The author must prepare the identical preview and approve that displayed request in the editor. With request_id instead of selection, read the exact input only after approval; pending returns no text or audio. See studio_guide stress-audition.",
+            description: "Propose a single occurrence on pid/bid/revision/take: Russian selection:{start,end,vowel,ipa?} or Mandarin Drama 3 selection:{start,end,literal,pinyin} (one Han character, one lowercase syllable, tone 1–5). Share only the display_code, not request_id. The author must prepare the identical preview and approve that displayed request in the editor. With request_id instead of selection, read the exact input only after approval; pending returns no text or audio. See studio_guide stress-audition.",
             schema: stress_proposal_schema,
             call: |args| stress_grant_call(args, "preview"),
         },
@@ -140,7 +145,7 @@ pub(super) fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "block_stress_agent_jev",
-            description: "Ask installed local Jev to assess the two complete takes of this authorized, ready trial. No downloads or take selection. Use the same request_id and snapshot; retrieve the separately scoped advice with block_stress_agent_status, not studio_wait. It is a listening hint, not proof of stress or intelligibility.",
+            description: "Russian stress only: ask installed local Jev to assess the two complete takes of this authorized, ready trial. This is not a Mandarin tone score. No downloads or take selection. Use the same request_id and snapshot; retrieve the separately scoped advice with block_stress_agent_status, not studio_wait. It is a listening hint, not proof of stress or intelligibility.",
             schema: stress_grant_schema,
             call: |args| stress_grant_call(args, "jev"),
         },
@@ -227,7 +232,7 @@ pub(super) fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "project_create",
-            description: "A new Speech project from a text: paragraphs become blocks; lines like \"Anna: ...\" or \"[Anna] ...\" become a dialogue, each speaker with a voice of its own. split takes paragraphs (a long paragraph cut at sentences), blank (a paragraph between blank lines kept whole, however long) or lines (each line a block). voice is a library voice or an engine preset; set it explicitly for repeatable tests. engine is an id of engines_list (default higgs; drama3 needs a 6 GB card and, under 24 GB, 32 GB of RAM). lang is a code or auto; omit it to use the corpus default. corpus ru_hard instead of text makes the default engine check (hard Russian phrases, one block each). ru_acting and zh_acting make text-only Russian and Mandarin practice projects. ru_prosody makes five Russian listening prompts for phrasing, pauses and sentence stress. ru_drama_ipa creates a Russian Drama 3 fixture; optional drama_ipa_mode plain, ipa or compat selects only that trial. Preview with drama_ipa_preview; both tagged modes need a compatible local engine. No automatic stress conversion. Optional sets do not automatically select a library voice. If the default test picks a library voice, its language and reference transcript are not guaranteed. Word checks use the app's recognizer: GigaAM v4 does not recognize Mandarin and is not replaced automatically. Ask the user to select an installed compatible recognizer in Settings. Generate with project_synth and inspect project_quality, then listen for pronunciation and delivery.",
+            description: "A new Speech project from a text: paragraphs become blocks; lines like \"Anna: ...\" or \"[Anna] ...\" become a dialogue, each speaker with a voice of its own. split takes paragraphs (a long paragraph cut at sentences), blank (a paragraph between blank lines kept whole, however long) or lines (each line a block). voice is a library voice or an engine preset; set it explicitly for repeatable tests. engine is an id of engines_list (default higgs; drama3 needs a 6 GB card and, under 24 GB, 32 GB of RAM). lang is a code or auto; omit it to use the corpus default. corpus ru_hard instead of text makes the default engine check (hard Russian phrases, one block each). ru_acting and zh_acting make text-only Russian and Mandarin practice projects. zh_acting includes 14/40, erhua, neutral tone, third-tone chains, 一/不, names and other polyphones. After freezing parameters select zh_acting_holdout for the independent four-line split of that same set. Use a native listener; assess voice likeness separately. ru_prosody makes five Russian listening prompts for phrasing, pauses and sentence stress. ru_drama_ipa creates a Russian Drama 3 fixture; optional drama_ipa_mode plain, ipa or compat selects only that trial. Preview with drama_ipa_preview; both tagged modes need a compatible local engine. No automatic stress conversion. Optional sets do not automatically select a library voice. If the default test picks a library voice, its language and reference transcript are not guaranteed. Word checks use the app's recognizer: GigaAM v4 does not recognize Mandarin and is not replaced automatically. Ask the user to select an installed compatible recognizer in Settings. Generate with project_synth and inspect project_quality, then listen for pronunciation and delivery.",
             schema: || object(json!({ "name": { "type": "string" }, "text": { "type": "string" }, "corpus": { "type": "string", "enum": crate::speech::corpus::ids() }, "seed": {"type":"integer","minimum":0,"description":"Fixed render seed; the Drama 3 pronunciation trial defaults to 74017."}, "drama_ipa_mode": {"type":"string", "enum":["plain","ipa","compat"]}, "voice": { "type": "string" }, "lang": { "type": "string" }, "engine": { "type": "string", "enum": crate::engines::all().iter().map(|e| e.id).collect::<Vec<_>>() }, "split": { "type": "string", "enum": ["paragraphs", "blank", "lines"], "description": "paragraphs (default: a long paragraph cut at sentences), blank (a paragraph between blank lines kept whole) or lines (one block per non-empty line)" } }), &[]),
             call: |args| post("/projects".into(), args.clone()),
         },

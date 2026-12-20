@@ -55,6 +55,7 @@ fn shown(p: &SpeechPaths, pid: &str, project: &SpeechProject) -> Value {
     thin.director_baselines.clear();
     thin.director_annotations = Default::default();
     thin.pronunciation_annotations.clear();
+    thin.pinyin_receipts.clear();
     if thin.settings.drama_ipa_trial.is_some() {
         super::drama_ipa_provenance::prune(&mut thin, pid, Some(&speech_jobs::takes_dir(p, pid)));
         for take in thin.chapters.iter_mut().flat_map(|c| &mut c.blocks).flat_map(|b| &mut b.takes) {
@@ -689,6 +690,8 @@ pub async fn put(State(st): State<AppState>, AxPath(pid): AxPath<String>, agent:
             project.director_baselines = std::mem::take(&mut was.director_baselines);
             project.director_annotations = std::mem::take(&mut was.director_annotations);
             project.pronunciation_annotations = std::mem::take(&mut was.pronunciation_annotations);
+            project.pinyin_receipts = std::mem::take(&mut was.pinyin_receipts);
+            super::stress_audition::pinyin_receipt::retain_existing(&mut project);
             project.kind = sp::KIND.into();
             *was = project;
             Ok(shown_to(&p, &pid, was, agent))
@@ -3375,7 +3378,8 @@ mod route_tests {
         for (id, lang, count, first) in [
             ("ru_hard", "ru", crate::speech::corpus::phrases().len(), crate::speech::corpus::phrases()[0].text),
             ("ru_acting", "ru", 24, "Я же сказал, что вернусь."),
-            ("zh_acting", "zh", 18, "我明天回来。"),
+            ("zh_acting", "zh", 32, "我明天回来。"),
+            ("zh_acting_holdout", "zh", 4, "她点了一份饭。"),
             ("ru_prosody", "ru", 5, "Да какая разница, в общем-то, что я надену?"),
         ] {
             let mut body = json!({"name": "Catalog test", "corpus": id, "text": "never read this", "key": id});
@@ -3400,6 +3404,22 @@ mod route_tests {
             assert!(!raw.contains("never read this"));
             if id != "ru_hard" {
                 assert!(p["settings"]["voice"].is_null());
+                if id == "zh_acting" {
+                    assert_eq!(texts[18..].iter().map(|r| r.1.as_str()).collect::<Vec<_>>(), [
+                        "我订了十四张票。", "我订了四十张票。", "这朵花儿开了。", "桌子放在门边。", "她买米。", "她想买米。",
+                        "他要一杯茶。", "请再说一次。", "她不会去。", "她不喝茶。", "单先生到了。", "这是单人票。", "她在听音乐。", "她今天很快乐。",
+                    ]);
+                    for key in ["ZH19", "ZH24", "shí sì", "xiǎng mǎi mǐ", "Нейтральная разговорная речь", "ZHA01", "曾先生来了。"] {
+                        assert!(!raw.contains(key), "leaked Mandarin listening key: {key}");
+                    }
+                }
+                if id == "zh_acting_holdout" {
+                    assert_eq!(texts.iter().map(|r| r.1.as_str()).collect::<Vec<_>>(),
+                        ["她点了一份饭。", "他不坐这趟车。", "曾先生来了。", "这个乐团刚刚到。"]);
+                    for key in ["ZH19", "ZHA03", "她想买米。", "zēng", "yī fèn", "holdout\":true"] {
+                        assert!(!raw.contains(key), "leaked Mandarin case or answer: {key}");
+                    }
+                }
                 if id == "ru_prosody" {
                     assert_eq!(texts.iter().map(|r| r.1.as_str()).collect::<Vec<_>>(),
                         crate::speech::corpus::RU_PROSODY.map(|(_, text)| text));

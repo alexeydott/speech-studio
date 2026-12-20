@@ -57,7 +57,7 @@ fn scoped_stress_status_does_not_claim_request_creation_is_read_only() {
 fn engine_check_corpora_are_exposed_by_mcp_and_use_the_project_route() {
     let tool = tools().iter().find(|tool| tool.name == "project_create").unwrap();
     let schema = (tool.schema)();
-    let choices = ["ru_hard", "ru_acting", "zh_acting", "ru_prosody", "ru_drama_ipa"];
+    let choices = ["ru_hard", "ru_acting", "zh_acting", "ru_prosody", "ru_drama_ipa", "zh_acting_holdout"];
     assert_eq!(schema["properties"]["corpus"]["enum"], json!(choices));
     for corpus in choices {
         let args = json!({"corpus": corpus, "engine": "qwen3-tts", "voice": "vivian"});
@@ -173,6 +173,8 @@ fn route_of(pattern: &str, path: &str) -> bool {
 const NOT_TOOLS: &[(&str, &str, &str)] = &[
     ("POST", "/books/imports/{id}/cancel", "the window owns the operation ID for its book transfer"),
     ("GET", "/projects/{pid}/director-review/audio/{token}", "audio/WAV response for the playback URLs returned by the director-review tools"),
+    ("POST", "/projects/{pid}/blocks/{bid}/stress-audition/pinyin-receipt", "only an author window can inspect a private saved pronunciation receipt"),
+    ("POST", "/projects/{pid}/blocks/{bid}/stress-audition/pinyin-heard", "only the author records explicit native listening observations; an agent must not certify tones"),
     ("POST", "/projects/{pid}/blocks/{bid}/stress-audition/preview", "an editor-window audition token is scoped to an author's chosen occurrence"),
     ("POST", "/projects/{pid}/blocks/{bid}/stress-audition/render", "only the editor window that requested the preview can render its audition"),
     ("GET", "/projects/{pid}/blocks/{bid}/stress-audition/{token}/audio/{side}", "the audition's two audio clips are private to its author window"),

@@ -6,7 +6,8 @@ import { AudioLines, X } from "lucide-react";
 import { named } from "../../lib/a11y";
 import { useEscapeLayer } from "../../lib/escape";
 import { useEngines } from "../../lib/engines";
-import type { IpaTrial } from "../../lib/ipaAnnotations";
+import { ipaSelectedRange, type IpaTrial } from "../../lib/ipaAnnotations";
+import PinyinReceipt from "./PinyinReceipt";
 import type { Block } from "../../lib/speech";
 import { useActing, useMeasuredActingStyle, type AuditionPair, type BeginEditorWrite } from "../../lib/performance/editor";
 import type { ProposalDestination } from "../../lib/performance/proposals";
@@ -15,6 +16,7 @@ import LineReviewEditor from "../performance/LineReviewEditor";
 import StyleEditor from "../performance/StyleEditor";
 import type { SavedRoleManners } from "../../lib/performance/roleStyles";
 import type { StyleRevision } from "../../lib/performance/types";
+import StressAudition, {type StressAuditionScope} from "./StressAudition";
 import BlockVoiceFx from "./BlockVoiceFx";
 import IpaAnnotationsPanel, { type IpaEditorScope } from "./IpaAnnotationsPanel";
 import TagPalette from "./TagPalette";
@@ -23,14 +25,14 @@ import { blockInputText } from "./blockRows";
 const field = "w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-2 text-sm focus:border-[var(--color-accent)]";
 const suggestions = ["calm", "tense", "warm", "low", "bright", "rough"] as const;
 
-export default function DeliveryDialog({ initialActingPane, actingLeaseNotice, proposal, roleManners, pid, onCompare, block, engine, voice, voiceEntry, continuation, number, onApply, onClose, ipaScope, onIpaTrial, returnFocus }: {
+export default function DeliveryDialog({ initialActingPane, actingLeaseNotice, proposal, roleManners, pid, onCompare, block, engine, voice, voiceEntry, continuation, number, onApply, onClose, ipaScope, pinyinScope, onIpaTrial, returnFocus }: {
   initialActingPane?: "style" | "line";
   actingLeaseNotice?: ReactNode;
   roleManners?: readonly SavedRoleManners[];
   proposal?: Extract<ProposalDestination, {pane:"delivery"}>;
   pid: string; onCompare: (take: number, pair?: AuditionPair) => void;
   block?: Block; engine: string; voice: string | null; voiceEntry?: VoiceEntry; continuation?: boolean; number: number;
-  ipaScope?: IpaEditorScope; onIpaTrial?: (trial:IpaTrial)=>void; returnFocus?: HTMLElement | null;
+  pinyinScope?: StressAuditionScope; ipaScope?: IpaEditorScope; onIpaTrial?: (trial:IpaTrial)=>void; returnFocus?: HTMLElement | null;
   onApply: (change: Partial<Pick<Block, "text" | "direction" | "fx">>) => void; onClose: () => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -45,6 +47,12 @@ export default function DeliveryDialog({ initialActingPane, actingLeaseNotice, p
   const timingStyle = scope && measuredDraft?.scope === scope.key && activeDraft &&
     activeDraft.id === measuredDraft.style.id && activeDraft.rev === measuredDraft.style.rev ? measuredDraft.style : undefined;
   const input = useRef<HTMLTextAreaElement>(null);
+  const [hanAt, setHanAt] = useState<number>();
+  const selectHan = (el: HTMLTextAreaElement) => {
+    if (!pinyinScope) return;
+    const selected = ipaSelectedRange(block?.text ?? "",el.value,el.selectionStart,el.selectionEnd);
+    setHanAt(selected && /^\p{Script=Han}$/u.test(selected.source) ? selected.start : undefined);
+  };
   const handoffReady = useRef(false);
   const ipaDraftOpen = useRef(false);
   const [ipaDraft, setIpaDraft] = useState(false);
@@ -132,10 +140,21 @@ export default function DeliveryDialog({ initialActingPane, actingLeaseNotice, p
           {actingLeaseNotice}
           <fieldset className="space-y-1.5" disabled={protectedBlock || actingWriting}>
             <label className="font-medium" htmlFor="delivery-words">{t("speech.blockText", { n: index })}</label>
-            <textarea id="delivery-words" ref={input} rows={3} readOnly={protectedBlock} onChange={(e) => { if (!protectedBlock) updateText(e.target.value); }}
+            <textarea id="delivery-words" ref={input} rows={3} onSelect={e=>selectHan(e.currentTarget)} onMouseUp={e=>selectHan(e.currentTarget)} onKeyUp={e=>selectHan(e.currentTarget)} readOnly={protectedBlock} onChange={(e) => { if (!protectedBlock) updateText(e.target.value); }}
               value={text} className={`${field} resize-y`} />
             <p className="text-[var(--color-muted)]">{t("speech.deliverySelection")}</p>
           </fieldset>
+          {pinyinScope && block && <section className="rounded-md border border-[var(--color-border)] p-2 space-y-1" aria-label={t("pinyinTrial.title")}>
+            <h3 className="font-medium">{t("pinyinTrial.title")}</h3>
+            {dirty || changed || !!writer ? <p role="status">{t("pinyinTrial.dirty")}</p> :
+              <div onKeyDown={e=>{if(e.key==="Enter" && !e.nativeEvent.isComposing && e.target instanceof HTMLInputElement) e.preventDefault();}}>
+                {block.active != null && block.takes.some(take=>take.n===block.active && take.source==="pinyin_audition") &&
+                  <PinyinReceipt key={JSON.stringify([pid,block.id,block.active,pinyinScope.revision])} pid={pid} bid={block.id}
+                    file={block.takes.find(take=>take.n===block.active)!.file} scope={pinyinScope} />}
+                <StressAudition pid={pid} bid={block.id} text={block.text} scope={pinyinScope}
+                  engine={engine} mandarin selectedHan={hanAt} />
+              </div>}
+          </section>}
           {ipaScope && block && <section className="rounded-md border border-[var(--color-border)] p-2 space-y-1" aria-label={t("ipaLayer.title")}>
             <h3 className="font-medium">{t("ipaLayer.title")}</h3>
             {ipaFault && <p role="status" className="text-[var(--color-warn)]">{t(ipaFault,{apply:t("speech.deliveryApply")})}</p>}

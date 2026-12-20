@@ -1,5 +1,9 @@
 # Saved pronunciation notes
 
+For a Russian Drama 3 block, **Suggest transcription** first keeps the existing audited readings. For an otherwise unlisted word, a written acute or an explicitly chosen vowel can produce a **Drama 3 phonetic draft**. Check it before saving; it is not model input. If the profile cannot resolve the word, use manual IPA. Other engines and existing author notes are unchanged.
+
+The profile checks the whole saved block, even when you select just one word. It does not offer a draft if the block contains bracketed or angle-bracket markup, or exceeds 64 KiB of UTF-8 text. Existing audited suggestions may still be available.
+
 An author can save a manual Russian IPA transcription for one exact occurrence of a whole word. The note is separate from the script. It does not alter the written word, original pause and delivery markup, a dictionary, a previous take, or the text used for ordinary synthesis. Other occurrences of the same word are not changed.
 
 For a Russian block whose selected local Drama 3 profile has been verified, **Insert IPA** is available before the first take. Choose a complete word, not part of a word, a compound split by a hyphen, a directive or several words. The selected letters must be the original script as shown, including any combining marks contained in the word. Enter one untagged IPA word with an explicit primary stress mark. The editor does not infer IPA from `+`, guess the pronunciation of unknown words, or divide a pasted transcription across several words. Saved notes remain available if you switch to an unsupported engine.

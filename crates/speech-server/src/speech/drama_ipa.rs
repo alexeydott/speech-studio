@@ -34,6 +34,9 @@ pub(crate) enum Mode {
     Plain,
     Ipa,
     Compat,
+    // An audition-only native transport, not a serializable Russian corpus setting.
+    #[serde(skip)]
+    MandarinPinyin,
 }
 
 impl Mode {
@@ -52,7 +55,7 @@ impl Mode {
     pub(crate) fn option(self) -> Option<bool> {
         match self {
             Self::Plain => None,
-            Self::Ipa => Some(false),
+            Self::Ipa | Self::MandarinPinyin => Some(false),
             Self::Compat => Some(true),
         }
     }
@@ -64,7 +67,12 @@ impl Mode {
     }
 
     fn allows_build(self, build: speech_setup::drama_windows::Build) -> bool {
-        self == Self::Plain || build.phoneme_trials
+        match self {
+            // Pinyin is a separate capability, not inherited from RU compatibility.
+            Self::MandarinPinyin => build == speech_setup::drama_windows::AUDITED_LOCAL,
+            Self::Plain => true,
+            Self::Ipa | Self::Compat => build.phoneme_trials,
+        }
     }
 
     pub(crate) fn id(self) -> &'static str {
@@ -72,6 +80,7 @@ impl Mode {
             Self::Plain => "plain",
             Self::Ipa => "ipa",
             Self::Compat => "compat",
+            Self::MandarinPinyin => "zh-pinyin",
         }
     }
 }

@@ -6,6 +6,6 @@ publish = false
 license = "MIT"
 
 [dependencies]
-uccharan = { version = "=1.2.2", default-features = false }
+uccharan = { git = "https://github.com/alexeydott/uccharan", rev = "d9ca4bc84fd3495da21cfc37f867153e277841d6", version = "=1.2.2", default-features = false }
 unicode-normalization = "=0.1.26"
 unicode-segmentation = "=1.14.0"

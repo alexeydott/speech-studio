@@ -455,6 +455,7 @@ fn pack_with_limits(
     }
     super::acting::strip_timing_proofs(&mut project);
     super::drama_ipa_provenance::strip(&mut project);
+    project.pinyin_receipts.clear(); // Never export/import private per-take hearing records.
     if mcp {
         project.pronunciation_annotations.clear();
     } else {
@@ -599,6 +600,7 @@ fn prepare_archive_reader<R: Read + Seek>(mut source: R, include: &[String], rev
     let mut project = archive.project()?;
     super::acting::strip_timing_proofs(&mut project);
     super::drama_ipa_provenance::strip(&mut project);
+    project.pinyin_receipts.clear(); // Never export/import private per-take hearing records.
     super::validate(&project)?;
     let assets = project_assets(&project);
     check_project_asset_names(&assets)?;

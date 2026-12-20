@@ -464,6 +464,9 @@ pub struct SpeechProject {
     /// Owner-authored Russian IPA anchors, not script text or engine parameters.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) pronunciation_annotations: super::ipa_annotations::Layer,
+    /// Private observations of exact adopted audio, never TTS instructions or export metadata.
+    #[serde(default,skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) pinyin_receipts: super::stress_audition::pinyin_receipt::Layer,
 }
 
 /// A track of the book or play: its clips on the export's time scale, its gain over theirs, muted or not.
@@ -521,7 +524,7 @@ pub struct BookMeta {
 
 impl Default for SpeechProject {
     fn default() -> Self {
-        SpeechProject { kind: KIND.into(), version: 1, performance: None, reading_revisions: BTreeMap::new(), name: String::new(), created: 0, settings: Settings::default(), cast: BTreeMap::new(), cast_engines: BTreeMap::new(), cast_params: BTreeMap::new(), characters: BTreeMap::new(), cast_fx: BTreeMap::new(), chapters: Vec::new(), dictionary: Vec::new(), book: None, key: String::new(), tracks: Vec::new(), director_baselines: BTreeMap::new(), director_annotations: Default::default(), pronunciation_annotations: BTreeMap::new() }
+        SpeechProject { kind: KIND.into(), version: 1, performance: None, reading_revisions: BTreeMap::new(), name: String::new(), created: 0, settings: Settings::default(), cast: BTreeMap::new(), cast_engines: BTreeMap::new(), cast_params: BTreeMap::new(), characters: BTreeMap::new(), cast_fx: BTreeMap::new(), chapters: Vec::new(), dictionary: Vec::new(), book: None, key: String::new(), tracks: Vec::new(), director_baselines: BTreeMap::new(), director_annotations: Default::default(), pronunciation_annotations: BTreeMap::new(), pinyin_receipts: BTreeMap::new() }
     }
 }
 

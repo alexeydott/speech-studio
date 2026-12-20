@@ -17,7 +17,7 @@ struct Pending {
     pid: String,
     bid: String,
     snapshot: Snapshot,
-    selection: words::Selection,
+    selection: Selection,
 }
 
 impl Pending {
@@ -118,6 +118,8 @@ pub(super) fn private_error(error: Error) -> Error {
     match error.1 {
         "stress_audition_changed" => Error::stale(),
         "stress_audition_scope" => Error::scope(),
+        "mandarin_pinyin_scope" => Error::scope_for("zh"),
+        "mandarin_pinyin_selection" => Error(StatusCode::BAD_REQUEST,"mandarin_pinyin_selection",t!("mandarin-pinyin-selection")),
         "stress_audition_selection" => Error::selection(),
         "stress_audition_engine" => Error::unavailable(),
         "stress_audition_busy" => Error::busy(),
@@ -304,7 +306,7 @@ enum Op {
 pub(crate) struct AgentQuery {
     operation: Op,
     request_id: Option<String>,
-    selection: Option<words::Selection>,
+    selection: Option<Selection>,
     revision: u64,
     take: u32,
 }
@@ -350,20 +352,19 @@ fn propose(
     p: &SpeechPaths,
     scope: Scope,
     snapshot: Snapshot,
-    selection: words::Selection,
+    selection: Selection,
 ) -> Result<Value> {
     let project = read_project(p, &scope, snapshot)?;
     let (block, take) = find(&project, &scope, snapshot)?;
     resolve_trial_inventory(p, project.engine_of(block))?;
     let id = identity(p, &project, block, take)?;
+    if id.method == Method::DramaPinyin {
+        if runtime::Dll::verify(&p.models_root, Mode::MandarinPinyin).map_err(Error::detail)?.tag != id.model {
+            return Err(Error::stale());
+        }
+    }
     // Only validate the caller's own suggestion here. Do not return any private text or engine preparation.
-    if words::overlay(
-        &block.text,
-        &block.text,
-        &selection,
-        id.method == Method::DramaIpa,
-    )
-    .is_none()
+    if selection.overlay(id.method, &block.text, &block.text).is_none()
     {
         return Err(Error::selection());
     }
@@ -469,14 +470,17 @@ async fn dispatch_tool(st: AppState, path: (String, String), req: AgentQuery) ->
             }
             Ok(no_store(match req.operation {
                 Op::Preview => {
-                    let words::Selection {
-                        start, end, vowel, ..
-                    } = plan.selection;
-                    json!({"revision":plan.snapshot.revision,"take":plan.snapshot.take,
+                    let selection = match &plan.selection {
+                        Selection::Russian(w) => json!({"start":w.start,"end":w.end,"vowel":w.vowel}),
+                        Selection::Mandarin(w) => json!({"start":w.start,"end":w.end,"literal":w.literal,"pinyin":w.pinyin}),
+                    };
+                    let mut info = json!({"revision":plan.snapshot.revision,"take":plan.snapshot.take,
                         "status":"approved",
-                        "selection":{"start":start,"end":end,"vowel":vowel},"mode":plan.identity.method,
+                        "selection":selection,"mode":plan.identity.method,
                         "wire":plan.exact,"current_preparation":plan.baseline,"original_audio_origin":"saved_take",
-                        "seed":plan.identity.params.seed,"author_selects_take":true})
+                        "seed":plan.identity.params.seed,"author_selects_take":true});
+                    if let Selection::Mandarin(w) = &plan.selection { info["pronunciation"] = w.evidence(&plan.source); }
+                    info
                 }
                 _ => json!({"revision":plan.snapshot.revision,"take":plan.snapshot.take,
                     "trial":if e.sound.is_some() {"ready"} else if e.started {"rendering"} else {"preview"},

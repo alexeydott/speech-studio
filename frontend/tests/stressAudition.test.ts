@@ -46,7 +46,7 @@ function endpoints() {
   return wire.post.mock.calls.map(([url]) => (url as string).split("/").at(-1));
 }
 
-async function mount(engine?: string) {
+async function mount(engine?: string, zh?: { text:string; position:number }) {
   const host = document.createElement("div");
   const root = createRoot(host);
   const reload = vi.fn(async () => undefined);
@@ -55,7 +55,7 @@ async function mount(engine?: string) {
     revision: 4, take: 1, activity: { read: () => idle, subscribe: () => () => undefined, isBusy: () => false },
     isCurrent: () => true, adopt: async (request) => { await request(); await reload(); },
   };
-  const show = (next?: StressAuditionScope) => act_(() => root.render(h(StressAudition, { pid: "test", bid: "line", text: source, scope: next ?? scope, engine })));
+  const show = (next?: StressAuditionScope) => act_(() => root.render(h(StressAudition, { pid: "test", bid: "line", text: zh?.text ?? source, scope: next ?? scope, engine, mandarin:!!zh,selectedHan:zh?.position })));
   await show();
   cleanup.push(() => act_(() => root.unmount()));
   const button = (label: string) => [...host.querySelectorAll("button")].find(x => x.textContent === "stressAudition." + label);
@@ -403,4 +403,32 @@ it("history cannot use ordinary Repeat for an adopted pronunciation take", async
   expect(buttons.length).toBe(1);
   await act_(() => buttons[0].click());
   expect(onRepeat).toHaveBeenCalledExactlyOnceWith("line", 9);
+});
+
+it("preselects one Han occurrence from the modal, previews and renders only on demand; the Russian Jev tone judge is not used", async () => {
+  const text = "𠮷银行行走。";
+  const exact = "𠮷银行<|phoneme_start|>xing2<|phoneme_end|>走。";
+  wire.post.mockImplementation(async (url:string) => {
+    if (url.endsWith("/words")) return {mode:"drama_pinyin",revision:4,take:1,source:text,words:[
+      {start:2,end:3,text:"行",suggestion:"hang2"},{start:3,end:4,text:"行",suggestion:"xing2"}]};
+    if (url.endsWith("/preview")) return {...responseFor("/preview"),mode:"drama_pinyin",wire:exact,current_preparation:text};
+    return responseFor(url);
+  });
+  wire.follow.mockResolvedValue({ready:true});
+  wire.audio.mockImplementation(async()=>new Response(new Blob(["fLaC"]),{headers:{"content-type":"audio/flac"}}));
+  const m=await mount("drama3",{text,position:3});
+  expect(m.host.querySelector("select")?.value).toBe("1");
+  expect(m.host.querySelector("input")?.value).toBe("xing2");
+  expect(endpoints()).toEqual(["words"]);
+  await m.click("preview");
+  expect(wire.post.mock.calls.find(([u])=>u.endsWith("/preview"))?.[1]).toEqual({
+    snapshot:{revision:4,take:1},selection:{start:3,end:4,literal:"行",pinyin:"xing2"}
+  });
+  expect(m.host.textContent).toContain(exact);
+  expect(endpoints()).not.toContain("render");
+  await m.click("render");
+  expect(m.host.querySelectorAll("audio")).toHaveLength(2);
+  expect(m.button("jevStart")).toBeUndefined();
+  expect(endpoints()).not.toContain("adopt");
+  expect(m.reload).not.toHaveBeenCalled();
 });

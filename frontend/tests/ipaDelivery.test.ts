@@ -6,6 +6,8 @@ import type { IpaEditorScope } from "../src/components/speech/IpaAnnotationsPane
 import { ActingContext, type ActingScope, type StylePreview } from "../src/lib/performance/editor";
 import type { LineReview, LineScope } from "../src/lib/performance/lineEditor";
 import type { LanguagePlan } from "../src/lib/performance/types";
+import * as apiClient from "../src/lib/api";
+import type {StressAuditionScope} from "../src/components/speech/StressAudition";
 import { blockInputText } from "../src/components/speech/blockRows";
 import i18n from "../src/lib/i18n";
 import { ipaApi, ipaFullBlock, type IpaAnnotation, type IpaPreview, type IpaSnapshot, type IpaTrial } from "../src/lib/ipaAnnotations";
@@ -42,7 +44,7 @@ function type(el:HTMLTextAreaElement|HTMLInputElement,value:string) {
   });
 }
 
-async function mount(row=block("b8",{text:script}), snap=preTake, onIpaTrial?:(trial:IpaTrial)=>void, acting?:ActingScope) {
+async function mount(row=block("b8",{text:script}), snap=preTake, onIpaTrial?:(trial:IpaTrial)=>void, acting?:ActingScope, pinyinScope?:StressAuditionScope) {
   const opener=document.body.appendChild(document.createElement("button"));
   opener.focus();
   const box=document.body.appendChild(document.createElement("div")), root=createRoot(box);
@@ -54,7 +56,7 @@ async function mount(row=block("b8",{text:script}), snap=preTake, onIpaTrial?:(t
   const draw=(b:Block=row, current=scope)=>act_(()=>root.render(h(ActingContext.Provider,{
     value:acting ? {pid:"book",blocks:new Map([[b.id,acting]])} : null,
   },h(DeliveryDialog,{
-    pid:"book",block:b,engine:"drama3",voice:"Voice",number:8,onApply,onClose,onCompare,ipaScope:current,returnFocus:opener,onIpaTrial,
+    pid:"book",block:b,engine:"drama3",voice:"Voice",number:8,onApply,onClose,onCompare,ipaScope:pinyinScope ? undefined : current,pinyinScope,returnFocus:opener,onIpaTrial,
   }))));
   await draw();
   const text=()=>box.querySelector<HTMLTextAreaElement>("#delivery-words")!;
@@ -433,4 +435,66 @@ it("serializes IPA against real Style apply and both Acting audition paths witho
     expect(s.apply).toHaveBeenCalledOnce();
     expect(m.onClose).toHaveBeenCalledOnce();
   }finally{await m.close();}
+});
+
+it("selects the second 行 after CRLF and a supplementary Han, not the earlier bank occurrence",async()=>{
+  const source="𠮷\r\n银行行走。", rendered=source.replace("\r\n","\n");
+  const opts={revision:9,take:2,source,mode:"drama_pinyin",words:[
+    {text:"行",start:4,end:5,suggestion:"hang2"},{text:"行",start:5,end:6,suggestion:"xing2"}]};
+  const http=vi.spyOn(apiClient,"postCoded").mockResolvedValue(opts);
+  const ctx:StressAuditionScope={revision:9,take:2,activity:idleProjectActivity,isCurrent:()=>true,adopt:async()=>{}};
+  const m=await mount(block("zh",{text:source,active:2,takes:[take(2)]}),preTake,undefined,undefined,ctx);
+  try{
+    const panel=m.box.querySelector<HTMLElement>('section[aria-label="'+i18n.t("pinyinTrial.title")+'"]')!;
+    await act_(()=>{
+      const area=m.text();
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(area,rendered);
+      const second=rendered.lastIndexOf("行");
+      area.setSelectionRange(second,second+1);
+      area.dispatchEvent(new MouseEvent("mouseup",{bubbles:true}));
+    });
+    expect(panel.querySelector<HTMLSelectElement>("select")!.value).toBe("1");
+    expect(panel.querySelector<HTMLInputElement>('input[type="text"]')!.value).toBe("xing2");
+    expect(m.onApply).not.toHaveBeenCalled();
+    expect(http.mock.calls.every(([p])=>p.endsWith("/words"))).toBe(true);
+  }finally{await m.close();}
+});
+
+it("reopens a local pinyin record without treating the request as a listening result; imported takes need no record", async()=>{
+  const source="他在银行。";
+  const receipt={literal:"行",start:3,end:4,source,requested_pinyin:"hang2",lexical_hint:"hang2",heard_pinyin:null,heard_tone:null,
+    assessment:"not_listened",take:2};
+  let isImport=false;
+  const http=vi.spyOn(apiClient,"postCoded").mockImplementation(async(path)=>{
+    if(path.endsWith("/pinyin-receipt"))return isImport ? null : receipt;
+    if(path.endsWith("/words"))return {source,revision:9,take:2,mode:"drama_pinyin",words:[]};
+    return {saved:true};
+  });
+  const row=block("zh",{text:source,active:2,takes:[take(2,{source:"pinyin_audition"})]});
+  const ctx:StressAuditionScope={revision:9,take:2,activity:idleProjectActivity,isCurrent:()=>true,adopt:async()=>{},saveHearing:async(req)=>{await req();}};
+  const local=await mount(row,preTake,undefined,undefined,ctx);
+  try{
+    expect(local.box.textContent).toContain(i18n.t("pinyinTrial.notHeard"));
+    const area=local.box.querySelector<HTMLElement>("[data-mcp-private]")!;
+    const input=area.querySelector<HTMLInputElement>("input")!;
+    expect(input.value).toBe("");expect(input.disabled).toBe(true);
+    const sound=area.querySelector("audio")!;
+    await act_(()=>sound.dispatchEvent(new Event("ended",{bubbles:true})));
+    expect(input.disabled).toBe(false);
+    expect(input.value).toBe("");
+    await type(input,"hang4");
+    expect(http.mock.calls.some(([p])=>p.endsWith("/pinyin-heard"))).toBe(false);
+    vi.spyOn(person,"byPerson").mockReturnValue(true);
+    await local.click("pinyinTrial.saveHeard");
+    expect(http.mock.calls.some(([p,body])=>p.endsWith("/pinyin-heard") &&
+      JSON.stringify(body)===JSON.stringify({snapshot:{revision:9,take:2},heard:{kind:"reading",pinyin:"hang4"}}))).toBe(true);
+    expect(local.onApply).not.toHaveBeenCalled();
+  }finally{await local.close();}
+  isImport=true;
+  const portable=await mount(row,preTake,undefined,undefined,ctx);
+  try{
+    expect(portable.box.textContent).toContain(i18n.t("pinyinTrial.missing"));
+    expect(portable.box.querySelector('[role="alert"]')).toBeNull();
+    expect(button(portable.box,"pinyinTrial.saveHeard")).toBeUndefined();
+  }finally{await portable.close();}
 });

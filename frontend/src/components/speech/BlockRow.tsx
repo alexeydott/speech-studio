@@ -429,7 +429,7 @@ export default function BlockRow({ pid, engine, projectEngine, projectLang, spea
       )}
       {a.delivery && <button type="button" {...(acting ? actingHelp.control("style") : {})}
         className="rounded-md border border-[var(--color-border)] px-2 py-1 text-xs hover:border-[var(--color-accent)] disabled:opacity-50"
-        disabled={block.review === "approved" && !acting && !(ipaScope && hasIpa)} onClick={a.delivery}>
+        disabled={block.review === "approved" && !acting && !(ipaScope && hasIpa) && !(engine === "drama3" && (block.lang || projectLang) === "zh")} onClick={a.delivery}>
         {t("speech.deliveryMenu")}
       </button>}
       <div className="grid gap-2 @md:grid-cols-2 @2xl:grid-cols-4">

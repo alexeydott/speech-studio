@@ -79,8 +79,8 @@ export default function HistoryDialog({ pid, level, onRepeat, onClose }: { pid: 
                       <td className="px-2 py-1 text-right tabnum"><Tip text={t("history.rtfHint")} className="inline">×{r.rtf > 0 ? (1 / r.rtf).toFixed(1) : "—"}</Tip></td>
                       <td className="px-2 py-1 text-right tabnum">{r.first_ms != null ? t("history.ms", { ms: r.first_ms }) : "—"}</td>
                       <td className="px-2 py-1 text-right tabnum text-[var(--color-muted)]">{new Date(r.created * 1000).toLocaleString(i18n.language, { dateStyle: "short", timeStyle: "short" })}</td>
-                      <td className="px-2 py-1">{r.source === "stress_audition"
-                        ? <span className="block min-w-[12ch] text-[11px] text-[var(--color-muted)]">{t("stressAudition.historyNoRepeat")}</span>
+                      <td className="px-2 py-1">{(r.source === "stress_audition" || r.source === "pinyin_audition")
+                        ? <span className="block min-w-[12ch] text-[11px] text-[var(--color-muted)]">{t(r.source === "pinyin_audition" ? "pinyinTrial.historyNoRepeat" : "stressAudition.historyNoRepeat")}</span>
                         : <button onClick={() => onRepeat(r.block, r.seed)} className="p-1 rounded text-[var(--color-muted)] hover:text-[var(--color-accent)]" {...named(t("history.repeat"))}><RotateCcw size={13} /></button>}</td>
                     </tr>
                   );

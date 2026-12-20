@@ -46,6 +46,7 @@ pub fn project(name: &str, narrator: &str) -> crate::speech::project::SpeechProj
 // The registry is the public catalogue, but its filenames are logical keys, not filesystem paths.
 const ACTING_REGISTRY: &str = include_str!("../../data/acting/speech-studio-acting-corpora.json");
 const ACTING_RU: &str = include_str!("../../data/acting/speech-studio-ru-acting.json");
+pub(crate) const ZH_HOLDOUT: &str = "zh_acting_holdout";
 const ACTING_ZH: &str = include_str!("../../data/acting/speech-studio-zh-acting.json");
 
 /// Fixed listening prompts, in review order. Their IDs identify the fixture
@@ -73,12 +74,14 @@ struct Entry {
     file: String,
 }
 
-/// Only the spoken text is read from each row. Prompts, contrast answers, scenes and annotations
+/// Only spoken text from the requested split enters a project. Prompts, answers, scenes and annotations
 /// are intentionally not mapped into projects (nor any path, reference or voice fields).
 #[derive(serde::Deserialize)]
 struct Case {
     id: String,
     text: String,
+    #[serde(default)]
+    holdout: bool,
 }
 
 #[derive(serde::Deserialize)]
@@ -118,6 +121,10 @@ fn load_acting(json: &str) -> Option<Vec<Pilot>> {
         {
             return None;
         }
+        if (pilot.corpus == "zh_acting") != pilot.cases.iter().any(|r| r.holdout)
+            || pilot.cases.iter().all(|r| r.holdout) {
+            return None;
+        }
         let mut cases = std::collections::HashSet::new();
         if pilot.cases.iter().any(|r| r.id.trim().is_empty() || r.text.trim().is_empty() || !cases.insert(&r.id)) {
             return None;
@@ -136,7 +143,9 @@ fn acting() -> &'static [Pilot] {
 }
 
 pub(crate) fn ids() -> Vec<&'static str> {
-    std::iter::once("ru_hard").chain(acting().iter().map(|p| p.corpus.as_str())).chain(["ru_prosody", super::drama_ipa::CORPUS]).collect()
+    let pilots = acting();
+    std::iter::once("ru_hard").chain(pilots.iter().map(|p| p.corpus.as_str())).chain(["ru_prosody", super::drama_ipa::CORPUS])
+        .chain(pilots.iter().any(|p| p.corpus == "zh_acting").then_some(ZH_HOLDOUT)).collect()
 }
 
 pub(super) fn optional_project(id: &str, name: &str, narrator: &str) -> Option<crate::speech::project::SpeechProject> {
@@ -147,8 +156,10 @@ pub(super) fn optional_project(id: &str, name: &str, narrator: &str) -> Option<c
     } else if id == "ru_prosody" {
         ("ru", RU_PROSODY.iter().map(|(_, text)| *text).collect())
     } else {
-        let pilot = acting().iter().find(|p| p.corpus == id)?;
-        (&pilot.lang, pilot.cases.iter().map(|case| case.text.as_str()).collect())
+        let holdout = id == ZH_HOLDOUT;
+        let corpus = if holdout { "zh_acting" } else { id };
+        let pilot = acting().iter().find(|p| p.corpus == corpus)?;
+        (&pilot.lang, pilot.cases.iter().filter(|case| case.holdout == holdout).map(|case| case.text.as_str()).collect())
     };
     let mut p = crate::speech::project::from_text(name, "", narrator);
     p.chapters[0].blocks = texts.into_iter().map(|text| crate::speech::project::Block {
@@ -198,7 +209,7 @@ mod tests {
 
     #[test]
     fn acting_catalog_checks_the_embedded_registry_before_publishing_entries() {
-        assert_eq!(ids(), ["ru_hard", "ru_acting", "zh_acting", "ru_prosody", "ru_drama_ipa"]);
+        assert_eq!(ids(), ["ru_hard", "ru_acting", "zh_acting", "ru_prosody", "ru_drama_ipa", "zh_acting_holdout"]);
         let mut raw: serde_json::Value = serde_json::from_str(ACTING_REGISTRY).unwrap();
         let original = raw.clone();
         raw["corpora"][0]["file"] = serde_json::json!("../speech-studio-ru-acting.json");

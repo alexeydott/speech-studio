@@ -1390,3 +1390,6 @@ speech-clone-notes = No se pueden copiar estos bloques con sus notas de pronunci
 speech-clone-error = No se pudieron guardar los bloques copiados.
 speech-clone-selection = Selecciona bloques distintos que ya existan.
 speech-clone-limit = Copia hasta 4096 bloques por vez.
+
+mandarin-pinyin-selection = Elige un carácter e introduce una sílaba pinyin válida en minúsculas con tono 1–5.
+mandarin-pinyin-scope = Se requiere una DLL de Drama 3 verificada para Windows y una toma actual de una frase en mandarín sin instrucciones ni cambios de texto.

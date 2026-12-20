@@ -80,6 +80,41 @@ audio but does not transfer the local proof of the synthesis request. Audio with
 playable old or imported take, is not a verified test result. The receipt binds the DLL, reference audio and
 text, and request; it does not hash the model weights.
 
+## Mandarin listening cases
+
+Create a new built-in practice project with `project_create` and
+`{"corpus":"zh_acting","engine":"drama3"}`; add the author's chosen library voice
+explicitly when testing a clone. Existing projects are not rewritten. On a fresh
+project, blocks 19–24 cover 十四/四十, 花儿, neutral 子 in 桌子 and the voiced
+买米/想买米 third-tone pair/chain; 25–32 cover 一/不, the surname 单 and other
+polyphone contrasts. Record dictionary tone separately from what was heard.
+After freezing the engine, weights, reference cut, seed and sampling, use the
+**same** `project_create` with `corpus:"zh_acting_holdout"` to select only the
+four withheld lines. Use a fresh project/key for this stage; reapply the fixed
+voice and settings before rendering. Do not tune on it or mix trials.
+First generate the plain readings, without whispers;
+do not send the answer key to synthesis. See the [listener's targets](USER-GUIDE.md#test-an-engine-on-hard-phrases).
+
+Keep separate records for ASR **content**, native Mandarin **pronunciation**,
+**naturalness**, and **speaker likeness**. CER in the Mandarin acting profile counts
+character insertions/deletions/substitutions, not tone errors. The normal project
+quality response exposes generic take QC (`text_checked`, `heard`, `wer`): for
+Han text its units are individual characters, but Latin spans use different
+segmentation. Do not treat this as a tone score or pool it with the acting-profile CER.
+For optional voice verification enable the normal clone similarity check:
+`qc.similarity` on a checked take is a WeSpeaker cosine against the synthesis
+reference, not independent enrollment. Jev pronunciation hints are not a native
+listener or speaker verification. Compare cloned speech separately against an
+independent, consented recording; mark unavailable or uncertain evidence as such.
+
+[PolyBench](https://www.isca-archive.org/interspeech_2026/lu26_interspeech.html)
+distinguishes character recognition from the realized pronunciation;
+[g2pW](https://www.isca-archive.org/interspeech_2022/chen22d_interspeech.html)
+predicts a contextual reading from text, not what the listener heard. A
+[cross-language TTS experiment](https://www.isca-archive.org/interspeech_2020/liu20n_interspeech.html)
+also measures target accent and speaker similarity separately. None validates
+a particular Drama 3 DLL, voice or seed.
+
 ## Ground rules
 
 - **Start with `studio_status`**: what runs now, what finished last, whether the required models are there.
@@ -405,9 +440,11 @@ Check `models_status` for the optional Jev Tiny model. To install it, call `mode
 3. Save a candidate with `block_director_candidate` and `{"pid":"project","bid":"b10","voice":"Gong Jun RU Narrator","rate":0.9,"check":true}`. Omit `voice` for a tempo-only experiment. Choose the library reference with speech in the target language and use `rate` for the opening pace. Existing inline rate tags continue to apply where they occur.
 4. Use `block_director_compare` with the new take and `"mode":"neighbors"`. You can assess the candidate again by passing its take number to `block_director_pronunciation`. Accept only after listening. For a current unapproved reference, pass `reference_take` from the comparison as `approved_take` in the accept call.
 
+**Mandarin pinyin (Drama 3).** Read `block_stress_words` for Han occurrences, then propose `selection:{start,end,literal,pinyin}` via `block_stress_agent_preview` (one 行, half-open scalar offsets, e.g. `hang2` in 银行 or `xing2` in 行走). Ask the author to approve the matching preview in **How to pronounce**. A trial does not adopt itself. The Russian stress Jev tool cannot certify Mandarin tones.
+
 **One written word's stress.** Read `studio://guide/stress-audition` (or `studio_guide`, topic `stress-audition`) and call `block_stress_words` for the saved occurrence and vowel positions. `block_stress_agent_preview` accepts `pid,bid,revision,take,selection` and returns a pending request ID and a public display code. Tell the author only the display code so they can match and approve the exact preview. After approval, use the same snapshot with `request_id` in `block_stress_agent_preview`, `block_stress_agent_render`, optional `block_stress_agent_jev` and `block_stress_agent_status`. Keep the request ID private. Jev reports separate suggestions about the whole A/B line. An intelligible word can still have an added or missing sound, and Jev can be wrong about stress. Only the author can listen to and choose the take in the editor. Do not store IPA in the script, change the engine, or simulate approval.
 
-**Partial Russian IPA suggestions, not a trial.** Read `studio://guide/ipa-annotations` where advertised. Use `block_ipa_suggest_request` with the saved `pid,bid,revision` and exact `selection:{start,end,source}` in Unicode scalar offsets. Tell the author only the display code. In **How to speak…**, they select the exact saved range, open **Suggest transcription**, run **Generate suggestions**, and choose **Find assistant requests** to check and authorize that code. Use the same scope and private request ID in `block_ipa_suggest_generate` once, then `block_ipa_suggest_status`. The offline proposer may return options or leave some words unmarked. Only the author can opt into extra local dictionary hints on that exact grant. `stress_hint` and its source-tagged lexical options are not context decisions, engine input or an invitation to rewrite the word; keep author marks and leave unresolved readings unresolved. Keep that uncertainty: the drafts are not exact engine input and do not run synthesis, accept a take or save a note. Do not treat authorization to suggest as permission to change the project or reveal the existing author layer. To copy blocks with the author's saved IPA notes, the author must use **Duplicate block** in the editor. Generic project updates can create ordinary blocks but do not copy these private notes.
+**Partial Russian IPA suggestions, not a trial.** For an otherwise unlisted Russian word in a Drama 3 block, `profile_draft` means an untagged proposal from the fork, not engine input or a newly selected take. A vowel choice or manual IPA may still be needed. Read `studio://guide/ipa-annotations` where advertised. Use `block_ipa_suggest_request` with the saved `pid,bid,revision` and exact `selection:{start,end,source}` in Unicode scalar offsets. Tell the author only the display code. In **How to speak…**, they select the exact saved range, open **Suggest transcription**, run **Generate suggestions**, and choose **Find assistant requests** to check and authorize that code. Use the same scope and private request ID in `block_ipa_suggest_generate` once, then `block_ipa_suggest_status`. The offline proposer may return options or leave some words unmarked. Only the author can opt into extra local dictionary hints on that exact grant. `stress_hint` and its source-tagged lexical options are not context decisions, engine input or an invitation to rewrite the word; keep author marks and leave unresolved readings unresolved. Keep that uncertainty: the drafts are not exact engine input and do not run synthesis, accept a take or save a note. Do not treat authorization to suggest as permission to change the project or reveal the existing author layer. To copy blocks with the author's saved IPA notes, the author must use **Duplicate block** in the editor. Generic project updates can create ordinary blocks but do not copy these private notes.
 
 **Optional Russian stress dictionary setup.** If advertised, `ipa_dictionary_status` only reports the pinned fork packages, local states and download progress. It cannot install, stop or authorize a download. Do not pass these component IDs to `models_download` or start a download through generic window tools. In **Settings → Models → Text preparation · stress**, the author reviews the chosen source, size, license and checksum, then selects its named **Download** button locally to start the download. A successful install is not permission to enable hints on any proposal or grant. Ordinary offline proposals remain available without the dictionaries.
 

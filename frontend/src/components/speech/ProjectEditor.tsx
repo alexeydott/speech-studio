@@ -1838,6 +1838,22 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
   const deliveryBlock = delivery ? blocks.find((b) => b.id === delivery) : undefined;
   const menuCanVoice = !!menuTarget && menuIdList.some((id) => (project.status?.[id]?.state ?? "pending") !== "skipped");
   const waiting = !playing && queue.length > 0;
+  const mandarinBlock = (b:Block) => !project.settings.drama_ipa_trial && !b.hidden && engineOf(project,b) === "drama3" && (b.lang || project.settings.lang) === "zh";
+  const blockAuditionScope = (b: Block) => !project.settings.drama_ipa_trial && !b.hidden ? {
+    revision, take: b.active, activity: snapshotActivity, isCurrent: () => isAcknowledged(project),
+    adopt: async (request: () => Promise<unknown>) => {
+      await replace(async () => { await request(); return speechApi.get(pid); }, {
+        rebase: (before, current) => afterStressAdoption(before, current, b.id),
+        rejected: (error) => error instanceof ApiError && error.code === "stress_audition_changed",
+      });
+    },
+    saveHearing: async (request: () => Promise<unknown>) => {
+      await replace(async () => { await request(); return speechApi.get(pid); }, {
+        rebase: (before,current) => JSON.stringify(editableSpeech(before)) === JSON.stringify(editableSpeech(current)) ? step=>step : null,
+        rejected: error => error instanceof ApiError && ["stress_audition_changed","mandarin_pinyin_selection"].includes(error.code),
+      });
+    },
+  } : undefined;
   const blockIpaScope = (b:Block, explainUnsupported = false):IpaEditorScope|undefined => {
     if (project.settings.drama_ipa_trial || b.hidden || (reviewLanguage(project,b) !== "ru" && !project.ipa_annotations?.[b.id] &&
         !(explainUnsupported && engineOf(project,b) === "drama3"))) return;
@@ -2147,15 +2163,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
                     ipaProjection={project.ipa_annotations?.[b.id]} showIpa={showIpa}
                     ipaScope={panel === b.id ? blockIpaScope(b) : undefined}
                     ipaHandoff={panel === b.id && ipaHandoff?.bid === b.id ? ipaHandoff.trial : undefined} consumeIpaHandoff={consumeIpaHandoff}
-                    stressAuditionScope={!project.settings.drama_ipa_trial && panel === b.id && !b.hidden ? {
-                      revision, take: b.active, activity: snapshotActivity, isCurrent: () => isAcknowledged(project),
-                      adopt: async (request) => {
-                        await replace(async () => { await request(); return speechApi.get(pid); }, {
-                          rebase: (before, current) => afterStressAdoption(before, current, b.id),
-                          rejected: (error) => error instanceof ApiError && error.code === "stress_audition_changed",
-                        });
-                      },
-                    } : undefined}
+                    stressAuditionScope={panel === b.id ? blockAuditionScope(b) : undefined}
                     found={found.re} foundHere={found.current === b.id} />;
                   if (blocks.length < LAZY_FROM) return row();
                   return <LazyBlock key={b.id} id={b.id} drag={dragRows} chars={b.text.length} keep={panel === b.id || playing === b.id || found.current === b.id || keptIds.has(b.id)} label={t("speech.blockN", { n: index + 1 })}>{row}</LazyBlock>;
@@ -2284,7 +2292,8 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
       {exporting && <ExportDialog pid={pid} project={project} onChange={edit} flush={flush} onClose={() => setExporting(false)} onVoiceMissing={(ids) => { setExporting(false); void runSynth({ ids, force: true }); }} onDone={(file) => { setExported(true); pushActivity(t("speech.exported", { file }), "done"); }} />}
       {delivery && <DeliveryDialog actingLeaseNotice={actingLeaseNotice} proposal={proposalDelivery} roleManners={project.performance?.characters} pid={pid} onCompare={(audition, pair) => { setProposalDelivery(undefined); setDelivery(null); setDirectorCompare({ block: delivery, audition, pair }); }} key={delivery} block={deliveryBlock} number={(blockIndex.get(delivery) ?? 0) + 1}
         engine={deliveryBlock ? engineOf(project, deliveryBlock) : ""} voice={deliveryBlock ? voiceOf(project, deliveryBlock) : null} continuation={project.settings.continuation}
-        ipaScope={deliveryBlock ? blockIpaScope(deliveryBlock,true) : undefined} returnFocus={deliveryTarget?.origin}
+        pinyinScope={deliveryBlock && mandarinBlock(deliveryBlock) ? blockAuditionScope(deliveryBlock) : undefined}
+        ipaScope={deliveryBlock && (!mandarinBlock(deliveryBlock) || project.ipa_annotations?.[deliveryBlock.id]) ? blockIpaScope(deliveryBlock,true) : undefined} returnFocus={deliveryTarget?.origin}
         onIpaTrial={ready=>{
           if (!deliveryBlock || !isAcknowledged(project) || ready.revision !== revision || ready.take !== deliveryBlock.active) return;
           actions(deliveryBlock).panel(true);
@@ -2309,7 +2318,7 @@ export default function ProjectEditor({ pid, onBack }: { pid: string; onBack: ()
                   <Play size={13} />{playing === menuTarget.id ? t("voices.stop") : t("voice.preview")}
                 </button>
               )}
-              {menuTarget && <button role="menuitem" className={menuItem + " disabled:opacity-40"} disabled={menuTarget.review === "approved" && !acting.value?.blocks.has(menuTarget.id) &&
+              {menuTarget && <button role="menuitem" className={menuItem + " disabled:opacity-40"} disabled={menuTarget.review === "approved" && !mandarinBlock(menuTarget) && !acting.value?.blocks.has(menuTarget.id) &&
                 !(blockIpaScope(menuTarget) && project.ipa_annotations?.[menuTarget.id]?.annotations.length)}
                 title={menuTarget.review === "approved" ? t("review.approvedHint") : undefined}
                 onClick={() => { setMenu(null); openDelivery(menuTarget.id,menuReturn.current); }}>

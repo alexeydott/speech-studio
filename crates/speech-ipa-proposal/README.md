@@ -37,10 +37,13 @@ This crate neither prepares nor tests Drama 3. No automatic apply or synth.
 
 ## Build and evidence
 
-`uccharan = "=1.2.2"` with `default-features = false` and no optional data
-features; direct `cyr::read` only. Unicode dependencies use the existing
-Speech Studio 0299e47 lock versions. No Python, online resolver, model weights,
-runtime downloads or Windows sidecars are required.
+Speech Studio builds the exact reviewed commit of the [uccharan fork](https://github.com/alexeydott/uccharan)
+specified by `rev` in Cargo.toml, with `default-features = false`. Ordinary vetted readings use
+`cyr::read`. For a Russian Drama 3 block, the editor can **supplement an unavailable reading**
+with the fork's `profile::drama3::preview_russian`. A written acute or author-chosen vowel can yield
+an untagged `profile_draft`. An unmarked word may require a choice; uncertainty stays unresolved.
+This does not affect other engines, normal synthesis, protected notes or approved takes.
+The module is linked at build time; no runtime CLI, extra DLL or model download is needed.
 
 ```powershell
 cargo fmt --all -- --check
@@ -68,7 +71,7 @@ integration checkout. If it is a separate workspace member, put its dependency
 under the server or text crate and update both workspace and independent
 desktop lockfiles. Do not enable uccharan's default features elsewhere in the
 same build; confirm with `cargo tree -e features -i uccharan` on both manifests.
-Pin the existing registry source/checksum (lockfile) or generate a complete
+Keep the reviewed fork revision identical in the manifest and both lockfiles, or generate a complete
 vendor via `cargo vendor --locked` from an authorized build cache. Bundling
 build-time Rust sources is not a runtime asset and is not required in the EXE
 installation. Keep the original [license and notices](third_party/uccharan-1.2.2).

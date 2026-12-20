@@ -96,6 +96,32 @@ In the Mandarin set, listen for the different tones in 买 (*mǎi*, buy) and 卖
 in 银行 and *xíng* in 行走; both are second-tone readings. A matching transcript
 can still hide a wrong tone or unnatural phrasing.
 
+Blocks 19–32 are for a native Mandarin listener. Play them in ordinary
+speech, without whisper or phonetic prompts. Note what you hear before revealing the target:
+
+| Blocks | Listen for |
+|---|---|
+| 19–20 | The same ticket order changes only the quantity: 十四 (*shí sì*, 14) or 四十 (*sì shí*, 40). Write down the number, not just “clear”. |
+| 21 | In 花儿 (*huār*) the **-r** belongs to the preceding syllable, not a separate *ér*. Score this requested erhua separately from whether a regional reading sounds natural. |
+| 22 | In 桌子 (*zhuōzi*) the neutral second syllable is present and light. It has no single required pitch. |
+| 23–24 | Compare 买米 and 想买米 in connected, voiced speech. The first of two adjacent third tones within one group rises. A three-tone run depends on phrasing; do not demand three dictionary contours or a fixed pitch curve. |
+| 25–28 | In 一杯 and 一次 the dictionary tone of 一 is *yī*; ordinary connected speech often gives *yì bēi* and *yí cì*. Listen to 不会 and 不喝 separately (dictionary *bù*, commonly *bú huì* but *bù hē*). Write what you actually heard; emphasis or a phrase boundary can change it. These are not text-replacement rules. |
+| 29–32 | The intended surname 单 is *Shàn* here, versus *dān* in 单人票. Compare 乐 in 音乐 (*yuè*) and 快乐 (*lè*). The author or name bearer, not a generic polyphone rule, settles an unfamiliar name. |
+
+**Acceptance:** before auditioning a new text, record the final engine build, weights,
+voice/reference cut, seed, temperature and other sampling settings. In the same
+Mandarin set, select **Mandarin: acceptance only** and create a separate four-block
+project. Apply the recorded settings before synthesizing; this is a new project,
+not a copy of the tuning project. Keep these lines out of tuning; if you change
+parameters or try alternative seeds after hearing them, report it as another
+experiment, not independent acceptance. This bundled split is held out by
+workflow, not a secret or a statistically representative validation corpus.
+
+Keep **content**, **tone/pronunciation**, **naturalness**, and **speaker likeness**
+separate. For a clone, compare with an independent, consented clip of the speaker.
+If enabled, WeSpeaker's comparison with the synthesis reference is an additional
+similarity reading; it does not measure Mandarin tones or certify identity.
+
 To check words in Mandarin, choose an installed recognizer that supports it,
 such as CrisperWhisper, in **Settings → Models → Speech · ASR**. GigaAM v4
 cannot recognize Mandarin; the test does not fall back to another recognizer
@@ -222,6 +248,8 @@ off **Simple mode** in **Settings → Language & sounds**. If the current build
 shows **Stress audition** («Проба ударения»), pick the exact occurrence and vowel in a saved Russian
 block, then choose **Show engine input**. The trial shows both current preparation without the
 trial mark and the exact text for the proposed request. Neither is proof of how the word sounds.
+
+**Get an IPA draft for a Russian Drama 3 block.** Open **How to speak…**, select a complete word in the saved text, and choose **Suggest transcription**. An unlisted word such as «луна́» can get a phonetic draft from the written stress. For «луна» without a mark, choose a vowel and recheck. Review the draft before saving it as a note. Generating or saving the note does not replace a take or change ordinary synthesis. See [saved pronunciation notes](IPA-ANNOTATIONS.md) for limits.
 
 **Compare one word without editing the book.** The [Windows stress-audition pilot](STRESS-AUDITION.md)
 is for one eligible saved line and its current take. Supertonic 3 uses its supported text stress

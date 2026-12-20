@@ -213,6 +213,32 @@ it.each(["ru_acting", "zh_acting"] as const)("only submits %s on click and suppr
   expect(m.onOpen).not.toHaveBeenCalled();
 });
 
+it("uses a separate Mandarin acceptance split only on explicit creation", async () => {
+  vi.spyOn(speechApi, "picker").mockResolvedValue({view:"picker",projects:cards});
+  const create = vi.spyOn(speechApi, "create").mockResolvedValue({project_id:"holdout",project:speechProject()});
+  const m = await mount();
+  try {
+    await act_(() => m.card("speech.way_more")!.click());
+    const set = m.box.querySelector("select")!;
+    const option = () => [...m.box.querySelectorAll<HTMLInputElement>("input[type=checkbox]")]
+      .find(el => el.labels?.[0]?.textContent?.includes("speech.corpusMandarinHoldout"));
+    expect(option()).toBeUndefined();
+    await act_(() => switchSelect(set, "zh_acting"));
+    expect(option()?.checked).toBe(false);
+    await act_(() => option()!.click());
+    await act_(() => switchSelect(set, "ru_acting"));
+    expect(option()).toBeUndefined();
+    await act_(() => switchSelect(set, "zh_acting"));
+    expect(option()?.checked).toBe(false);
+    await act_(() => option()!.click());
+    expect(document.getElementById(set.getAttribute("aria-describedby")!)?.textContent).toContain("speech.corpusMandarinHoldoutHint");
+    expect(create).not.toHaveBeenCalled();
+    await act_(() => m.card("speech.corpus")!.click());
+    expect(create).toHaveBeenCalledExactlyOnceWith({text:"",corpus:"zh_acting_holdout",name:"speech.corpusMandarinHoldout",voice:null,engine:"higgs"});
+    expect(m.onOpen).toHaveBeenCalledExactlyOnceWith("holdout");
+  } finally { await m.close(); }
+});
+
 it.each(["ru_acting", "zh_acting", "ru_prosody"] as const)("opens %s after a successful retry with the same set", async (corpus) => {
   vi.spyOn(speechApi, "picker").mockResolvedValue({view:"picker",projects:cards});
   const create = vi.spyOn(speechApi, "create")

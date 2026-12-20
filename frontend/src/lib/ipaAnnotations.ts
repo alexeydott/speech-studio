@@ -67,11 +67,11 @@ export type IpaPreview = IpaDraft & { revision: number; language: "ru"; notation
 export type IpaChange = ({ op: "set"; id?: string } & IpaDraft) | { op: "set_batch"; marks: IpaDraft[] } | { op: "remove"; id: string } | { op: "undo" | "redo"; token: string };
 export type IpaChangeResult = Omit<IpaSnapshot, "capability" | "proposal"> & { undo_token?: string; redo_token?: string };
 export type StressPreview = { token: string; current_preparation: string; wire: string; original_audio_origin: "saved_take";
-  mode: "stress" | "drama_ipa"; seed: number; voice: string; revision: number; take: number };
+  mode: "stress" | "drama_ipa" | "drama_pinyin"; seed: number; voice: string; revision: number; take: number };
 export type IpaTrial = StressPreview & { mode: "drama_ipa"; selection: Pick<IpaAnnotation, "start" | "end" | "ipa"> & {vowel:number} };
 
 export type IpaStressChoice = IpaAnchor & { vowel: number };
-export type IpaPieceState = "candidate" | "lexical_option" | "context_option" | "conflict" | "needs_stress" | "unsupported" | "preserved" | "gap";
+export type IpaPieceState = "candidate" | "profile_draft" | "lexical_option" | "context_option" | "conflict" | "needs_stress" | "unsupported" | "preserved" | "gap";
 export const stressSources = ["uccharan_stress_ru", "ruaccent_homographs", "ruaccent_yo_homographs"] as const;
 export type StressSource = typeof stressSources[number];
 export type IpaStressSourceState = { id:StressSource; status:"not_requested"|"no_unmarked_words"|"available"|"unavailable"|"busy" };

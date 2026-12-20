@@ -40,7 +40,9 @@ const MAX_LITERAL_BYTES: usize = 192;
 const PROFILE: &str = "drama3-local-ru-ipa-trial/v1";
 const UNDO_LIMIT: usize = 64;
 const UNDO_TTL: Duration = Duration::from_secs(20 * 60);
-pub(crate) const PRIVATE_KEYS: [&str; 4] = [
+pub(crate) const PRIVATE_KEYS: [&str; 6] = [
+    "pinyin_receipts",
+    "pinyinReceipts",
     "pronunciation_annotations",
     "pronunciationAnnotations",
     "ipa_annotations",

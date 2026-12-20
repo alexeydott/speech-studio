@@ -83,6 +83,23 @@ it("keeps the manual first occurrence, proposes only editable alternatives and c
   }finally{await m.close();}
 });
 
+it("labels a Drama 3 fork reading as a draft and never selects or applies it by default",async()=>{
+  vi.spyOn(person,"byPerson").mockReturnValue(true);
+  const draft:IpaSuggestionPiece={...second,status:"profile_draft",ipa:"mʊˈku",vowel:1,origin:"alexeydott/uccharan/drama3-ru-draft-v1"};
+  vi.spyOn(ipaApi,"suggest").mockResolvedValue(result(selection,[{...first,status:"preserved"},draft]));
+  const m=await mount();
+  try {
+    await m.click("generate");
+    expect(m.box.textContent).toContain("ipaSuggest.profileDraft");
+    expect(m.box.querySelector<HTMLInputElement>("input[type=text]")?.value).toBe(draft.ipa);
+    expect(button(m.box,"confirm")?.disabled).toBe(true);
+    expect(m.confirm).not.toHaveBeenCalled();
+    await toggle(m.box.querySelector<HTMLInputElement>("input[type=checkbox]")!);
+    await m.click("confirm");
+    expect(m.confirm).toHaveBeenCalledExactlyOnceWith("b1",6,{op:"set_batch",marks:[{...second,ipa:draft.ipa}]});
+  }finally{await m.close();}
+});
+
 it("sends an explicit vowel decision back for the exact word, without trying to save an unknown reading",async()=>{
   vi.spyOn(person,"byPerson").mockReturnValue(true);
   const ask=vi.spyOn(ipaApi,"suggest").mockResolvedValueOnce(result(selection,[{...second,status:"needs_stress",choices:[0,1]}])).mockResolvedValue(result());
