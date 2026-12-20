@@ -128,12 +128,12 @@ impl Request {
         self,
         paths: &crate::voices::jobs::VoicePaths,
         llama_bin: &Path,
-        origin: Origin,
-        reference: (PathBuf, String),
+        source: (Origin, (PathBuf, String)),
         engine: &Choice,
         lang: &str,
+        progress: &dyn Fn(Value),
     ) -> Result<Value, String> {
-        let (path, hash) = reference;
+        let (origin, (path, hash)) = source;
         let verify = || {
             crate::jobs::check_cancelled()?;
             origin.verify(&paths.voices_dir, &Writer::lock(&paths.voices_dir)?)?;
@@ -150,9 +150,13 @@ impl Request {
             repo_root: &paths.repo_root,
             models_root: &paths.models_root,
         };
-        if !assistant.external && !tts_host::keep_loaded(&paths.models_root) {
-            tts_host::unload();
-            acpp::wait_pending_unloads(acpp::UnloadClass::Gpu)?;
+        if !assistant.external {
+            progress(json!({"stage":"voice_transfer", "msg":t!("voice-transfer-assistant-loading")}));
+            if !tts_host::keep_loaded(&paths.models_root) {
+                tts_host::unload();
+                acpp::wait_pending_unloads(acpp::UnloadClass::Gpu)?;
+            }
+            crate::jobs::check_cancelled()?;
         }
         let provider = assistant.target.open(&open)?;
         let task = if self.phrase {
@@ -169,6 +173,7 @@ impl Request {
             text: String,
         }
         verify()?;
+        progress(json!({"stage":"voice_transfer", "msg":t!("voice-transfer-assistant-working")}));
         let draft: Draft =
             crate::speech::ask_json(provider.client(), &system, &input.to_string(), &schema, 512)?;
         let text = draft.text.trim();

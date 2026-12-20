@@ -1377,6 +1377,8 @@ voice-transfer-text = Введите образец текста с буквам
 voice-transfer-model = Установите модель клонирования Qwen3-TTS Base для выбранной квантизации в разделе «Настройки → Модели».
 
 voice-transfer-preparing = Подготавливаю исходный голос
+voice-transfer-assistant-loading = Загружаю модель помощника. Это может занять несколько минут.
+voice-transfer-assistant-working = Помощник готовит текст…
 
 voice-transfer-generating = Создаю речь на выбранном языке
 

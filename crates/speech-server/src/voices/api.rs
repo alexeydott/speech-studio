@@ -244,7 +244,7 @@ pub async fn transfer(State(st): State<AppState>, Json(body): Json<Value>) -> Re
     let llama = st.llama_bin.clone();
     let job: jobs::JobFn = Box::new(move |progress| {
         if draft {
-            voice_transfer::draft(&p, &llama, plan, &lang)
+            voice_transfer::draft(&p, &llama, plan, &lang, progress.as_ref())
         } else {
             voice_transfer::generate(&p, plan, &lang, &text, &|event| progress(event))
         }

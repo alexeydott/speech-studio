@@ -82,8 +82,7 @@ fn drama_stuck_error(seconds: u64) -> String {
 fn drama_previous_call_error() -> String {
     format!("{ENGINE_STUCK}: {}", t!("render-drama-previous-call"))
 }
-/// The first phrase of an engine in a process pays for its weights being read into memory, which the guard cannot tell
-/// from slow speech: it waits this much longer than the phrase is worth.
+/// Lazy model loads happen inside the first phrase, including after the assistant released the voicing model.
 const WEIGHTS_LOAD_SECS: u64 = 120;
 pub const ENGINE_STUCK: &str = "ENGINE_STUCK";
 /// Higgs v3 in audio.cpp counts `max_tokens` in codec frames of 40 ms (model_specs/higgs_audio_tts.json).
@@ -859,7 +858,7 @@ fn run_guarded(engine: &Tts, call: Call, timeout: Duration, live: Option<Arc<cra
                 streamed = live.is_some();
                 let sr = e.sample_rate();
                 serde_json::from_str::<serde_json::Map<String, Value>>(&op).map_err(|e| e.to_string()).and_then(|opts| {
-                    e.speak_bounded(policy, &t, (rw.as_deref(), rt.as_deref()), opts, &mut |piece| {
+                    e.speak_bounded((policy, started, timeout), &t, (rw.as_deref(), rt.as_deref()), opts, &mut |piece| {
                         if let Some(phrase) = &live {
                             phrase.chunk(piece, sr);
                         }
@@ -939,7 +938,7 @@ fn run_guarded(engine: &Tts, call: Call, timeout: Duration, live: Option<Arc<cra
                         };
                         streamed = live.is_some();
                         let sink = live.clone().map(|phrase| move |a: &[f32]| phrase.chunk(a, crate::engines::qwen_tts::SAMPLE_RATE));
-                        e.speak(&say, sink.as_ref().map(|f| f as &(dyn Fn(&[f32]) + Sync))).map(|a| (a, crate::engines::qwen_tts::SAMPLE_RATE as i32))
+                        e.speak_guarded(&say, started, timeout, sink.as_ref().map(|f| f as &(dyn Fn(&[f32]) + Sync))).map(|a| (a, crate::engines::qwen_tts::SAMPLE_RATE as i32))
                     }
                     Err(err) => Err(err),
                 }
@@ -1069,6 +1068,12 @@ fn guard_timeout(engine: &str, expected: f64) -> Duration {
     Duration::from_secs_f64((expected.max(0.5) * (8.0f64).max(3.0 * lately)).clamp(45.0, 1800.0))
 }
 
+fn phrase_guard(engine: &str, expected: f64, needs_weights: bool) -> (Duration, bool) {
+    let cold = needs_weights || PACE.lock().unwrap_or_else(|p| p.into_inner()).iter().all(|(e, _)| e != engine);
+    let extra = if cold { Duration::from_secs(WEIGHTS_LOAD_SECS) } else { Duration::ZERO };
+    (guard_timeout(engine, expected) + extra, cold)
+}
+
 /// `engine` took `took` for a phrase of `expected` seconds; `finished` — it gave its answer, else it ran out of time,
 /// and took at least that much: the next phrase then waits half as long again.
 fn note_pace(engine: &str, expected: f64, took: Duration, finished: bool) {
@@ -1164,10 +1169,15 @@ fn synth_bounded(engine: &Tts, req: &Request, policy: super::acpp::Attempts, tri
                 live.rewind(mark);
             }
         }
-        // The first phrase of an engine in this process pays for its weights: the guard waits longer for that one, as a
-        // cold start is not a hung engine.
-        let first_phrase = PACE.lock().unwrap_or_else(|p| p.into_inner()).iter().all(|(e, _)| e != engine.name());
-        let timeout = guard_timeout(engine.name(), expected) + if first_phrase { Duration::from_secs(WEIGHTS_LOAD_SECS) } else { Duration::ZERO };
+        let needs_weights = match engine {
+            Tts::Qwen(qwen) => qwen.needs_weights(),
+            Tts::Higgs(higgs) => higgs.needs_weights(),
+            _ => false,
+        };
+        let (timeout, first_phrase) = phrase_guard(engine.name(), expected, needs_weights);
+        if needs_weights {
+            tracing::info!(engine = engine.name(), operation = req.operation, deadline_secs = timeout.as_secs(), "first request after model load");
+        }
         let started = Instant::now();
         let context = GuardContext { operation: req.operation, phrase_index: req.phrase_index, phrase_count: req.phrase_count, chars, expected_secs: expected, attempt: attempt + 1, attempts: tries, cold_start: first_phrase };
         let ran = run_guarded(engine, call, timeout, req.live.clone(), mark, context);
@@ -1464,6 +1474,18 @@ mod tests {
         let short = expected_secs("Да.", "ru");
         let long = expected_secs(&"слово ".repeat(40), "ru");
         assert!(short < 1.0 && long > 15.0);
+    }
+
+    #[test]
+    fn reloaded_qwen_has_time_for_weights_even_with_known_pace() {
+        let name = "test Qwen after assistant";
+        let expected = 46.0 / 5.5;
+        note_pace(name, expected, Duration::from_secs(7), true);
+        let (warm, cold) = phrase_guard(name, expected, false);
+        assert!(!cold);
+        assert_eq!(warm.as_secs(), 66);
+        assert_eq!(phrase_guard(name, expected, true), (warm + Duration::from_secs(120), true));
+        assert_eq!(phrase_guard(name, expected, false), (warm, false));
     }
 
     /// A phrase waits for its engine as long as that engine takes on this machine: 45 s for a short one at first, three

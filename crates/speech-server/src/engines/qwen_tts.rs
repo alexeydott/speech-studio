@@ -6,7 +6,7 @@
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use acpp_server::asset::Build;
 use acpp_server::{Flow, SpeechRequest, VoiceRef as ServerVoiceRef};
@@ -25,8 +25,6 @@ pub const LIBRARY: &str = "libqwen.so";
 pub const LIBRARY: &str = "libqwen.dylib";
 const ABI_VERSION: i32 = 7;
 const STATUS_CANCELLED: i32 = -5;
-/// The longest wait for the next piece of a phrase; the first one also waits for the Base talker to load.
-const SPEECH_STALL: Duration = Duration::from_secs(120);
 
 #[repr(C)]
 struct InitParams {
@@ -196,6 +194,7 @@ impl Drop for Native {
 pub struct Engine {
     inner: Inner,
     stop: AtomicBool,
+    needs_weights: AtomicBool,
 }
 
 // qt_synthesize is thread safe and the handle is only freed on drop.
@@ -339,7 +338,7 @@ impl Engine {
         if rate != SAMPLE_RATE {
             return Err(format!("qwen3-tts: the server answers at {rate} Hz, not {SAMPLE_RATE}"));
         }
-        Ok(Engine { inner: Inner::Server(client), stop: AtomicBool::new(false) })
+        Ok(Engine { inner: Inner::Server(client), stop: AtomicBool::new(false), needs_weights: AtomicBool::new(true) })
     }
 
     fn open_native(models_root: &Path, build: Build, talker: &Path, stress: bool, expected: &str) -> Result<Engine, String> {
@@ -372,6 +371,7 @@ impl Engine {
         let engine = Engine {
             inner: Inner::Native(Native { api, raw, voice: std::sync::Mutex::new(None) }),
             stop: AtomicBool::new(false),
+            needs_weights: AtomicBool::new(false),
         };
         let Inner::Native(native) = &engine.inner else { unreachable!("built above") };
         let kind = unsafe { CStr::from_ptr((native.api.model_type)(native.raw)) }.to_string_lossy().into_owned();
@@ -393,12 +393,21 @@ impl Engine {
         self.stop.store(true, Ordering::Relaxed);
     }
 
+    pub(super) fn needs_weights(&self) -> bool {
+        self.needs_weights.load(Ordering::Relaxed)
+    }
+
     /// Speaks one phrase; `on_chunk` (when given) gets the audio as it is decoded and the answer holds all of it.
-    pub fn speak(&self, say: &Say, on_chunk: Option<ChunkSink<'_>>) -> Result<Vec<f32>, String> {
+    pub fn speak_guarded(&self, say: &Say, started: Instant, timeout: Duration, on_chunk: Option<ChunkSink<'_>>) -> Result<Vec<f32>, String> {
         match &self.inner {
             Inner::Native(native) => self.speak_native(native, say, on_chunk),
-            Inner::Server(server) => self.speak_server(server, say, on_chunk),
+            Inner::Server(server) => self.speak_server(server, say, started, timeout, on_chunk),
         }
+    }
+
+    #[cfg(test)]
+    fn speak(&self, say: &Say, on_chunk: Option<ChunkSink<'_>>) -> Result<Vec<f32>, String> {
+        self.speak_guarded(say, Instant::now(), Duration::from_secs(120), on_chunk)
     }
 
     fn speak_native(&self, native: &Native, say: &Say, on_chunk: Option<ChunkSink<'_>>) -> Result<Vec<f32>, String> {
@@ -471,7 +480,7 @@ impl Engine {
         }
     }
 
-    fn speak_server(&self, client: &TtsClient, say: &Say, on_chunk: Option<ChunkSink<'_>>) -> Result<Vec<f32>, String> {
+    fn speak_server(&self, client: &TtsClient, say: &Say, started: Instant, timeout: Duration, on_chunk: Option<ChunkSink<'_>>) -> Result<Vec<f32>, String> {
         let connection = client.connection();
         if let Some(speaker) = say.speaker {
             return Err(format!("qwen3-tts: the audio.cpp Base talker clones a reference and has no speaker {speaker}"));
@@ -483,6 +492,16 @@ impl Engine {
             return Err("qwen3-tts: the reference to clone is empty".into());
         }
         let reference_text = reference_text.filter(|t| !t.trim().is_empty());
+        // A cancel that arrives while waiting for the shared server must survive admission.
+        self.stop.store(false, Ordering::SeqCst);
+        let speaking = acpp::one_at_a_time_or_cancel(acpp::backend_key(connection.backend()), &self.stop)?;
+        let server = connection.under_gate(&speaking)?;
+        if self.stop.load(Ordering::SeqCst) {
+            return Err(crate::jobs::CANCELLED.to_string());
+        }
+        let Some(stall) = acpp::stream_budget(started + timeout, Instant::now()) else {
+            return Err(t!("render-synth-timeout", engine = "Qwen3-TTS", seconds = timeout.as_secs()));
+        };
         let req = SpeechRequest {
             model: connection.id().to_string(),
             input: say.text.to_string(),
@@ -490,13 +509,10 @@ impl Engine {
             reference_text: reference_text.map(str::to_string),
             language: lang_name(say.lang).map(str::to_string),
             options: server_request_options(say, reference_text.is_none()),
-            stall: SPEECH_STALL,
+            stall,
         };
-        // A cancel that arrives while the gate is held by someone else must not be thrown away when the gate opens.
-        self.stop.store(false, Ordering::SeqCst);
-        let speaking = acpp::one_at_a_time_or_cancel(acpp::backend_key(connection.backend()), &self.stop)?;
-        let server = connection.under_gate(&speaking)?;
         let mut gathered = Vec::new();
+        let started = Instant::now();
         let spoken = server.speech_stream(&req, &self.stop, &mut |delta| {
             gathered.extend_from_slice(delta);
             if let Some(f) = on_chunk {
@@ -505,7 +521,16 @@ impl Engine {
             Flow::Continue
         });
         self.stop.store(false, Ordering::SeqCst);
-        spoken.map(|_| gathered).map_err(|e| acpp::localize(&e))
+        spoken.map_err(|e| {
+            tracing::warn!(model = %connection.id(), elapsed_secs = started.elapsed().as_secs_f64(),
+                stream_budget_secs = stall.as_secs_f64(), received_samples = gathered.len(),
+                "Qwen audio.cpp stream failed");
+            acpp::localize(&e)
+        })?;
+        if !gathered.is_empty() {
+            self.needs_weights.store(false, Ordering::Relaxed);
+        }
+        Ok(gathered)
     }
 }
 
@@ -554,6 +579,18 @@ unsafe fn last_error(api: &Api) -> String {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn server_stream_respects_cold_and_warm_phrase_deadlines_after_queueing() {
+        use acpp::stream_budget;
+        let now = Instant::now();
+        let cold = now + Duration::from_secs(165);
+        assert_eq!(stream_budget(cold, now), Some(Duration::from_secs(166)));
+        assert_eq!(stream_budget(cold, now + Duration::from_secs(125)), Some(Duration::from_secs(41)));
+        assert_eq!(stream_budget(now + Duration::from_secs(45), now), Some(Duration::from_secs(46)));
+        assert_eq!(stream_budget(cold, cold), None);
+        assert_eq!(stream_budget(cold, cold + Duration::from_secs(1)), None);
+    }
 
     #[test]
     fn languages_map_to_the_names_the_library_reads() {

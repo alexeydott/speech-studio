@@ -407,6 +407,7 @@ pub(super) fn draft(
     llama_bin: &Path,
     plan: Transfer,
     lang: &str,
+    progress: &dyn Fn(Value),
 ) -> Result<Value, String> {
     let Operation::Assist(request) = plan.operation else {
         return Err(t!("voice-transfer-options"));
@@ -418,10 +419,10 @@ pub(super) fn draft(
     request.run(
         paths,
         llama_bin,
-        plan.origin,
-        plan.reference.ok_or_else(|| t!("voice-transfer-options"))?,
+        (plan.origin, plan.reference.ok_or_else(|| t!("voice-transfer-options"))?),
         &engine,
         lang,
+        progress,
     )
 }
 

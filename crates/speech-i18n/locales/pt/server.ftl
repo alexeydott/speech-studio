@@ -1350,6 +1350,8 @@ voice-transfer-text = Digite um texto de exemplo com letras ou números e até {
 voice-transfer-model = Instale o modelo de clonagem Qwen3-TTS Base para a quantização selecionada em Configurações → Modelos.
 
 voice-transfer-preparing = Preparando a voz de origem
+voice-transfer-assistant-loading = Carregando o modelo do assistente. Isso pode levar alguns minutos.
+voice-transfer-assistant-working = O assistente está preparando o texto…
 
 voice-transfer-generating = Gerando fala no idioma de destino
 

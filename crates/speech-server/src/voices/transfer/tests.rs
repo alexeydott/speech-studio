@@ -287,7 +287,7 @@ fn local_transfer_auditions() {
                     &root,
                     crate::setup::llama_build(),
                 ));
-                return draft(&paths, &llama, plan, lang);
+                return draft(&paths, &llama, plan, lang, &|event| eprintln!("{event}"));
             }
             if let Some(e) = &selected.unavailable {
                 return Err(e.clone());

@@ -1356,6 +1356,8 @@ voice-transfer-text = Enter a sample with letters or numbers, up to { $max } cha
 voice-transfer-model = Install the Qwen3-TTS Base voice cloning model for the selected quantization in Settings → Models.
 
 voice-transfer-preparing = Preparing the source voice
+voice-transfer-assistant-loading = Loading the assistant model. This can take a few minutes.
+voice-transfer-assistant-working = The assistant is preparing the text…
 
 voice-transfer-generating = Generating speech in the target language
 

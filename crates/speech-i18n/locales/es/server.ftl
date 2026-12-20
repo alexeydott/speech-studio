@@ -1350,6 +1350,8 @@ voice-transfer-text = Escribe una muestra con letras o números de hasta { $max 
 voice-transfer-model = Instala el modelo de clonación Qwen3-TTS Base para la cuantización seleccionada en Ajustes → Modelos.
 
 voice-transfer-preparing = Preparando la voz de origen
+voice-transfer-assistant-loading = Cargando el modelo del asistente. Puede tardar unos minutos.
+voice-transfer-assistant-working = El asistente está preparando el texto…
 
 voice-transfer-generating = Generando voz en el idioma de destino
 

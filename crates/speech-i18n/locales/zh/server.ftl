@@ -1149,6 +1149,8 @@ voice-transfer-text = 请输入包含文字或数字的样本文本，最多 { $
 voice-transfer-model = 请在「设置 → 模型」中安装与当前量化对应的 Qwen3-TTS Base 音色克隆模型。
 
 voice-transfer-preparing = 正在准备原音色
+voice-transfer-assistant-loading = 正在加载助手模型，可能需要几分钟。
+voice-transfer-assistant-working = 助手正在生成文本…
 
 voice-transfer-generating = 正在用目标语言生成语音
 

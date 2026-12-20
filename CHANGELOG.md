@@ -6,8 +6,18 @@ release notes on GitHub are taken from the release's section.
 
 ## Unreleased
 
+### Added
+
+- **Blind comparison in quick voice transfer.** Listen to the original and shuffled takes, then reveal the engines, modes, seeds and measurements. Pick a take before saving it separately.
+- **Voice transfer guidance.** The window explains the recording modes and shows tips for the source transcript, engine, language, text, assistant, seed and blind comparison.
+
 ### Fixed
 
+- **Unsaved voice takes.** Clicking outside quick transfer or blind comparison and pressing Escape leave the dialog open. Use its close button to exit.
+- **Text for the cloned voice.** Edited text and applied drafts stay available for each recording and language until you exit the app. Both the language and text labels now refer to the cloned voice.
+- **Local assistant feedback.** Voice transfer shows model loading, text preparation, elapsed time and cancellation. Repeated clicks during a request no longer submit extra jobs.
+- **Qwen and Higgs voice cloning.** The audio.cpp stream now follows the synthesis deadline, including time for loading weights again after switching to the assistant.
+- **Quick voice transfer.** Changing the target language keeps the engine you selected. An unsupported language shows a warning and blocks generation until you choose a compatible pair.
 - **Standalone Windows startup.** Updating the EXE now keeps a complete, newer Microsoft-signed VC++ 14 x64 runtime in `models/higgs-engine`. Mixed, damaged or incompatible DLLs still stop startup without being overwritten.
 
 ## 0.6.1-preview.11 — 2026-12-20

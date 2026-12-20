@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub use speech_engines::acpp::*;
 
@@ -19,8 +19,15 @@ pub const VOXCPM2: &str = "voxcpm2";
 
 /// How long a start may take before the server answers `/health` (it loads no model at start).
 const READY_WITHIN: Duration = Duration::from_secs(60);
-/// The longest wait for the next piece of a phrase; the first one also waits for Higgs to load.
+#[cfg(test)]
 const SPEECH_STALL: Duration = Duration::from_secs(120);
+
+// The blocking HTTP reader times the entire response. Let the host report
+// the localized timeout first, including the allowance for loading weights.
+pub(super) fn stream_budget(deadline: Instant, now: Instant) -> Option<Duration> {
+    deadline.checked_duration_since(now).filter(|left| !left.is_zero())
+        .map(|left| left + Duration::from_secs(1))
+}
 
 /// The server serves one request at a time: a second one arriving while a phrase streams makes it drop the first, which
 /// reaches the window as «audiocpp_server stream: request or response body error». Every call into one server — speech,
@@ -578,6 +585,7 @@ pub struct Higgs {
     client: TtsClient,
     model_key: String,
     cancel: AtomicBool,
+    needs_weights: AtomicBool,
     repo_root: PathBuf,
 }
 
@@ -759,7 +767,11 @@ impl Higgs {
         let id = higgs_id(key);
         let (client, ()) = TtsClient::open(repo_root, models_root, build, &id, Some(gguf), |_| Ok(()))?;
         prune_higgs_cache(&reference_cache(repo_root), HIGGS_CACHE_KEEPS);
-        Ok(Higgs { client, model_key: key.clone(), cancel: AtomicBool::new(false), repo_root: repo_root.to_path_buf() })
+        Ok(Higgs { client, model_key: key.clone(), cancel: AtomicBool::new(false), needs_weights: AtomicBool::new(true), repo_root: repo_root.to_path_buf() })
+    }
+
+    pub(super) fn needs_weights(&self) -> bool {
+        self.needs_weights.load(Ordering::Relaxed)
     }
 
     #[cfg(test)]
@@ -792,27 +804,31 @@ impl Higgs {
     /// it reached a live player: it has heard that prefix, and a second take would say the phrase again over it.
     #[cfg(test)]
     pub fn speak(&self, text: &str, reference: Option<&Path>, reference_text: Option<&str>, options: Map<String, Value>, piece: &mut dyn FnMut(&[f32]), aloud: bool, rewind: &dyn Fn()) -> Result<Vec<f32>, String> {
-        self.speak_bounded(Attempts::Legacy, text, (reference, reference_text), options, piece, (aloud, rewind))
+        self.speak_bounded((Attempts::Legacy, Instant::now(), SPEECH_STALL), text, (reference, reference_text), options, piece, (aloud, rewind))
     }
 
-    pub(super) fn speak_bounded(&self, policy: Attempts, text: &str, (reference, reference_text): (Option<&Path>, Option<&str>), options: Map<String, Value>, piece: &mut dyn FnMut(&[f32]), (aloud, rewind): (bool, &dyn Fn())) -> Result<Vec<f32>, String> {
+    pub(super) fn speak_bounded(&self, (policy, started, timeout): (Attempts, Instant, Duration), text: &str, (reference, reference_text): (Option<&Path>, Option<&str>), options: Map<String, Value>, piece: &mut dyn FnMut(&[f32]), (aloud, rewind): (bool, &dyn Fn())) -> Result<Vec<f32>, String> {
         self.cancel.store(false, Ordering::SeqCst);
         // A cancel that arrives while the gate is held by someone else must not be thrown away when the gate opens.
         let speaking = one_at_a_time_or_cancel(backend_key(self.backend()), &self.cancel)?;
         let connection = self.client.connection();
         connection.under_gate(&speaking)?;
         let reference = reference.map(|r| prepared_reference(&reference_cache(&self.repo_root), r)).transpose()?;
-        let req = SpeechRequest {
+        let mut req = SpeechRequest {
             model: connection.id().to_string(),
             input: text.to_string(),
             voice_ref: reference.map(VoiceRef::Path),
             reference_text: reference_text.filter(|t| !t.trim().is_empty()).map(str::to_string),
             language: None,
             options,
-            stall: SPEECH_STALL,
+            stall: Duration::ZERO,
         };
         let cancel = &self.cancel;
         let mut ask = |deliver: &mut dyn FnMut(&[f32])| {
+            if cancel.load(Ordering::SeqCst) {
+                return Err(crate::jobs::CANCELLED.to_string());
+            }
+            req.stall = stream_budget(started + timeout, Instant::now()).ok_or_else(|| crate::jobs::CANCELLED.to_string())?;
             connection.bound().speech_stream(&req, cancel, &mut |d| {
                 piece(d);
                 deliver(d);
@@ -821,7 +837,16 @@ impl Higgs {
         };
         let mut again = || connection.under_gate(&speaking).map(|_| ());
         let mut alive = || connection.bound().check_alive().map_err(|e| localize(&e));
-        stream_bounded(policy, &mut ask, &mut again, &mut alive, aloud, rewind)
+        let samples = match stream_bounded(policy, &mut ask, &mut again, &mut alive, aloud, rewind) {
+            Err(e) if e == crate::jobs::CANCELLED && !cancel.load(Ordering::SeqCst) && started.elapsed() >= timeout => {
+                return Err(t!("render-synth-timeout", engine = "Higgs Audio v3", seconds = timeout.as_secs()));
+            }
+            result => result?,
+        };
+        if !samples.is_empty() {
+            self.needs_weights.store(false, Ordering::Relaxed);
+        }
+        Ok(samples)
     }
 }
 
