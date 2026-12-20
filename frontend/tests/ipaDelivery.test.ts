@@ -458,7 +458,8 @@ it.each([false,true])("selects the second 行 after CRLF and a supplementary Han
     });
     expect(panel.querySelector<HTMLSelectElement>("select")!.value).toBe("1");
     expect(panel.querySelector<HTMLInputElement>('input[type="text"]')!.value).toBe("xing2");
-    expect(m.text().value).toBe(rendered);
+    // Native textareas expose LF; happy-dom can restore the controlled CRLF value after render.
+    expect(m.text().value.replace(/\r\n/g,"\n")).toBe(rendered);
     expect(m.onApply).not.toHaveBeenCalled();
     expect(http.mock.calls.every(([p])=>p.endsWith("/words"))).toBe(true);
   }finally{await m.close();}
