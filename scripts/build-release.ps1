@@ -55,33 +55,7 @@ function Clear-BuildDirectory([string]$path) {
     }
 }
 
-function Get-ReleaseRuntime {
-    $source = if ($ModelsSource) { $ModelsSource } else { $repoRoot }
-    $existing = Join-Path $source 'models\higgs-engine'
-    $missing = @($bundledRuntime | Where-Object { !(Test-Path -LiteralPath (Join-Path $existing $_) -PathType Leaf) })
-    if (!$missing.Count) { return $bundledRuntime | ForEach-Object { Join-Path $existing $_ } }
-    if ($ModelsSource) { Fail ("VC++ runtime is incomplete in $existing. Missing: " + ($missing -join ', ')) }
-
-    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
-    if (!(Test-Path -LiteralPath $vswhere)) { Fail 'Install the Visual Studio C++ build tools or pass -ModelsSource.' }
-    $vsPath = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-    if ($LASTEXITCODE -ne 0 -or !$vsPath) { Fail 'Visual Studio C++ build tools were not found.' }
-    $redist = Join-Path $vsPath 'VC\Redist\MSVC'
-    $versions = Get-ChildItem -LiteralPath $redist -Directory | Where-Object Name -Match '^\d+\.\d+\.\d+(\.\d+)?$' |
-        Sort-Object { [version]$_.Name } -Descending
-    foreach ($versionDir in $versions) {
-        $arch = Join-Path $versionDir.FullName 'x64'
-        if (!(Test-Path -LiteralPath $arch -PathType Container)) { continue }
-        foreach ($crt in Get-ChildItem -LiteralPath $arch -Directory -Filter 'Microsoft.VC*.CRT') {
-            $openMp = Join-Path $arch ($crt.Name -replace '\.CRT$', '.OpenMP')
-            $files = @($bundledRuntime | ForEach-Object {
-                Join-Path $(if ($_ -eq 'VCOMP140.DLL') { $openMp } else { $crt.FullName }) $_
-            })
-            if (!@($files | Where-Object { !(Test-Path -LiteralPath $_ -PathType Leaf) }).Count) { return $files }
-        }
-    }
-    Fail "No complete x64 VC++ runtime found in $redist."
-}
+. (Join-Path $PSScriptRoot 'windows-crt.ps1')
 
 $tauriConf = Get-Content -Raw -Encoding UTF8 (Join-Path $tauriRoot 'tauri.conf.json') | ConvertFrom-Json
 $windowsConf = Get-Content -Raw -Encoding UTF8 (Join-Path $tauriRoot 'tauri.windows.conf.json') | ConvertFrom-Json
@@ -106,9 +80,8 @@ $targetRoot = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-P
 $releaseTarget = Join-Path $targetRoot 'x86_64-pc-windows-msvc\release'
 $bundleRoot = Join-Path $releaseTarget 'bundle'
 
-$bundledRuntime = 'MSVCP140.dll', 'MSVCP140_1.dll', 'MSVCP140_ATOMIC_WAIT.dll', 'VCOMP140.DLL', 'VCRUNTIME140.dll', 'VCRUNTIME140_1.dll'
-
-$runtimePaths = @(Get-ReleaseRuntime)
+$runtime = Resolve-PinnedWindowsCrt -ModelsSource $ModelsSource
+$runtimePaths = $runtime.Files
 
 # Key: environment first, then the key file beside the user's Tauri settings.
 $keyFile = if ($env:SPEECH_STUDIO_KEY_FILE) { $env:SPEECH_STUDIO_KEY_FILE } else { Join-Path $env:USERPROFILE '.tauri\speech-studio-fork-updater.key' }
@@ -186,6 +159,8 @@ try {
     # The server is compiled into the desktop executable: no speech-server.exe goes into the bundle.
     Copy-Item -LiteralPath (Join-Path $frontendRoot 'dist') -Destination (Join-Path $stagingRoot 'frontend\dist') -Recurse
     foreach ($file in $runtimePaths) { Copy-Required $file $stagedHiggs }
+    # Recheck the bytes handed to NSIS and the portable ZIP, not just their source paths.
+    $null = Resolve-PinnedWindowsCrt -ModelsSource $stagingRoot
     Write-Host "[OK] bundle staged in $stagingRoot"
     $env:SPEECH_RELEASE_STAGING = $stagingRoot
     try {
