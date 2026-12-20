@@ -625,6 +625,16 @@ fn finds_a_live_matching_successor_through_hidden_blocks_but_not_across_chapters
     assert!(!linked_successor(&project, "right"));
 }
 
+// These checks test cancellation semantics, not scheduler or disk latency under CI load.
+const AUDITION_JOB_WAIT_SECS: u64 = 30;
+
+async fn wait_for_fixture_start(running: tokio::sync::oneshot::Receiver<()>) {
+    tokio::time::timeout(Duration::from_secs(AUDITION_JOB_WAIT_SECS), running)
+        .await
+        .expect("audition fixture did not start within its watchdog")
+        .expect("audition fixture closed before it started");
+}
+
 #[tokio::test]
 async fn cancelled_queued_trial_releases_the_window_before_a_foreign_job_finishes() {
     let f = Fixture::make();
@@ -643,10 +653,7 @@ async fn cancelled_queued_trial_releases_the_window_before_a_foreign_job_finishe
         )
         .await
         .unwrap();
-    tokio::time::timeout(Duration::from_secs(2), running)
-        .await
-        .unwrap()
-        .unwrap();
+    wait_for_fixture_start(running).await;
 
     let request = || serde_json::from_value::<Preview>(f.select(1)).unwrap();
     let old = preview(&f.paths, f.scope.clone(), request()).unwrap()["token"]
@@ -739,7 +746,7 @@ async fn cancellation_after_voice_call_begins_cannot_publish_audition() {
             Box::new(move |_| {
                 render(&p, &scope, id, |paths, plan| {
                     let _ = entered.send(());
-                    release.blocking_recv().unwrap();
+                    release.blocking_recv().map_err(|err| err.to_string())?;
                     test_audio(paths, plan)
                 })
                 .map_err(|e| e.2)
@@ -747,20 +754,12 @@ async fn cancellation_after_voice_call_begins_cannot_publish_audition() {
         )
         .await
         .unwrap();
-    tokio::time::timeout(Duration::from_secs(2), running)
-        .await
-        .unwrap()
-        .unwrap();
-    f.state.jobs.cancel(&job).await.unwrap();
+    wait_for_fixture_start(running).await;
+    assert_eq!(f.state.jobs.cancel(&job).await.unwrap()["status"], "cancelling");
     finish.send(()).unwrap();
-    for _ in 0..100 {
-        if f.state.jobs.snapshot(&job).await.unwrap()["status"] == "cancelled" {
-            assert!(ready(&f.scope, id).is_err());
-            assert_eq!(f.project().blocks().next().unwrap().active, Some(1));
-            assert!(!f.source.with_file_name("line-2.flac").exists());
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    panic!("cancellation did not settle");
+    let terminal = f.state.jobs.wait(&job, AUDITION_JOB_WAIT_SECS).await.unwrap();
+    assert_eq!(terminal["status"], "cancelled");
+    assert!(ready(&f.scope, id).is_err());
+    assert_eq!(f.project().blocks().next().unwrap().active, Some(1));
+    assert!(!f.source.with_file_name("line-2.flac").exists());
 }
