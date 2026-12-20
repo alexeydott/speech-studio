@@ -15,12 +15,13 @@ For an agent given this repository: install the Windows fork from its download p
 ## Docs
 
 - [Agent skill](https://raw.githubusercontent.com/alexeydott/speech-studio/main/docs/mcp-skill.md): every tool by area and the ground rules (the same text the server serves as `studio://skill`)
+- [Mandarin pinyin trial](docs/STRESS-AUDITION.md#mandarin-pinyin-in-how-to-pronounce): select the exact Han occurrence on a saved Mandarin take with a verified Drama 3 adapter. Preview the exact payload; only the author may adopt the trial and record a listening judgment. A requested tone is not an observed tone.
 - [Mandarin listening cases](docs/mcp-skill.md#mandarin-listening-cases): `zh_acting` blocks 19–32 and its independent `zh_acting_holdout` split; check content, tones, naturalness and speaker likeness separately.
 - [Character pronunciation](docs/USER-GUIDE.md#character-pronunciation): cast and block settings, dictionary scope, prepared text and listening choices.
 - [Stress audition](docs/STRESS-AUDITION.md) (development builds): exact trial input, separate A/B takes and manual approval; also `studio://guide/stress-audition` in builds that serve it.
 - [Saved pronunciations and partial Russian IPA suggestions](docs/IPA-ANNOTATIONS.md) (development builds); also `studio://guide/ipa-annotations` in builds that serve it.
 - [README](https://github.com/alexeydott/speech-studio#readme): what the studio does, what it needs, how it works
-- [Windows fork v0.6.1-preview.10](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.10): standalone EXE, NSIS installer with Tauri updater signature, and portable archive
+- [Windows fork v0.6.1-preview.11](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.11): standalone EXE, NSIS installer with Tauri updater signature, and portable archive
 - [Upstream releases](https://github.com/timoncool/speech-studio/releases): separate upstream builds
 - [Site](https://timoncool.github.io/speech-studio/): examples of every engine and the engines measured on an RTX 4090
 

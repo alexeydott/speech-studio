@@ -4,16 +4,23 @@ What changed, newest first. Dates are release dates; the app is versioned by its
 build. Every change a user can see is written here in the commit that makes it, and the
 release notes on GitHub are taken from the release's section.
 
-## Unreleased
+## 0.6.1-preview.11 — 2026-12-20
 
 ### Added
 
+- **Mandarin pronunciation trials.** On a verified Windows Drama 3 adapter, select one occurrence of a Han character in **How to pronounce**, enter pinyin and a tone number, inspect the exact engine input and render a separate take. The book text and original take stay unchanged. A requested reading and a listener's assessment are recorded separately; recognition does not establish tone or naturalness.
+- **Mandarin hard phrases.** The existing set now has 32 practice lines and four held-out acceptance lines. Cases include 十四/四十, erhua, neutral tone, third-tone sequences, 一/不 and polyphonic names.
+- **Russian IPA suggestions.** The offline suggestion tool now uses the pinned uccharan fork’s Drama 3 profile for supported Russian words. Suggestions are reviewable, not instructions for ordinary synthesis.
 - **Cross-language voice comparisons.** Audition a library voice or variant with Qwen3-TTS Base, Drama 3, Higgs, Audio8, VoxCPM2 or Fish Audio S2 Pro. Review the excerpt and its transcript, compare takes and save a chosen sample as a variant or independent voice. The selected text assistant can suggest a translation or punctuation. Russian Qwen samples support manual stress and optional RUAccent with the stress adapter. The same workflow is available through MCP.
 
 ### Fixed
 
 - **Reference integrity.** Timed excerpts respect CJK sentence boundaries. A missing cached transcript triggers regeneration. Changing the source or replacing a preview prevents a stale save.
 - **Voice library on restricted Windows volumes.** Saving and restoring voice files no longer depends on permission to create hard links.
+
+### Testing
+
+- The Windows yt-dlp update test simulates a failed version check without trying to launch a fake executable. It still checks that a failed update leaves the pinned tool in place.
 
 ## 0.6.1-preview.10 — 2026-12-19
 
