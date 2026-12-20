@@ -1,8 +1,8 @@
 use super::super::tests::{json_response, test_audio, Fixture};
 use super::*;
 
-#[test]
-fn mandarin_offer_uses_prepared_text_and_the_same_selection_errors_as_the_editor() {
+#[tokio::test]
+async fn mandarin_offer_uses_prepared_text_and_the_same_selection_errors_as_the_editor() {
     let f = Fixture::make();
     let mut project = f.project();
     let (block, take) = find(&project, &f.scope, f.snapshot).unwrap();
