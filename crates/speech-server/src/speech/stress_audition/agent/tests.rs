@@ -1,6 +1,31 @@
 use super::super::tests::{json_response, test_audio, Fixture};
 use super::*;
 
+#[test]
+fn mandarin_offer_uses_prepared_text_and_the_same_selection_errors_as_the_editor() {
+    let f = Fixture::make();
+    let mut project = f.project();
+    let (block, take) = find(&project, &f.scope, f.snapshot).unwrap();
+    let mut id = identity(&f.paths, &project, block, take).unwrap();
+    id.method = Method::DramaPinyin;
+    id.language = "zh".into();
+    id.engine = engines::models::DRAMA_TTS.into();
+    project.block_mut(&f.scope.bid).unwrap().text = " 银行。 ".into();
+    let offer = |project: &SpeechProject, reading: &str| {
+        let block = project.blocks().next().unwrap();
+        let choice = Selection::Mandarin(mandarin::Selection {
+            start: 2, end: 3, literal: "行".into(), pinyin: reading.into(),
+        });
+        validate_offer(&f.paths, project, block, &id, &choice)
+    };
+    assert!(offer(&project, "hang2").is_ok());
+    assert_eq!(private_error(offer(&project, "bogus0").unwrap_err()).1, "mandarin_pinyin_selection");
+    project.dictionary.push(crate::text::pron_dict::Entry {
+        id: "rewrite".into(), find: "银行".into(), say: "商店".into(), ..Default::default()
+    });
+    assert_eq!(offer(&project, "hang2").unwrap_err().1, "mandarin_pinyin_selection");
+}
+
 async fn terminal(queue: &jobs::JobQueue, id: &str) -> Value {
     let mut sub = queue.subscribe(id).await.unwrap();
     tokio::time::timeout(Duration::from_secs(6), async {

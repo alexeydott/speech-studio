@@ -119,7 +119,7 @@ pub(super) fn private_error(error: Error) -> Error {
         "stress_audition_changed" => Error::stale(),
         "stress_audition_scope" => Error::scope(),
         "mandarin_pinyin_scope" => Error::scope_for("zh"),
-        "mandarin_pinyin_selection" => Error(StatusCode::BAD_REQUEST,"mandarin_pinyin_selection",t!("mandarin-pinyin-selection")),
+        "mandarin_pinyin_selection" => Error::mandarin_selection(),
         "stress_audition_selection" => Error::selection(),
         "stress_audition_engine" => Error::unavailable(),
         "stress_audition_busy" => Error::busy(),
@@ -348,6 +348,21 @@ fn request_id(query: &AgentQuery) -> Result<Uuid> {
         .ok_or_else(Error::forbidden)
 }
 
+fn validate_offer(
+    p: &SpeechPaths, project: &SpeechProject, block: &Block, id: &Identity, selection: &Selection,
+) -> Result<()> {
+    // A Mandarin occurrence must survive the same preparation as the editor's preview.
+    // Preparing the input locally does not grant the caller access to it.
+    let baseline;
+    let text = if id.method == Method::DramaPinyin {
+        (_, baseline) = baseline_of(p, project, block, id)?;
+        baseline.as_str()
+    } else {
+        &block.text
+    };
+    selection.overlay(id.method, &block.text, text).map(drop)
+}
+
 fn propose(
     p: &SpeechPaths,
     scope: Scope,
@@ -363,11 +378,7 @@ fn propose(
             return Err(Error::stale());
         }
     }
-    // Only validate the caller's own suggestion here. Do not return any private text or engine preparation.
-    if selection.overlay(id.method, &block.text, &block.text).is_none()
-    {
-        return Err(Error::selection());
-    }
+    validate_offer(p, &project, block, &id, &selection)?;
     let mut offers = pending()?;
     if crate::app::revision(&scope.pid) != snapshot.revision {
         return Err(Error::stale());

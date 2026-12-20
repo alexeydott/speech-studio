@@ -73,6 +73,9 @@ impl Error {
             t!("stress-audition-selection"),
         )
     }
+    fn mandarin_selection() -> Self {
+        Self(StatusCode::BAD_REQUEST, "mandarin_pinyin_selection", t!("mandarin-pinyin-selection"))
+    }
     fn detail(error: String) -> Self {
         Self(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -211,12 +214,12 @@ enum Selection {
     Mandarin(mandarin::Selection),
 }
 impl Selection {
-    fn overlay(&self, method: Method, source: &str, prepared: &str) -> Option<String> {
+    fn overlay(&self, method: Method, source: &str, prepared: &str) -> Result<String> {
         match (self,method) {
             (Self::Russian(s), Method::Stress | Method::DramaIpa) => words::overlay(source, prepared, s, method == Method::DramaIpa),
             (Self::Mandarin(s), Method::DramaPinyin) => s.overlay(source,prepared),
             _ => None,
-        }
+        }.ok_or_else(|| if method == Method::DramaPinyin { Error::mandarin_selection() } else { Error::selection() })
     }
 }
 
@@ -596,11 +599,7 @@ fn prepare_preview(p: &SpeechPaths, scope: &Scope, req: Preview, drama_only: boo
     }
     let (prepared, baseline) = baseline_of(p, &project, block, &id)?;
     let overlay_input = if id.method == Method::Stress { &prepared } else { &baseline };
-    let overlay = req.selection.overlay(id.method, &block.text, overlay_input).ok_or_else(|| {
-        if id.method == Method::DramaPinyin {
-            Error(StatusCode::BAD_REQUEST, "mandarin_pinyin_selection", t!("mandarin-pinyin-selection"))
-        } else { Error::selection() }
-    })?;
+    let overlay = req.selection.overlay(id.method, &block.text, overlay_input)?;
     let exact = if id.method == Method::Stress { one_phrase(&overlay, &id.engine, id.render_language())? } else { overlay };
     let listening = match &req.selection {
         Selection::Russian(s) => Some(words::listening_target(&block.text, s).ok_or_else(Error::selection)?),
