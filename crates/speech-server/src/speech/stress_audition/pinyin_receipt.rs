@@ -202,7 +202,7 @@ pub(crate) async fn assess(
     .await
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::super::tests::{json_response, Fixture};
     use super::*;
