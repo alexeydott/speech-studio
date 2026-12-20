@@ -24,7 +24,7 @@ pub const AUDITED_LOCAL: Build = Build {
 };
 
 /// Windows CI release artifact from the maintained fork. Attestation covers
-/// the opt-in phoneme transport, not acoustic correctness on every Russian word.
+/// opt-in Russian phoneme and Mandarin pinyin transport, not acoustic correctness.
 pub const DOT_032_1: Build = Build {
     bytes: 41_656_832,
     sha256: "969db55ebbe497848cbcc04280ceb8b505d68d7b16000819b63fd2bb912a7a94",

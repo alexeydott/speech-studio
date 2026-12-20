@@ -69,7 +69,10 @@ impl Mode {
     fn allows_build(self, build: speech_setup::drama_windows::Build) -> bool {
         match self {
             // Pinyin is a separate capability, not inherited from RU compatibility.
-            Self::MandarinPinyin => build == speech_setup::drama_windows::AUDITED_LOCAL,
+            Self::MandarinPinyin => {
+                build == speech_setup::drama_windows::AUDITED_LOCAL
+                    || build == speech_setup::drama_windows::DOT_032_1
+            }
             Self::Plain => true,
             Self::Ipa | Self::Compat => build.phoneme_trials,
         }

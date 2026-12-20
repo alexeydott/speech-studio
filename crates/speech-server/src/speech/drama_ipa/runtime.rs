@@ -274,7 +274,15 @@ mod tests {
         assert!(Mode::Plain.allows(DLL_STABLE));
         assert!(Mode::MandarinPinyin.allows(DLL_EXPERIMENT));
         assert!(!Mode::MandarinPinyin.allows(DLL_STABLE));
-        assert!(!Mode::MandarinPinyin.allows(speech_setup::drama_windows::DOT_032_1.sha256));
+        let public = speech_setup::drama_windows::DOWNLOAD;
+        assert!(Mode::MandarinPinyin.allows(public.sha256));
+        assert_eq!(
+            by_bytes(AUDITED, public.size, public.sha256),
+            Some(speech_setup::drama_windows::DOT_032_1)
+        );
+        assert!(by_bytes(AUDITED, public.size, DLL_EXPERIMENT).is_none());
+        assert!(by_bytes(AUDITED, public.size, &sha256(b"unverified")).is_none());
+        assert!(!Mode::MandarinPinyin.allows(&sha256(b"unverified")));
         assert_eq!(Mode::MandarinPinyin.option(), Some(false));
         assert!(serde_json::from_str::<Mode>("\"mandarin_pinyin\"").is_err());
         assert!(!Mode::Ipa.allows(DLL_STABLE));
