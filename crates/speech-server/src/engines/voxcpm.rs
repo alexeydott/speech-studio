@@ -101,7 +101,7 @@ impl Model {
     /// One phrase, the whole audio in the answer, every piece handed to `piece` once it is ready. With a reference WAV
     /// and its transcript the model clones that voice (the reference as the continuation prompt, its best mode). A
     /// phrase the engine dropped is asked once more, as a restart would only reload the same weights.
-    pub(super) fn speak(&self, policy: acpp::Attempts, text: &str, lang: &str, reference: Option<&Path>, reference_text: Option<&str>, options: Map<String, Value>, piece: &mut dyn FnMut(&[f32])) -> Result<Vec<f32>, String> {
+    pub(super) fn speak(&self, policy: acpp::Attempts, text: &str, lang: &str, (reference, reference_text): (Option<&Path>, Option<&str>), options: Map<String, Value>, piece: &mut dyn FnMut(&[f32])) -> Result<Vec<f32>, String> {
         if reference.is_none() {
             return Err(t!("render-voxcpm-needs-voice"));
         }

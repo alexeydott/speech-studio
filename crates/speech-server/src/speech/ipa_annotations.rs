@@ -384,8 +384,7 @@ fn authored(
     (start, end): (usize, usize),
     source: String,
     ipa: String,
-    language: Language,
-    notation: Notation,
+    (language, notation): (Language, Notation),
 ) -> ResultOf<(Annotation, usize)> {
     let lang = project.lang_of(block);
     if !matches!(lang, "ru" | "auto" | "") || !crate::text::stress::is_russian(&source, "auto") {
@@ -453,7 +452,7 @@ pub(crate) async fn preview(
         let (pid,bid) = scope.project_block();
         let (project,revision) = current_project(&p.workspace,pid,Some(req.revision))?;
         let block = only_block(&project,bid).ok_or(Error::Unavailable)?;
-        let (note,vowel) = authored(&project,block,Id(Uuid::nil()),(req.start,req.end),req.source,req.ipa,req.language,req.notation)?;
+        let (note,vowel) = authored(&project,block,Id(Uuid::nil()),(req.start,req.end),req.source,req.ipa,(req.language, req.notation))?;
         let mut result = json!({"revision":revision,"source":note.source,"start":note.start,"end":note.end,
             "ipa":note.ipa,"vowel":vowel,"language":note.language,"notation":note.notation,"status":"linguistic_only"});
         if project.engine_of(block) == crate::engines::models::DRAMA_TTS && project.lang_of(block) == "ru"
@@ -461,14 +460,11 @@ pub(crate) async fn preview(
         {
             if let Some(take) = block.active {
                 // A draft must not change the existing A/B cache or reserve a job.
-                match ipa_annotation_preview(&p,scope.clone(),revision,take,(note.start,note.end,vowel),note.ipa,false) {
-                    Ok(exact) => {
-                        result["status"]=json!("experimental_trial");
-                        result["profile"]=json!(PROFILE);
-                        result["wire"]=exact["wire"].clone();
-                        result["current_preparation"]=exact["current_preparation"].clone();
-                    }
-                    Err(_) => {}
+                if let Ok(exact) = ipa_annotation_preview(&p,scope.clone(),revision,take,(note.start,note.end,vowel),note.ipa,false) {
+                    result["status"]=json!("experimental_trial");
+                    result["profile"]=json!(PROFILE);
+                    result["wire"]=exact["wire"].clone();
+                    result["current_preparation"]=exact["current_preparation"].clone();
                 }
             }
         }
@@ -636,8 +632,7 @@ fn change_project(workspace: &std::path::Path, scope: Scope, req: Change) -> Res
                     (start, end),
                     source,
                     ipa,
-                    language,
-                    notation,
+                    (language, notation),
                 )?;
                 if let Some(old) = after.iter_mut().find(|n| n.id == id) {
                     *old = annotation;
@@ -668,8 +663,7 @@ fn change_project(workspace: &std::path::Path, scope: Scope, req: Change) -> Res
                         (mark.start, mark.end),
                         mark.source,
                         mark.ipa,
-                        mark.language,
-                        mark.notation,
+                        (mark.language, mark.notation),
                     )?;
                     after.push(annotation);
                 }

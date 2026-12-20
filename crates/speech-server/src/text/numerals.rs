@@ -385,7 +385,7 @@ fn quantity_words(c: &Captures<'_>, locale: &Locale<'_>, range_separator: bool) 
         .split_once(decimal)
         .map_or((raw, None), |(w, f)| (w, Some(f)));
     let groups: Vec<&str> = whole
-        .split(|ch| ch == group || matches!(ch, ' ' | '\u{a0}' | '\u{202f}'))
+        .split([group, ' ', '\u{a0}', '\u{202f}'])
         .collect();
     if groups.len() > 1 && (groups[0].len() > 3 || groups[1..].iter().any(|s| s.len() != 3)) {
         return None;

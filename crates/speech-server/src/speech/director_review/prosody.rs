@@ -47,8 +47,7 @@ pub(super) struct ComparisonReceipt {
 }
 impl ComparisonReceipt {
     pub(super) fn new(
-        pid: &str,
-        block: &str,
+        (pid, block): (&str, &str),
         revision: u64,
         mode: ComparisonMode,
         fingerprint: &str,
@@ -80,8 +79,7 @@ impl VerifiedComparison<'_> {
     fn verify_assets(
         &self,
         p: &SpeechPaths,
-        pid: &str,
-        bid: &str,
+        (pid, bid): (&str, &str),
         request: &ProsodyRequest,
         project: &SpeechProject,
         selected_hashed: bool,
@@ -159,13 +157,11 @@ pub(in crate::speech) enum Output {
 
 pub(in crate::speech) fn run_editor(
     p: &SpeechPaths,
-    pid: &str,
-    bid: &str,
+    (pid, bid): (&str, &str),
     revision: u64,
     take: u32,
     comparison: &str,
-    owner: Uuid,
-    action: EditorAction<'_>,
+    (owner, action): (Uuid, EditorAction<'_>),
     cancelled: impl Fn() -> bool,
 ) -> Result<Output, String> {
     let access = match action {
@@ -175,7 +171,7 @@ pub(in crate::speech) fn run_editor(
                 preview::Access::Listen { owner, after, key, side },
         EditorAction::Preview { .. } => return Err(changed()),
     };
-    run_scoped(p, pid, bid, revision, take, comparison, access, cancelled)
+    run_scoped(p, (pid, bid), revision, take, comparison, access, cancelled)
 }
 
 #[cfg(test)]
@@ -183,7 +179,7 @@ fn run_checked(
     p: &SpeechPaths, pid: &str, bid: &str, revision: u64, take: u32, comparison: &str,
     cancelled: impl Fn() -> bool,
 ) -> Result<Value, String> {
-    match run_scoped(p, pid, bid, revision, take, comparison, preview::Access::None, cancelled)? {
+    match run_scoped(p, (pid, bid), revision, take, comparison, preview::Access::None, cancelled)? {
         Output::Report(value) => Ok(value),
         Output::Wav(_) => Err(changed()),
     }
@@ -191,8 +187,7 @@ fn run_checked(
 
 fn run_scoped(
     p: &SpeechPaths,
-    pid: &str,
-    bid: &str,
+    (pid, bid): (&str, &str),
     revision: u64,
     take: u32,
     comparison: &str,
@@ -224,8 +219,7 @@ fn run_scoped(
     let receipt: ComparisonReceipt = serde_json::from_slice(&marker).map_err(|_| changed())?;
     run_core(
         p,
-        pid,
-        bid,
+        (pid, bid),
         ProsodyRequest {
             take,
             expected_revision: revision,
@@ -348,7 +342,7 @@ fn run_bound(
     p: &SpeechPaths, pid: &str, bid: &str, req: ProsodyRequest, before_postcheck: impl FnOnce(),
     comparison: Option<VerifiedComparison<'_>>, cancelled: &impl Fn() -> bool,
 ) -> Result<Value, String> {
-    match run_core(p, pid, bid, req, before_postcheck, comparison, preview::Access::None, cancelled)? {
+    match run_core(p, (pid, bid), req, before_postcheck, comparison, preview::Access::None, cancelled)? {
         Output::Report(value) => Ok(value),
         Output::Wav(_) => Err(changed()),
     }
@@ -364,8 +358,7 @@ fn preview_unprotected(project: &SpeechProject, block: &Block) -> bool {
 
 fn run_core(
     p: &SpeechPaths,
-    pid: &str,
-    bid: &str,
+    (pid, bid): (&str, &str),
     req: ProsodyRequest,
     before_postcheck: impl FnOnce(),
     comparison: Option<VerifiedComparison<'_>>,
@@ -384,7 +377,7 @@ fn run_core(
     let project = current(p, pid, req.expected_revision)?;
     let (block, take) = source(&project, bid, req.take)?;
     if let Some(pair) = &comparison {
-        pair.verify_assets(p, pid, bid, &req, &project, false, &cancelled_for_analysis)?;
+        pair.verify_assets(p, (pid, bid), &req, &project, false, &cancelled_for_analysis)?;
     }
     let snapshot =
         json!({"projectId":pid,"blockId":bid,"revision":req.expected_revision,"take":req.take});
@@ -438,7 +431,7 @@ fn run_core(
     let candidate_words;
     let (timed, heard) = if director {
         candidate_words = speech_jobs::director_candidate_timing(
-            p, pid, &project, req.expected_revision, block, take, &lang, &digest,
+            p, pid, (&project, req.expected_revision), block, take, &lang, &digest,
         );
         let Some(words) = candidate_words.as_deref() else {
             return unavailable("freshTimingRequired");
@@ -518,7 +511,7 @@ fn run_core(
         audio_post::resample::mono(&pcm, rate, ANALYSIS_RATE).ok()
     };
     let acoustic = signal.as_ref().and_then(|samples| {
-        prosody_qc::inspect(samples, ANALYSIS_RATE, &cancelled_for_analysis).ok()
+        prosody_qc::inspect(samples, ANALYSIS_RATE, cancelled_for_analysis).ok()
     });
 
     // Reopen the current take through the bounded path after local analysis.
@@ -534,7 +527,7 @@ fn run_core(
         return Err(changed());
     }
     if let Some(pair) = &comparison {
-        pair.verify_assets(p, pid, bid, &req, &fresh, true, &cancelled_for_analysis)?;
+        pair.verify_assets(p, (pid, bid), &req, &fresh, true, &cancelled_for_analysis)?;
     }
     if !projected_reading(p, &fresh, fresh_block, fresh_take, &lang).is_ok_and(|fresh| {
         fresh.engine == projection.engine && same_frozen_reading(&visible, &fresh_take.spoken, &lang)
@@ -811,8 +804,7 @@ mod tests {
         put_cache(&cache(&p, pid), &format!("{comparison}.json"), b"{}").unwrap();
         assert!(check(revision, 1, &comparison).is_err());
         let marker_data = ComparisonReceipt::new(
-            pid,
-            &id,
+            (pid, &id),
             revision,
             mode,
             fingerprint,

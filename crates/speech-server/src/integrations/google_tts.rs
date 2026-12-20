@@ -114,7 +114,6 @@ impl Client {
                 };
                 let config = rust_genai::types::files::DownloadFileConfig {
                     http_options: Some(long),
-                    ..Default::default()
                 };
                 let bytes = self
                     .runtime

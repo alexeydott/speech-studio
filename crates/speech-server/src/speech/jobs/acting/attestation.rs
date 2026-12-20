@@ -227,8 +227,7 @@ pub(in crate::speech) fn reattest(
 ) -> Result<Prepared, String> {
     reopen(
         p,
-        pid,
-        bid,
+        (pid, bid),
         rev,
         plan_id,
         number,
@@ -239,8 +238,7 @@ pub(in crate::speech) fn reattest(
 
 pub(super) fn reopen(
     p: &SpeechPaths,
-    pid: &str,
-    bid: &str,
+    (pid, bid): (&str, &str),
     rev: u64,
     plan_id: &str,
     number: u32,

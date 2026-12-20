@@ -188,8 +188,8 @@ fn align(e: &[(String, usize)], h: &[Heard]) -> Vec<(Option<usize>, Option<usize
     for (i, row) in d.iter_mut().enumerate() {
         row[0] = i as f64;
     }
-    for j in 0..=m {
-        d[0][j] = j as f64;
+    for (j, cell) in d[0].iter_mut().enumerate() {
+        *cell = j as f64;
     }
     for i in 1..=n {
         for j in 1..=m {
@@ -336,9 +336,7 @@ pub fn prepared_words(prepared: &str, source: &str) -> Vec<PreparedWord> {
             (_, Some((s, _))) => Some(s),
             _ => None,
         };
-        for x in run..k {
-            source_of[x] = span;
-        }
+        source_of[run..k].fill(span);
     }
     p.into_iter().enumerate().map(|(k, (word, at, _))| {
         let (start, end) = source_of[k].and_then(|j| s.get(j)).map(|(_, a, z)| (*a, *z)).unwrap_or((at, at + word.chars().count()));
@@ -371,7 +369,7 @@ pub fn span(text: &str, prepared: &[PreparedWord], check: &Check, duration: f64,
             continue;
         }
         let token = h[j].token;
-        let whole = h.iter().enumerate().all(|(x, w)| w.token != token || prepared_of[x].is_some_and(|p| inside(p)));
+        let whole = h.iter().enumerate().all(|(x, w)| w.token != token || prepared_of[x].is_some_and(&inside));
         if !whole {
             return Span::Shared;
         }
@@ -581,7 +579,7 @@ pub fn plan_projected(source: &str, alignment: &[String], lang: &str, check: &Ch
             cuts.push(Edit::Cut { from: l.end + KEEP, to: duration, asked: 0.0 });
         }
     }
-    cuts.extend(plan.edits.drain(..));
+    cuts.append(&mut plan.edits);
     // splice applies each edit at its original offsets, so no edit may overlap another: a cut inside a revoiced span is
     // already covered by the replacement, and two voiced sentences cannot replace the same piece of audio (whole take).
     let mut bands: Vec<(f64, f64, f64)> = cuts.into_iter().filter_map(|e| match e {

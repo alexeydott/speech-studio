@@ -176,7 +176,6 @@ pub(super) fn check(
     p: &SpeechPaths,
     d: &Prepared,
     project: &SpeechProject,
-    _b: &Block,
     take: &Take,
     path: &Path,
     asr: bool,
@@ -220,10 +219,8 @@ pub(super) fn check(
         } else {None};
         qc = qc_shared::heard_check_with_reviewed_gaps(
             take,
-            spoken,
-            &take.text,
-            lang,
-            lang,
+            (spoken, &take.text),
+            (lang, lang),
             &prefs.strictness,
             heard,
             Some(&features),

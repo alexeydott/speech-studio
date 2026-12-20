@@ -162,9 +162,12 @@ fn index_card(dir: &Path, view: &str) -> Option<Value> {
     let header: Identity<'_> = serde_json::from_slice(&bytes).ok()?;
     let listening = header.kind == crate::listening::KIND;
     let speech = header.kind == sp::KIND;
-    if !(speech || listening) || (view == "picker" && !speech)
-        || (view == "listening" && !listening)
-    {
+    let visible = match view {
+        "picker" => speech,
+        "listening" => listening,
+        _ => speech || listening,
+    };
+    if !visible {
         return None;
     }
     let mtime = std::fs::metadata(file).ok()?.modified().ok()?
@@ -962,7 +965,7 @@ pub async fn fragment(State(st): State<AppState>, AxPath((pid, bid)): AxPath<(St
     let bid2 = bid.clone();
     let job: jobs::JobFn = Box::new(move |progress: jobs::ProgressFn| {
         let cb = |ev: Value| progress(ev);
-        speech_jobs::revoice_range(&p, &pid2, &bid2, from, to, &phrase, source.as_ref(), &cb)
+        speech_jobs::revoice_range(&p, &pid2, &bid2, (from, to), &phrase, source.as_ref(), &cb)
     });
     match st.jobs.enqueue(jobs::JobMeta::new(jobs::JobKind::Synth, Some(&pid)), job).await {
         Ok(job_id) => Json(json!({ "job_id": job_id })).into_response(),
@@ -1152,12 +1155,12 @@ pub async fn own_ref(State(st): State<AppState>, AxPath((pid, bid)): AxPath<(Str
         let (p2, pid2, bid2) = (p_after.clone(), pid_after.clone(), bid_after.clone());
         let created_file = file.clone();
         let job: jobs::JobFn = Box::new(move |_progress| {
-            let (n, before, _kept_key) = keep_recording(&p2, &pid2, &bid2, &file, &text, whole, &samples, sr, &expected, &expected_key)?;
+            let (n, before, _kept_key) = keep_recording(&p2, (&pid2, &bid2), &file, &text, whole, (&samples, sr), (&expected, &expected_key))?;
             let checked = match speech_jobs::check_takes(&p2, &pid2, &std::collections::BTreeMap::from([(bid2.clone(), vec![n])]), true, true, &|_| {}) {
                 Ok(checked) => checked,
                 Err(e) => {
                     // the mandatory check could not run: an unchecked recording must not stay the block's take
-                    if let Err(undo) = undo_keep_recording(&p2, &pid2, &bid2, n, &before, &text, &file, whole) {
+                    if let Err(undo) = undo_keep_recording(&p2, (&pid2, &bid2), n, &before, &text, &file, whole) {
                         return Err(format!("{e}; the kept recording could not be undone: {undo}"));
                     }
                     if created_ref { remove_unreferenced_own_ref(&p2, &pid2, &file)?; }
@@ -1167,7 +1170,7 @@ pub async fn own_ref(State(st): State<AppState>, AxPath((pid, bid)): AxPath<(Str
             // the check read another script than the block has now: its verdict is no verdict on this recording
             if checked.skipped.iter().any(|id| id == &bid2) {
                 let e = t!("speech-recording-edited");
-                if let Err(undo) = undo_keep_recording(&p2, &pid2, &bid2, n, &before, &text, &file, whole) {
+                if let Err(undo) = undo_keep_recording(&p2, (&pid2, &bid2), n, &before, &text, &file, whole) {
                     return Err(format!("{e}; the kept recording could not be undone: {undo}"));
                 }
                 if created_ref { remove_unreferenced_own_ref(&p2, &pid2, &file)?; }
@@ -1268,7 +1271,7 @@ fn put_own_ref(project: &mut SpeechProject, bid: &str, reference: sp::OwnRef) ->
 /// reference the block will carry before it holds them, and the block is changed only after the take is written, so a failed
 /// write leaves it as it was. `expected` and `expected_key` are the block and its key from before the import: a block
 /// edited or voiced meanwhile is refused instead of overwritten.
-fn keep_recording(p: &SpeechPaths, pid: &str, bid: &str, file: &str, text: &str, whole: bool, samples: &[f32], sr: u32, expected: &sp::Block, expected_key: &str) -> Result<(u32, sp::Block, String), String> {
+fn keep_recording(p: &SpeechPaths, (pid, bid): (&str, &str), file: &str, text: &str, whole: bool, (samples, sr): (&[f32], u32), (expected, expected_key): (&sp::Block, &str)) -> Result<(u32, sp::Block, String), String> {
     super::storage::edit_checked(&p.workspace, pid, |project| -> Result<(u32, sp::Block, String), String> {
         let found = project.blocks().find(|b| b.id == bid).cloned().ok_or_else(|| t!("speech-no-block", id = bid.to_string()))?;
         let current_key = speech_jobs::keys(p, project).remove(bid).unwrap_or_default();
@@ -1296,27 +1299,29 @@ fn keep_recording(p: &SpeechPaths, pid: &str, bid: &str, file: &str, text: &str,
         let path = speech_jobs::takes_dir(p, pid).join(&name);
         speech_jobs::write_flac(samples, &path)?;
         let (fit_lead, fit_over) = speech_jobs::kept_fit(project, &found, samples.len() as f64 / sr as f64);
-        let mut take = sp::Take::default();
-        take.n = n;
-        take.file = name;
-        take.duration = samples.len() as f64 / sr as f64;
-        take.key = key.clone();
-        take.source = "own".into();
-        take.created = sp::now();
-        take.text = text.to_string();
-        take.spoken = crate::text::markup::visible(text);
-        take.inserted_silence = Some(0.0);
-        take.inserted_silence_inner = Some(0.0);
-        // the key names the block's direction: bringing this take's text back must not clear it
-        take.direction = found.direction.clone();
-        take.voice = voice_name;
-        take.engine = engine_name;
-        take.bytes = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
-        take.fit_lead = fit_lead;
-        take.fit_over = fit_over;
-        // the recording sounds at the normal tempo: a fragment put into this take must not be slowed by another one
-        take.native_speed = 1.0;
-        take.native_speed_relative = false;
+        let take = sp::Take {
+            n,
+            file: name,
+            duration: samples.len() as f64 / sr as f64,
+            key: key.clone(),
+            source: "own".into(),
+            created: sp::now(),
+            text: text.to_string(),
+            spoken: crate::text::markup::visible(text),
+            inserted_silence: Some(0.0),
+            inserted_silence_inner: Some(0.0),
+            // The key includes direction, so restoring this text must preserve it.
+            direction: found.direction.clone(),
+            voice: voice_name,
+            engine: engine_name,
+            bytes: std::fs::metadata(&path).map_err(|e| e.to_string())?.len(),
+            fit_lead,
+            fit_over,
+            // A later fragment replacement must keep the original recording's tempo.
+            native_speed: 1.0,
+            native_speed_relative: false,
+            ..Default::default()
+        };
         let block = project.block_mut(bid).ok_or_else(|| t!("speech-no-block", id = bid.to_string()))?;
         block.text = text.to_string();
         block.own_ref = Some(reference);
@@ -1332,7 +1337,7 @@ fn keep_recording(p: &SpeechPaths, pid: &str, bid: &str, file: &str, text: &str,
 /// Undo a kept recording whose mandatory check could not run: the block takes back the text, reference, takes and active
 /// take it had, and the take's file goes with it, so an unchecked recording never stands as the block's sound. A script,
 /// reference, selection or approval edited after the import is newer than the snapshot and stays.
-fn undo_keep_recording(p: &SpeechPaths, pid: &str, bid: &str, n: u32, before: &sp::Block, text: &str, ref_file: &str, whole: bool) -> Result<(), String> {
+fn undo_keep_recording(p: &SpeechPaths, (pid, bid): (&str, &str), n: u32, before: &sp::Block, text: &str, ref_file: &str, whole: bool) -> Result<(), String> {
     super::storage::with_writer(&p.workspace, pid, || {
         let mut project = crate::speech::load(&p.workspace, pid)?;
         let take_file = project.blocks().find(|block| block.id == bid).and_then(|block| block.takes.iter().find(|take| take.n == n)).map(|take| take.file.clone()).unwrap_or_else(|| format!("{bid}-{n}.flac"));
@@ -1572,7 +1577,7 @@ mod take_tests {
         let samples = quiet_speech(sr);
         let text = "Новый текст записи.";
         let (expected, expected_key) = expected_block(&p, pid, &bid);
-        let n = keep_recording(&p, pid, &bid, "rec.wav", text, false, &samples, sr, &expected, &expected_key).unwrap().0;
+        let n = keep_recording(&p, (pid, &bid), "rec.wav", text, false, (&samples, sr), (&expected, &expected_key)).unwrap().0;
         project = crate::speech::load(&p.workspace, pid).unwrap();
         let block = project.blocks().find(|b| b.id == bid).unwrap();
         let take = block.takes.iter().find(|t| t.n == n).unwrap();
@@ -1599,7 +1604,7 @@ mod take_tests {
         crate::speech::save(&p.workspace, pid, &project).unwrap();
         let (expected, expected_key) = expected_block(&p, pid, &bid);
         let text = "The recording says this.";
-        let n = keep_recording(&p, pid, &bid, "rec.wav", text, false, &quiet_speech(24_000), 24_000, &expected, &expected_key).unwrap().0;
+        let n = keep_recording(&p, (pid, &bid), "rec.wav", text, false, (&quiet_speech(24_000), 24_000), (&expected, &expected_key)).unwrap().0;
         let before = crate::speech::load(&p.workspace, pid).unwrap();
         assert!(!speech_jobs::export_check(&p, pid, &before).is_empty(), "the unchecked own take cannot export");
 
@@ -1628,7 +1633,7 @@ mod take_tests {
         project.chapters[0].blocks[0].pinned = Some(1);
         crate::speech::save(&p.workspace, pid, &project).unwrap();
         let (expected, expected_key) = expected_block(&p, pid, &bid);
-        let error = keep_recording(&p, pid, &bid, "rec.wav", "The new text.", false, &quiet_speech(24_000), 24_000, &expected, &expected_key).unwrap_err();
+        let error = keep_recording(&p, (pid, &bid), "rec.wav", "The new text.", false, (&quiet_speech(24_000), 24_000), (&expected, &expected_key)).unwrap_err();
         assert!(error.starts_with(crate::app::PROJECT_CHANGED));
         let after = crate::speech::load(&p.workspace, pid).unwrap();
         let block = after.blocks().find(|block| block.id == bid).unwrap();
@@ -1654,10 +1659,10 @@ mod take_tests {
         let samples = quiet_speech(sr);
         let text = "Новый текст записи.";
         let (expected, expected_key) = expected_block(&p, pid, &bid);
-        let n = keep_recording(&p, pid, &bid, "rec.wav", text, false, &samples, sr, &expected, &expected_key).unwrap().0;
+        let n = keep_recording(&p, (pid, &bid), "rec.wav", text, false, (&samples, sr), (&expected, &expected_key)).unwrap().0;
         let file = kept_take_filename(&bid, n, &samples);
         assert!(speech_jobs::takes_dir(&p, pid).join(&file).exists());
-        undo_keep_recording(&p, pid, &bid, n, &before, text, "rec.wav", false).unwrap();
+        undo_keep_recording(&p, (pid, &bid), n, &before, text, "rec.wav", false).unwrap();
         let project = crate::speech::load(&p.workspace, pid).unwrap();
         let block = project.blocks().find(|b| b.id == bid).unwrap();
         assert_eq!(block.text, before.text, "the text comes back");
@@ -1680,7 +1685,7 @@ mod take_tests {
         let sr = 24_000;
         let samples = quiet_speech(sr);
         let (expected, expected_key) = expected_block(&p, pid, &bid);
-        let e = keep_recording(&p, pid, &bid, "rec.wav", "", false, &samples, sr, &expected, &expected_key).unwrap_err();
+        let e = keep_recording(&p, (pid, &bid), "rec.wav", "", false, (&samples, sr), (&expected, &expected_key)).unwrap_err();
         assert_eq!(e, t!("speech-recording-no-text"), "a recording no word was heard in is refused");
         let project = crate::speech::load(&p.workspace, pid).unwrap();
         let block = project.blocks().find(|b| b.id == bid).unwrap();
@@ -1701,11 +1706,11 @@ mod take_tests {
         let samples = quiet_speech(sr);
         let text = "Новый текст записи.";
         let (expected, expected_key) = expected_block(&p, pid, &bid);
-        let n = keep_recording(&p, pid, &bid, "rec.wav", text, false, &samples, sr, &expected, &expected_key).unwrap().0;
+        let n = keep_recording(&p, (pid, &bid), "rec.wav", text, false, (&samples, sr), (&expected, &expected_key)).unwrap().0;
         crate::speech::edit(&p.workspace, pid, |fresh| {
             fresh.block_mut(&bid).unwrap().text = "Правка после загрузки.".into();
         }).unwrap();
-        undo_keep_recording(&p, pid, &bid, n, &before, text, "rec.wav", false).unwrap();
+        undo_keep_recording(&p, (pid, &bid), n, &before, text, "rec.wav", false).unwrap();
         let project = crate::speech::load(&p.workspace, pid).unwrap();
         let block = project.blocks().find(|b| b.id == bid).unwrap();
         assert_eq!(block.text, "Правка после загрузки.", "the later script stays");
@@ -1725,7 +1730,7 @@ mod take_tests {
         let samples = quiet_speech(sr);
         for text in ["Hello.", "-5", "[rate:0.8]Hello."] {
             let (expected, expected_key) = expected_block(&p, pid, &bid);
-            let n = keep_recording(&p, pid, &bid, "rec.wav", text, false, &samples, sr, &expected, &expected_key).unwrap().0;
+            let n = keep_recording(&p, (pid, &bid), "rec.wav", text, false, (&samples, sr), (&expected, &expected_key)).unwrap().0;
             assert!(n > 0, "the recording of {text} is kept");
         }
     }
@@ -1744,11 +1749,11 @@ mod take_tests {
         let samples = quiet_speech(sr);
         let text = "Новый текст записи.";
         let (expected, expected_key) = expected_block(&p, pid, &bid);
-        let n = keep_recording(&p, pid, &bid, "rec.wav", text, false, &samples, sr, &expected, &expected_key).unwrap().0;
+        let n = keep_recording(&p, (pid, &bid), "rec.wav", text, false, (&samples, sr), (&expected, &expected_key)).unwrap().0;
         crate::speech::edit(&p.workspace, pid, |fresh| {
             fresh.block_mut(&bid).unwrap().pinned = Some(n);
         }).unwrap();
-        undo_keep_recording(&p, pid, &bid, n, &before, text, "rec.wav", false).unwrap();
+        undo_keep_recording(&p, (pid, &bid), n, &before, text, "rec.wav", false).unwrap();
         let project = crate::speech::load(&p.workspace, pid).unwrap();
         let block = project.blocks().find(|b| b.id == bid).unwrap();
         assert_ne!(block.pinned, Some(n), "a pin of the removed take is cleared");
@@ -1781,7 +1786,7 @@ mod take_tests {
         let sr = 24_000;
         let samples = quiet_speech(sr);
         let (expected, expected_key) = expected_block(&p, pid, &bid);
-        let n = keep_recording(&p, pid, &bid, "rec.wav", "Новый текст записи.", false, &samples, sr, &expected, &expected_key).unwrap().0;
+        let n = keep_recording(&p, (pid, &bid), "rec.wav", "Новый текст записи.", false, (&samples, sr), (&expected, &expected_key)).unwrap().0;
         let project = crate::speech::load(&p.workspace, pid).unwrap();
         let block = project.blocks().find(|b| b.id == bid).unwrap();
         let take = block.takes.iter().find(|t| t.n == n).unwrap();
@@ -1808,7 +1813,7 @@ mod take_tests {
         .unwrap();
         let sr = 24_000;
         let samples = quiet_speech(sr);
-        let err = keep_recording(&p, pid, &bid, "rec.wav", "The cat sleeps.", false, &samples, sr, &expected, &expected_key).unwrap_err();
+        let err = keep_recording(&p, (pid, &bid), "rec.wav", "The cat sleeps.", false, (&samples, sr), (&expected, &expected_key)).unwrap_err();
         assert_eq!(err, t!("speech-recording-edited"));
         let project = crate::speech::load(&p.workspace, pid).unwrap();
         let block = project.blocks().find(|b| b.id == bid).unwrap();
@@ -1841,7 +1846,7 @@ mod take_tests {
         }).unwrap();
         let sr = 24_000;
         let samples = quiet_speech(sr);
-        let err = keep_recording(&p, pid, &bid, "rec.wav", "The dog sleeps.", false, &samples, sr, &expected, &expected_key).unwrap_err();
+        let err = keep_recording(&p, (pid, &bid), "rec.wav", "The dog sleeps.", false, (&samples, sr), (&expected, &expected_key)).unwrap_err();
         assert_eq!(err, t!("speech-recording-edited"));
         let project = crate::speech::load(&p.workspace, pid).unwrap();
         let block = project.blocks().find(|b| b.id == bid).unwrap();
@@ -1871,14 +1876,14 @@ mod take_tests {
         let samples = quiet_speech(sr);
         let text = "The dog sleeps.";
         let (expected, expected_key) = expected_block(&p, pid, &bid);
-        let n = keep_recording(&p, pid, &bid, "rec.wav", text, false, &samples, sr, &expected, &expected_key).unwrap().0;
+        let n = keep_recording(&p, (pid, &bid), "rec.wav", text, false, (&samples, sr), (&expected, &expected_key)).unwrap().0;
         // a whole-project save pruned the old, now-inactive take while the recording was checked
         crate::speech::edit(&p.workspace, pid, |project| {
             let block = project.block_mut(&bid).unwrap();
             block.takes.retain(|t| t.n != 1);
             block.active = None;
         }).unwrap();
-        undo_keep_recording(&p, pid, &bid, n, &before, text, "rec.wav", false).unwrap();
+        undo_keep_recording(&p, (pid, &bid), n, &before, text, "rec.wav", false).unwrap();
         let project = crate::speech::load(&p.workspace, pid).unwrap();
         let block = project.blocks().find(|b| b.id == bid).unwrap();
         assert_eq!(block.text, before.text, "the text comes back");
@@ -1911,14 +1916,14 @@ mod take_tests {
         let samples = quiet_speech(sr);
         let text = "The dog sleeps.";
         let (expected, expected_key) = expected_block(&p, pid, &bid);
-        let n = keep_recording(&p, pid, &bid, "rec.wav", text, false, &samples, sr, &expected, &expected_key).unwrap().0;
+        let n = keep_recording(&p, (pid, &bid), "rec.wav", text, false, (&samples, sr), (&expected, &expected_key)).unwrap().0;
         // the old active take was pruned while the recording was checked
         crate::speech::edit(&p.workspace, pid, |project| {
             let block = project.block_mut(&bid).unwrap();
             block.takes.retain(|t| t.n != 1);
             block.active = Some(2);
         }).unwrap();
-        undo_keep_recording(&p, pid, &bid, n, &before, text, "rec.wav", false).unwrap();
+        undo_keep_recording(&p, (pid, &bid), n, &before, text, "rec.wav", false).unwrap();
         let project = crate::speech::load(&p.workspace, pid).unwrap();
         let block = project.blocks().find(|b| b.id == bid).unwrap();
         assert_eq!(block.active, Some(2), "the surviving take becomes the fallback");
@@ -2894,7 +2899,7 @@ pub async fn from_book(State(st): State<AppState>, headers: HeaderMap, Json(req)
                 clear_book_preview(&src);
                 let mut answer = json!({ "project_id": pid, "stats": stats, "backup": backup.to_string_lossy() });
                 if !req.summary_only {
-                    answer["project"] = shown(&p, &pid, &rebuilt);
+                    answer["project"] = shown(&p, pid, &rebuilt);
                 }
                 return Ok(answer);
             }

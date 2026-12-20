@@ -243,7 +243,8 @@ pub async fn enrich(State(st): State<AppState>, AxPath(pid): AxPath<String>, Jso
         if let Some(m) = req.mode.as_deref().filter(|m| *m != "tags") {
             return Err(format!("mode {m} is not tags, punctuation or rewrite"));
         }
-        let mut groups: Vec<(crate::engines::Engine, Vec<(String, String, String)>)> = Vec::new();
+        type EngineGroup = (crate::engines::Engine, Vec<(String, String, String)>);
+        let mut groups: Vec<EngineGroup> = Vec::new();
         for b in project.blocks().filter(wanted) {
             let Some(engine) = crate::engines::get(project.engine_of(b)).filter(|e| !e.tags.is_empty()) else { continue };
             match groups.iter_mut().find(|(e, _)| e.id == engine.id) {

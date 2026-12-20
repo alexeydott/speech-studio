@@ -73,7 +73,7 @@ const FLOOR_SET: &[(&str, bool)] = &[
     ("can you go back to the beginning", true),
 ];
 
-fn stats(values: &mut Vec<f64>) -> Value {
+fn stats(values: &mut [f64]) -> Value {
     if values.is_empty() {
         return Value::Null;
     }

@@ -81,8 +81,10 @@ const NO_WINDOW: &str = "The studio's window is not open, so there is nothing on
 /// Kinds of work a POST starts as a job, by the last part of its route.
 const JOB_ROUTES: &[&str] = &["synth", "export", "resume", "cast", "enrich"];
 
+type PendingCommands = HashMap<String, (u64, tokio::sync::oneshot::Sender<Result<Value, String>>)>;
+
 struct Bridge {
-    pending: Mutex<HashMap<String, (u64, tokio::sync::oneshot::Sender<Result<Value, String>>)>>,
+    pending: Mutex<PendingCommands>,
     /// The open windows, the one the person turned to last at the end: a
     /// command goes to that one only, so a second window never runs it again.
     windows: Mutex<Vec<u64>>,
@@ -102,7 +104,7 @@ fn open_windows() -> std::sync::MutexGuard<'static, Vec<u64>> {
     bridge().windows.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn pending() -> std::sync::MutexGuard<'static, HashMap<String, (u64, tokio::sync::oneshot::Sender<Result<Value, String>>)>> {
+fn pending() -> std::sync::MutexGuard<'static, PendingCommands> {
     bridge().pending.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 

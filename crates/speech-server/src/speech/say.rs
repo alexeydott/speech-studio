@@ -38,9 +38,11 @@ const INTERRUPTED_SECS: u64 = 3600;
 
 static SESSIONS: LazyLock<Mutex<HashMap<String, Session>>> = LazyLock::new(Default::default);
 
+type RecentPhrase = (std::time::Instant, String, String, String);
+
 /// What the studio said aloud lately: when, in which session, as which block and its text. A microphone hearing it back
 /// is the studio's own voice, not a person, and a window may still be playing it after its session has ended.
-static SAID: LazyLock<Mutex<Vec<(std::time::Instant, String, String, String)>>> = LazyLock::new(Default::default);
+static SAID: LazyLock<Mutex<Vec<RecentPhrase>>> = LazyLock::new(Default::default);
 
 /// How long after its text came a session's phrase may still be playing in a window.
 const ECHO_SECS: u64 = 30;

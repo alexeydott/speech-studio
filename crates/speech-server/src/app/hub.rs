@@ -153,7 +153,7 @@ fn synth_set() -> Option<String> {
 /// hand): the totals as [`worked`], and the seconds of this set beside them, so the hub compares sets on one card.
 pub(crate) fn worked_on(kind: &str, set: &str, media_secs: f64, work: std::time::Duration) {
     let Some(hub) = HUB.get().and_then(Option::as_ref) else { return };
-    let named = (!set.is_empty()).then(|| set);
+    let named = (!set.is_empty()).then_some(set);
     hub.worked_on(kind, named, media_secs, work);
     privacy::report_soon();
 }

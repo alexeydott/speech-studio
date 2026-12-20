@@ -607,8 +607,7 @@ impl NamespaceGuard {
         workspace: &Path,
         pid: &str,
         tx: journal::Id,
-        voices: Vec<String>,
-        reused: Vec<String>,
+        (voices, reused): (Vec<String>, Vec<String>),
         request_key: Option<String>,
         returned_voices: Vec<String>,
     ) -> io::Result<Placement> {
@@ -702,8 +701,7 @@ pub(crate) fn reserve_fixture_pending(
         &stores.workspace,
         pid,
         journal::Id::new(),
-        voices.iter().map(|name| name.to_string()).collect(),
-        Vec::new(),
+        (voices.iter().map(|name| name.to_string()).collect(), Vec::new()),
         None,
         Vec::new(),
     )?;

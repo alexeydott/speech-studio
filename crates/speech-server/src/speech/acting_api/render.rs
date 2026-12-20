@@ -107,8 +107,7 @@ pub(super) fn prepare(
     preview: &style::Preview,
     variant: &str,
     instruction_language: Option<&str>,
-    mode: Option<Requested>,
-    reference: Option<(Requested, &engine::ReferenceReview)>,
+    (mode, reference): (Option<Requested>, Option<(Requested, &engine::ReferenceReview)>),
 ) -> Result<Ticket, Error> {
     let p = current(st, s)?;
     let mut binding = preview.binding.clone();

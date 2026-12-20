@@ -103,8 +103,7 @@ fn inspect(
     let no_goals = BTreeMap::new();
     let scope = chapter::review(
         &st.workspace,
-        &s.pid,
-        cid,
+        (&s.pid, cid),
         s.expected_revision,
         ids,
         resume,
@@ -209,8 +208,7 @@ fn inspect(
         .collect();
     let mut review = chapter::review(
         &st.workspace,
-        &s.pid,
-        cid,
+        (&s.pid, cid),
         s.expected_revision,
         ids,
         resume,

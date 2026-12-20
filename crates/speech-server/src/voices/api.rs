@@ -726,8 +726,10 @@ pub fn import_zip(dir: &Path, bytes: &[u8]) -> Result<(Vec<String>, Vec<String>)
     Ok((added.into_iter().map(|(_, to)| to).collect(), same))
 }
 
+type ImportedVoices = (Vec<(String, String)>, Vec<String>);
+
 /// То же, что `import_zip`, с исходным именем каждого добавленного голоса: `(как звался в архиве, как назван здесь)`.
-pub fn import_zip_mapped(dir: &Path, bytes: &[u8]) -> Result<(Vec<(String, String)>, Vec<String>), String> {
+pub fn import_zip_mapped(dir: &Path, bytes: &[u8]) -> Result<ImportedVoices, String> {
     let validated = super::zip_plan::parse(bytes)?;
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let (mut added, mut same) = (Vec::new(), Vec::new());

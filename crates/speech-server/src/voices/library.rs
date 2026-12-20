@@ -365,7 +365,7 @@ impl AudioRevision {
 
     pub(crate) fn synthesis_key(&self) -> String {
         // Preserve old WAV keys only where whole seconds already describe the exact timestamp.
-        if self.ext == "wav" && self.nanos % 1_000_000_000 == 0 {
+        if self.ext == "wav" && self.nanos.is_multiple_of(1_000_000_000) {
             self.seconds_revision().0
         } else {
             self.cache_key()

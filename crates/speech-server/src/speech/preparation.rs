@@ -315,7 +315,7 @@ pub(crate) fn unknown_words(p: &SpeechPaths, pid: &str) -> Result<UnknownWords, 
         .into_iter()
         .map(|(word, (count, why))| UnknownWord { word, count, why })
         .collect();
-    words.sort_by(|a, b| b.count.cmp(&a.count));
+    words.sort_by_key(|word| std::cmp::Reverse(word.count));
     Ok(UnknownWords {
         words,
         stress_checked: stresser.is_some(),

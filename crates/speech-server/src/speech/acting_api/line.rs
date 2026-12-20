@@ -874,8 +874,7 @@ pub(super) fn dispatch(
     if op == "line/retain" {
         let revision = retained::persist_reviewed(
             &st.workspace,
-            &s.pid,
-            bid,
+            (&s.pid, bid),
             s.expected_revision,
             &sample,
             &wav,
@@ -1371,7 +1370,7 @@ mod tests {
         let style = crate::speech::acting::style::preview(
             &st.workspace, &pid, &bid, s.expected_revision, edit, None,
         ).unwrap();
-        let prepared = render::prepare(&st, &editor, &s, &style, "style", None, None, None).unwrap();
+        let prepared = render::prepare(&st, &editor, &s, &style, "style", None, (None, None)).unwrap();
         assert_eq!(prepared.plan.route, Route::TtsStyle);
         assert!(prepared.plan.sample.is_none());
         assert_eq!(prepared.binding().sample.as_ref().unwrap().id, id);

@@ -684,12 +684,16 @@ impl SpeechProject {
             for clip in &track.clips {
                 let [a, z] = clip.kept();
                 let mix_ok = Mix::GAIN_DB.contains(&clip.mix.gain_db) && clip.mix.fade_in >= 0.0 && clip.mix.fade_out >= 0.0;
-                if clip.id.is_empty() || !seen_tracks.insert(clip.id.as_str()) || !super::naming::safe_file(&clip.file) || !(clip.start >= 0.0) || !(a >= 0.0 && z > a && z <= clip.duration + 1e-3) || !mix_ok {
+                let valid_clip = !clip.id.is_empty()
+                    && seen_tracks.insert(clip.id.as_str())
+                    && super::naming::safe_file(&clip.file)
+                    && clip.start >= 0.0 && a >= 0.0 && z > a && z <= clip.duration + 1e-3;
+                if !valid_clip || !mix_ok {
                     return Err(format!("track {}: clip {:?} ({}) needs its own id, a file of media/, a start not below 0, a cut inside its {} s and a gain {}..{} dB", track.name, clip.id, clip.file, clip.duration, Mix::GAIN_DB.start(), Mix::GAIN_DB.end()));
                 }
             }
         }
-        if let Some(b) = self.blocks().find(|b| !Mix::GAIN_DB.contains(&b.mix.gain_db) || !(b.mix.fade_in >= 0.0 && b.mix.fade_out >= 0.0 && b.mix.fade_in.is_finite() && b.mix.fade_out.is_finite())) {
+        if let Some(b) = self.blocks().find(|b| !(Mix::GAIN_DB.contains(&b.mix.gain_db) && b.mix.fade_in >= 0.0 && b.mix.fade_out >= 0.0 && b.mix.fade_in.is_finite() && b.mix.fade_out.is_finite())) {
             return Err(format!("block {}: gain {} dB must be {}..{} and fades {} s, {} s not below 0", b.id, b.mix.gain_db, Mix::GAIN_DB.start(), Mix::GAIN_DB.end(), b.mix.fade_in, b.mix.fade_out));
         }
         super::naming::name_keys(&self.settings.export_name, &super::naming::EXPORT_NAME_KEYS)?;
@@ -1264,7 +1268,7 @@ pub(super) fn continuation_index_for<'a>(project:&'a SpeechProject,index:Option<
 
 /// Ключ синтеза блока: всё, от чего зависит звук. `engine` — движок и его модель с квантом.
 pub fn synth_key(project: &SpeechProject, b: &Block, voice_tag: &str, engine: &str, ref_limit: f64, prep: &str) -> String {
-    synth_key_with_version(project, b, voice_tag, engine, ref_limit, prep, KEY_VERSION, continuation_source(project, b), false, None)
+    synth_key_with_version(project, b, SynthesisInputs { voice_tag, engine, ref_limit, prep }, KEY_VERSION, continuation_source(project, b), false, None)
 }
 
 /// Whether automatic stress changes synthesis for this block's effective language.
@@ -1274,15 +1278,30 @@ pub fn stress_applies(project: &SpeechProject, b: &Block, text: &str) -> bool {
 
 #[cfg(test)]
 pub(crate) fn synth_key_v1(project: &SpeechProject, b: &Block, voice_tag: &str, engine: &str, ref_limit: f64, prep: &str) -> String {
-    synth_key_with_version(project, b, voice_tag, engine, ref_limit, prep, LEGACY_KEY_VERSION, continuation_source(project, b), false, None)
+    synth_key_with_version(project, b, SynthesisInputs { voice_tag, engine, ref_limit, prep }, LEGACY_KEY_VERSION, continuation_source(project, b), false, None)
 }
 
-pub(super) fn indexed_key<'p>(project: &'p SpeechProject, b: &Block, voice_tag: &str, engine: &str, ref_limit: f64, prep: &str, source: Option<Source<'_>>, legacy: bool, portable: bool, index:Option<&acting::KeyIndex<'p>>) -> String {
+pub(super) struct SynthesisInputs<'a> {
+    pub(super) voice_tag: &'a str,
+    pub(super) engine: &'a str,
+    pub(super) ref_limit: f64,
+    pub(super) prep: &'a str,
+}
+
+pub(super) fn indexed_key<'p>(
+    project: &'p SpeechProject,
+    b: &Block,
+    inputs: SynthesisInputs<'_>,
+    source: Option<Source<'_>>,
+    legacy: bool,
+    portable: bool,
+    index: Option<&acting::KeyIndex<'p>>,
+) -> String {
     let version = if legacy { LEGACY_KEY_VERSION } else { KEY_VERSION };
-    synth_key_with_version(project, b, voice_tag, engine, ref_limit, prep, version, source, portable, index)
+    synth_key_with_version(project, b, inputs, version, source, portable, index)
 }
 
-fn synth_key_with_version<'p>(project: &'p SpeechProject, b: &Block, voice_tag: &str, engine: &str, ref_limit: f64, prep: &str, version: &str, source: Option<Source<'_>>, portable: bool, index:Option<&acting::KeyIndex<'p>>) -> String {
+fn synth_key_with_version<'p>(project: &'p SpeechProject, b: &Block, SynthesisInputs { voice_tag, engine, ref_limit, prep }: SynthesisInputs<'_>, version: &str, source: Option<Source<'_>>, portable: bool, index:Option<&acting::KeyIndex<'p>>) -> String {
     let p = project.render_params_of(b);
     let local = !crate::engines::is_cloud(project.engine_of(b));
     let seed = match p.seed_mode.as_str() {

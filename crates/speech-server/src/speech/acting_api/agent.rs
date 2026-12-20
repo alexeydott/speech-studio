@@ -404,8 +404,7 @@ fn run_enabled(st: &AppState, op: &str, args: Value, line_flag: bool) -> Result<
                 // available until a person reviews generated goals in GUI.
                 let view = crate::speech::chapter_batch::review(
                     &st.workspace,
-                    &a.pid,
-                    a.target.chapter.as_deref().ok_or(Error::Invalid)?,
+                    (&a.pid, a.target.chapter.as_deref().ok_or(Error::Invalid)?),
                     a.expected_revision,
                     a.target.selected_ids.as_deref().ok_or(Error::Invalid)?,
                     None,

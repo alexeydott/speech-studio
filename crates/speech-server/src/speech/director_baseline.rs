@@ -206,7 +206,7 @@ pub(crate) async fn put(
         {
             return Err("director_baseline_changed".into());
         }
-        let new_revision = super::storage::edit_checked(&p.workspace, &pid, |saved| {
+        super::storage::edit_checked(&p.workspace, &pid, |saved| {
             if crate::app::revision(&pid) != revision
                 || director_review::fingerprint(&p, &pid, saved, &[])? != fingerprint
             {
@@ -217,7 +217,6 @@ pub(crate) async fn put(
                 .insert(chapter.clone(), snapshot.clone());
             Ok(())
         })?;
-        let _ = new_revision;
         let revision = crate::app::revision(&pid);
         Ok(compare(&chapter, revision, Some(snapshot), rows))
     })

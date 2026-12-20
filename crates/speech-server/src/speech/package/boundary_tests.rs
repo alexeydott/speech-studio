@@ -53,7 +53,7 @@ fn export_checks_the_same_portable_limits_before_touching_the_existing_archive()
         total: 21, media_member: 15, metadata_member: 6, entries: 2,
     };
     let exact = PackageLimits { manifest, project, nested_zip, voices };
-    let run = |limits| pack_with_limits(&from, &pid, true, &[], false, None, false, limits);
+    let run = |limits| pack_with_limits(&from, &pid, (true, &[]), false, None, false, limits);
     let mut denied = Vec::new();
     denied.push((PackageLimits { manifest: manifest - 1, ..exact }, "manifest.json"));
     denied.push((PackageLimits { project: project - 1, ..exact }, "project.json"));

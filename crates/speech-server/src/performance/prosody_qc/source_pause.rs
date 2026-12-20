@@ -233,7 +233,7 @@ impl SourcePause {
     }
 
     fn flank_level(&self, windows: std::ops::Range<usize>) -> Option<f64> {
-        let n = (super::super::compound_qc::MIN_FLANK_SPEECH_MS as usize).div_ceil(10);
+        let n = super::super::compound_qc::MIN_FLANK_SPEECH_MS.div_ceil(10);
         let best = self
             .rms
             .get(windows)?

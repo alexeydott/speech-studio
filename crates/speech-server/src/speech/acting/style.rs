@@ -115,7 +115,7 @@ fn blank_character(speaker: &str) -> CharacterProfile {
     }
 }
 fn perf(p: &mut SpeechProject) -> &mut Performance {
-    p.performance.get_or_insert_with(|| Performance {
+    p.performance.get_or_insert(Performance {
         schema: Version,
         characters: None,
         styles: None,

@@ -439,7 +439,7 @@ mod key_index_tests {
         let index = KeyIndex::new(&p).unwrap();
         fn key<'p>(p: &'p SpeechProject, b: &Block, index: Option<&KeyIndex<'p>>) -> String {
             super::super::indexed_key(
-                p, b, "voice", "engine", 4., "prep", None, false, false, index,
+                p, b, super::super::SynthesisInputs { voice_tag: "voice", engine: "engine", ref_limit: 4., prep: "prep" }, None, false, false, index,
             )
         }
         let keys: Vec<_> = p.blocks().map(|b| key(&p, b, Some(&index))).collect();

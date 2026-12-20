@@ -112,7 +112,7 @@ async fn live_parts(st: &AppState, engine: &str) -> Result<(), Response> {
     let dl = st.downloads.clone();
     let wanted = ids.clone();
     match joined(tokio::task::spawn_blocking(move || dl.start(wanted)).await)? {
-        Err(e) if e.code != "busy" => Err(refuse(StatusCode::CONFLICT, &e.code, e.detail)),
+        Err(e) if e.code != "busy" => Err(refuse(StatusCode::CONFLICT, e.code, e.detail)),
         _ => Err((StatusCode::CONFLICT, Json(json!({ "error": "asr_downloading", "detail": t!("listen-live-downloading"), "args": { "ids": ids } }))).into_response()),
     }
 }
@@ -264,7 +264,9 @@ pub async fn audio(State(st): State<AppState>, AxPath(pid): AxPath<String>, req:
     crate::app::serve_file_range(&path, req, None).await
 }
 
-fn enqueue_job(st: &AppState, pid: &str, kind: jobs::JobKind, run: fn(&ListenPaths, &str, &dyn Fn(Value)) -> Result<Value, String>) -> impl std::future::Future<Output = Response> {
+type ListenJob = fn(&ListenPaths, &str, &dyn Fn(Value)) -> Result<Value, String>;
+
+fn enqueue_job(st: &AppState, pid: &str, kind: jobs::JobKind, run: ListenJob) -> impl std::future::Future<Output = Response> {
     let p = paths(st);
     let (jobs, pid) = (st.jobs.clone(), pid.to_string());
     async move {

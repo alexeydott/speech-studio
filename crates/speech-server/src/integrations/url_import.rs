@@ -107,7 +107,7 @@ pub(crate) fn download(
     stop: &Arc<AtomicBool>,
     progress: impl Fn(Progress),
 ) -> Result<Downloaded, UrlError> {
-    std::fs::create_dir_all(&dir).map_err(|e| UrlError::new("io", format!("{}: {e}", dir.display())))?;
+    std::fs::create_dir_all(dir).map_err(|e| UrlError::new("io", format!("{}: {e}", dir.display())))?;
     let cookies = dir.join("cookies.txt");
     let with_cookies = |cmd: &mut std::process::Command| {
         if fetch.cookies {
@@ -120,10 +120,10 @@ pub(crate) fn download(
 
     // Проба: свежие адреса форматов (у YouTube они живут часы), название, размер, субтитры.
     progress(Progress::Phase("probe"));
-    let mut cmd = tool.command(&fetch.url, &dir)?;
+    let mut cmd = tool.command(fetch.url, dir)?;
     cmd.args(ytdlp::PROBE_ARGS).args(fetch.quality.args());
     with_cookies(&mut cmd);
-    cmd.arg("--").arg(&fetch.url);
+    cmd.arg("--").arg(fetch.url);
     let stop_probe = stop.clone();
     let out = ytdlp::run_captured(cmd, &move || stop_probe.load(Ordering::SeqCst), Some(PROBE_TIMEOUT))?;
     if !out.success {
@@ -143,7 +143,7 @@ pub(crate) fn download(
     let info_path = dir.join("info.json");
     std::fs::write(&info_path, &out.stdout).map_err(|e| UrlError::new("io", format!("{}: {e}", info_path.display())))?;
     let expected = probe.expected_bytes;
-    if let (Some(need), Some(free)) = (expected, crate::setup::free_bytes(&dir)) {
+    if let (Some(need), Some(free)) = (expected, crate::setup::free_bytes(dir)) {
         // Слияние видео и звука держит на диске и части, и итог.
         if free < need.saturating_mul(2) {
             return Err(UrlError::new(
@@ -179,9 +179,9 @@ pub(crate) fn download(
 
     // Загрузка по полученному описанию: форматы не выбираются второй раз с другой страницы.
     // Папка — через -P: знак % в её пути шаблон -o прочитал бы как поле.
-    let mut cmd = tool.command(&fetch.url, &dir)?;
+    let mut cmd = tool.command(fetch.url, dir)?;
     cmd.arg("--load-info-json").arg(&info_path).args(fetch.quality.args());
-    cmd.arg("-P").arg(&dir).args(["-o", "source.%(ext)s"]);
+    cmd.arg("-P").arg(dir).args(["-o", "source.%(ext)s"]);
     with_cookies(&mut cmd);
     cmd.args([
         "--newline",
@@ -199,7 +199,7 @@ pub(crate) fn download(
     }
     let media = match media.filter(|p| p.is_file()) {
         Some(p) => p,
-        None => find_media(&dir).ok_or_else(|| {
+        None => find_media(dir).ok_or_else(|| {
             UrlError::new(
                 "ytdlp_failed",
                 t!(
@@ -214,14 +214,14 @@ pub(crate) fn download(
     // Субтитры площадки — отдельным вызовом после видео: в общем вызове yt-dlp пишет их до медиа, и их ошибка
     // бросает всю загрузку.
     let mut downloaded = after_media(dir, &media, &probe.title, subs_lang.as_deref(), stop, &progress, |lang| {
-        let mut cmd = tool.command(&fetch.url, &dir)?;
+        let mut cmd = tool.command(fetch.url, dir)?;
         cmd.arg("--load-info-json")
             .arg(&info_path)
             .args(fetch.quality.args())
             .arg("--skip-download");
         cmd.args(["--write-subs", "--no-write-auto-subs", "--sub-langs", lang, "--convert-subs", "srt"]);
         cmd.arg("-P")
-            .arg(&dir)
+            .arg(dir)
             .args(["-o", "source.%(ext)s", "-o", "subtitle:subs.%(ext)s"]);
         with_cookies(&mut cmd);
         let stop_subs = stop.clone();
@@ -244,7 +244,7 @@ fn after_media(
     let subs = match subs_lang {
         Some(lang) => {
             progress(Progress::Phase("subtitles"));
-            match fetch_subs(lang).and_then(|out| subs_file(&dir, out)) {
+            match fetch_subs(lang).and_then(|out| subs_file(dir, out)) {
                 Ok(p) => Some(p),
                 Err(e) if e.code == "cancelled" => return Err(e),
                 Err(e) => {

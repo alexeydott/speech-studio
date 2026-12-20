@@ -121,7 +121,7 @@ fn prepare(root: &Path, req: &MergeRequest) -> Result<Options, String> {
     let location = crate::model_storage::link_target(root);
     let physical = location.as_deref().unwrap_or(root);
     if location.is_some()
-        && (!physical.ends_with("models") || !physical.parent().is_some_and(|p| crate::model_storage::home_in(p) == p))
+        && (!physical.ends_with("models") || physical.parent().is_none_or(|p| crate::model_storage::home_in(p) != p))
     {
         return Err(t!("higgs-merge-local-path"));
     }

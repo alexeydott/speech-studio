@@ -172,7 +172,7 @@ fn cached_audio_and_fully_cached_prefetch_need_no_client_credentials_or_spending
     let key = key_of(&s, &w.text, &w.style, w.n);
     fs::create_dir_all(cache(root.path(), &key).parent().unwrap()).unwrap();
     crate::audio::wavio::write_mono_f32(&cache(root.path(), &key), &[0.0, 0.5, -1.0], SR).unwrap();
-    let (samples, cost) = phrase(root.path(), root.path(), root.path(), "p", &s, &w.text, &w.style, w.n).unwrap();
+    let (samples, cost) = phrase((root.path(), root.path()), root.path(), "p", &s, &w.text, &w.style, w.n).unwrap();
     assert_eq!(samples, [0.0, 0.5, -1.0]);
     assert_eq!(cost, None);
     assert_eq!(

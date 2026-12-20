@@ -373,8 +373,7 @@ fn locate_current<'a>(
 /// with fresh goals before dispatch. A09 must recheck at execution/publication.
 pub(crate) fn review<'a>(
     workspace: &Path,
-    pid: &str,
-    chapter: &str,
+    (pid, chapter): (&str, &str),
     expected: u64,
     selected: &[String],
     resume: Option<&str>,

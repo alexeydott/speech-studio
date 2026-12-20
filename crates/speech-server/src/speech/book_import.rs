@@ -505,7 +505,7 @@ fn strip_running_lines(pages: Vec<String>) -> Vec<String> {
                 .filter(|l| {
                     let t = l.trim();
                     let core = t.trim_matches(|c: char| c.is_ascii_digit() || c.is_whitespace());
-                    !(t.chars().all(|c| c.is_ascii_digit()) && !t.is_empty()) && !running.contains(core)
+                    (t.is_empty() || t.chars().any(|c| !c.is_ascii_digit())) && !running.contains(core)
                 })
                 .collect::<Vec<_>>()
                 .join("\n")

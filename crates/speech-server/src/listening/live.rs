@@ -34,11 +34,13 @@ pub type Heard = (f64, f64, String);
 /// A word of a phrase heard live: what it says, where it starts and ends in the recording, seconds.
 pub type HeardWord = (String, f64, f64);
 
+type PartialPhrase = (f64, String, Vec<(f64, f64)>);
+
 struct Live {
     lines: Vec<Heard>,
     /// The phrase being said: where it started, what it says so far, and the speech segments the streaming model
     /// closed (recording seconds), until a pause ends it.
-    partial: Option<(f64, String, Vec<(f64, f64)>)>,
+    partial: Option<PartialPhrase>,
     /// What the phrase says so far once its speech paused for `DRAFT_SECS`, where it started, and how many drafts the
     /// conversation gave: an answer may be prepared on it before the phrase ends.
     draft: Option<(f64, String)>,
@@ -142,7 +144,7 @@ fn run(choice: crate::engines::models::AsrChoice, repo_root: &Path, models_root:
     std::env::set_var("DUB_ASR_BACKEND", crate::engines::models::stage_backend(&models_root, "asr_backend"));
     let lang = if lang == "auto" { String::new() } else { lang.to_string() };
     let worker = std::thread::spawn(move || {
-        if let Err(e) = listen(choice, &repo_root, &models_root, &lang, from, &stop, &crate::voices::record::rate, at) {
+        if let Err(e) = listen(choice, (&repo_root, &models_root), &lang, from, &stop, &crate::voices::record::rate, at) {
             tracing::error!("[ERROR] live recognition: {e}");
             with(|l| l.error = Some(e));
         }
@@ -439,7 +441,7 @@ pub fn finish() -> Result<Vec<Heard>, String> {
 /// audio.cpp server (`/v1/audio/transcriptions/live/details`), one request a phrase, opened at its first sound and
 /// ended with it.
 enum PhraseStream {
-    Tcpp(dub_asr::tcpp::TcppStream),
+    Tcpp(Box<dub_asr::tcpp::TcppStream>),
     Server { repo: std::path::PathBuf, models: std::path::PathBuf, build: acpp_server::asset::Build,
         stop: Arc<AtomicBool>, server: Arc<acpp_server::Server>, model: &'static str, lang: String, live: Option<acpp_server::LiveAsr>, alone: Option<std::sync::MutexGuard<'static, ()>> },
 }
@@ -499,8 +501,7 @@ impl Drop for PhraseStream {
 
 fn listen(
     choice: crate::engines::models::AsrChoice,
-    repo_root: &Path,
-    models_root: &Path, lang: &str, from: Receiver<Vec<f32>>, stop: &Arc<AtomicBool>, rate: &dyn Fn() -> u32, at: f64) -> Result<(), String> {
+    (repo_root, models_root): (&Path, &Path), lang: &str, from: Receiver<Vec<f32>>, stop: &Arc<AtomicBool>, rate: &dyn Fn() -> u32, at: f64) -> Result<(), String> {
     let label = choice.label();
     let lang = if lang == "auto" { "" } else { lang };
     // Nemotron 3.5 (transcribe.cpp) and GigaAM v4 and Multilingual (live on the audio.cpp server) are streaming
@@ -526,7 +527,7 @@ fn listen(
                     server, model: id, lang, live: None, alone: None,
                 })
             }
-            _ => dub_asr::tcpp::TcppStream::new(&dub_asr::tcpp::engine_dir(root, *build), &dub_asr::tcpp::model_path(root, model), told).map(PhraseStream::Tcpp),
+            _ => dub_asr::tcpp::TcppStream::new(&dub_asr::tcpp::engine_dir(root, *build), &dub_asr::tcpp::model_path(root, model), told).map(Box::new).map(PhraseStream::Tcpp),
         }
     };
     // under Auto the stream opens once the language of the first speech is heard (Nemotron told none loses its first
@@ -798,7 +799,7 @@ mod tests {
             seen
         });
         let stop = Arc::new(AtomicBool::new(false));
-        listen(choice, &root, &models, &lang, from, &stop, &move || sr, 0.0).unwrap();
+        listen(choice, (&root, &models), &lang, from, &stop, &move || sr, 0.0).unwrap();
         feeder.join().unwrap();
         let seen = partials.join().unwrap();
         for p in &seen {

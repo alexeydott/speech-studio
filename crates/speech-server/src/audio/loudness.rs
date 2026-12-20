@@ -13,7 +13,7 @@ const TRUE_PEAK_RATE: u32 = 192_000;
 /// биквады как в pyloudnorm) -> блоки 400мс с overlap 75% -> абсолютный гейт -70 + относительный -10.
 /// None если блоков не осталось (слишком коротко/тихо). Отфильтрованный сигнал держится только в пределах блока.
 pub fn integrated_lufs(x: &[f32], sr: u32) -> Option<f64> {
-    let hs = biquad_high_shelf(1681.9744509555319, 0.7071752369554196, 4.0, sr as f64);
+    let hs = biquad_high_shelf(1_681.974_450_955_532, 0.7071752369554196, 4.0, sr as f64);
     let hp = biquad_high_pass(38.13547087613982, 0.5003270373253953, sr as f64);
     let block = (0.4 * sr as f64) as usize;
     let step = (0.1 * sr as f64) as usize;
@@ -26,7 +26,7 @@ pub fn integrated_lufs(x: &[f32], sr: u32) -> Option<f64> {
     for (n, &xn) in x.iter().enumerate() {
         ring[n % block] = pass.next(shelf.next(xn));
         let seen = n + 1;
-        if seen >= block && (seen - block) % step == 0 {
+        if seen >= block && (seen - block).is_multiple_of(step) {
             let start = seen % block;
             let ms: f64 = ring[start..].iter().chain(&ring[..start]).map(|&v| (v as f64) * (v as f64)).sum::<f64>() / block as f64;
             zs.push(ms);
@@ -57,7 +57,7 @@ pub fn short_lufs(x: &[f32], sr: u32) -> Option<f64> {
     if x.is_empty() || sr == 0 {
         return None;
     }
-    let hs = biquad_high_shelf(1681.9744509555319, 0.7071752369554196, 4.0, sr as f64);
+    let hs = biquad_high_shelf(1_681.974_450_955_532, 0.7071752369554196, 4.0, sr as f64);
     let hp = biquad_high_pass(38.13547087613982, 0.5003270373253953, sr as f64);
     let (mut shelf, mut pass) = (Biquad::new(&hs), Biquad::new(&hp));
     let ms = x
@@ -131,9 +131,6 @@ fn biquad_high_pass(fc: f64, q: f64, sr: f64) -> [f64; 5] {
     let a2 = 1.0 - alpha;
     [b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0]
 }
-
-/// E2E-верификация капшенов без TTS/аудио: собрать ASS из Project и вжечь блюр+сабы в captioned.mp4.
-/// Используется примером verify_captions (реальные кадры порт-vs-эталон). Порт captions.build+burn
 
 /// Результат выравнивания: громкость до и после и сколько раз пришлось ограничить пики.
 #[derive(Debug, Clone, Copy, PartialEq)]

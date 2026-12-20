@@ -98,10 +98,9 @@ pub(in crate::speech) fn pure_gap(
         return None;
     }
     let [[a, b], [c, z]] = neighbors;
-    if ![a, b, c, z].into_iter().all(f64::is_finite)
-        || !(0. <= a && a < b && b < c && c < z)
-        || z > samples.len() as f64 / f64::from(rate)
-    {
+    let ordered = 0. <= a && a < b && b < c && c < z;
+    let in_bounds = z <= samples.len() as f64 / f64::from(rate);
+    if !(ordered && in_bounds && [a, b, c, z].into_iter().all(f64::is_finite)) {
         return None;
     }
     let at = |t: f64| (t * f64::from(rate)).round() as usize;

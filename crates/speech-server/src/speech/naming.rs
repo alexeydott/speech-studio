@@ -25,7 +25,7 @@ pub fn name_keys<'a>(template: &'a str, allowed: &[&str]) -> Result<Vec<&'a str>
     while let Some(open) = rest.find('{') {
         let close = rest[open..].find('}').ok_or_else(|| format!("{template}: a {{ is not closed"))? + open;
         let key = &rest[open + 1..close];
-        if !allowed.contains(&key) && !(allowed.contains(&"n") && sequence_width(key).is_some()) {
+        if !(allowed.contains(&key) || allowed.contains(&"n") && sequence_width(key).is_some()) {
             return Err(format!(
                 "{template}: no {{{key}}}; a name may use {}",
                 allowed.iter().map(|k| format!("{{{k}}}")).collect::<Vec<_>>().join(", ")

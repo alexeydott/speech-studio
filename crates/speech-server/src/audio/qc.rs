@@ -96,7 +96,7 @@ fn words(text: &str, drop_stress: bool) -> Vec<String> {
 }
 
 fn words_with_policy(text: &str, drop_stress: bool, legacy: bool) -> Vec<String> {
-    let visible = crate::text::markup::visible(text).to_lowercase().replace('\u{2019}', "'").replace('\u{2018}', "'");
+    let visible = crate::text::markup::visible(text).to_lowercase().replace(['\u{2019}', '\u{2018}'], "'");
     let visible = if legacy { visible.replace('ё', "е") } else { visible };
     let mut words = Vec::new();
     let mut word = String::new();
@@ -172,8 +172,8 @@ pub fn word_diff(expected: &[String], heard: &[String]) -> Vec<WordOp> {
     for (i, row) in d.iter_mut().enumerate() {
         row[0] = i;
     }
-    for j in 0..=m {
-        d[0][j] = j;
+    for (j, cell) in d[0].iter_mut().enumerate() {
+        *cell = j;
     }
     for i in 1..=n {
         for j in 1..=m {

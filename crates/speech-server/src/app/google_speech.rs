@@ -214,7 +214,7 @@ fn direct(c: &crate::integrations::google_tts::Client, s: &Setup, text: &str, st
 
 /// Фраза Gemini TTS (24 кГц) для блока: из кэша задачи; фраза, которую задача не получила, — ошибка с причиной;
 /// фраза вне задачи (проба правила) — обычным запросом.
-pub fn phrase(repo_root: &Path, models_root: &Path, project_dir: &Path, pid: &str, s: &Setup, text: &str, style: &str, n: u32) -> Result<(Vec<f32>, Option<f64>), String> {
+pub fn phrase((repo_root, models_root): (&Path, &Path), project_dir: &Path, pid: &str, s: &Setup, text: &str, style: &str, n: u32) -> Result<(Vec<f32>, Option<f64>), String> {
     let key = key_of(s, text, style, n);
     let path = cache(project_dir, &key);
     if path.is_file() {
@@ -276,9 +276,11 @@ pub fn prefetch(repo_root: &Path, models_root: &Path, project_dir: &Path, pid: &
     Ok(report)
 }
 
+type BatchOutcome = (HashMap<String, String>, Option<f64>, Option<String>);
+
 /// Обычные запросы в `or_concurrency` потоков.
 #[allow(clippy::too_many_arguments)]
-fn direct_run(c: &crate::integrations::google_tts::Client, repo_root: &Path, models_root: &Path, project_dir: &Path, pid: &str, s: &Setup, keys: &[(String, &Want)], progress: &dyn Fn(Value)) -> Result<(HashMap<String, String>, Option<f64>, Option<String>), String> {
+fn direct_run(c: &crate::integrations::google_tts::Client, repo_root: &Path, models_root: &Path, project_dir: &Path, pid: &str, s: &Setup, keys: &[(String, &Want)], progress: &dyn Fn(Value)) -> Result<BatchOutcome, String> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex;
     crate::app::spending::check_limit(repo_root, models_root, None)?;
@@ -339,7 +341,7 @@ fn direct_run(c: &crate::integrations::google_tts::Client, repo_root: &Path, mod
 
 /// Пачка: журнал до отправки, поиск по имени после потерянного ответа, ожидание с повторами чтения, результаты в кэш.
 #[allow(clippy::too_many_arguments)]
-fn batch_run(c: &crate::integrations::google_tts::Client, repo_root: &Path, models_root: &Path, project_dir: &Path, pid: &str, s: &Setup, keys: &[(String, &Want)], progress: &dyn Fn(Value)) -> Result<(HashMap<String, String>, Option<f64>, Option<String>), String> {
+fn batch_run(c: &crate::integrations::google_tts::Client, repo_root: &Path, models_root: &Path, project_dir: &Path, pid: &str, s: &Setup, keys: &[(String, &Want)], progress: &dyn Fn(Value)) -> Result<BatchOutcome, String> {
     let path = journal_path(project_dir);
     std::fs::create_dir_all(cloud_dir(project_dir)).map_err(|e| e.to_string())?;
     let mut journal: Value = match std::fs::read(&path) {
@@ -544,7 +546,7 @@ mod tests {
         std::fs::create_dir_all(cloud_dir(dir.path())).unwrap();
         save(&failed_path(dir.path()), &json!({ key.clone(): "PROHIBITED_CONTENT" })).unwrap();
         let root = tempfile::tempdir().unwrap();
-        let error = phrase(root.path(), root.path(), dir.path(), "p", &s, "Привет", "", 1).unwrap_err();
+        let error = phrase((root.path(), root.path()), dir.path(), "p", &s, "Привет", "", 1).unwrap_err();
         assert!(error.contains(&explain("PROHIBITED_CONTENT")) && !error.contains("PROHIBITED_CONTENT"), "{error}");
     }
 

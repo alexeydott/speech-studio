@@ -343,17 +343,19 @@ pub(super) fn reference_evidence(
     Ok((evidence.language, evidence.proof))
 }
 
+pub(super) struct Reading<'a> {
+    pub(super) mode: Requested,
+    pub(super) lang: &'a LanguagePlan,
+    pub(super) reviewed_proof: Option<&'a str>,
+}
+
 pub(super) fn pin(
     p: &SpeechPaths,
     pid: &str,
-    project: &SpeechProject,
-    b: &Block,
-    v: &str,
-    kind: VoiceKind,
+    (project, b): (&SpeechProject, &Block),
+    (v, kind): (&str, VoiceKind),
     n: u32,
-    mode: Requested,
-    lang: &LanguagePlan,
-    reviewed_proof: Option<&str>,
+    Reading { mode, lang, reviewed_proof }: Reading<'_>,
 ) -> Result<(String, Option<Pinned>), String> {
     let reviewed = reviewed_proof.is_some();
     let limit = synth_ref_limit(p, project.engine_of(b));
@@ -424,10 +426,10 @@ pub(super) fn pin(
                 // Only timing recognition is shared by both modes. Never modify the card.
                 let words = match snapshot.words {
                     Some(words) => words,
-                    None => recognize(p, &file, language(lang)?)?.words,
+                    None => recognize(p, file, language(lang)?)?.words,
                 };
                 let tmp = dir.path().join("pick.wav");
-                media::to_16k_mono(&file, &tmp)?;
+                media::to_16k_mono(file, &tmp)?;
                 let (samples, sr) = wavio::read_mono_f32(&tmp)?;
                 let picks = voices::ref_pick::candidates(
                     &words,
@@ -451,9 +453,9 @@ pub(super) fn pin(
                 && compile::needs_transcript(mode)
                 && transcript.as_ref().is_none_or(|x| x.trim().is_empty())
             {
-                transcript = Some(recognize(p, &file, language(lang)?)?.text)
+                transcript = Some(recognize(p, file, language(lang)?)?.text)
             }
-            media::trim_ref(&file, &wav, start, end)?;
+            media::trim_ref(file, &wav, start, end)?;
             transcript
         }
         _ => {

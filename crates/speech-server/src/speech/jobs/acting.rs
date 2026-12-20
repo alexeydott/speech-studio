@@ -129,6 +129,8 @@ fn recognize(
     crate::app::recognition::transcribe(&p.repo_root, &p.models_root, file, lang, "performance")
 }
 
+type LineTranscript = (String, Vec<(String, f64, f64)>);
+
 /// Recognize a *server-cropped* file then place word times once on the
 /// original recording timeline. This path never installs an ASR model.
 pub(in crate::speech) fn line_words(
@@ -136,7 +138,7 @@ pub(in crate::speech) fn line_words(
     cut_wav: &Path,
     lang: &str,
     cut: [f64; 2],
-) -> Result<(String, Vec<(String, f64, f64)>), String> {
+) -> Result<LineTranscript, String> {
     if cut.iter().any(|t| !t.is_finite()) || cut[0] < 0. || cut[0] >= cut[1] {
         return Err(fail(Status::Invalid, Reason::AmbiguousRange));
     }
@@ -178,7 +180,7 @@ pub(in crate::speech) struct Draft {
 }
 
 fn section(project: &mut SpeechProject) -> &mut Performance {
-    project.performance.get_or_insert_with(|| Performance {
+    project.performance.get_or_insert(Performance {
         schema: Version,
         characters: None,
         styles: None,
@@ -459,7 +461,7 @@ pub(in crate::speech) fn preview(
     if o.variant == "line" || o.binding.reference_mode.is_some_and(|mode| mode != Requested::Auto) {
         return Err(unsupported());
     }
-    preview_impl(p, pid, bid, expected_revision, o, None, None, None)
+    preview_impl(p, (pid, bid), expected_revision, o, None, None, None)
 }
 
 pub(in crate::speech) fn preview_reference(
@@ -474,7 +476,7 @@ pub(in crate::speech) fn preview_reference(
     if o.variant != "style" || o.previous.is_some() || !review.valid(mode) {
         return Err(unsupported());
     }
-    preview_impl(p, pid, bid, expected_revision, o, None, None, Some((mode, review)))
+    preview_impl(p, (pid, bid), expected_revision, o, None, None, Some((mode, review)))
 }
 
 pub(in crate::speech) fn preview_line(
@@ -495,7 +497,7 @@ pub(in crate::speech) fn preview_line(
     {
         return Err(unsupported());
     }
-    preview_impl(p, pid, bid, expected_revision, o, Some(review), None, None)
+    preview_impl(p, (pid, bid), expected_revision, o, Some(review), None, None)
 }
 
 /// Private line preview keeps the reviewed sample outside the project graph.
@@ -527,8 +529,7 @@ pub(in crate::speech) fn preview_session_line(
         .map_err(|s| fail(s, Reason::IncompatibleRecipe))?;
     preview_impl(
         p,
-        pid,
-        bid,
+        (pid, bid),
         expected_revision,
         o,
         Some(LineProof {
@@ -756,8 +757,7 @@ fn author_projection_inner(
 
 fn preview_impl(
     p: &SpeechPaths,
-    pid: &str,
-    bid: &str,
+    (pid, bid): (&str, &str),
     expected_revision: u64,
     mut o: Options,
     review: Option<LineProof>,
@@ -855,7 +855,11 @@ fn preview_impl(
     let selected = selection(&project, b)?;
     let proposed_key = block_key(p, &project, b)?;
     let (voice_fingerprint, clip) = source::pin(
-        p, pid, &project, b, &voice, kind, number, mode, &lang, reference_proof.as_deref(),
+        p, pid, (&project, b), (&voice, kind), number, source::Reading {
+            mode,
+            lang: &lang,
+            reviewed_proof: reference_proof.as_deref(),
+        },
     )?;
     if let Some(proof) = &reference_proof {
         if source::reference_evidence(p, &voice, mode, &engine, reference_review.map(|(_, review)| review))?.1 != *proof {
@@ -1354,18 +1358,16 @@ pub(in crate::speech) fn candidate(
     }
     execute(
         p,
-        pid,
-        bid,
+        (pid, bid),
         d,
         request,
         accepted_losses,
         |req| render::native(p, d, req),
-        |project, b, t, path, reviewed| {
+        |project, _, t, path, reviewed| {
             render::check(
                 p,
                 d,
                 project,
-                b,
                 t,
                 path,
                 d.line.is_some() || d.rhythm.is_some() || request.check.unwrap_or(false),
@@ -1406,20 +1408,18 @@ pub(in crate::speech) fn session_candidate(
         .map_err(|_| fail(Status::Inapplicable, Reason::MissingModel))?;
     execute_session(
         p,
-        pid,
-        bid,
+        (pid, bid),
         d,
         request,
         accepted_losses,
         |req| render::native(p, d, req),
-        |project, b, t, path, reviewed| render::check(p, d, project, b, t, path, true, reviewed),
+        |project, _, t, path, reviewed| render::check(p, d, project, t, path, true, reviewed),
     )
 }
 
 fn execute_session(
     p: &SpeechPaths,
-    pid: &str,
-    bid: &str,
+    (pid, bid): (&str, &str),
     d: &Prepared,
     request: &Candidate,
     accepted_losses: &[String],
@@ -1451,12 +1451,9 @@ fn execute_session(
     let b = block(&project, bid)?;
     let (take, _, path, line_evidence) = render_arm(
         p,
-        pid,
-        bid,
-        d,
-        d,
-        &project,
-        b,
+        (pid, bid),
+        (d, d),
+        (&project, b),
         work.path(),
         &mut run,
         &mut check,
@@ -1544,12 +1541,9 @@ struct TimingReceipt {
 
 fn render_arm(
     p: &SpeechPaths,
-    pid: &str,
-    bid: &str,
-    d: &Prepared,
-    arm: &Prepared,
-    project: &SpeechProject,
-    b: &Block,
+    (pid, bid): (&str, &str),
+    (d, arm): (&Prepared, &Prepared),
+    (project, b): (&SpeechProject, &Block),
     work: &Path,
     run: impl FnMut(&tts_host::Request) -> Result<tts_host::Synth, String>,
     mut check: impl FnMut(
@@ -1690,8 +1684,7 @@ fn render_arm(
 
 fn execute(
     p: &SpeechPaths,
-    pid: &str,
-    bid: &str,
+    (pid, bid): (&str, &str),
     d: &Prepared,
     request: &Candidate,
     accepted_losses: &[String],
@@ -1722,12 +1715,9 @@ fn execute(
     for arm in std::iter::once(d).chain(d.neutral.as_deref()) {
         let (take, fit, tmp, timing) = render_arm(
             p,
-            pid,
-            bid,
-            d,
-            arm,
-            &project,
-            b,
+            (pid, bid),
+            (d, arm),
+            (&project, b),
             work.path(),
             &mut run,
             &mut check,

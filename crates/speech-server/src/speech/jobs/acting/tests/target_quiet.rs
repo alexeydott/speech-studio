@@ -57,7 +57,7 @@ pub(in crate::speech) fn roundtrip(p:&SpeechPaths,pid:&str,bid:&str,d:&Prepared)
             defects:vec![],seconds:0.01,flawed:None})
     };
     let mut n=0;
-    let made=execute(p,pid,bid,d,&r,&d.plan.losses,synth,|_,_,_,_,_|{
+    let made=execute(p,(pid, bid),d,&r,&d.plan.losses,synth,|_,_,_,_,_|{
         let gap=if n==0{900}else{want};n+=1;
         Ok(Check{passed:true,text_checked:true,timed:times(gap),..Default::default()})
     }).unwrap();

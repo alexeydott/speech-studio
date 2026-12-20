@@ -273,7 +273,9 @@ fn snapshot_parts(bytes: &[u8]) -> Result<(&[u8], &[u8])> {
     Ok((json, signature))
 }
 
-fn read_snapshot(path: &Path) -> Result<Option<(Catalogue, Vec<u8>, Vec<u8>)>> {
+type SignedSnapshot = (Catalogue, Vec<u8>, Vec<u8>);
+
+fn read_snapshot(path: &Path) -> Result<Option<SignedSnapshot>> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -475,7 +477,8 @@ fn apply_to_manifest(catalogue: &Catalogue, mut manifest: Vec<Component>) -> Vec
 }
 
 fn cached_files(catalogue: &Catalogue, catalogue_key: u64, component: &Component) -> &'static [FileSpec] {
-    static CACHE: std::sync::OnceLock<Mutex<BTreeMap<(u64, usize, usize, usize), &'static [FileSpec]>>> = std::sync::OnceLock::new();
+    type FileCache = BTreeMap<(u64, usize, usize, usize), &'static [FileSpec]>;
+    static CACHE: std::sync::OnceLock<Mutex<FileCache>> = std::sync::OnceLock::new();
     let key = (catalogue_key, component.id.as_ptr() as usize, component.files.as_ptr() as usize, component.files.len());
     let cache = CACHE.get_or_init(Default::default);
     if let Some(files) = cache.lock().expect("component override cache").get(&key) {

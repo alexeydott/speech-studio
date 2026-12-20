@@ -46,8 +46,7 @@ pub(super) fn plain_request(
     voice_override: bool,
     rate_override: bool,
     matched: bool,
-    source_key: &str,
-    render_key: &str,
+    (source_key, render_key): (&str, &str),
 ) -> bool {
     !voice_override
         && !rate_override
@@ -108,12 +107,10 @@ impl Observation<'_> {
         };
         seal_with(
             p,
-            pid,
-            self.bid,
+            (pid, self.bid),
             self.n,
             self.file,
-            self.key,
-            self.digest,
+            (self.key, self.digest),
             Some(checked),
             |actual| (actual == lang).then_some(words),
         );
@@ -131,7 +128,7 @@ pub(in crate::speech) fn observe_with(
     digest: &str,
     recognize: impl FnOnce(&Path, &str) -> Option<Words>,
 ) {
-    seal_with(p, pid, bid, n, file, key, digest, None, |lang| {
+    seal_with(p, (pid, bid), n, file, (key, digest), None, |lang| {
         let project = crate::speech::load(&p.workspace, pid).ok()?;
         let take = project
             .blocks()
@@ -150,12 +147,10 @@ pub(in crate::speech) fn observe_with(
 
 fn seal_with(
     p: &SpeechPaths,
-    pid: &str,
-    bid: &str,
+    (pid, bid): (&str, &str),
     n: u32,
     file: &str,
-    key: &str,
-    digest: &str,
+    (key, digest): (&str, &str),
     checked: Option<&Block>,
     observation: impl FnOnce(&str) -> Option<Words>,
 ) {
@@ -240,8 +235,7 @@ fn seal_with(
 pub(in crate::speech) fn director_candidate_timing(
     p: &SpeechPaths,
     pid: &str,
-    project: &SpeechProject,
-    revision: u64,
+    (project, revision): (&SpeechProject, u64),
     b: &Block,
     t: &Take,
     lang: &str,
@@ -288,14 +282,14 @@ mod tests {
             native_speed: 1.,
             ..Default::default()
         };
-        assert!(plain_request(&p, b, &t, false, false, false, "key", "key"));
+        assert!(plain_request(&p, b, &t, false, false, false, ("key", "key")));
         for (v, r, m, key) in [
             (true, false, false, "key"),
             (false, true, false, "key"),
             (false, false, true, "key"),
             (false, false, false, "changed"),
         ] {
-            assert!(!plain_request(&p, b, &t, v, r, m, "key", key));
+            assert!(!plain_request(&p, b, &t, v, r, m, ("key", key)));
         }
         assert!(!raw_take::timing_candidate(&t));
     }
@@ -361,7 +355,7 @@ mod tests {
             let (observed, revision) = crate::speech::storage::load_with_revision(&p.workspace, pid).unwrap();
             let b = observed.blocks().next().unwrap();
             let from_cache = || director_candidate_timing(
-                &p, pid, &observed, revision, b, &b.takes[0], "ru", &hash,
+                &p, pid, (&observed, revision), b, &b.takes[0], "ru", &hash,
             );
             assert!(from_cache().is_none());
             observe_with(&p, pid, &bid, 1, file, &key, &hash, |staged, lang| {
@@ -420,7 +414,7 @@ mod tests {
             crate::speech::storage::load_with_revision(&p.workspace, pid).unwrap();
         let check = |revision, digest: &str| {
             let b = observed.blocks().next().unwrap();
-            director_candidate_timing(&p, pid, &observed, revision, b, &b.takes[0], "ru", digest)
+            director_candidate_timing(&p, pid, (&observed, revision), b, &b.takes[0], "ru", digest)
         };
         assert!(check(rev, &hash).is_none());
         observe_with(&p, pid, &bid, 1, file, &key, &hash, |staged, lang| {

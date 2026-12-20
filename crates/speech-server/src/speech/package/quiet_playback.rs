@@ -40,7 +40,7 @@ fn recipe<'a>(p:&'a SpeechProject,b:&Block,t:&Take)->Option<&'a PerformancePlan>
 fn key(b:&Block,t:&Take,plan:&PerformancePlan)->Result<String,String>{
     Ok(sha(&serde_json::to_vec(&("target-audio-only-v1",&b.id,t.n,&t.file,&plan.id,&t.spoken,&t.text)).map_err(|_|ERROR)?))
 }
-fn directory<'a>(dir:&'a Path)->Result<&'a str,String>{
+fn directory(dir:&Path)->Result<&str,String>{
     let pid=dir.file_name().and_then(|s|s.to_str()).filter(|s|crate::platform::workspace::is_pid(s)).ok_or(ERROR)?;
     regular(dir,true)?;Ok(pid)
 }
@@ -61,7 +61,8 @@ fn valid_words(words:&Words,t:&Take,frames:u64)->bool{
     let mut prev=0.;let limit=frames as f64/f64::from(RATE);
     words.len()<=256 && words.iter().all(|(w,a,z)|{
         let ok=!w.is_empty() && !w.contains(['<','[']) && w.len()<=256 && a.is_finite() && z.is_finite() && *a>=prev && *z>*a && *z<=limit;
-        prev=*z;ok
+        prev = *z;
+        ok
     }) && words.iter().flat_map(|(w,_,_)|caption_units(w)).eq(caption_units(&t.spoken))
 }
 impl Media{

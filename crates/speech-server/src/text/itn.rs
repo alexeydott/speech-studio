@@ -129,7 +129,7 @@ fn ru(text: &str) -> String {
                         break;
                     }
                     group += n;
-                    last_place = if n < 20 && n >= 10 { 1 } else { p };
+                    last_place = if (10..20).contains(&n) { 1 } else { p };
                 }
                 Some(Part::Scale(s)) if s < last_scale => {
                     total += group.max(1) * s;

@@ -387,7 +387,7 @@ pub async fn storage_move(
         let code = if move_job().running { "move_in_progress" } else { "busy" };
         return (StatusCode::CONFLICT, axum::Json(serde_json::json!({ "error": code, "detail": t!("higgs-merge-storage-busy") }))).into_response();
     };
-    if st.downloads.active().is_some_and(|j| serde_json::to_value(&j.status).ok().as_ref().and_then(serde_json::Value::as_str) == Some("downloading")) || download_running(&st.repo_root) {
+    if st.downloads.active().is_some_and(|j| serde_json::to_value(j.status).ok().as_ref().and_then(serde_json::Value::as_str) == Some("downloading")) || download_running(&st.repo_root) {
         return (StatusCode::CONFLICT, axum::Json(serde_json::json!({ "error": "busy", "detail": "Wait for running downloads and jobs to finish before moving models." }))).into_response();
     }
     let root = st.repo_root.clone();

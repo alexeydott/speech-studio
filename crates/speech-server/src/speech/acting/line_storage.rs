@@ -77,7 +77,7 @@ fn seed_binding(p: &mut SpeechProject, bid: &str, seed: &LineSeed, declared_samp
     if authored && !permitted_completion {
         return Err(STALE.into());
     }
-    let perf = p.performance.get_or_insert_with(|| Performance {
+    let perf = p.performance.get_or_insert(Performance {
         schema: Version,
         characters: None,
         styles: None,
@@ -218,8 +218,7 @@ fn check_audio(sample: &PerformanceSample, wav: &[u8]) -> Result<(), String> {
 /// The sealed review is never serialized; the returned revision requires a fresh review.
 pub(crate) fn persist_reviewed(
     workspace: &Path,
-    pid: &str,
-    bid: &str,
+    (pid, bid): (&str, &str),
     expected: u64,
     sample: &PerformanceSample,
     wav: &[u8],
@@ -409,7 +408,7 @@ mod tests {
         storage::save(ws, pid, &p).unwrap();
         let rev = storage::load_with_revision(ws, pid).unwrap().1;
         let review = proof(review_context(&p, pid, &bid, rev, &sample, Some(&seed)).unwrap());
-        let rev = persist_reviewed(ws, pid, &bid, rev, &sample, &wav, &review, Some(&seed))
+        let rev = persist_reviewed(ws, (pid, &bid), rev, &sample, &wav, &review, Some(&seed))
             .unwrap();
         (bid, rev)
     }
@@ -424,7 +423,7 @@ mod tests {
         let rev = storage::load_with_revision(ws, pid).unwrap().1;
         let review = proof(review_context(&p, pid, &bid, rev, &sample, Some(&seed)).unwrap());
         let next =
-            persist_reviewed(ws, pid, &bid, rev, &sample, &wav, &review, Some(&seed)).unwrap();
+            persist_reviewed(ws, (pid, &bid), rev, &sample, &wav, &review, Some(&seed)).unwrap();
         assert_eq!(next, rev + 1);
         let (reopened, current) = storage::load_with_revision(ws, pid).unwrap();
         assert_eq!(current, next);
@@ -503,22 +502,22 @@ mod tests {
             let mut other = sample.clone();
             other.storage = candidate;
             assert!(
-                persist_reviewed(ws, pid, &bid, rev, &other, &wav, &review, Some(&seed)).is_err()
+                persist_reviewed(ws, (pid, &bid), rev, &other, &wav, &review, Some(&seed)).is_err()
             );
         }
         let mut other = sample.clone();
         other.transcript.as_mut().unwrap().text.push('!');
-        assert!(persist_reviewed(ws, pid, &bid, rev, &other, &wav, &review, Some(&seed)).is_err());
+        assert!(persist_reviewed(ws, (pid, &bid), rev, &other, &wav, &review, Some(&seed)).is_err());
         let mut other = sample.clone();
         other.audio.to = 3;
-        assert!(persist_reviewed(ws, pid, &bid, rev, &other, &wav, &review, Some(&seed)).is_err());
+        assert!(persist_reviewed(ws, (pid, &bid), rev, &other, &wav, &review, Some(&seed)).is_err());
         let mut broken = wav.clone();
         *broken.last_mut().unwrap() ^= 1;
         assert!(
-            persist_reviewed(ws, pid, &bid, rev, &sample, &broken, &review, Some(&seed)).is_err()
+            persist_reviewed(ws, (pid, &bid), rev, &sample, &broken, &review, Some(&seed)).is_err()
         );
         seed.language_plan.profile.version.push_str("-changed");
-        assert!(persist_reviewed(ws, pid, &bid, rev, &sample, &wav, &review, Some(&seed)).is_err());
+        assert!(persist_reviewed(ws, (pid, &bid), rev, &sample, &wav, &review, Some(&seed)).is_err());
         assert_eq!(storage::load_with_revision(ws, pid).unwrap(), (p, rev));
         assert!(!ws.join(pid).join("performance").exists());
     }

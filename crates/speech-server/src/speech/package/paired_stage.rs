@@ -248,10 +248,8 @@ fn prepared_receipt(path: &Path, digest: [u8; 32]) -> io::Result<ArtifactReceipt
 impl PairRoots {
     pub(super) fn prepare(
         &self,
-        workspace: tempfile::TempDir,
-        workspace_sha: [u8; 32],
-        library: tempfile::TempDir,
-        library_sha: [u8; 32],
+        (workspace, workspace_sha): (tempfile::TempDir, [u8; 32]),
+        (library, library_sha): (tempfile::TempDir, [u8; 32]),
         tx: &Id,
         placement_sha: [u8; 32],
         between_stores: impl FnOnce() -> io::Result<()>,
@@ -391,7 +389,7 @@ fn paired_stage_authorizes_neither_store_until_commit_and_recovers_both() {
     let failed_tx = Id::new();
     let (_, ws, ws_sha, voice, voice_sha) = fixture();
     assert!(roots
-        .prepare(ws, ws_sha, voice, voice_sha, &failed_tx, [0; 32], || Err(
+        .prepare((ws, ws_sha), (voice, voice_sha), &failed_tx, [0; 32], || Err(
             io_invalid("injected inter-store failure")
         ))
         .is_err());
@@ -402,7 +400,7 @@ fn paired_stage_authorizes_neither_store_until_commit_and_recovers_both() {
     let tx = Id::new();
     let (pid, ws, ws_sha, voice, voice_sha) = fixture();
     let receipt = roots
-        .prepare(ws, ws_sha, voice, voice_sha, &tx, [0; 32], || Ok(()))
+        .prepare((ws, ws_sha), (voice, voice_sha), &tx, [0; 32], || Ok(()))
         .unwrap();
     assert!(roots.open_committed(&tx).unwrap().is_none());
     let candidate = object_path(&roots.library_private, &tx, &receipt.library_voices[0])

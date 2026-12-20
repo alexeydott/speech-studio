@@ -239,7 +239,7 @@ pub fn make_room(models_root: &Path) {
 /// synthesis) stays. True when it went.
 pub fn unload_if_idle(idle: Duration) -> bool {
     let last = *LAST_USE.lock().unwrap_or_else(|p| p.into_inner());
-    if !last.is_some_and(|at| at.elapsed() >= idle) {
+    if last.is_none_or(|at| at.elapsed() < idle) {
         return false;
     }
     let mut slot = host();
@@ -846,12 +846,11 @@ fn run_guarded(engine: &Tts, call: Call, timeout: Duration, live: Option<Arc<cra
     let drama_status = drama_lease.as_ref().map(DramaWorkerLease::status);
     std::thread::spawn(move || {
         let _drama_lease = drama_lease;
-        if matches!(&eng, Tts::Drama(_)) {
-            if DramaWorkerLease::is_stuck(&DRAMA_WORKERS) {
+        if matches!(&eng, Tts::Drama(_))
+            && DramaWorkerLease::is_stuck(&DRAMA_WORKERS) {
                 let _ = tx.send(Err(drama_previous_call_error()));
                 return;
             }
-        }
         let Call { trial_assets: _trial_assets, policy, text: t, lang, ref_wav: rw, ref_text: rt, preset, instruct, opts: op, drama: dp, max_tokens, steps, speed, seed } = call;
         // an engine that does not stream gives the window the whole take once it is done
         let mut streamed = false;
@@ -860,15 +859,15 @@ fn run_guarded(engine: &Tts, call: Call, timeout: Duration, live: Option<Arc<cra
                 streamed = live.is_some();
                 let sr = e.sample_rate();
                 serde_json::from_str::<serde_json::Map<String, Value>>(&op).map_err(|e| e.to_string()).and_then(|opts| {
-                    e.speak_bounded(policy, &t, rw.as_deref(), rt.as_deref(), opts, &mut |piece| {
+                    e.speak_bounded(policy, &t, (rw.as_deref(), rt.as_deref()), opts, &mut |piece| {
                         if let Some(phrase) = &live {
                             phrase.chunk(piece, sr);
                         }
-                    }, played_aloud(&live), &|| {
+                    }, (played_aloud(&live), &|| {
                         if let (Some(phrase), Some(mark)) = (&live, mark) {
                             phrase.rewind(mark);
                         }
-                    })
+                    }))
                     .map(|samples| (samples, sr as i32))
                 })
             }
@@ -876,7 +875,7 @@ fn run_guarded(engine: &Tts, call: Call, timeout: Duration, live: Option<Arc<cra
                 streamed = live.is_some();
                 let sr = e.sample_rate();
                 serde_json::from_str::<serde_json::Map<String, Value>>(&op).map_err(|e| e.to_string()).and_then(|opts| {
-                    e.speak(policy, &t, &lang, rw.as_deref(), rt.as_deref(), opts, &mut |piece| {
+                    e.speak(policy, &t, &lang, (rw.as_deref(), rt.as_deref()), opts, &mut |piece| {
                         if let Some(phrase) = &live {
                             phrase.chunk(piece, sr);
                         }
@@ -888,7 +887,7 @@ fn run_guarded(engine: &Tts, call: Call, timeout: Duration, live: Option<Arc<cra
                 streamed = live.is_some();
                 let sr = e.sample_rate();
                 serde_json::from_str::<serde_json::Map<String, Value>>(&op).map_err(|e| e.to_string()).and_then(|opts| {
-                    e.speak(policy, &t, &lang, rw.as_deref(), rt.as_deref(), opts, &mut |piece| {
+                    e.speak(policy, &t, &lang, (rw.as_deref(), rt.as_deref()), opts, &mut |piece| {
                         if let Some(phrase) = &live {
                             phrase.chunk(piece, sr);
                         }

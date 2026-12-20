@@ -324,11 +324,10 @@ pub(crate) fn mcp_export_visible(path:&Path)->bool {
             part.eq_ignore_ascii_case("performance") || part.eq_ignore_ascii_case(".acting-local")) {
             return false;
         }
-        if first.eq_ignore_ascii_case("project.json") && parts.next().is_none() {
-            if manifest.replace(path.into_owned()).is_some() {
+        if first.eq_ignore_ascii_case("project.json") && parts.next().is_none()
+            && manifest.replace(path.into_owned()).is_some() {
                 return false;
             }
-        }
     }
     let Some(manifest) = manifest else { return !name.ends_with(".speechproj") };
     let Ok(member) = zip.by_name(&manifest) else { return false };
@@ -350,11 +349,11 @@ fn pack_inner(
     p:&SpeechPaths,pid:&str,with_audio:bool,include:&[String],legacy:bool,
     expected_revision:Option<u64>,mcp:bool,
 )->Result<(String,u64),String>{
-    pack_with_limits(p,pid,with_audio,include,legacy,expected_revision,mcp,PackageLimits::default())
+    pack_with_limits(p,pid,(with_audio, include),legacy,expected_revision,mcp,PackageLimits::default())
 }
 
 fn pack_with_limits(
-    p:&SpeechPaths,pid:&str,with_audio:bool,include:&[String],legacy:bool,
+    p:&SpeechPaths,pid:&str,(with_audio, include): (bool, &[String]),legacy:bool,
     expected_revision:Option<u64>,mcp:bool,limits:PackageLimits,
 )->Result<(String,u64),String>{
     let (mut project, revision) = crate::speech::load_with_revision(&p.workspace, pid)?;

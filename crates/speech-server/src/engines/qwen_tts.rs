@@ -42,6 +42,8 @@ struct InitParams {
     lora_scale: f32,
 }
 
+type ChunkSink<'a> = &'a (dyn Fn(&[f32]) + Sync);
+
 type ChunkFn = unsafe extern "C" fn(*const f32, i32, *mut c_void) -> bool;
 type CancelFn = unsafe extern "C" fn(*mut c_void) -> bool;
 
@@ -392,14 +394,14 @@ impl Engine {
     }
 
     /// Speaks one phrase; `on_chunk` (when given) gets the audio as it is decoded and the answer holds all of it.
-    pub fn speak(&self, say: &Say, on_chunk: Option<&(dyn Fn(&[f32]) + Sync)>) -> Result<Vec<f32>, String> {
+    pub fn speak(&self, say: &Say, on_chunk: Option<ChunkSink<'_>>) -> Result<Vec<f32>, String> {
         match &self.inner {
             Inner::Native(native) => self.speak_native(native, say, on_chunk),
             Inner::Server(server) => self.speak_server(server, say, on_chunk),
         }
     }
 
-    fn speak_native(&self, native: &Native, say: &Say, on_chunk: Option<&(dyn Fn(&[f32]) + Sync)>) -> Result<Vec<f32>, String> {
+    fn speak_native(&self, native: &Native, say: &Say, on_chunk: Option<ChunkSink<'_>>) -> Result<Vec<f32>, String> {
         if let Some(s) = say.speaker.filter(|s| !SPEAKERS.iter().any(|k| k.0 == *s)) {
             return Err(format!("qwen3-tts: no speaker {s}"));
         }
@@ -469,7 +471,7 @@ impl Engine {
         }
     }
 
-    fn speak_server(&self, client: &TtsClient, say: &Say, on_chunk: Option<&(dyn Fn(&[f32]) + Sync)>) -> Result<Vec<f32>, String> {
+    fn speak_server(&self, client: &TtsClient, say: &Say, on_chunk: Option<ChunkSink<'_>>) -> Result<Vec<f32>, String> {
         let connection = client.connection();
         if let Some(speaker) = say.speaker {
             return Err(format!("qwen3-tts: the audio.cpp Base talker clones a reference and has no speaker {speaker}"));

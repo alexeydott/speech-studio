@@ -76,12 +76,14 @@ pub(super) fn fingerprint(
     sound_snapshot(p, pid, project, extra).map(|(fingerprint, _, _)| fingerprint)
 }
 
+type SoundSnapshot = (String, BTreeMap<String, String>, BTreeMap<String, Option<String>>);
+
 fn sound_snapshot(
     p: &SpeechPaths,
     pid: &str,
     project: &SpeechProject,
     extra: &[&Take],
-) -> Result<(String, BTreeMap<String, String>, BTreeMap<String, Option<String>>), String> {
+) -> Result<SoundSnapshot, String> {
     let active = project
         .blocks()
         .filter(|b| !b.hidden && !project::says_nothing_in(project, b))
@@ -583,8 +585,6 @@ fn analyze_project(
         }
         let full = request.ids.is_none();
         let (saved_annotations, changed) = annotations::reconcile(
-            p,
-            pid,
             &mut fresh,
             &mut rows,
             &mut joins,
@@ -892,7 +892,7 @@ fn compare_project(
             (files.get(&reference.file), files.get(&candidate.file))
         {
             let marker = prosody::ComparisonReceipt::new(
-                pid, bid, revision, request.mode, &expected, !can_accept,
+                (pid, bid), revision, request.mode, &expected, !can_accept,
                 (reference.n, reference_hash), (candidate.n, candidate_hash),
             );
             let encoded = serde_json::to_vec(&marker).map_err(|e| e.to_string())?;
@@ -1058,7 +1058,13 @@ pub(crate) async fn candidate(
         &pid,
         jobs::JobKind::Synth,
         Box::new(move |progress| {
-            speech_jobs::director_candidate(&p, &id, &bid, request.check, observe_prosody, request.voice.as_deref(), request.rate, request.match_previous.as_ref(), &|ev| progress(ev))
+            speech_jobs::director_candidate(&p, &id, &bid, speech_jobs::CandidateOptions {
+                check: request.check,
+                observe_prosody,
+                voice: request.voice.as_deref(),
+                rate: request.rate,
+                previous: request.match_previous.as_ref(),
+            }, &|ev| progress(ev))
         }),
     )
     .await

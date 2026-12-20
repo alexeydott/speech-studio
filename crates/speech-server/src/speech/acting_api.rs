@@ -846,7 +846,7 @@ async fn command(
             };
             let paths = api::paths(&st);
             let report = prosody::run_editor(
-                &paths, &s.pid, bid, s.expected_revision, take, proof, e.nonce, action,
+                &paths, (&s.pid, bid), s.expected_revision, take, proof, (e.nonce, action),
                 || active.is_cancelled() || e.check().is_err(),
             ).map_err(|error| match error.as_str() {
                 "prosody_busy" => Error::Busy,

@@ -282,8 +282,7 @@ pub(super) fn run<R: Read + Seek>(
             &p.workspace,
             &pid,
             tx.clone(),
-            owned.values().cloned().collect(),
-            reused.into_iter().collect(),
+            (owned.values().cloned().collect(), reused.into_iter().collect()),
             Some(plan.request_key.clone()),
             renamed.clone(),
         )
@@ -329,10 +328,8 @@ pub(super) fn run<R: Read + Seek>(
                 .map_err(io_error)?;
         let voice_sha = voice.seal;
         roots.prepare(
-            workspace.private,
-            workspace.sha256,
-            voice.into_directory(),
-            voice_sha,
+            (workspace.private, workspace.sha256),
+            (voice.into_directory(), voice_sha),
             &tx,
             control::placement_sha(&placement)?,
             || Ok(()),

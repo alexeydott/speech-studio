@@ -266,7 +266,7 @@ fn voice(id: &Identity<'_>, t: &Take<'_>) -> Voice {
         ..Voice::default()
     };
     let Some(vector) = t.embedding else { return v };
-    let check = |r: Reference<'_>| {
+    fn similarity(t: &Take<'_>, vector: &[f32], r: Reference<'_>) -> Option<f64> {
         if !r.independent
             || r.wav_hash.trim().is_empty()
             || [t.control.reference, t.saved].contains(&r.wav_hash)
@@ -275,13 +275,13 @@ fn voice(id: &Identity<'_>, t: &Take<'_>) -> Voice {
         } else {
             cosine(vector, r.vector)
         }
-    };
-    v.target = check(id.target);
+    }
+    v.target = similarity(t, vector, id.target);
     if !id.same_speaker {
         v.actor = id
             .actor
             .filter(|a| a.wav_hash != id.target.wav_hash)
-            .and_then(check);
+            .and_then(|r| similarity(t, vector, r));
         v.delta = v.target.zip(v.actor).map(|(x, y)| x - y);
     }
     if let (Some(c), Some(s)) = (

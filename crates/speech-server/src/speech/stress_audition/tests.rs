@@ -59,11 +59,11 @@ impl Drop for Fixture {
 impl Fixture {
     pub(super) fn make() -> Self {
         let slot = FixtureSlot::enter();
-        assert!(std::env::var_os("SPEECH_STUDIO_MODELS_ROOT").is_none());
-        assert!(std::env::var_os("SPEECH_STUDIO_VOICES").is_none());
         let root = tempfile::tempdir().unwrap();
-        let state = AppState::new(root.path());
+        let state = AppState::isolated(root.path());
         let paths = super::super::api::paths(&state);
+        assert_eq!(paths.models_root, root.path().join("models"));
+        assert_eq!(paths.voices_dir, root.path().join("voices"));
         let scope = Scope {
             workspace: state.workspace.clone(),
             window: Uuid::new_v4(),

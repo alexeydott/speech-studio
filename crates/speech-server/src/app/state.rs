@@ -45,8 +45,16 @@ pub struct AppState {
 }
 impl AppState {
     pub fn new(repo_root: impl AsRef<Path>) -> Self {
+        Self::with_storage(repo_root.as_ref().to_path_buf(), None)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn isolated(root: &Path) -> Self {
+        Self::with_storage(root.to_owned(), Some((root.join("models"), root.join("voices"))))
+    }
+
+    fn with_storage(repo_root: PathBuf, storage: Option<(PathBuf, PathBuf)>) -> Self {
         crate::components::register_manifest_transform();
-        let repo_root = repo_root.as_ref().to_path_buf();
         let workspace = repo_root.join("workspace");
         let _ = std::fs::create_dir_all(&workspace);
         // the language the window last showed, so what the studio says before a window opens is in it too
@@ -64,7 +72,12 @@ impl AppState {
             eprintln!("[jobs] interrupted project jobs: {interrupted} (they can be resumed)");
         }
         let web_root = spa::find_web_root(&repo_root);
-        let mroot = models_root(&repo_root);
+        let (mroot, voices_dir) = storage.unwrap_or_else(|| {
+            let voices = std::env::var("SPEECH_STUDIO_VOICES")
+                .map(PathBuf::from)
+                .unwrap_or_else(|_| repo_root.join("voices"));
+            (models_root(&repo_root), voices)
+        });
         setup::remove_retired(&repo_root, &mroot);
         setup::remove_retired_whisper(&repo_root);
         match app::credential_migration::migrate_legacy_selection(&mroot) {
@@ -85,9 +98,6 @@ impl AppState {
         let fonts_dir = std::env::var("SPEECH_STUDIO_FONTS_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(|_| repo_root.join("fonts"));
-        let voices_dir = std::env::var("SPEECH_STUDIO_VOICES")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| repo_root.join("voices"));
         let import_paths = crate::speech::SpeechPaths {
             repo_root: repo_root.clone(), workspace: workspace.clone(), voices_dir: voices_dir.clone(), models_root: mroot.clone(),
         };

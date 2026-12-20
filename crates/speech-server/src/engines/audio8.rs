@@ -99,7 +99,7 @@ impl Model {
     }
 
     /// Synthesize a phrase from a voice reference and deliver its audio as it arrives.
-    pub(super) fn speak(&self, policy: acpp::Attempts, text: &str, lang: &str, reference: Option<&Path>, reference_text: Option<&str>, mut options: Map<String, Value>, piece: &mut dyn FnMut(&[f32])) -> Result<Vec<f32>, String> {
+    pub(super) fn speak(&self, policy: acpp::Attempts, text: &str, lang: &str, (reference, reference_text): (Option<&Path>, Option<&str>), mut options: Map<String, Value>, piece: &mut dyn FnMut(&[f32])) -> Result<Vec<f32>, String> {
         let reference = reference.ok_or_else(|| t!("render-audio8-needs-voice"))?;
         let token = Arc::new(AtomicBool::new(false));
         *self.cancel.lock().unwrap_or_else(|p| p.into_inner()) = token.clone();

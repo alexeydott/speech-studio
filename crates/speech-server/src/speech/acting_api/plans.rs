@@ -13,7 +13,7 @@ enum Pending {
 }
 enum Receipt {
     Scene(scenes::Undo),
-    Style(style::Undo),
+    Style(Box<style::Undo>),
 }
 
 fn scene_error(e: scenes::SceneError) -> Error {
@@ -130,7 +130,7 @@ pub(super) fn plan(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<Va
             return Err(Error::Sample("unsupported_mode".into()));
         }
         if can_try {
-            match render::prepare(st, e, s, &preview, variant, instruction_language, mode, reference) {
+            match render::prepare(st, e, s, &preview, variant, instruction_language, (mode, reference)) {
                 Ok(mut ticket) => {
                     if rhythm_trial { line::prepare_trial(st,e,s,v,&mut ticket)?; }
                     if protected {
@@ -234,6 +234,7 @@ pub(super) fn apply(st: &AppState, e: &Editor, s: &Scope, v: &Value) -> Result<V
             };
             Receipt::Style(
                 style::apply(ws, pid, rev, preview, &request.selected_ids, material)
+                    .map(Box::new)
                     .map_err(failure)?,
             )
         }

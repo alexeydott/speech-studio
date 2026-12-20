@@ -80,8 +80,7 @@ impl Setup {
     fn preview(&self) -> Prepared {
         preview_impl(
             &self.p,
-            &self.pid,
-            "b17",
+            (&self.pid, "b17"),
             crate::app::revision(&self.pid),
             self.options(),
             None,
@@ -97,8 +96,7 @@ impl Setup {
     ) -> Result<Value, String> {
         execute(
             &self.p,
-            &self.pid,
-            "b17",
+            (&self.pid, "b17"),
             d,
             &request(d),
             &d.plan.losses,
@@ -179,7 +177,7 @@ fn drama_ipa_trials_cannot_prepare_render_or_adopt_an_acting_take() {
         trial.chapters[0].blocks[0].text = CASES[0].text(Mode::Plain, false);
         storage::save(&s.p.workspace, &s.pid, &trial).unwrap();
         let rev = crate::app::revision(&s.pid);
-        assert_eq!(preview_impl(&s.p, &s.pid, "b17", rev, s.options(), None, None, None).err(), Some(unsupported()));
+        assert_eq!(preview_impl(&s.p, (&s.pid, "b17"), rev, s.options(), None, None, None).err(), Some(unsupported()));
         assert_eq!(prepare_line_reading(&s.p, &s.pid, "b17", rev, &s.options()).err(), Some(unsupported()));
         let b = block(&trial, "b17").unwrap();
         assert_eq!(render::synth(&before, &trial, b, |_| panic!("must not call an ordinary TTS engine")).err(), Some(unsupported()));
@@ -378,8 +376,7 @@ fn during_qc_a_concurrent_edit_survives_and_no_file_is_published() {
     let d = s.preview();
     let res = execute(
         &s.p,
-        &s.pid,
-        "b17",
+        (&s.pid, "b17"),
         &d,
         &request(&d),
         &d.plan.losses,
@@ -608,8 +605,7 @@ fn rejected_confirmations_and_failed_qc_never_apply() {
     wrong.performance.seed = Some("24".into());
     assert!(execute(
         &s.p,
-        &s.pid,
-        "b17",
+        (&s.pid, "b17"),
         &d,
         &wrong,
         &d.plan.losses,
@@ -619,8 +615,7 @@ fn rejected_confirmations_and_failed_qc_never_apply() {
     .is_err());
     let result = execute(
         &s.p,
-        &s.pid,
-        "b17",
+        (&s.pid, "b17"),
         &d,
         &request(&d),
         &d.plan.losses,
@@ -738,8 +733,7 @@ fn ending_editor_lease_stops_qc_publication_and_activation() {
     d.lease = Some(lease.clone());
     let closed = execute(
         &s.p,
-        &s.pid,
-        "b17",
+        (&s.pid, "b17"),
         &d,
         &request(&d),
         &d.plan.losses,
@@ -780,8 +774,7 @@ fn pair_honors_budget_shared_reference_first_use_and_managed_neutral() {
         invalid.performance.budget = budget;
         assert!(execute(
             &s.p,
-            &s.pid,
-            "b17",
+            (&s.pid, "b17"),
             &d,
             &invalid,
             &d.plan.losses,
@@ -1180,8 +1173,7 @@ fn reviewed_line_timing(
     let mut checks = 0;
     let outcome = execute(
         &s.p,
-        &s.pid,
-        "b17",
+        (&s.pid, "b17"),
         &d,
         &req,
         &d.plan.losses,
@@ -1316,8 +1308,7 @@ fn reviewed_line_qc_allows_only_the_fresh_inserted_boundary() {
         let mut checks = 0;
         let answer = execute(
             &s.p,
-            &s.pid,
-            "b17",
+            (&s.pid, "b17"),
             &d,
             &req,
             &d.plan.losses,
@@ -1415,8 +1406,7 @@ fn reviewed_line_qc_allows_only_the_fresh_inserted_boundary() {
                 };
                 let legacy = qc_shared::heard_check(
                     take,
-                    &take.spoken,
-                    &take.text,
+                    (&take.spoken, &take.text),
                     "ru",
                     "ru",
                     "strict",
@@ -1443,10 +1433,8 @@ fn reviewed_line_qc_allows_only_the_fresh_inserted_boundary() {
                 let original_rows:Vec<_>=words.iter().map(|w|(w.word.clone(),w.start,w.end)).collect();
                 let mut q = qc_shared::heard_check_with_reviewed_gaps(
                     take,
-                    &take.spoken,
-                    &take.text,
-                    "ru",
-                    "ru",
+                    (&take.spoken, &take.text),
+                    ("ru", "ru"),
                     "strict",
                     {
                         let mut heard = heard();
@@ -1573,8 +1561,8 @@ fn history_explicit_reattest_is_read_only_cannot_render_and_needs_fresh_neighbor
     let (s, n, id, rev) = history_setup();
     let lease: std::sync::Arc<std::sync::atomic::AtomicBool> = Default::default();
     let state = s.load();
-    assert!(attestation::reopen(&s.p, &s.pid, "b17", rev, &id, n, lease.clone(), false).is_err());
-    let d = attestation::reopen(&s.p, &s.pid, "b17", rev, &id, n, lease.clone(), true).unwrap();
+    assert!(attestation::reopen(&s.p, (&s.pid, "b17"), rev, &id, n, lease.clone(), false).is_err());
+    let d = attestation::reopen(&s.p, (&s.pid, "b17"), rev, &id, n, lease.clone(), true).unwrap();
     assert!(s.run(&d, |_| panic!("restore cannot render")).is_err());
     assert_eq!(state, s.load());
     assert_eq!(rev, crate::app::revision(&s.pid));
@@ -1591,7 +1579,7 @@ fn history_explicit_reattest_is_read_only_cannot_render_and_needs_fresh_neighbor
     })
     .unwrap();
     assert_eq!(block(&s.load(), "b17").unwrap().approved_take, Some(n));
-    assert!(attestation::reopen(&s.p, &s.pid, "b17", rev, &id, n, lease, true).is_err());
+    assert!(attestation::reopen(&s.p, (&s.pid, "b17"), rev, &id, n, lease, true).is_err());
 }
 
 #[test]
@@ -1664,7 +1652,7 @@ fn history_refuses_missing_authority_altered_candidate_source_context_or_referen
             _ => {}
         }
         assert!(
-            attestation::reopen(&s.p, &s.pid, bid, rev, &id, n, lease, true).is_err(),
+            attestation::reopen(&s.p, (&s.pid, bid), rev, &id, n, lease, true).is_err(),
             "{change}"
         );
         let raw: SpeechProject = serde_json::from_slice(
@@ -1684,12 +1672,11 @@ fn history_neutral_arm_never_restores_a_ticket() {
     let n = reply["neutral_take"].as_u64().unwrap() as u32;
     let id = reply["neutral_plan_id"].as_str().unwrap();
     assert!(
-        attestation::reopen(&s.p, &s.pid, "b17", rev, id, n, Default::default(), true).is_err()
+        attestation::reopen(&s.p, (&s.pid, "b17"), rev, id, n, Default::default(), true).is_err()
     );
     assert!(attestation::reopen(
         &s.p,
-        &s.pid,
-        "b17",
+        (&s.pid, "b17"),
         rev,
         &d.plan.id,
         d.number,
@@ -1705,8 +1692,7 @@ fn history_neutral_arm_never_restores_a_ticket() {
     let neutral_id = next["neutral_plan_id"].as_str().unwrap();
     assert!(attestation::reopen(
         &s.p,
-        &s.pid,
-        "b17",
+        (&s.pid, "b17"),
         rev,
         neutral_id,
         neutral,
@@ -1716,8 +1702,7 @@ fn history_neutral_arm_never_restores_a_ticket() {
     .is_err());
     let restored = attestation::reopen(
         &s.p,
-        &s.pid,
-        "b17",
+        (&s.pid, "b17"),
         rev,
         &d.plan.id,
         d.number,
@@ -1749,8 +1734,7 @@ fn history_archive_does_not_carry_local_authority_to_import() {
         .1;
     assert!(attestation::reopen(
         &s.p,
-        &copy,
-        "b17",
+        (&copy, "b17"),
         new_rev,
         &id,
         n,
@@ -1759,7 +1743,7 @@ fn history_archive_does_not_carry_local_authority_to_import() {
     )
     .is_err());
     assert!(
-        attestation::reopen(&s.p, &s.pid, "b17", rev, &id, n, Default::default(), true).is_ok()
+        attestation::reopen(&s.p, (&s.pid, "b17"), rev, &id, n, Default::default(), true).is_ok()
     );
 }
 
@@ -1843,8 +1827,7 @@ fn session_job(
     let mut checks = 0;
     execute_session(
         &s.p,
-        &s.pid,
-        "b17",
+        (&s.pid, "b17"),
         d,
         &req,
         &d.plan.losses,
@@ -2087,7 +2070,7 @@ fn check_acting_history_export_archive(sentinel_seconds: u32) -> u32 {
     let selected = old.takes.iter().find(|t| t.n == n).unwrap();
     let expected = source::hash(&takes.join(&selected.file)).unwrap();
     let d =
-        attestation::reopen(&s.p, &s.pid, "b17", rev, &id, n, Default::default(), true).unwrap();
+        attestation::reopen(&s.p, (&s.pid, "b17"), rev, &id, n, Default::default(), true).unwrap();
     let proof = director_review::acting_neighbors(&s.p, &s.pid, "b17", n).unwrap();
     assert_eq!(proof["mode"], "neighbors");
     assert_eq!(proof["can_accept"], true);

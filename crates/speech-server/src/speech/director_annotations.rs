@@ -110,6 +110,7 @@ impl Default for DirectorIssue {
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
+#[derive(Default)]
 pub(crate) struct IssueHistory {
     pub status: String,
     pub fingerprint: String,
@@ -117,16 +118,6 @@ pub(crate) struct IssueHistory {
     pub at: u64,
 }
 
-impl Default for IssueHistory {
-    fn default() -> Self {
-        Self {
-            status: String::new(),
-            fingerprint: String::new(),
-            remark: String::new(),
-            at: 0,
-        }
-    }
-}
 
 #[derive(Deserialize)]
 pub(crate) struct IssueDecision {
@@ -326,9 +317,7 @@ fn add_join_issues(
         if join.pointer("/pace/warning").and_then(Value::as_bool) == Some(true) {
             sources.push(("heuristic", "join_pace".into()));
         }
-        if jev_problem {
-            sources.push(("jev", format!("{base_rule}_jev")));
-        } else if previous_jev.is_some() && !jev_natural {
+        if jev_problem || (previous_jev.is_some() && !jev_natural) {
             sources.push(("jev", format!("{base_rule}_jev")));
         }
         if sources.is_empty() {
@@ -405,8 +394,6 @@ fn history(issue: &mut DirectorIssue) {
 
 /// Reconcile only durable review state. `full` is false for chapter/block-scoped analyses, which cannot close unseen issues.
 pub(super) fn reconcile(
-    _paths: &SpeechPaths,
-    _pid: &str,
     project: &mut SpeechProject,
     rows: &mut [Value],
     joins: &mut [(usize, Value)],
@@ -890,13 +877,6 @@ mod tests {
         let mut joins = vec![];
         let mut hashes = BTreeMap::from([(block.clone(), "audio-a".to_string())]);
         let (_, changed) = reconcile(
-            &SpeechPaths {
-                repo_root: Default::default(),
-                workspace: Default::default(),
-                voices_dir: Default::default(),
-                models_root: Default::default(),
-            },
-            "p",
             &mut project,
             &mut rows,
             &mut joins,
@@ -913,13 +893,6 @@ mod tests {
         issue.remark = "intentional".into();
         let previous_fingerprint = issue.fingerprint.clone();
         let (_, changed) = reconcile(
-            &SpeechPaths {
-                repo_root: Default::default(),
-                workspace: Default::default(),
-                voices_dir: Default::default(),
-                models_root: Default::default(),
-            },
-            "p",
             &mut project,
             &mut rows,
             &mut joins,
@@ -933,13 +906,6 @@ mod tests {
         row["start"] = json!(99.0);
         rows[0] = row.clone();
         let (_, changed) = reconcile(
-            &SpeechPaths {
-                repo_root: Default::default(),
-                workspace: Default::default(),
-                voices_dir: Default::default(),
-                models_root: Default::default(),
-            },
-            "p",
             &mut project,
             &mut rows,
             &mut joins,
@@ -963,13 +929,6 @@ mod tests {
         row["take"] = json!(2);
         rows[0] = row.clone();
         let (_, changed) = reconcile(
-            &SpeechPaths {
-                repo_root: Default::default(),
-                workspace: Default::default(),
-                voices_dir: Default::default(),
-                models_root: Default::default(),
-            },
-            "p",
             &mut project,
             &mut rows,
             &mut joins,
@@ -993,13 +952,6 @@ mod tests {
         );
         hashes.insert(block, "audio-b".into());
         let (_, changed) = reconcile(
-            &SpeechPaths {
-                repo_root: Default::default(),
-                workspace: Default::default(),
-                voices_dir: Default::default(),
-                models_root: Default::default(),
-            },
-            "p",
             &mut project,
             &mut rows,
             &mut joins,
@@ -1020,13 +972,6 @@ mod tests {
         );
         rows.clear();
         let (_, changed) = reconcile(
-            &SpeechPaths {
-                repo_root: Default::default(),
-                workspace: Default::default(),
-                voices_dir: Default::default(),
-                models_root: Default::default(),
-            },
-            "p",
             &mut project,
             &mut rows,
             &mut joins,
@@ -1093,12 +1038,6 @@ mod tests {
         });
         let left = project.chapters[0].blocks[0].id.clone();
         let right = project.chapters[0].blocks[1].id.clone();
-        let path = SpeechPaths {
-            repo_root: Default::default(),
-            workspace: Default::default(),
-            voices_dir: Default::default(),
-            models_root: Default::default(),
-        };
         let mut rows = vec![];
         let mut joins = vec![(
             0,
@@ -1110,8 +1049,6 @@ mod tests {
             (right.clone(), "audio-b".to_string()),
         ]);
         let (_, changed) = reconcile(
-            &path,
-            "p",
             &mut project,
             &mut rows,
             &mut joins,
@@ -1132,8 +1069,6 @@ mod tests {
                 "jev":{"answer":{"answers":{"primary":{"choice":"недостаточно данных"}}}}}),
         )];
         let (_, changed) = reconcile(
-            &path,
-            "p",
             &mut project,
             &mut rows,
             &mut joins_without_jev,
@@ -1158,8 +1093,6 @@ mod tests {
             .unwrap()
             .remove("jev");
         let (_, changed) = reconcile(
-            &path,
-            "p",
             &mut project,
             &mut rows,
             &mut joins_without_jev,
@@ -1176,8 +1109,6 @@ mod tests {
         joins_without_jev[0].1["time"] = json!(50.0);
         hashes.insert(left, "audio-a2".into());
         let (_, changed) = reconcile(
-            &path,
-            "p",
             &mut project,
             &mut rows,
             &mut joins_without_jev,
@@ -1199,8 +1130,6 @@ mod tests {
             "jev":{"answer":{"answers":{"primary":{"choice":"естественный переход"}}}}}),
         )];
         let (_, changed) = reconcile(
-            &path,
-            "p",
             &mut project,
             &mut rows,
             &mut joins_with_natural,

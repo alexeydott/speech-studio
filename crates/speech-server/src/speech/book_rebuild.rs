@@ -35,7 +35,6 @@ fn key(text: &str) -> String {
 }
 
 /// Finds a matching contiguous run within the supplied block-index bounds.
-
 fn run_for(
     want: &str,
     keys: &[String],

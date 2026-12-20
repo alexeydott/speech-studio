@@ -299,7 +299,7 @@ pub fn stop() -> Result<std::path::PathBuf, String> {
 
 pub(crate) fn stop_library(dir: &std::path::Path) -> Result<LibraryRecording, String> {
     let mut guard = recorder().lock().map_err(|_| "recorder poisoned".to_string())?;
-    if !guard.as_ref().and_then(|st| st.library.as_ref()).is_some_and(|rec| rec.owner == dir) {
+    if guard.as_ref().and_then(|st| st.library.as_ref()).is_none_or(|rec| rec.owner != dir) {
         return Err(t!("record-test-other"));
     }
     let mut state = guard.take().ok_or_else(|| t!("record-not-recording"))?;
@@ -889,9 +889,8 @@ fn fetch_voice_locked(
     let staged_audio = stage.join(format!("{base}.{ext}"));
     super::namespace::regular_file(&staged_audio)?;
     if staged_audio.exists() { std::fs::remove_file(&staged_audio).map_err(|e| format!("{}: {e}", staged_audio.display()))?; }
-    fetch_checked(&client, &audio, &staged_audio, size, sha256, &|_| {}).map_err(|e| {
+    fetch_checked(&client, &audio, &staged_audio, size, sha256, &|_| {}).inspect_err(|e| {
         if e.contains("404") { invalidate_catalog_revision(&revision); }
-        e
     })?;
     let mut staged = vec![(staged_audio, dir.join(format!("{base}.{ext}")))];
     if let Some(txt) = entry["txt_size"].as_u64() {
@@ -901,9 +900,8 @@ fn fetch_voice_locked(
         let staged_text = stage.join(format!("{base}.txt"));
         super::namespace::regular_file(&staged_text)?;
         if staged_text.exists() { std::fs::remove_file(&staged_text).map_err(|e| format!("{}: {e}", staged_text.display()))?; }
-        fetch_checked(&client, &file_url(&format!("{name}.txt"), &revision), &staged_text, txt, None, &|_| {}).map_err(|e| {
+        fetch_checked(&client, &file_url(&format!("{name}.txt"), &revision), &staged_text, txt, None, &|_| {}).inspect_err(|e| {
             if e.contains("404") { invalidate_catalog_revision(&revision); }
-            e
         })?;
         staged.push((staged_text, dir.join(format!("{base}.txt"))));
     } else {
@@ -1215,8 +1213,8 @@ fn publish_pack(
             let decorative = existing.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| {
                 ["json", "jpg", "png", "webp"].into_iter().any(|known| ext.eq_ignore_ascii_case(known))
             }) && !other.to_ascii_lowercase().ends_with(".words.json");
-            if !owned.contains(existing)
-                && !(decorative && shared.iter().all(|slot| verified_audio_slots.contains(slot)))
+            if !(owned.contains(existing)
+                || decorative && shared.iter().all(|slot| verified_audio_slots.contains(slot)))
             {
                 return Err(conflict());
             }

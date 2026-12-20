@@ -11,8 +11,7 @@ use crate::{
 
 pub(super) fn heard_check(
     take: &Take,
-    spoken: &str,
-    written: &str,
+    (spoken, written): (&str, &str),
     language: &str,
     normalization_language: &str,
     strictness: &str,
@@ -21,10 +20,8 @@ pub(super) fn heard_check(
 ) -> Result<Check, String> {
     heard_check_with_reviewed_gaps(
         take,
-        spoken,
-        written,
-        language,
-        normalization_language,
+        (spoken, written),
+        (language, normalization_language),
         strictness,
         heard,
         sound,
@@ -34,10 +31,8 @@ pub(super) fn heard_check(
 
 pub(super) fn heard_check_with_reviewed_gaps(
     take: &Take,
-    spoken: &str,
-    written: &str,
-    language: &str,
-    normalization_language: &str,
+    (spoken, written): (&str, &str),
+    (language, normalization_language): (&str, &str),
     strictness: &str,
     mut heard: Heard,
     sound: Option<&Features>,
@@ -204,8 +199,7 @@ mod tests {
         old.issues.push("silence".into());
         let mut fresh = heard_check(
             &take,
-            spoken,
-            written,
+            (spoken, written),
             "ru",
             "ru",
             "strict",

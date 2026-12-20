@@ -792,10 +792,10 @@ impl Higgs {
     /// it reached a live player: it has heard that prefix, and a second take would say the phrase again over it.
     #[cfg(test)]
     pub fn speak(&self, text: &str, reference: Option<&Path>, reference_text: Option<&str>, options: Map<String, Value>, piece: &mut dyn FnMut(&[f32]), aloud: bool, rewind: &dyn Fn()) -> Result<Vec<f32>, String> {
-        self.speak_bounded(Attempts::Legacy, text, reference, reference_text, options, piece, aloud, rewind)
+        self.speak_bounded(Attempts::Legacy, text, (reference, reference_text), options, piece, (aloud, rewind))
     }
 
-    pub(super) fn speak_bounded(&self, policy: Attempts, text: &str, reference: Option<&Path>, reference_text: Option<&str>, options: Map<String, Value>, piece: &mut dyn FnMut(&[f32]), aloud: bool, rewind: &dyn Fn()) -> Result<Vec<f32>, String> {
+    pub(super) fn speak_bounded(&self, policy: Attempts, text: &str, (reference, reference_text): (Option<&Path>, Option<&str>), options: Map<String, Value>, piece: &mut dyn FnMut(&[f32]), (aloud, rewind): (bool, &dyn Fn())) -> Result<Vec<f32>, String> {
         self.cancel.store(false, Ordering::SeqCst);
         // A cancel that arrives while the gate is held by someone else must not be thrown away when the gate opens.
         let speaking = one_at_a_time_or_cancel(backend_key(self.backend()), &self.cancel)?;
