@@ -1,0 +1,37 @@
+# Transfert rapide de voix
+
+[English](VOICE-TRANSFER.md) · [Русский](VOICE-TRANSFER-RU.md) · [Español](VOICE-TRANSFER-ES.md) · [Français](VOICE-TRANSFER-FR.md) · [Português](VOICE-TRANSFER-PT.md) · [中文](VOICE-TRANSFER-ZH.md)
+
+Dans **Voix**, ouvrez **Transfert rapide de voix** sur la fiche d’une voix ou d’une variante que vous avez le droit d’utiliser. On produit un nouvel échantillon de référence, pas un modèle entraîné ni une conversion de tout l’enregistrement. La voix d’origine reste intacte.
+
+Dans la fenêtre, **Comprendre le transfert de timbre et la comparaison à l’aveugle** ouvre ces instructions localement, sans envoyer l’audio ni les textes.
+
+## Préparer deux prises comparables
+
+1. **Écoutez l’extrait d’origine.** Choisissez une phrase complète, prononcée par une seule personne. Si besoin, saisissez les deux bornes en secondes depuis le début de l’enregistrement, puis cliquez sur **Préparer l’extrait**. Respectez la limite affichée (généralement 12 s, 10 s avec l’adaptateur russe de Qwen). Dans le champ du haut, transcrivez exactement les mots entendus, dans leur langue d’origine.
+2. Choisissez un moteur installé et la **Langue de la voix clonée**. Le **Texte à prononcer**, en bas, est celui que dira la nouvelle voix dans cette langue. Il ne remplace pas la transcription d’origine. Certains moteurs, dont Higgs, Drama 3 et Fish S2 Pro, déduisent la langue du texte : le menu n’impose pas un accent. Gardez la même phrase pour comparer les prises.
+3. L’assistant peut traduire la transcription ou proposer une ponctuation pour le texte cible. Vérifiez le sens, les noms et les nombres avant d’utiliser sa proposition. Avec un service externe, vérifiez le destinataire et le texte avant d’autoriser l’envoi. Seuls ce texte, la langue cible, la durée et la limite de caractères sont envoyés, pas l’audio ni l’empreinte vocale. **Agent IA (MCP)** ne peut pas servir d’assistant ici : sa file partagée ne permet pas de réserver la requête au seul agent autorisé. Les outils de transfert restent utilisables par MCP. Vous pouvez saisir le texte vous-même ou choisir un modèle local.
+4. Générez une prise en mode **Audio avec transcription**, puis une en mode **Audio seul** si le moteur le permet. Les deux lisent le même texte cible ; seule la présence de la transcription de référence change. Pour tester le mode, conservez le moteur et ses réglages, l’extrait, le texte et la graine. Pour tester la variabilité, gardez le même mode et cochez **Nouvelle graine**. Deux moteurs différents n’interprètent pas une graine de façon identique.
+
+**Selon le moteur.** Qwen3-TTS, Higgs et VoxCPM2 disposent des deux modes ; Audio8, Drama 3 et Fish Audio S2 Pro exigent une transcription. Vérifiez les options proposées. Pour le russe, sélectionnez aussi `qwen3-tts-ru` à la préparation de l’extrait, si cet adaptateur est installé : il accepte `+` devant la voyelle accentuée ou U+0301 après elle. Ne supposez pas que les autres moteurs comprennent cette notation.
+
+## Écouter, puis enregistrer
+
+Ouvrez **Comparaison à l’aveugle**. L’original est identifié ; les prises sont présentées sous des lettres dans un ordre aléatoire. Une prise suffit pour la comparer à l’original, deux sont nécessaires pour départager deux réglages. Écoutez d’abord le timbre et le registre, puis les mots, le rythme, les pauses et l’accent. Si vous ne maîtrisez pas la langue cible, ne validez pas les tons à partir des mesures. **Afficher les prises et les mesures** dévoile le moteur, le mode et la graine. À partir de deux prises, un avertissement signale des graines, moteurs ou réglages différents, ou des réglages qu’on ne peut pas vérifier. À l’aveugle, il n’apparaît qu’une fois les détails dévoilés. Comparez à l’oreille, sans attribuer la différence au seul mode de référence.
+
+- **Durée et silence interne :** durée totale et somme des pauses intérieures d’au moins 200 ms ; les silences en début et fin sont exclus de la somme. Leur durée ne permet pas de savoir si une pause est bien placée.
+- **Hauteur :** médiane en Hz, écart entre les 10ᵉ et 90ᵉ centiles en demi-tons, et part des trames actives où la hauteur a pu être mesurée. Une faible couverture rend la comparaison peu fiable.
+- **WeSpeaker :** similarité cosinus entre les représentations du locuteur pour chaque prise et le même original. Ce n’est ni un pourcentage, ni une preuve d’identité, ni une note de prononciation. Une mesure indisponible ne vaut pas zéro ; la prise reste écoutable.
+
+**Choisir cette prise** ne fait que la sélectionner. Cliquez ensuite sur **Enregistrer dans la bibliothèque** avec un nouveau nom, comme variante de la voix d’origine ou comme voix indépendante. Testez une deuxième phrase avant de passer à un chapitre. Une préécoute n’est pas une voix sauvegardée. Enregistrez la prise choisie avant de modifier l’extrait ou les textes, ou de quitter l’application.
+
+**Une prise de 14,6 s avec une référence de 12 s ?** La limite concerne l’extrait fourni, pas la durée de la synthèse. Cette prise peut être enregistrée. Si elle sert ensuite de référence, préparez un extrait plus court formant une phrase complète. Sans repères temporels par mot, écoutez la coupe et transcrivez uniquement les mots audibles, pas les 14,6 s. Autre solution : générer une phrase cible plus courte.
+
+**À la réouverture.** Tant que l’application reste ouverte, elle peut restaurer une comparaison récente pour la même version de l’original : extrait, transcription corrigée, langue et texte cibles, prises comparables et sélection. La fenêtre conserve jusqu’à huit brouillons récents pendant une heure après leur dernière mise à jour. **Recommencer** ou un enregistrement réussi efface le brouillon. À la réouverture, la présence des prises est vérifiée ; si la prise choisie manque, aucune autre n’est sélectionnée à sa place. Une source modifiée ne reprend pas ses anciennes prises. Pour garder une voix après un redémarrage, enregistrez-la dans la bibliothèque. Chaque prise correspond à une tentative ; en cas d’échec, relancez-la vous-même. Aucune prise de remplacement n’est choisie ni enregistrée. Une graine fixe ne garantit pas un son identique bit à bit pour tous les moteurs.
+
+## Pour les agents (MCP)
+
+1. Consultez `studio_status` et `voices_list`. Appelez `voice_transfer_reference` avec le nom exact, vérifiez les moteurs, `requires_text`, les limites et l’ID de l’extrait ; écoutez-le via `voice_transfer_sample`.
+2. L’appel facultatif `voice_transfer_suggest` accepte `reference_text` pour `draft` ou `text` pour `phrase`. Vérifiez `assistant.ready` et utilisez `assistant.revision`. N’envoyez `confirm_send:true` qu’avec l’accord de la personne pour ce destinataire et ce texte. Faites vérifier le brouillon. Pour annuler, passez son `job_id` à `job_cancel`. Le studio cesse d’attendre et ne renvoie pas la requête. Il ne peut pas rappeler un texte déjà envoyé ni garantir l’arrêt du service externe.
+3. Appelez `voice_transfer` avec `reference_id`, `source`, `engine`, `lang`, `text`, `seed` et `reference_mode`. En mode `with_transcript`, ajoutez `reference_text` ; en mode `audio_only`, omettez-le. Pour chaque suggestion ou synthèse, attendez avec `studio_wait`, vérifiez le résultat et faites écouter les ID générés par `voice_transfer_sample`.
+4. Après le choix explicite d’une prise, passez son ID, un nom libre et `selected_by_user:true` à `voice_transfer_keep`. Ajoutez `variant` pour la grouper avec l’original. Ne sélectionnez pas la référence ni une prise d’après son seul score.

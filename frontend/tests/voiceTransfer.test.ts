@@ -2,7 +2,7 @@ import { createElement as h } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import VoiceTransfer from "../src/components/voices/VoiceTransfer";
-import { api, JobCancelledError, type VoiceEntry } from "../src/lib/api";
+import { api, JobCancelledError, type TransferReference, type VoiceEntry } from "../src/lib/api";
 import { act_, settle } from "./support/mount";
 
 vi.mock("react-i18next", async original => ({
@@ -18,7 +18,7 @@ vi.mock("../src/lib/sfx", () => ({ playSfx: vi.fn() }));
 const source = { name: "Sample", card: { lang: "fr" }, audio_revision: "v1" } as VoiceEntry;
 const common = { max_reference_secs: 12, unavailable: null, max_chars: 240, languages: ["en", "zh", "ru"] };
 const reference = {
-  ruaccent: true, id: "clip", transcript: "Bonjour.", base: "Base", start: 0, end: 9, duration: 10, limit: 12, audio_revision: "v1",
+  origin_revision: "complete-source-A", ruaccent: true, id: "clip", transcript: "Bonjour.", base: "Base", start: 0, end: 9, duration: 10, limit: 12, audio_revision: "v1",
   engines: [
     { ...common, id: "qwen3-tts", name: "Qwen", requires_text: false },
     { ...common, id: "qwen3-tts-ru", name: "Qwen RU", max_reference_secs: 10, languages: ["ru"], requires_text: false },
@@ -31,11 +31,13 @@ afterEach(() => {
   localStorage.removeItem("speech.voiceTransfer.recipient.v1");
 });
 
-async function mount(external = false, revision = "r1", recording = expect.getState().currentTestName) {
+async function mount(external = false, revision = "r1", recording = expect.getState().currentTestName,
+  overrides: Partial<TransferReference> = {}, missing: string[] = []) {
   vi.useFakeTimers();
-  const prepare = vi.spyOn(api, "voiceTransferReference").mockResolvedValue({
-    ...reference, assistant: { label: "Assistant", external, revision },
-  });
+  const prepare = vi.spyOn(api, "voiceTransferReference").mockImplementation(async (_name, _rev, range) => ({
+    ...reference, audio_revision: recording!, ...range, assistant: { label: "Assistant", external, revision, ready: true }, ...overrides,
+  }));
+  const exists = vi.spyOn(api, "voiceTransferSampleExists").mockImplementation(async id => !missing.includes(id));
   const post = vi.spyOn(api, "voiceTransfer").mockResolvedValue({ job_id: "job" });
   const result = vi.spyOn(api, "watchJob");
   const keep = vi.spyOn(api, "voiceTransferKeep").mockResolvedValue({ voice: source });
@@ -47,7 +49,7 @@ async function mount(external = false, revision = "r1", recording = expect.getSt
   await settle();
   const button = (name: string) => [...node.querySelectorAll("button")].find(b => b.textContent === "voices." + name);
   const click = (name: string) => act_(() => button(name)!.click());
-  return { node, prepare, post, result, keep, button, click, close, onClose };
+  return { node, prepare, exists, post, result, keep, button, click, close, onClose };
 }
 
 it("keeps the transfer open on backdrop click and Escape until explicitly closed", async () => {
@@ -62,18 +64,18 @@ it("keeps the transfer open on backdrop click and Escape until explicitly closed
   } finally { await m.close(); }
 });
 
-it("asks only once per external recipient, never applies the draft or sends audio implicitly", async () => {
-  for (const [revision, ask] of [["r1", true], ["r1", false], ["r2", true]] as const) {
+it("confirms every external operation and never reuses a legacy destination grant or applies a draft", async () => {
+  localStorage.setItem("speech.voiceTransfer.recipient.v1", "r1");
+  for (const revision of ["r1", "r1", "r2"]) {
     const m = await mount(true, revision);
     try {
       m.result.mockResolvedValue({ draft: "Hello." });
       const sample = m.node.querySelectorAll("textarea")[1];
       const before = sample.value;
       await m.click("transferDraft");
-      if (ask) {
-        expect(m.post).not.toHaveBeenCalled();
-        await m.click("transferAllow");
-      }
+      expect(m.post).not.toHaveBeenCalled();
+      expect(m.button("transferAllow")!.parentElement!.textContent).toContain("Bonjour.");
+      await m.click("transferAllow");
       expect(m.post).toHaveBeenCalledWith("Sample", "en", "", expect.objectContaining({
         reference_text: "Bonjour.", action: "draft", assistant_revision: revision, confirm_send: true,
       }));
@@ -82,6 +84,9 @@ it("asks only once per external recipient, never applies the draft or sends audi
       expect(sample.value).toBe("Hello.");
       expect(m.keep).not.toHaveBeenCalled();
       await m.click("transferPhrase");
+      expect(m.post).toHaveBeenCalledTimes(1);
+      expect(m.button("transferAllow")!.parentElement!.textContent).toContain("Hello.");
+      await m.click("transferAllow");
       expect(m.post).toHaveBeenLastCalledWith("Sample", "en", "Hello.", expect.objectContaining({
         action: "phrase", reference_text: undefined, confirm_send: true,
       }));
@@ -90,6 +95,42 @@ it("asks only once per external recipient, never applies the draft or sends audi
       await m.close();
       vi.restoreAllMocks();
     }
+  }
+});
+
+it("editing the transcript invalidates a pending approval, and cancelling sends nothing", async () => {
+  const m = await mount(true);
+  try {
+    await m.click("transferDraft");
+    const input = m.node.querySelector("textarea")!;
+    await act_(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, "Salut.");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(m.button("transferAllow")).toBeUndefined();
+    await m.click("transferDraft");
+    expect(m.button("transferAllow")!.parentElement!.textContent).toContain("Salut.");
+    const cancel = [...m.button("transferAllow")!.parentElement!.querySelectorAll("button")].find(b => b.textContent === "jobs.cancel")!;
+    await act_(() => cancel.click());
+    expect(m.button("transferAllow")).toBeUndefined();
+    expect(m.post).not.toHaveBeenCalled();
+  } finally { await m.close(); }
+});
+
+it("unaddressable and legacy external helpers cannot send; manual transfer is unaffected", async () => {
+  for (const ready of [false, undefined]) {
+    const reason = ready === false ? "fixture: no single recipient" : undefined;
+    const m = await mount(true, "r1", undefined, { assistant: { label: "Agent", revision: "r1", external: true, ready, unavailable_reason: reason } });
+    try {
+      expect(m.button("transferDraft")?.disabled).toBe(true);
+      expect(m.button("transferPhrase")?.disabled).toBe(true);
+      expect(m.node.textContent).toContain(reason || "voices.transferHelperUnavailable");
+      await m.click("transferDraft");
+      expect(m.button("transferAllow")).toBeUndefined();
+      expect(m.post).not.toHaveBeenCalled();
+      expect(m.node.querySelectorAll("textarea")[1].disabled).toBe(false);
+      expect(m.button("transferAudioOnly")?.disabled).toBe(false);
+    } finally { await m.close(); vi.restoreAllMocks(); }
   }
 });
 
@@ -216,7 +257,7 @@ it("keeps text without a language change through assistant replies, cancellation
   const reopened = await mount();
   try {
     expect(reopened.node.querySelectorAll("textarea")[1].value).toBe(line);
-    expect(reopened.node.querySelector("input[type=radio]")).toBeNull();
+    expect(reopened.node.querySelectorAll("input[type=radio]")).toHaveLength(1);
   } finally { await reopened.close(); vi.restoreAllMocks(); }
   const replaced = await mount(false, "r1", "new-recording");
   try {
@@ -366,5 +407,219 @@ it("chooses the Russian stress adapter automatically until a manual selection an
     await choose(language, "en");
     expect(engine.value).toBe("qwen3-tts");
     expect(m.node.textContent).not.toContain("Мука́.");
+  } finally { await m.close(); }
+});
+
+it("reopens a trimmed and corrected source, retains only reachable takes and never auto-selects a replacement", async () => {
+  const m = await mount();
+  try {
+    const unmount = m.node.querySelectorAll<HTMLInputElement>("input[type=number]");
+    await act_(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(unmount[0],"1");
+      unmount[0].dispatchEvent(new Event("input",{bubbles:true}));
+    });
+    await m.click("transferCut");
+    await writeSample(m.node.querySelectorAll("textarea")[0], "Edited original.");
+    await writeSample(m.node.querySelectorAll("textarea")[1], "Author target.");
+    m.result.mockResolvedValueOnce({id:"old",engine:"qwen3-tts",seed:10,reference_mode:"audio_only"})
+      .mockResolvedValueOnce({id:"survives",engine:"qwen3-tts",seed:10,reference_mode:"audio_only"});
+    await m.click("transferAudioOnly"); await m.click("transferAudioOnly");
+    await act_(() => m.node.querySelectorAll<HTMLInputElement>("input[type=radio]")[1].click());
+  } finally { await m.close(); vi.restoreAllMocks(); }
+  const resumed = await mount(false, "r1", undefined, {}, ["old"]);
+  try {
+    expect(resumed.prepare).toHaveBeenCalledWith("Sample", expect.any(String), {start:1,end:9}, undefined);
+    expect(resumed.node.querySelectorAll("textarea")[0].value).toBe("Edited original.");
+    expect(resumed.node.querySelectorAll("textarea")[1].value).toBe("Author target.");
+    expect(resumed.node.querySelectorAll("input[type=radio]")).toHaveLength(1);
+    expect(resumed.node.querySelector("input[type=radio]:checked")).toBeNull();
+    expect(resumed.button("designKeep")?.disabled).toBe(true);
+    expect(resumed.node.textContent).toContain("voices.transferSamplesExpired");
+  } finally { await resumed.close(); vi.restoreAllMocks(); }
+  const different = await mount(false, "r1", undefined, { audio_revision:"underlying-new-source" });
+  try {
+    expect(different.exists).not.toHaveBeenCalled();
+    expect(different.node.querySelectorAll("input[type=radio]")).toHaveLength(0);
+    expect(different.node.querySelectorAll("textarea")[0].value).toBe("Bonjour.");
+    expect(different.node.textContent).toContain("voices.transferSourceChanged");
+  } finally { await different.close(); }
+});
+
+it("a 10-second prepared clip can be extended on a 12-second engine, but not on the shorter engine", async () => {
+  const m = await mount(false, "r1", undefined, { limit:10, duration:16, end:10 });
+  try {
+    await choose(m.node.querySelectorAll("select")[1], "ru");
+    const end=m.node.querySelectorAll<HTMLInputElement>("input[type=number]")[1];
+    await act_(()=>{
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(end,"12");
+      end.dispatchEvent(new Event("input",{bubbles:true}));
+    });
+    expect(m.button("transferCut")?.disabled).toBe(true);
+    await choose(m.node.querySelector("select")!, "qwen3-tts");
+    expect(m.button("transferCut")?.disabled).toBe(false);
+    await m.click("transferCut");
+    expect(m.prepare).toHaveBeenLastCalledWith("Sample",expect.any(String),{start:0,end:12},"qwen3-tts");
+  } finally { await m.close(); }
+});
+
+it("does not retain a kept take when the same source is reopened", async () => {
+  const m = await mount();
+  try {
+    await writeSample(m.node.querySelectorAll("textarea")[1],"Previously selected text.");
+    m.result.mockResolvedValueOnce({id:"kept",engine:"qwen3-tts",seed:5,reference_mode:"audio_only"});
+    await m.click("transferAudioOnly");
+    await act_(()=>m.node.querySelector<HTMLInputElement>("input[type=radio]")!.click());
+    await m.click("designKeep");
+  } finally { await m.close(); vi.restoreAllMocks(); }
+  const fresh=await mount();
+  try {
+    expect(fresh.exists).not.toHaveBeenCalled();
+    expect(fresh.node.querySelector("input[type=radio]")).toBeNull();
+    expect(fresh.node.querySelectorAll("textarea")[1].value).not.toBe("Previously selected text.");
+  } finally { await fresh.close(); }
+});
+
+it("uses an available compatible adapter rather than proposing a missing default", async () => {
+  const m=await mount(false, "r1", undefined, {engines:reference.engines.map(e=>{
+    if(e.id==="qwen3-tts")return {...e,unavailable:"Not installed"};
+    return e;
+  })});
+  try {
+    expect(m.node.querySelector("select")!.value).toBe("fish-audio");
+    expect(m.button("transferWithText")?.disabled).toBe(false);
+  } finally { await m.close(); }
+});
+
+it("unmounting before the server returns a job ID cancels only that orphan and never adopts its take", async () => {
+  const m=await mount();
+  const cancel=vi.spyOn(api,"cancelJob").mockResolvedValue(undefined as never);
+  let resolve!:(j:{job_id:string})=>void;
+  m.post.mockImplementationOnce(()=>new Promise(r=>{resolve=r;}));
+  await m.click("transferAudioOnly");
+  await m.close();
+  await act_(()=>resolve({job_id:"orphan"}));
+  expect(cancel).toHaveBeenCalledWith("orphan");
+  expect(m.result).not.toHaveBeenCalled();
+  expect(m.keep).not.toHaveBeenCalled();
+});
+
+it("a broken preview cannot be chosen by either comparison, and a successful retry never selects it automatically", async () => {
+  const m = await mount();
+  try {
+    m.result.mockResolvedValueOnce({id:"unreadable",engine:"qwen3-tts",reference_mode:"audio_only",seed:87});
+    await m.click("transferAudioOnly");
+    await act_(() => m.node.querySelector<HTMLInputElement>("input[type=radio]")!.click());
+    const audio = m.node.querySelectorAll("audio")[1];
+    await act_(() => { audio.dispatchEvent(new Event("error")); });
+    expect(m.node.querySelector<HTMLInputElement>("input[type=radio]")!.disabled).toBe(true);
+    expect(m.button("designKeep")?.disabled).toBe(true);
+    await m.click("transferBlind");
+    const choice = m.node.querySelector<HTMLInputElement>("input[type=radio]")!;
+    expect(choice.disabled).toBe(true);
+    expect(m.button("transferBlindChoose")?.disabled).toBe(true);
+    await act_(() => { m.node.querySelectorAll("audio")[1].dispatchEvent(new Event("canplay")); });
+    expect(choice.disabled).toBe(false);
+    expect(choice.checked).toBe(false);
+  } finally { await m.close(); }
+});
+
+it("loads the offline guide only when expanded and renders markup as text rather than executable content", async () => {
+  const get = vi.spyOn(api, "voiceTransferGuide").mockResolvedValue({lang:"en",text:"Guide <img src=outside>."});
+  const m = await mount();
+  try {
+    expect(get).not.toHaveBeenCalled();
+    const details = [...m.node.querySelectorAll("details")].find(el=>el.querySelector("summary")?.textContent==="voices.transferGuide")!;
+    await act_(() => { details.open=true;details.dispatchEvent(new Event("toggle")); });
+    expect(get).toHaveBeenCalledWith("en",expect.any(AbortSignal));
+    expect(details.textContent).toContain("Guide <img src=outside>.");
+    expect(details.querySelector("img")).toBeNull();
+  } finally { await m.close(); }
+});
+
+it.each(["new-parent-stamp", undefined])("rejects all old handles on parent-only change or absent provenance (%s), keeping the author target and using the fresh reference", async changed => {
+  const before = await mount();
+  try {
+    await writeSample(before.node.querySelectorAll("textarea")[1], "Author's exact target.");
+    await writeSample(before.node.querySelectorAll("textarea")[0], "Manual words of the old reference.");
+    before.result.mockResolvedValueOnce({id:"stale-take",engine:"qwen3-tts",reference_mode:"audio_only",seed:21});
+    await before.click("transferAudioOnly");
+    await act_(() => before.node.querySelector<HTMLInputElement>("input[type=radio]")!.click());
+  } finally { await before.close(); vi.restoreAllMocks(); }
+  // Same visible source revision, same bounds, all HEAD probes would still report available.
+  const resumed=await mount(false,"r1",undefined,{origin_revision:changed,id:"fresh-reference"});
+  try {
+    expect(resumed.exists).not.toHaveBeenCalled();
+    expect(resumed.node.querySelectorAll("textarea")[1].value).toBe("Author's exact target.");
+    expect(resumed.node.querySelectorAll("textarea")[0].value).toBe("Bonjour.");
+    expect(resumed.node.querySelector("input[type=radio]")).toBeNull();
+    expect(resumed.node.textContent).toContain("voices.transferSourceChanged");
+    resumed.result.mockResolvedValueOnce({id:"new-take",engine:"qwen3-tts",reference_mode:"audio_only",seed:37});
+    await resumed.click("transferAudioOnly");
+    expect(resumed.post.mock.calls.at(-1)?.[3]?.reference_id).toBe("fresh-reference");
+    expect(resumed.keep).not.toHaveBeenCalled();
+  } finally { await resumed.close(); }
+});
+
+it("can recover from a stale keep without closing the studio or posting the old take a second time", async () => {
+  const m = await mount();
+  try {
+    await writeSample(m.node.querySelectorAll("textarea")[1], "Preserve my target.");
+    m.result.mockResolvedValueOnce({id:"old",engine:"qwen3-tts",reference_mode:"audio_only",seed:1});
+    await m.click("transferAudioOnly");
+    await act_(()=>m.node.querySelector<HTMLInputElement>("input[type=radio]")!.click());
+    m.keep.mockRejectedValueOnce(new Error("Source parent changed"));
+    await m.click("designKeep");
+    m.prepare.mockResolvedValueOnce({...reference, audio_revision:expect.getState().currentTestName!,
+      origin_revision:"changed-parent", id:"new-ref", assistant:{label:"Local",external:false,revision:"r1"}});
+    await m.click("transferRecheck");
+    await settle();
+    expect(m.node.querySelectorAll("textarea")[1].value).toBe("Preserve my target.");
+    expect(m.node.querySelectorAll("input[type=radio]")).toHaveLength(0);
+    expect(m.node.textContent).toContain("voices.transferSourceChanged");
+    expect(m.keep).toHaveBeenCalledTimes(1);
+    expect(m.button("transferAudioOnly")?.disabled).toBe(false);
+  } finally { await m.close(); }
+});
+
+it.each([
+  ["selection-A","selection-B","voices.transferConfigDifferent"],
+  ["selection-A",undefined,"voices.transferConfigUnknown"],
+  ["selection-A","selection-A",null],
+])("shows model-setting differences (%s, %s) only in disclosed comparison and never leaks a raw fingerprint", async (a,b,notice) => {
+  const m = await mount();
+  try {
+    const common = {engine:"qwen3-tts",reference_mode:"audio_only",seed:13};
+    m.result.mockResolvedValueOnce({...common,id:"first",config_revision:a})
+      .mockResolvedValueOnce({...common,id:"second",config_revision:b});
+    await m.click("transferAudioOnly"); await m.click("transferAudioOnly");
+    if (notice) expect(m.node.textContent).toContain(notice);
+    await m.click("transferBlind");
+    expect(m.node.textContent).not.toContain("voices.transferConfig");
+    expect(m.node.textContent).not.toContain("selection-");
+    await m.click("transferBlindShow");
+    if (notice) expect(m.node.textContent).toContain(notice);
+    else expect(m.node.textContent).not.toContain("voices.transferConfig");
+    expect(m.node.textContent).not.toContain("selection-");
+    await m.click("transferBlindHide");
+    expect(m.node.textContent).not.toContain("voices.transferConfig");
+    await act_(() => m.node.querySelector<HTMLInputElement>("input[type=radio]")!.click());
+    expect(m.button("transferBlindChoose")?.disabled).toBe(false);
+  } finally { await m.close(); }
+});
+
+it("accepts an exactly half-second decimal interval but not a genuinely shorter one", async () => {
+  const m=await mount();
+  try {
+    const [start,end]=m.node.querySelectorAll<HTMLInputElement>("input[type=number]");
+    const type = (input:HTMLInputElement,value:string) => act_(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(input,value);
+      input.dispatchEvent(new Event("input",{bubbles:true}));
+    });
+    await type(start,"0.9"); await type(end,"1.399");
+    expect(m.button("transferCut")?.disabled).toBe(true);
+    await type(end,"1.4");
+    expect(m.button("transferCut")?.disabled).toBe(false);
+    await m.click("transferCut");
+    expect(m.prepare).toHaveBeenLastCalledWith("Sample",expect.any(String),{start:0.9,end:1.4},"qwen3-tts");
   } finally { await m.close(); }
 });

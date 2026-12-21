@@ -829,7 +829,7 @@ fn synth_block_input(p: &SpeechPaths, pid: &str, (project, b): (&SpeechProject, 
     if let (None, None, Some(v)) = (own_ref, &continued, voice.as_deref().filter(|_| pinned.is_none() && clones && matching.is_none())) {
         let vp = crate::voices::VoicePaths { repo_root: p.repo_root.clone(), models_root: p.models_root.clone(), voices_dir: p.voices_dir.clone() };
         ensure_clone_transcript(&vp, v, project.lang_of(b))?;
-        crate::voices::ensure_words(&vp, v, limit)?;
+        crate::voices::ensure_words(&vp, v, limit, own)?;
     }
     let reference = if let Some(a)=pinned { Some((a.wav.clone(),Some(a.transcript.clone()))) } else {match (matching, own_ref, continued, voice.as_deref().filter(|_| clones)) {
         (Some(m), _, _, _) => Some((m.wav.clone(), Some(m.spoken.clone()))),

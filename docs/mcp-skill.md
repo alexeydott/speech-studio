@@ -3,6 +3,8 @@ name: speech-studio
 description: Drive Speech Studio on this computer through its MCP server - voice texts, scripts, podcasts and books (Higgs Audio, Drama 3, Supertonic, Qwen3-TTS, OpenRouter, Gemini, fal, Runware) with stress marks, normalisation and a pronunciation dictionary, recognise recordings with speakers and word times (Parakeet, Nemotron 3.5, Whisper, OpenRouter), edit them by text, check voicing against a text, manage the voice library and models, and work the studio's window while the user watches. Use whenever the user asks for anything the studio does.
 ---
 
+For a localized index of author and agent workflows, read `studio://guide/tools-index/en` or call `studio_guide` with `{"topic":"tools-index/en"}`. Replace `en` with ru, es, fr, pt or zh. The returned guide labels the language of longer source material.
+
 # Speech Studio through MCP
 
 Speech Studio serves MCP at `http://127.0.0.1:8797/mcp` while it is open (Streamable HTTP, stateless JSON-RPC). Every
@@ -163,12 +165,13 @@ a particular Drama 3 DLL, voice or seed.
   Choosing a variant sets the voice for subsequent synthesis. Existing takes retain their audio. In cross-language cloning the target
   remains the block or project language. To test the effect on accent and clarity, use a candidate with another reference and compare it in A/B.
   Drama 3 and Audio8 require the transcript. Check `engines_list` for project engines and the transfer reference response for transfer modes.
-- **Cross-language voice transfer**. Read `studio://guide/voice-transfer` or `studio_guide` with `{"topic":"voice-transfer"}`.
+- **Cross-language voice transfer**. Read `studio://guide/voice-transfer` or `studio_guide` with `{"topic":"voice-transfer"}`. For localized instructions append `/en`, `/ru`, `/es`, `/fr`, `/pt` or `/zh` to the resource URI or topic (e.g. `voice-transfer/zh`). The blind listener sees the original and shuffled, lettered takes; choosing a letter is not a library save.
   Call `voice_transfer_reference` on the exact library voice or variant. Listen via `voice_transfer_sample`. Optionally provide
   `start` and `end` in original seconds with the source `audio_revision` to prepare a complete sentence. Check the matching source text.
-  Optional `voice_transfer_suggest` requests a translation or punctuation from the configured assistant. Show the recipient
-  and obtain permission once for an external destination. Reuse that permission for the same revision. If you are the selected model,
-  service the pending `studio_model` request before waiting. The person decides whether to use a draft.
+  Optional `voice_transfer_suggest` requests a translation or punctuation from a ready local or configured text service.
+  The shared Agent (MCP) provider is unavailable for this transfer helper; ordinary MCP transfer tools still accept reviewed text.
+  With an external service, show the named recipient and exact text and obtain permission covering both. Use `assistant_revision` from the current clip and `confirm_send:true` only with that permission. A revision or access to the tools is not consent.
+  If the person cancels, call `job_cancel`. The studio stops waiting and does not resend; text already sent cannot be recalled. The person decides whether to use a draft.
   For Russian with Qwen use `"engine":"qwen3-tts-ru"` when installed on both reference and synthesis calls. Keep the clip within 10 seconds. Check `ruaccent`, explicit + before a vowel or U+0301 after it, then `engine_text` and `auto_stress`.
   Run `voice_transfer` for each mode with the same reviewed clip, target text and seed. Wait for each job with `studio_wait`.
   Play the generated IDs via `voice_transfer_sample`. Never infer approval from similarity, pitch, ASR or a suggestion.

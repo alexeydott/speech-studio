@@ -6,11 +6,11 @@ Tailwind single-page UI (`frontend/`).
 
 ## Cross-language voice transfer
 
-Start with `studio_status`, `voices_list` and `studio_guide` with `{"topic":"voice-transfer"}`. Follow the [MCP examples](docs/VOICE-TRANSFER.md) or [Russian guide](docs/VOICE-TRANSFER-RU.md). Use `voice_transfer_reference` on the exact voice or variant and review its audio via `voice_transfer_sample`. Correct the transcript for that excerpt only.
+Start with `studio_status`, `voices_list` and `studio_guide` with `{"topic":"voice-transfer"}`. Follow the [MCP examples](docs/VOICE-TRANSFER.md) or [Russian guide](docs/VOICE-TRANSFER-RU.md). Use `voice_transfer_reference` on the exact voice or variant and review its audio via `voice_transfer_sample`. Correct the transcript for that excerpt only. Six localized guides are embedded: for example `studio://guide/voice-transfer/zh` and `studio_guide {"topic":"voice-transfer/zh"}`; replace `zh` with en, ru, es, fr or pt. Blind A/B keeps take labels and metrics hidden until revealed. A comparison of two seeds in one mode does not test the effect of the transcript.
 
 For Russian with Qwen use `"engine":"qwen3-tts-ru"` when installed on both reference and synthesis calls. Keep the clip within 10 seconds. Check `ruaccent`, explicit + before a vowel or U+0301 after it, then `engine_text` and `auto_stress`.
 
-Use `voice_transfer_suggest` only for an optional text draft. Get permission once for an external recipient and reuse it while the recipient stays unchanged. Compare `voice_transfer` jobs on the same excerpt, target text and seed. Use `studio_wait`, then play each result with `voice_transfer_sample`. Call `voice_transfer_keep` with `selected_by_user:true` only after the person chooses a specific take. Use a new name and supply `variant` to group the voice with its base. No score or assistant response constitutes a selection.
+Use `voice_transfer_suggest` only for an optional text draft. The shared Agent (MCP) provider is unavailable for this helper; the MCP transfer tools still work with reviewed text. For an external service, get permission covering the named recipient and the exact text before sending. Compare `voice_transfer` jobs on the same excerpt, target text and seed. Use `studio_wait`, then play each result with `voice_transfer_sample`. Call `voice_transfer_keep` with `selected_by_user:true` only after the person chooses a specific take. Use a new name and supply `variant` to group the voice with its base. No score or assistant response constitutes a selection.
 
 ## Matching a Drama 3 transition
 

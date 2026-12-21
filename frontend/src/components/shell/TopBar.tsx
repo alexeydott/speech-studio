@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AudioLines, Bot, ChevronDown, Ear, HelpCircle, Loader2, MoreHorizontal, Plus, Radio, ScrollText, Settings, Users, type LucideIcon } from "lucide-react";
 import { LANGS, setLang, type Lang } from "../../lib/i18n";
-import { OPEN_HELP_EVENT, OPEN_SETTINGS_EVENT, SETTINGS_SECTIONS } from "../../lib/settingsNav";
+import { OPEN_HELP_EVENT, OPEN_SETTINGS_EVENT, SETTINGS_CLOSED_EVENT, SETTINGS_SECTIONS } from "../../lib/settingsNav";
 import { JOURNAL_CHANGED, bridgeError, takeArgs, textArg, useBridgeCommand, useChanged } from "../../lib/mcpBridge";
 import { errorText } from "../../lib/voices";
 import { useCommands, type Command } from "../../lib/commands";
@@ -277,7 +277,7 @@ export default function TopBar() {
       {voices && <VoiceLibrary onClose={() => setVoices(false)} />}
       {assistant && <AssistantPanel onClose={() => setAssistant(false)} />}
       {settings !== null && (
-        <SettingsModal target={settings.target} request={settings.request} onClose={() => setSettings(null)}
+        <SettingsModal target={settings.target} request={settings.request} onClose={() => { setSettings(null); window.dispatchEvent(new Event(SETTINGS_CLOSED_EVENT)); }}
           panes={{ models: <><PresetsSection /><ModelsSection /></>, cloud: <><ModelsSection part="cloud" /><CloudProviders /></>, network: <ProxySection />, agent: <AgentPanel /> }} />
       )}
     </header>

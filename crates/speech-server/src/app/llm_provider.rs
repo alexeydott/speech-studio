@@ -70,7 +70,7 @@ pub struct LlmOpen<'a> {
 }
 
 /// Свой llama-server с Gemma; `with_mmproj` — с проектором для кадров (он обязан быть на диске).
-fn start_gemma(o: &LlmOpen, with_mmproj: bool) -> Result<LlmProvider, String> {
+pub(crate) fn start_local_llama(o: &LlmOpen, with_mmproj: bool) -> Result<LlamaServer, String> {
     if !o.llama_bin.is_file() {
         return Err(t!("llm-llama-server-missing", path = o.llama_bin.display().to_string()));
     }
@@ -91,7 +91,11 @@ fn start_gemma(o: &LlmOpen, with_mmproj: bool) -> Result<LlmProvider, String> {
     if with_mmproj {
         opts = opts.with_mmproj(o.mmproj);
     }
-    let server = LlamaServer::start(&opts).map_err(|e| e.localize())?;
+    LlamaServer::start(&opts).map_err(|e| e.localize())
+}
+
+fn start_gemma(o: &LlmOpen, with_mmproj: bool) -> Result<LlmProvider, String> {
+    let server = start_local_llama(o, with_mmproj)?;
     let client = ChatClient::new(server.base_url()).map_err(|e| t!("llm-chat-client", error = e.localize()))?;
     Ok(LlmProvider::Local { _server: server, client })
 }

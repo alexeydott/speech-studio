@@ -139,23 +139,78 @@ pub(super) fn transcribe_snapshot(p: &VoicePaths, name: &str, source: &lib::Tran
 
 /// Тайминги слов рефа длиннее `limit`, если их нет: по ним из длинного рефа берётся кусок с его текстом, без них —
 /// первые `limit` секунд без текста, а Drama 3 без текста не клонирует. Расшифровку голоса не трогает.
-pub fn ensure_words(p: &VoicePaths, name: &str, limit: f64) -> Result<(), String> {
+pub fn ensure_words(p: &VoicePaths, name: &str, limit: f64, engine: &str) -> Result<(), String> {
+    ensure_words_with(p, name, limit, engine, |input, lang| {
+        // Drama 3 can occupy nearly all of a 24 GB card before recognition loads.
+        crate::engines::tts_host::unload();
+        Ok(recognise_reference(p, input, lang, name, None)?.0.words)
+    })
+}
+
+fn ensure_words_with(p: &VoicePaths, name: &str, limit: f64, engine: &str,
+    align: impl FnOnce(&Path, &str) -> Result<Vec<super::ref_pick::Word>, String>) -> Result<(), String> {
     if lib::read_words(&p.voices_dir, name).is_some() {
         return Ok(());
     }
     let source = lib::TranscriptSource::snapshot(&p.voices_dir, name)?;
-    if crate::audio::media::duration(&source.audio)? <= limit + 0.5 {
+    // Ordinary library references keep their half-second tolerance. The
+    // Russian Qwen adapter cannot condition on audio beyond its physical cap;
+    // skipping alignment there drops a known transcript from the clipped WAV.
+    let whole_limit = if engine == crate::engines::qwen_tts::ENGINE_STRESS {
+        (limit + 0.5).min(crate::engines::qwen_tts::STRESS_REF_SECS)
+    } else {
+        limit + 0.5
+    };
+    if crate::audio::media::duration(&source.audio)? <= whole_limit {
         return Ok(());
     }
-    // Drama 3 can occupy nearly all of a 24 GB card before recognition loads.
-    crate::engines::tts_host::unload();
     let work = work_dir(&p.voices_dir, name, "timings")?;
     let input = super::ref_selection::copy_checked(&source.audio, work.path(), &source.hash)?;
-    let (heard, _) = recognise_reference(p, &input, &source.lang, name, None)?;
-    if heard.words.is_empty() {
+    let words = align(&input, &source.lang)?;
+    if words.is_empty() {
         return Err(t!("voice-no-speech", name = name.to_string()));
     }
-    source.commit(&p.voices_dir, name, None, &heard.words)
+    source.commit(&p.voices_dir, name, None, &words)
+}
+
+#[cfg(test)]
+mod capped_clone_timing_tests {
+    use super::*;
+    use crate::voices::{ref_pick::Word, reference::prepare_reference};
+
+    #[test]
+    fn saved_ten_and_a_quarter_second_clone_keeps_its_matching_transcript_for_russian_qwen() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let paths = VoicePaths { repo_root: root.into(), models_root: root.into(), voices_dir: root.into() };
+        let name = "Audition";
+        let text = "One two three.";
+        let wav = root.join("Audition.wav");
+        let pcm: Vec<_> = (0..164_000).map(|n| (n as f32 * 0.09).sin() * 0.18).collect();
+        crate::audio::wavio::write_mono_f32(&wav, &pcm, 16_000).unwrap();
+        lib::write_card(root, name, &lib::VoiceCard { lang:"en".into(), source:"transfer".into(), ..Default::default() }).unwrap();
+        lib::write_transcript(root, name, text).unwrap();
+        let limit = crate::engines::qwen_tts::STRESS_REF_SECS;
+        // Mimic the old crop: this selected whole take has a transcript but no timings.
+        assert!(prepare_reference(root, name, limit, 0).unwrap().1.is_none());
+        ensure_words_with(&paths, name, limit, "higgs", |_, _| panic!("ordinary library tolerance")).unwrap();
+        assert!(lib::read_words(root, name).is_none());
+        // Inject known cue boundaries, not an acoustic judgement from ASR.
+        ensure_words_with(&paths, name, limit, crate::engines::qwen_tts::ENGINE_STRESS, |staged, lang| {
+            assert_eq!(lang, "en");
+            assert_eq!(crate::audio::media::duration(staged)?, 10.25);
+            Ok(vec![
+                Word {word:"One".into(), start:0.1, end:4.5},
+                Word {word:"two".into(), start:5.15, end:9.1},
+                Word {word:"three.".into(), start:10.0, end:10.2},
+            ])
+        }).unwrap();
+        let (bounded, matching) = prepare_reference(root, name, limit, 0).unwrap();
+        assert!(crate::audio::media::duration(&bounded).unwrap() <= limit);
+        assert!(matching.is_some_and(|clip| !clip.is_empty() && clip != text));
+        assert_eq!(lib::read_transcript(root, name).as_deref(), Some(text));
+        assert_eq!(crate::audio::media::duration(&wav).unwrap(), 10.25);
+    }
 }
 
 /// Голос без музыки и шума: Roformer отделяет вокал, он заменяет звук голоса, исходник остаётся в `.originals`.

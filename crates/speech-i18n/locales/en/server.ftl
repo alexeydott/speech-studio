@@ -1362,6 +1362,7 @@ voice-transfer-assistant-working = The assistant is preparing the text…
 voice-transfer-generating = Generating speech in the target language
 
 voice-transfer-finishing = Preparing audio for playback
+voice-transfer-bad-pcm = The engine returned invalid audio samples. This take was not kept.
 
 voice-transfer-gone = This preview is no longer available. Generate it again.
 
@@ -1401,3 +1402,7 @@ speech-clone-limit = Copy at most 4,096 blocks at a time.
 
 mandarin-pinyin-selection = Select one Han character and enter a valid lowercase pinyin syllable with tone 1–5.
 mandarin-pinyin-scope = This trial needs a verified Windows Drama 3 DLL and a current take of one plain Mandarin phrase.
+voice-transfer-agent-disabled = The MCP agent cannot receive this text privately. Enter text manually or choose another assistant in Settings.
+voice-transfer-assistant-response = The assistant did not return a complete, valid draft. Nothing was applied or resent.
+voice-transfer-assistant-http = The assistant returned HTTP { $status }. Nothing was applied or resent.
+voice-transfer-assistant-network = The assistant connection failed or timed out. Check the server and network before trying again; the request was not resent.

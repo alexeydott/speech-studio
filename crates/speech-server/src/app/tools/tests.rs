@@ -171,6 +171,7 @@ fn route_of(pattern: &str, path: &str) -> bool {
 
 /// Routes an agent is not given, and why.
 const NOT_TOOLS: &[(&str, &str, &str)] = &[
+    ("GET", "/voices/transfer/guide", "UI view of the same embedded text served by studio_guide and studio://guide/voice-transfer/<lang>; parity is tested for all six languages"),
     ("POST", "/books/imports/{id}/cancel", "the window owns the operation ID for its book transfer"),
     ("GET", "/projects/{pid}/director-review/audio/{token}", "audio/WAV response for the playback URLs returned by the director-review tools"),
     ("POST", "/projects/{pid}/blocks/{bid}/stress-audition/pinyin-receipt", "only an author window can inspect a private saved pronunciation receipt"),

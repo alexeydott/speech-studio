@@ -336,13 +336,17 @@ export type TransferMode = "with_transcript" | "audio_only";
 export type TransferEngine = { max_reference_secs: number; id: string; name: string; languages: string[]; max_chars: number; requires_text: boolean; unavailable: string | null };
 export type TransferAction = "draft" | "phrase";
 export type TransferReference = {
+  /** Opaque server identity of source, parent, and prepared reference PCM. Older servers omit it. */
+  origin_revision?: string;
   ruaccent: boolean;
   id: string; base: string; transcript: string | null; engines: TransferEngine[];
   audio_revision: string; start: number; end: number; duration: number; limit: number;
-  assistant: { label: string; external: boolean; revision: string };
+  assistant: { label: string; external: boolean; revision: string; ready?: boolean; unavailable_reason?: string };
 };
 export type TransferSound = { seconds: number; quiet_ms: number; pitch: { median_hz: number; span_st: number; coverage: number } | null };
 export type TransferResult = {
+  /** Opaque snapshot of resolved model selection/settings, not a speaker or pronunciation score. */
+  config_revision?: string;
   engine_text: string; auto_stress: boolean;
   id: string; engine: string; reference_mode: TransferMode; seed: number;
   metrics: { reference?: TransferSound; sample?: TransferSound; similarity?: number | null; error?: string } | null;
@@ -628,6 +632,13 @@ export const api = {
     engine: string; reference_id: string; reference_mode: TransferMode; reference_text?: string; seed?: number;
     action?: TransferAction; assistant_revision?: string; confirm_send?: boolean;
   }) => postCoded<{ job_id: string }>("/voices/transfer", { source, lang, text, ...options }),
+  voiceTransferGuide: (lang: string, signal?: AbortSignal) => getCoded<{ lang: string; text: string }>(`/voices/transfer/guide?lang=${encodeURIComponent(lang)}`, signal),
+  voiceTransferSampleExists: async (id: string, signal?: AbortSignal) => {
+    const response = await fetch(`${BASE}/voices/transfer/sample?id=${encodeURIComponent(id)}`, { method: "HEAD", cache: "no-store", signal });
+    if (response.ok) return true;
+    if ([404, 409, 410].includes(response.status)) return false;
+    throw new Error(`HTTP ${response.status}`);
+  },
   voiceTransferSampleUrl: (id: string) => `${BASE}/voices/transfer/sample?id=${encodeURIComponent(id)}`,
   voiceTransferKeep: (id: string, name: string, variant?: string) => postCoded<{ voice: VoiceEntry }>("/voices/transfer/keep", { id, name, variant }),
   voiceRestore: (name: string) => postCoded<{ voice: VoiceEntry }>("/voices/restore", { name }),

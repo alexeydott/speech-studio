@@ -49,6 +49,11 @@ fn load_cached(models_root: &Path) -> Option<CachedCatalog> {
     }
 }
 
+/// Look up a profile without refreshing the network, e.g. for a one-shot author-approved job.
+pub(crate) fn cached_model(models_root: &Path, id: &str) -> Option<CatalogModel> {
+    load_cached(models_root)?.models.into_iter().find(|model| model.id == id)
+}
+
 fn save_cached(models_root: &Path, cached: &CachedCatalog) -> Result<(), String> {
     std::fs::create_dir_all(models_root).map_err(|e| format!("{}: {e}", models_root.display()))?;
     let path = cache_path(models_root);

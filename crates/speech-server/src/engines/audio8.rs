@@ -88,6 +88,10 @@ impl Model {
         self.client.connection().backend()
     }
 
+    pub(crate) fn audition_config(&self) -> Option<String> {
+        self.client.connection().audition_config()
+    }
+
     pub fn sample_rate(&self) -> u32 {
         self.client.rate()
     }
@@ -99,17 +103,17 @@ impl Model {
     }
 
     /// Synthesize a phrase from a voice reference and deliver its audio as it arrives.
-    pub(super) fn speak(&self, policy: acpp::Attempts, text: &str, lang: &str, (reference, reference_text): (Option<&Path>, Option<&str>), mut options: Map<String, Value>, piece: &mut dyn FnMut(&[f32])) -> Result<Vec<f32>, String> {
+    pub(super) fn speak(&self, policy: acpp::Attempts, text: &str, lang: &str, (reference, reference_text, storage): (Option<&Path>, Option<&str>, acpp::RefStorage), mut options: Map<String, Value>, piece: &mut dyn FnMut(&[f32])) -> Result<Vec<f32>, String> {
         let reference = reference.ok_or_else(|| t!("render-audio8-needs-voice"))?;
         let token = Arc::new(AtomicBool::new(false));
         *self.cancel.lock().unwrap_or_else(|p| p.into_inner()) = token.clone();
-        let prepared = crate::engines::acpp::prepared_reference(&crate::engines::acpp::reference_cache(&self.repo_root), reference)?;
+        let prepared = storage.prepare(&self.repo_root, reference)?;
         let reference_text = reference_text.filter(|text| !text.trim().is_empty());
         let language = Some(lang).filter(|lang| !lang.is_empty() && *lang != "auto");
         options.remove("allow_incomplete_generation");
         let mut request = SpeechRequest {
             model: crate::engines::acpp::AUDIO8.to_string(), input: text.to_string(),
-            voice_ref: Some(VoiceRef::Path(prepared.clone())), reference_text: reference_text.map(str::to_string),
+            voice_ref: Some(VoiceRef::Path(prepared.path().into())), reference_text: reference_text.map(str::to_string),
             language: language.map(str::to_string), options, stall: PHRASE_TIMEOUT,
         };
         let streaming = self.streams_codec_frames;
@@ -132,7 +136,7 @@ impl Model {
                     let url = format!("{}/v1/audio/speech", acpp::loopback_base(&server)?);
                     let mut body = serde_json::json!({
                         "model": request.model, "input": request.input, "response_format": "wav",
-                        "voice_ref": { "type": "path", "path": prepared.to_string_lossy() }, "options": request.options,
+                        "voice_ref": { "type": "path", "path": prepared.path().to_string_lossy() }, "options": request.options,
                     });
                     if let Some(reference_text) = request.reference_text { body["reference_text"] = reference_text.into(); }
                     if let Some(language) = request.language { body["language"] = language.into(); }

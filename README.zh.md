@@ -59,7 +59,7 @@ Speech Studio 打开时，会在 `http://127.0.0.1:8797/mcp` 提供 MCP。Claude
 
 | MCP 工具 | 功能 |
 | --- | --- |
-| [`voice_transfer_reference`, `voice_transfer_suggest`, `voice_transfer`, `voice_transfer_sample`, `voice_transfer_keep`](docs/VOICE-TRANSFER.md) | 在声音库中对比不同语言的声音。核对片段和可选的助手建议，试听后将选中的版本保存为变体。 |
+| [`voice_transfer_reference`, `voice_transfer_suggest`, `voice_transfer`, `voice_transfer_sample`, `voice_transfer_keep`](docs/VOICE-TRANSFER-ZH.md) | 在声音库中对比不同语言的声音。核对片段和可选的助手建议，试听后将选中的版本保存为变体。 |
 | `voice_ref_select`, `voice_ref_keep` | 筛选片段，并将选中的片段连同转写文本和逐词时间戳另存为参考音频。启用 Jev 后，还可判断单人语音是否清晰。 |
 | `project_director_analyze`, `project_director_report` | 查看各文本块的语速和相邻块的语速变化，并生成接缝试听。使用 `jev:true` 可让模型评估符合条件的接缝。 |
 | `project_director_tempo_mark_set`, `project_director_tempo_mark_delete` | 为一组连续文本块设置或删除目标语速。 |
@@ -67,6 +67,8 @@ Speech Studio 打开时，会在 `http://127.0.0.1:8797/mcp` 提供 MCP。Claude
 | `block_director_pronunciation` | 同时显示识别文本及 Jev 对听感口音和清晰度的评估。Jev 最多评估开头 24 秒。 |
 | `block_director_candidate`, `block_director_compare`, `block_director_accept` | 用另一参考声音或起始语速生成候选录音，与已确认或当前启用的版本对比，并在审听后确认。 使用 Drama 3 时，请在 `match_previous` 中提供上一段的 ID 和当前录音编号。选择**平滑过渡…**，再选择**匹配上一段**，结合前后文试听两个版本。 |
 | `project_director_baseline_get`, `project_director_baseline_set` | 保存章节基准版本，并与之后的编辑结果对比。 |
+
+[快速迁移音色：从参考片段到盲听对比](docs/VOICE-TRANSFER-ZH.md) · [作者与智能体工具索引](docs/tools/INDEX-zh.md)
 
 使用 MCP 提示词 `select_cloned_take_with_jev` 按口音或清晰度推荐录音。只有明确要求应用结果且评估达到选择标准时，流程才会切换录音。
 
@@ -242,9 +244,9 @@ Live——与 AI 智能体语音对话：你说了什么、它回答了什么，
 
 先在 **角色表** 里选声音，再检查片段是否有单独设置。重复出现的人名和词语可用 **词典**，核对 **重音和 ё**，并打开 **将如何朗读** 查看准备后的文本。词典规则可以限定语言、声音或引擎，但不能限定角色名称。参见[角色发音指南](docs/USER-GUIDE.md#character-pronunciation)。
 
-**仅限开发版本：**[重音试听](docs/STRESS-AUDITION.md)把已保存的配音与某一次出现的词的试配音对比。合成前显示的确切输入不是旧配音的输入。[Drama 3 固定句测试](docs/USER-GUIDE.md#test-an-engine-on-hard-phrases)是另一项检查，不会自动将 `+` 转成 IPA。Jev 可用时提供试听提示。智能体只有经作者授权才能进行该次试听，作者仍在编辑器里听辨并选择。
+**Windows 分支自 v0.6.1-preview.10 起提供：**[重音试听](docs/STRESS-AUDITION.md)把已保存的配音与某一次出现的词的试配音对比。合成前显示的确切输入不是旧配音的输入。[Drama 3 固定句测试](docs/USER-GUIDE.md#test-an-engine-on-hard-phrases)是另一项检查，不会自动将 `+` 转成 IPA。Jev 可用时提供试听提示。智能体只有经作者授权才能进行该次试听，作者仍在编辑器里听辨并选择。
 
-**仅限开发版本的俄语 IPA：**[发音批注](docs/IPA-ANNOTATIONS.md)只对应词语在这一处的用法，不改变原文或常规合成。离线建议只覆盖部分词语，只有作者确认的批注才会保存。在编辑器中复制文本块会保留发音备注，但不会复制已有录音。 可选的本地词典会列出重音和 е/ё 的候选，不会选定读法或修改原文。对于不在已核实列表中的俄语词，Drama 3 可以根据原文中的重音符号或你选定的元音给出音标草稿。保存前请核对；常规合成不会使用该草稿。
+**保存俄语 IPA 标注（需使用受支持的配置）：**[发音批注](docs/IPA-ANNOTATIONS.md)只对应词语在这一处的用法，不改变原文或常规合成。离线建议只覆盖部分词语，只有作者确认的批注才会保存。在编辑器中复制文本块会保留发音备注，但不会复制已有录音。 可选的本地词典会列出重音和 е/ё 的候选，不会选定读法或修改原文。对于不在已核实列表中的俄语词，Drama 3 可以根据原文中的重音符号或你选定的元音给出音标草稿。保存前请核对；常规合成不会使用该草稿。
 
 在支持下载的 Windows 版本中，可以从 **设置 → 模型 → 文本准备 · 重音** 下载[分支仓库中的可选词典](docs/IPA-ANNOTATIONS.md#optional-dictionary-hints-for-word-stress)。安装不会在预览中开启词典提示。点击所需词典旁的 **下载** 即可开始。
 

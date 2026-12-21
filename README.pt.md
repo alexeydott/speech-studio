@@ -59,7 +59,7 @@ Defina o idioma da gravação de cada variante. O editor prioriza as variantes n
 
 | Ferramentas MCP | Função |
 | --- | --- |
-| [`voice_transfer_reference`, `voice_transfer_suggest`, `voice_transfer`, `voice_transfer_sample`, `voice_transfer_keep`](docs/VOICE-TRANSFER.md) | Compare idiomas na biblioteca de vozes. Confira o trecho e as sugestões opcionais do assistente, ouça as tomadas e salve a escolhida como variante. |
+| [`voice_transfer_reference`, `voice_transfer_suggest`, `voice_transfer`, `voice_transfer_sample`, `voice_transfer_keep`](docs/VOICE-TRANSFER-PT.md) | Compare idiomas na biblioteca de vozes. Confira o trecho e as sugestões opcionais do assistente, ouça as tomadas e salve a escolhida como variante. |
 | `voice_ref_select`, `voice_ref_keep` | Selecionam trechos e salvam o escolhido como referência separada com a transcrição e os tempos de cada palavra. Quando ativado, Jev avalia a nitidez da fala de um único falante. |
 | `project_director_analyze`, `project_director_report` | Mostram o ritmo de cada bloco e as mudanças entre blocos vizinhos e preparam as transições para escuta. Use `jev:true` para avaliar as transições elegíveis. |
 | `project_director_tempo_mark_set`, `project_director_tempo_mark_delete` | Definem ou removem o ritmo desejado em uma sequência de blocos. |
@@ -67,6 +67,8 @@ Defina o idioma da gravação de cada variante. O editor prioriza as variantes n
 | `block_director_pronunciation` | Mostra o texto reconhecido e as avaliações do Jev para sotaque percebido e clareza. Jev avalia até os primeiros 24 segundos. |
 | `block_director_candidate`, `block_director_compare`, `block_director_accept` | Geram uma tomada com outra voz de referência ou outro ritmo inicial, comparam com a tomada aprovada ou ativa e permitem aprovar a nova após a revisão. No Drama 3, use `match_previous` com o identificador do bloco anterior e o número da tomada ativa. Escolha **Suavizar transição…** e **Ajustar ao bloco anterior** para ouvir as duas versões em contexto. |
 | `project_director_baseline_get`, `project_director_baseline_set` | Salvam uma versão de referência do capítulo e a comparam com edições posteriores. |
+
+[Transferência rápida de voz: do trecho à comparação às cegas](docs/VOICE-TRANSFER-PT.md) · [Índice de ferramentas para autores e agentes](docs/tools/INDEX-pt.md)
 
 O prompt MCP `select_cloned_take_with_jev` pede ao Jev que recomende uma tomada com base no sotaque ou na clareza. Ele pode aplicar a escolha mediante solicitação explícita se os resultados atenderem aos critérios de seleção.
 
@@ -242,9 +244,9 @@ Nas propriedades do bloco, **Semente** fica ao lado de **Parâmetros próprios d
 
 Escolha a voz no **Elenco** e confira os ajustes específicos do bloco. Use o **Dicionário** para nomes e palavras que se repetem, revise **Acentos e ё** e abra **Como será lido** para ver o texto preparado. Uma regra pode ser limitada por idioma, voz ou motor, não pelo nome do personagem. Consulte o [guia de pronúncia](docs/USER-GUIDE.md#character-pronunciation).
 
-**Somente em versões de desenvolvimento:** o [teste de acento tónico](docs/STRESS-AUDITION.md) compara uma tomada salva com uma nova tentativa para uma ocorrência específica. A entrada exata exibida antes da síntese não é a entrada da gravação anterior. O [conjunto fixo do Drama 3](docs/USER-GUIDE.md#test-an-engine-on-hard-phrases) é um teste separado, sem conversão automática de `+` em IPA. Se Jev estiver disponível, ele dá sugestões de escuta. O agente precisa de permissão para esse teste; o autor ouve e escolhe no editor.
+**No fork para Windows desde a v0.6.1-preview.10:** o [teste de acento tónico](docs/STRESS-AUDITION.md) compara uma tomada salva com uma nova tentativa para uma ocorrência específica. A entrada exata exibida antes da síntese não é a entrada da gravação anterior. O [conjunto fixo do Drama 3](docs/USER-GUIDE.md#test-an-engine-on-hard-phrases) é um teste separado, sem conversão automática de `+` em IPA. Se Jev estiver disponível, ele dá sugestões de escuta. O agente precisa de permissão para esse teste; o autor ouve e escolhe no editor.
 
-**IPA russo em versões de desenvolvimento:** as [notas de pronúncia](docs/IPA-ANNOTATIONS.md) ficam ligadas a uma ocorrência exata sem alterar o texto nem a síntese normal. As sugestões parciais funcionam sem internet; apenas as que o autor confirmar são salvas. Duplicar blocos no editor conserva as notas de pronúncia, mas não as tomadas anteriores. Os dicionários locais opcionais mostram variantes de acento e de е/ё sem escolher nem editar. Para uma palavra russa que não esteja na lista verificada, o Drama 3 pode sugerir uma transcrição a partir do acento escrito ou da vogal que você escolher. Confira antes de salvar: a síntese normal não usa essa sugestão.
+**Notas de IPA em russo (perfil compatível):** as [notas de pronúncia](docs/IPA-ANNOTATIONS.md) ficam ligadas a uma ocorrência exata sem alterar o texto nem a síntese normal. As sugestões parciais funcionam sem internet; apenas as que o autor confirmar são salvas. Duplicar blocos no editor conserva as notas de pronúncia, mas não as tomadas anteriores. Os dicionários locais opcionais mostram variantes de acento e de е/ё sem escolher nem editar. Para uma palavra russa que não esteja na lista verificada, o Drama 3 pode sugerir uma transcrição a partir do acento escrito ou da vogal que você escolher. Confira antes de salvar: a síntese normal não usa essa sugestão.
 
 Nas versões para Windows que oferecem os downloads, os [dicionários opcionais do fork](docs/IPA-ANNOTATIONS.md#optional-dictionary-hints-for-word-stress) ficam em **Configurações → Modelos → Preparação do texto · acentos**. A instalação não ativa as indicações da prévia. Clique em **Baixar** ao lado do dicionário escolhido para iniciar o download.
 

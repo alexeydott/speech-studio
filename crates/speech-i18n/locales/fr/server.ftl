@@ -1356,6 +1356,7 @@ voice-transfer-assistant-working = L’assistant prépare le texte…
 voice-transfer-generating = Génération de la voix dans la langue cible
 
 voice-transfer-finishing = Préparation de l’audio pour l’écoute
+voice-transfer-bad-pcm = Le moteur a produit des échantillons audio non valides. Cette prise n’a pas été conservée.
 
 voice-transfer-gone = Cet aperçu est indisponible. Générez-le à nouveau.
 
@@ -1395,3 +1396,7 @@ speech-clone-limit = Copiez au maximum 4096 blocs à la fois.
 
 mandarin-pinyin-selection = Choisissez un seul caractère et saisissez une syllabe pinyin valide en minuscules suivie du ton 1 à 5.
 mandarin-pinyin-scope = Il faut une DLL Drama 3 vérifiée pour Windows et une prise à jour d’une phrase en mandarin sans indication ni modification du texte.
+voice-transfer-agent-disabled = Ce texte ne peut pas être adressé à un seul agent MCP. Saisissez-le manuellement ou choisissez un autre assistant dans les paramètres.
+voice-transfer-assistant-response = L’assistant n’a pas fourni de brouillon complet et valide. Rien n’a été appliqué ni renvoyé.
+voice-transfer-assistant-http = L’assistant a renvoyé le code HTTP { $status }. Rien n’a été appliqué ni renvoyé.
+voice-transfer-assistant-network = La connexion à l’assistant a échoué ou expiré. Vérifiez le serveur et le réseau. La requête n’a pas été renvoyée.

@@ -245,6 +245,7 @@ footer p { margin: 0 0 8px; }
     <p class="note">Windows 10/11 x64 and an NVIDIA card with 8 GB of video memory; macOS 13 on Apple silicon and Linux x86-64 as experimental builds. Models and engines download from inside the studio, when you decide.</p>
     <p class="note" data-fork-preview><a href="https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.11">Windows fork preview: v0.6.1-preview.11</a>. Windows x64: standalone speech-studio.exe, NSIS installer or portable ZIP. These downloads belong to the fork, not the upstream project. Compare a voice in another language and keep only the sample you choose. The Mandarin hard-phrase set now has 32 practice lines and four separate acceptance lines. With the supported Windows Drama 3 engine (engine-0.3.2-dot.1 from this fork), try tone-number pinyin on one character without changing the original text. Listen to judge the tone; recognition alone cannot verify it.</p>
     <p class="note" data-fork-drama-update>On Windows, open Settings → Models → Voice · TTS and choose Update engine next to Drama 3 when it is offered. Speech Studio checks the files and downloads only missing or changed files. Verified model files, projects and voices stay in place. If the engine is in use, restart the app and update before starting synthesis.</p>
+    <p class="note"><a data-transfer-guide href="https://github.com/alexeydott/speech-studio/blob/main/docs/VOICE-TRANSFER.md">Quick voice transfer: workflow and blind comparison</a></p>
     <p class="note"><a href="https://github.com/alexeydott/speech-studio/blob/main/docs/CUSTOM-VOICE-LORA.md">Merge Higgs LoRA in Studio, with the CLI or via MCP</a></p>
     <figure class="hero-shot"><img src="screenshots/en-01-speech.webp" alt="A voiced dialog: blocks with speakers, takes and the player." width="2160" height="1350" fetchpriority="high" /></figure>
   </section>
@@ -363,7 +364,7 @@ footer p { margin: 0 0 8px; }
       <figure class="sample"><figcaption><b>Higgs Audio v3</b><span>Ingrid Olerinskaya<span class="kind">voice clone</span></span></figcaption><audio controls preload="none" src="samples/zh-libai-higgs-ru-female-ingridolerinskaya-judy.mp3"></audio></figure>
       <figure class="sample"><figcaption><b>Audio8 TTS</b><span>Ingrid Olerinskaya<span class="kind">voice clone</span></span></figcaption><audio controls preload="none" src="samples/zh-libai-audio8-ru-female-ingridolerinskaya-judy.mp3"></audio></figure>
       </div>
-      <p class="sample-note">Qwen3-TTS does not carry a Russian sample over into Chinese: for Chinese, clone from a Chinese sample.</p>
+      <p class="sample-note">These Chinese samples do not include a Qwen take with a Russian reference. For your own recordings, compare takes by ear; acceptability in Mandarin and similarity to the reference are separate judgments.</p>
     </div>
     </details>
     <p class="disclaimer">Voices of known people are synthesis: a clone made from a short sample of the studio’s voice pack, not a recording of these people. The poems are in the public domain.</p>

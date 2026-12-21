@@ -1155,6 +1155,7 @@ voice-transfer-assistant-working = 助手正在生成文本…
 voice-transfer-generating = 正在用目标语言生成语音
 
 voice-transfer-finishing = 正在准备试听音频
+voice-transfer-bad-pcm = 引擎返回了无效的音频采样，此试录未保存。
 
 voice-transfer-gone = 试听音频已失效，请重新生成。
 
@@ -1194,3 +1195,7 @@ speech-clone-limit = 每次最多可复制 4096 个文本块。
 
 mandarin-pinyin-selection = 请选择一个汉字，输入有效的小写拼音音节，以声调数字 1 至 5 结尾。
 mandarin-pinyin-scope = 需要经过验证的 Windows Drama 3 DLL，以及普通话单句的有效录音。不能有额外指令或文字改动。
+voice-transfer-agent-disabled = 无法将此文本仅发送给指定的 MCP 智能体。请手动输入，或在设置中选择其他助手。
+voice-transfer-assistant-response = 助手未返回完整有效的草稿。未应用任何更改，也未重新发送。
+voice-transfer-assistant-http = 助手返回了 HTTP { $status }。未应用任何更改，也未重新发送。
+voice-transfer-assistant-network = 助手连接失败或超时。请检查服务器和网络后再试。未重新发送请求。

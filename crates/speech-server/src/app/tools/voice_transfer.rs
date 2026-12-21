@@ -13,9 +13,9 @@ fn request_schema(helper: bool) -> Value {
     let mut required = vec!["source", "reference_id", "engine", "lang"];
     if helper {
         properties["assistant_revision"] =
-            json!({"type":"string","description":"assistant.revision shown to the person"});
+            json!({"type":"string","description":"The revision of the ready assistant recipient shown to the person for this request"});
         properties["action"] = json!({"type":"string","enum":["draft","phrase"]});
-        properties["confirm_send"] = json!({"type":"boolean","description":"True only with user permission for this external recipient"});
+        properties["confirm_send"] = json!({"type":"boolean","description":"True only after the author approved sending this exact text to this external recipient for this operation"});
         required.extend(["assistant_revision", "action"]);
     } else {
         properties["reference_mode"] =
@@ -37,7 +37,7 @@ pub(super) fn tools() -> Vec<Tool> {
         },
         Tool {
             name:"voice_transfer_suggest",
-            description:"Optional text-only helper. Use draft with reference_text to translate or phrase with text for punctuation. For external recipients obtain permission once per destination, then pass confirm_send. Wait for the job, show the returned draft for review. Never applies it or synthesizes speech.",
+            description:"Optional text-only helper. Use draft with reference_text to translate or phrase with text for punctuation. Check assistant.ready from the reviewed reference. A shared MCP Agent cannot be a helper recipient; the author can still enter text manually. For an external recipient show the exact text and named recipient to the author and obtain approval for this operation before setting confirm_send. Do not reuse approval or resend automatically. Wait for the job, then show the draft for review. Never applies it or synthesizes speech.",
             schema: || request_schema(true),
             call: |args| {
                 let mut body = args.clone();
@@ -89,6 +89,9 @@ mod tests {
     fn isolate_assistant_calls_and_require_selection_for_keep() {
         let all = tools();
         let tool = |name: &str| all.iter().find(|t| t.name == name).unwrap();
+        let helper = tool("voice_transfer_suggest");
+        assert!(helper.description.contains("shared MCP Agent"));
+        assert!((helper.schema)()["properties"]["confirm_send"]["description"].as_str().unwrap().contains("this exact text"));
         let payload = json!({"source":"A","reference_id":"clip","reference_mode":"with_transcript","engine":"fish-audio","lang":"es","text":"Hola.","reference_text":"Hello.","action":"draft","assistant_revision":"r"});
         assert!((tool("voice_transfer").call)(&payload).is_err());
         let draft = (tool("voice_transfer_suggest").call)(&payload).unwrap();

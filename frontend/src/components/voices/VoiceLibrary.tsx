@@ -5,7 +5,7 @@ import { api, ApiError, slot, type Selection, type VoiceEntry } from "../../lib/
 import { askCloneTerms } from "../../lib/cloudConsent";
 import { named } from "../../lib/a11y";
 import { useEscapeLayer } from "../../lib/escape";
-import { openSettings } from "../../lib/settingsNav";
+import { SETTINGS_CLOSED_EVENT, openSettings } from "../../lib/settingsNav";
 import { SETTINGS_CHANGED, useChanged } from "../../lib/mcpBridge";
 import { errorText, langName, prettyVoice, useVoices, voiceLabel } from "../../lib/voices";
 import { applyVoiceFilter, NO_FILTER, type VoiceFacts, type VoiceFilter } from "../../lib/voiceFilter";
@@ -22,6 +22,7 @@ import VoiceRecorder from "./VoiceRecorder";
 import VoiceCatalog from "./VoiceCatalog";
 import VoiceDesigner from "./VoiceDesigner";
 import VoiceTransfer from "./VoiceTransfer";
+import { transferKey } from "./transferDraft";
 import Hint, { Tip } from "../Hint";
 
 const AUDIO_ACCEPT = "audio/*,.wav,.mp3,.flac,.m4a,.ogg";
@@ -42,7 +43,19 @@ export default function VoiceLibrary({ onClose, onPick }: { onClose: () => void;
   const [recording, setRecording] = useState(false);
   const [catalog, setCatalog] = useState(false);
   const [designing, setDesigning] = useState(false);
-  const [transfer, setTransfer] = useState<VoiceEntry | null>(null);
+  const [transfer, setTransfer] = useState<{ name: string; key: string } | null>(null);
+  const [returnFromModels, setReturnFromModels] = useState<string | null>(null);
+  const activeTransfer = transfer && listing?.voices.find(v => v.name === transfer.name && transferKey(v) === transfer.key);
+  useEffect(() => {
+    if (!returnFromModels) return;
+    const resume = () => {
+      const next = listing?.voices.find(v => transferKey(v) === returnFromModels);
+      setTransfer(next ? { name: next.name, key: transferKey(next) } : null);
+      setReturnFromModels(null);
+    };
+    window.addEventListener(SETTINGS_CLOSED_EVENT, resume);
+    return () => window.removeEventListener(SETTINGS_CLOSED_EVENT, resume);
+  }, [returnFromModels, listing]);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [cleanBlocked, setCleanBlocked] = useState<File[] | null>(null);
@@ -55,7 +68,7 @@ export default function VoiceLibrary({ onClose, onPick }: { onClose: () => void;
   const loadSel = () => { api.capabilities().then((c) => setSel(c.selection ?? {}), (e: unknown) => setError(errorText(e))); };
   useEffect(loadSel, []);
   useChanged(SETTINGS_CHANGED, loadSel);
-  useEscapeLayer(onClose, !editing && !recording && !catalog && !designing && !transfer && !cleanBlocked);
+  useEscapeLayer(onClose, !editing && !recording && !catalog && !designing && !activeTransfer && !returnFromModels && !cleanBlocked);
   const cleanOn = (slot(sel ?? undefined, "voice_clean") ?? "1") !== "0";
   const setCleanOn = (on: boolean) => { api.setSelection("voice_clean", on ? "1" : "0").then(setSel, (e: unknown) => setError(errorText(e))); };
 
@@ -203,6 +216,7 @@ export default function VoiceLibrary({ onClose, onPick }: { onClose: () => void;
           </label>
         </div>
 
+        {transfer && listing && !activeTransfer && <p role="alert" className="mx-5 mt-3 text-xs text-[var(--color-warn)]">{t("voices.transferSourceChanged")}</p>}
         {(error || loadError) && <div role="alert" className="mx-5 mt-3 px-3 py-2 rounded-lg border border-[var(--color-warn)]/40 text-[12px] text-[var(--color-warn)] break-words">{error ?? loadError}</div>}
         {listing && listing.broken.length > 0 && (
           <div role="alert" className="mx-5 mt-3 px-3 py-2 rounded-lg border border-[var(--color-warn)]/40 text-[12px] text-[var(--color-warn)] break-words">
@@ -269,7 +283,7 @@ export default function VoiceLibrary({ onClose, onPick }: { onClose: () => void;
                   <span className={`text-[11px] truncate flex-1 ${v.transcript ? "text-[var(--color-muted)]" : "text-[var(--color-warn)]"}`} title={v.transcript ?? ""}>
                     {v.transcript ? <><Check size={11} className="inline mr-0.5 -mt-0.5" />{t("voices.transcriptReady")}</> : t("voices.transcriptNone")}
                   </span>
-                  <button type="button" onClick={() => { stopPreview(); setTransfer(v); }} {...named(t("voices.transfer"))}
+                  <button type="button" onClick={() => { stopPreview(); setTransfer({ name: v.name, key: transferKey(v) }); }} {...named(t("voices.transfer"))}
                     className="p-1 rounded-md text-[var(--color-muted)] hover:text-[var(--color-accent)]"><Languages size={14} /></button>
                   <button onClick={() => api.voiceSetCard(v.name, { favorite: !v.card.favorite }).then((r) => patch(r.voice), (e: unknown) => setError(errorText(e)))}
                     aria-pressed={v.card.favorite} {...named(t("voices.favorite"))}
@@ -297,7 +311,7 @@ export default function VoiceLibrary({ onClose, onPick }: { onClose: () => void;
       {recording && <VoiceRecorder clean={cleanOn} onClose={() => setRecording(false)} onRecorded={() => reload()} />}
       {catalog && <VoiceCatalog have={names} onClose={() => setCatalog(false)} onGot={reload} />}
       {designing && <VoiceDesigner onClose={() => setDesigning(false)} onKept={(name) => { setDesigning(false); reload(); setEditing(name); }} />}
-      {transfer && <VoiceTransfer key={JSON.stringify([transfer.name, transfer.audio_revision, transfer.card.lang])} source={transfer} onClose={() => setTransfer(null)} onKept={(name) => { setTransfer(null); reload(); setEditing(name); }} />}
+      {activeTransfer && <VoiceTransfer key={transferKey(activeTransfer)} source={activeTransfer} onModels={() => { setReturnFromModels(transferKey(activeTransfer)); setTransfer(null); openSettings("models"); }} onClose={() => setTransfer(null)} onKept={(name) => { setTransfer(null); reload(); setEditing(name); }} />}
     </div>
   );
 }

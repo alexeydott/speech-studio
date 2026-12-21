@@ -7,6 +7,49 @@ use super::{composite, object, Tool, SKILL};
 
 pub(crate) const GUIDE_URI: &str = "studio://guide/";
 
+// One embedded source serves the Voices dialog, the MCP tool and its read-only resources.
+const TRANSFER_EN: &str = include_str!("../../../../../docs/VOICE-TRANSFER.md");
+struct Locale {
+    code: &'static str,
+    name: &'static str,
+    transfer: &'static str,
+    index: &'static str,
+}
+const LOCALIZED: &[Locale] = &[
+    Locale { code: "en", name: "English", transfer: TRANSFER_EN, index: include_str!("../../../../../docs/tools/INDEX-en.md") },
+    Locale { code: "ru", name: "Русский", transfer: include_str!("../../../../../docs/VOICE-TRANSFER-RU.md"), index: include_str!("../../../../../docs/tools/INDEX-ru.md") },
+    Locale { code: "es", name: "Español", transfer: include_str!("../../../../../docs/VOICE-TRANSFER-ES.md"), index: include_str!("../../../../../docs/tools/INDEX-es.md") },
+    Locale { code: "fr", name: "Français", transfer: include_str!("../../../../../docs/VOICE-TRANSFER-FR.md"), index: include_str!("../../../../../docs/tools/INDEX-fr.md") },
+    Locale { code: "pt", name: "Português", transfer: include_str!("../../../../../docs/VOICE-TRANSFER-PT.md"), index: include_str!("../../../../../docs/tools/INDEX-pt.md") },
+    Locale { code: "zh", name: "中文", transfer: include_str!("../../../../../docs/VOICE-TRANSFER-ZH.md"), index: include_str!("../../../../../docs/tools/INDEX-zh.md") },
+];
+
+fn locale(lang: &str) -> Option<&'static Locale> {
+    LOCALIZED.iter().find(|entry| entry.code == lang)
+}
+
+fn localized_topics() -> impl Iterator<Item = (String, String)> {
+    LOCALIZED.iter().flat_map(|entry| {
+        [("voice-transfer", "Quick voice transfer"), ("tools-index", "Studio tool guide")]
+            .into_iter()
+            .map(move |(family, title)| (format!("{family}/{}", entry.code), format!("{title} · {}", entry.name)))
+    })
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct GuideLanguage {
+    lang: Option<String>,
+}
+
+/// Local UI help, independent of downloads, model files and any voice-library state.
+pub(crate) async fn transfer_help(
+    axum::extract::Query(query): axum::extract::Query<GuideLanguage>,
+) -> axum::Json<Value> {
+    let primary = query.lang.as_deref().unwrap_or("en").split(['-', '_']).next().unwrap_or("en");
+    let (lang, text) = locale(&primary.to_ascii_lowercase()).map_or(("en", TRANSFER_EN), |entry| (entry.code, entry.transfer));
+    axum::Json(json!({ "lang": lang, "text": text }))
+}
+
 pub(crate) const TOPICS: &[(&str, &str)] = &[
     ("voice-transfer", "review a reference, compare cross-language clones and save a selected variant"),
     ("higgs-lora", "merge a Higgs voice LoRA offline, select the folder and restore the download"),
@@ -41,12 +84,20 @@ fn engine_tags() -> String {
 
 /// A guide by its topic.
 pub(crate) fn guide(topic: &str) -> Option<String> {
+    if let Some((family, code)) = topic.split_once('/') {
+        let entry = locale(code)?;
+        return Some(match family {
+            "voice-transfer" => entry.transfer,
+            "tools-index" => entry.index,
+            _ => return None,
+        }.to_owned());
+    }
     Some(match topic {
         "higgs-lora" => include_str!("../../../../../docs/CUSTOM-VOICE-LORA.md").to_owned(),
         "stress-audition" => include_str!("../../../../../docs/STRESS-AUDITION.md").to_owned(),
         "ipa-annotations" => include_str!("../../../../../docs/IPA-ANNOTATIONS.md").to_owned(),
         "russian-voiceover" => include_str!("../../../../../docs/RUSSIAN-VOICEOVER-FAQ.md").to_owned(),
-        "voice-transfer" => include_str!("../../../../../docs/VOICE-TRANSFER.md").to_owned(),
+        "voice-transfer" => TRANSFER_EN.to_owned(),
         "tags" => format!("{}\n\nEach engine, as the studio has it (engine_tags gives one as data):{}", skill_tags(), engine_tags()),
         "podcast" => format!(
             "The rules the studio's director model writes a podcast by (podcast_write runs it):\n\n{}\n\nAs a project: voices_list for the voices; project_create with the script as lines 'Name: text' and split lines makes a block per line with its speaker; project_get, then project_update puts each line's direction into its block and each speaker's voice into the project's cast; project_synth, studio_wait, project_export. Expression tags: the guide tags.",
@@ -66,7 +117,11 @@ pub(crate) fn guide(topic: &str) -> Option<String> {
 }
 
 pub(crate) fn resources() -> Vec<Value> {
-    TOPICS.iter().map(|(topic, about)| json!({ "uri": format!("{GUIDE_URI}{topic}"), "name": format!("guide: {topic}"), "title": format!("Guide: {topic}"), "description": about, "mimeType": "text/plain" })).collect()
+    TOPICS.iter().map(|(topic, about)| json!({ "uri": format!("{GUIDE_URI}{topic}"), "name": format!("guide: {topic}"), "title": format!("Guide: {topic}"), "description": about, "mimeType": "text/plain" }))
+        .chain(localized_topics().map(|(topic, title)| json!({
+            "uri": format!("{GUIDE_URI}{topic}"), "name": format!("guide: {topic}"),
+            "title": title, "mimeType": "text/plain",
+        }))).collect()
 }
 
 pub(crate) fn prompts() -> Vec<Value> {
@@ -123,8 +178,50 @@ pub(crate) fn prompt(name: &str, arguments: &Value) -> Option<String> {
 pub(crate) fn tools() -> Vec<Tool> {
     vec![Tool {
         name: "studio_guide",
-        description: "Guides for the studio: voice-transfer (cross-language voice comparison), higgs-lora (offline merge and custom voice settings), tags (expression tags by engine), podcast (write and voice a podcast), audiobook (from the book to the export), jev-clone-selection (compare cloned takes for accent or clarity), stress-audition (an author-controlled pronunciation trial), ipa-annotations (saved pronunciations and partial offline Russian suggestions), and russian-voiceover (Russian pronunciation troubleshooting). The same texts are the resources studio://guide/<topic>.",
-        schema: || object(json!({ "topic": { "type": "string", "enum": TOPICS.iter().map(|(topic, _)| *topic).collect::<Vec<_>>() } }), &["topic"]),
+        description: "Guides for the studio: voice-transfer (cross-language voice comparison), higgs-lora (offline merge and custom voice settings), tags (expression tags by engine), podcast (write and voice a podcast), audiobook (from the book to the export), jev-clone-selection (compare cloned takes for accent or clarity), stress-audition (an author-controlled pronunciation trial), ipa-annotations (saved pronunciations and partial offline Russian suggestions), and russian-voiceover (Russian pronunciation troubleshooting). Quick workflow indexes (tools-index/<lang>) and voice-transfer/<lang> are available in en, ru, es, fr, pt and zh. The same texts are the resources studio://guide/<topic>.",
+        schema: || object(json!({ "topic": { "type": "string", "enum": topic_names() } }), &["topic"]),
         call: |_| composite("guide"),
     }]
+}
+
+pub(crate) fn topic_names() -> Vec<String> {
+    TOPICS.iter().map(|(topic, _)| (*topic).to_owned())
+        .chain(localized_topics().map(|(topic, _)| topic))
+        .collect()
+}
+
+#[cfg(test)]
+mod transfer_guide_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn every_transfer_guide_is_the_same_in_the_ui_tool_and_resource() {
+        let tool = tools().pop().unwrap();
+        let schema = (tool.schema)();
+        let topics = schema["properties"]["topic"]["enum"].as_array().unwrap();
+        let listed = resources();
+        for entry in LOCALIZED {
+            let lang = entry.code;
+            let topic = format!("voice-transfer/{lang}");
+            let uri = format!("{GUIDE_URI}{topic}");
+            assert!(topics.contains(&json!(topic)));
+            assert!(listed.iter().any(|r| r["uri"] == uri));
+            let index = format!("tools-index/{lang}");
+            let index_uri = format!("{GUIDE_URI}{index}");
+            assert!(topics.contains(&json!(index)) && listed.iter().any(|r| r["uri"] == index_uri));
+            assert_eq!(guide(&index).as_deref(), Some(entry.index));
+            assert_eq!(crate::app::tools::resource(&index_uri).unwrap().1, entry.index);
+            let text = guide(&topic).unwrap();
+            assert!(text.contains("WeSpeaker") && text.contains("voice_transfer_keep"));
+            assert_eq!(crate::app::tools::resource(&uri).unwrap().1, text);
+            let ui = transfer_help(axum::extract::Query(GuideLanguage { lang: Some(lang.into()) })).await;
+            assert_eq!(ui.0, json!({"lang":lang, "text":text}));
+        }
+        assert_eq!(guide("voice-transfer"), guide("voice-transfer/en"));
+        assert!(guide("voice-transfer/invalid").is_none());
+        for (requested, expected) in [("pt-BR", "pt"), ("zh_CN", "zh"), ("ZZ", "en")] {
+            let ui = transfer_help(axum::extract::Query(GuideLanguage { lang: Some(requested.into()) })).await;
+            assert_eq!(ui.0["lang"], expected);
+        }
+    }
 }

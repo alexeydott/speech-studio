@@ -8,11 +8,14 @@ release notes on GitHub are taken from the release's section.
 
 ### Added
 
+- **Quick transfer help in six languages.** Open the offline signal-path and listening guide in the transfer window or through MCP. The task index now explains eight more studio workflows in the same six languages.
 - **Blind comparison in quick voice transfer.** Listen to the original and shuffled takes, then reveal the engines, modes, seeds and measurements. Pick a take before saving it separately.
 - **Voice transfer guidance.** The window explains the recording modes and shows tips for the source transcript, engine, language, text, assistant, seed and blind comparison.
 
 ### Fixed
 
+- **Reopening a transfer.** Recent comparisons of the same source revision can restore the reviewed excerpt, transcript, target text and unsaved takes during the session. Missing takes are not substituted; only a take you choose is saved.
+- **Repeatable transfer comparisons.** Each audition uses one recorded seed. Reference limits match the selected engine, including 10 seconds for Russian Qwen, and incomplete Higgs output is no longer offered as a finished take.
 - **Unsaved voice takes.** Clicking outside quick transfer or blind comparison and pressing Escape leave the dialog open. Use its close button to exit.
 - **Text for the cloned voice.** Edited text and applied drafts stay available for each recording and language until you exit the app. Both the language and text labels now refer to the cloned voice.
 - **Local assistant feedback.** Voice transfer shows model loading, text preparation, elapsed time and cancellation. Repeated clicks during a request no longer submit extra jobs.

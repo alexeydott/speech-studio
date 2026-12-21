@@ -13,11 +13,16 @@ use crate::engines::{
 
 use super::{source_hash, validate_text, Choice, Origin, Writer};
 
+mod transport;
+
 #[derive(Serialize)]
 pub(super) struct Assistant {
     pub label: String,
     pub external: bool,
     pub revision: String,
+    pub ready: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unavailable_reason: Option<String>,
     #[serde(skip)]
     target: Target,
     #[serde(skip)]
@@ -45,8 +50,7 @@ pub(super) fn resolve(root: &Path) -> Assistant {
             format!("{} · {}", host, target.model)
         }
         LlmBackend::OpenRouter => format!("OpenRouter · {}", target.model),
-        LlmBackend::Agent if target.model.is_empty() => t!("llm-agent-label"),
-        LlmBackend::Agent => format!("{} · {}", t!("llm-agent-label"), target.model),
+        LlmBackend::Agent => t!("llm-agent-label"),
     };
     let dest = json!([
         target.backend.as_str(),
@@ -61,6 +65,9 @@ pub(super) fn resolve(root: &Path) -> Assistant {
         label,
         external,
         revision,
+        ready: target.backend != LlmBackend::Agent,
+        unavailable_reason: (target.backend == LlmBackend::Agent)
+            .then(|| t!("voice-transfer-agent-disabled")),
         target,
         weights,
     }
@@ -68,6 +75,9 @@ pub(super) fn resolve(root: &Path) -> Assistant {
 
 pub(super) fn check(root: &Path, revision: &str, confirm: bool) -> Result<Assistant, String> {
     let assistant = resolve(root);
+    if let Some(reason) = assistant.unavailable_reason.as_ref() {
+        return Err(reason.clone());
+    }
     if revision != assistant.revision || (assistant.external && !confirm) {
         return Err(t!("voice-transfer-provider"));
     }
@@ -151,14 +161,16 @@ impl Request {
             models_root: &paths.models_root,
         };
         if !assistant.external {
-            progress(json!({"stage":"voice_transfer", "msg":t!("voice-transfer-assistant-loading")}));
+            progress(
+                json!({"stage":"voice_transfer", "msg":t!("voice-transfer-assistant-loading")}),
+            );
             if !tts_host::keep_loaded(&paths.models_root) {
                 tts_host::unload();
                 acpp::wait_pending_unloads(acpp::UnloadClass::Gpu)?;
             }
             crate::jobs::check_cancelled()?;
         }
-        let provider = assistant.target.open(&open)?;
+        let route = transport::Route::open(&assistant.target, &open)?;
         let task = if self.phrase {
             "Adjust only punctuation and spacing for natural spoken phrasing. Keep every word, number, letter, language and word order unchanged. Preserve meaning, interrogative intonation, register and emphasis."
         } else {
@@ -174,11 +186,17 @@ impl Request {
         }
         verify()?;
         progress(json!({"stage":"voice_transfer", "msg":t!("voice-transfer-assistant-working")}));
-        let draft: Draft =
-            crate::speech::ask_json(provider.client(), &system, &input.to_string(), &schema, 512)?;
+        let job = crate::jobs::current();
+        let stop = job.as_ref().map(|job| job.cancellation_flag());
+        let draft: Draft = route.complete(&system, &input, &schema, stop)?;
+        drop(route);
         let text = draft.text.trim();
         validate_draft(engine, lang, text, self.phrase.then_some(&self.input))?;
         verify()?;
+        // Once the queue accepts cancellation it must not deliver a completed draft instead.
+        if let Some(job) = job {
+            job.begin_commit()?;
+        }
         Ok(json!({"draft":text}))
     }
 }

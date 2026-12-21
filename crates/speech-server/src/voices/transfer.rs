@@ -8,6 +8,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use super::reference::ClipLimit;
 use super::{library as lib, namespace::Writer, ref_selection::source_hash};
 use crate::engines::{acpp, audio8, models, voxcpm, DRAMA_TTS};
 use crate::engines::{qwen_tts, tts_host};
@@ -172,6 +173,49 @@ pub(super) fn preview_audio(voices: &Path, id: &str) -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
+// Published transfer references are PCM WAVs. Measure their actual sample
+// count, not a display timestamp or a rounded container duration.
+fn reference_seconds(path: &Path) -> Result<f64, String> {
+    let wav = hound::WavReader::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let sr = wav.spec().sample_rate;
+    if sr == 0 {
+        return Err(t!("voice-transfer-options"));
+    }
+    Ok(f64::from(wav.duration()) / f64::from(sr))
+}
+
+// ffmpeg's loudnorm can return a successful exit status for non-finite float
+// input and produce either NaNs or silence. Never make such a take selectable.
+fn valid_audition_pcm(samples: &[f32], rate: u32) -> Result<(), String> {
+    if rate == 0 || samples.iter().any(|v| !v.is_finite()) {
+        return Err(t!("voice-transfer-bad-pcm"));
+    }
+    // A normalized recording below one PCM16 quantization step is not useful
+    // as a voice reference. This is not an ASR or pronunciation check.
+    if !samples.iter().any(|v| v.abs() >= 1.0 / 32768.0) {
+        return Err(t!("media-loudnorm-silent"));
+    }
+    Ok(())
+}
+
+fn validate_audition_wav(path: &Path) -> Result<(), String> {
+    let (samples, rate) = crate::audio::wavio::read_mono_f32(path)?;
+    valid_audition_pcm(&samples, rate)
+}
+
+fn normalize_audition(
+    work: &Path,
+    output: &Path,
+    samples: &[f32],
+    rate: u32,
+) -> Result<(), String> {
+    valid_audition_pcm(samples, rate)?;
+    let raw = work.join("raw.wav");
+    crate::audio::wavio::write_mono_f32(&raw, samples, rate)?;
+    lib::normalize_reference(&raw, output)?;
+    validate_audition_wav(output)
+}
+
 fn prune_previews(root: &Path) -> io::Result<()> {
     for entry in fs::read_dir(root)? {
         let entry = entry?;
@@ -244,17 +288,36 @@ pub(super) fn prepare(
     let work = super::jobs::work_dir(voices, source, "transfer")?;
     let audio = dir.path().join(AUDIO_FILE);
     let revision = snapshot.voice.audio_revision.clone();
-    let excerpt = super::reference::render(snapshot, work.path(), &audio, limit, 0, window)?;
+    let excerpt = super::reference::render(
+        snapshot,
+        work.path(),
+        &audio,
+        ClipLimit::Hard(limit),
+        0,
+        window,
+    )?;
     let clip = Clip {
         origin,
         hash: source_hash(&audio)?,
     };
     let data = serde_json::to_vec(&clip).map_err(|e| e.to_string())?;
+    // The UI's audio_revision alone cannot identify a reviewed clip: changing
+    // a parent card, the source transcript, or the actual crop also invalidates
+    // the old handles. Expose the same identity as verification, not its files.
+    let mut identity = blake3::Hasher::new();
+    identity.update(b"speech-transfer-origin-v2");
+    identity.update(&excerpt.start.to_le_bytes());
+    identity.update(&excerpt.end.to_le_bytes());
+    identity.update(&data);
+    // With unchanged samples, a newer whole-word policy may revoke a former
+    // automatic transcript; do not then reopen the stale reviewed session.
+    identity.update(&serde_json::to_vec(&excerpt.text).map_err(|e| e.to_string())?);
+    let origin_revision = identity.finalize().to_hex().to_string();
     fs::write(dir.path().join(REFERENCE_FILE), data).map_err(|e| e.to_string())?;
     let id = publish(voices, dir, &clip.origin)?;
     Ok(
         json!({"id": id, "transcript": excerpt.text, "base":clip.origin.base_name(), "engines": choices, "assistant": assistant::resolve(models),
-            "audio_revision":revision, "start":excerpt.start, "end":excerpt.end, "duration":excerpt.duration, "limit":REF_LIMIT}),
+            "audio_revision":revision, "origin_revision":origin_revision, "start":excerpt.start, "end":excerpt.end, "duration":excerpt.duration, "limit":limit}),
     )
 }
 
@@ -274,8 +337,46 @@ enum Mode {
     WithTranscript,
 }
 
-fn model_key(models: &Path, engine: &str) -> Result<String, String> {
-    Ok(match engine {
+#[derive(PartialEq, Eq)]
+struct ModelSelection {
+    model: String,
+    // A queued comparison must not silently run with changed device settings.
+    // Fish carries its separate device and codec options in model; Drama uses CUDA.
+    backend_choice: Option<&'static str>,
+}
+
+impl ModelSelection {
+    // Include the actual loaded session (not merely the requested GUI choice).
+    // The token contains no prompt, reference or seed and discloses no pathname
+    // or raw settings; changing only the seed is not a configuration change.
+    fn comparison_revision(
+        &self,
+        engine: &str,
+        runtime: Option<&str>,
+        params: &tts_host::Params,
+        auto_stress: bool,
+    ) -> Option<String> {
+        let descriptor = (
+            "transfer-config-v1",
+            engine,
+            &self.model,
+            self.backend_choice,
+            runtime?,
+            params.temperature,
+            params.top_k,
+            params.top_p,
+            params.max_tokens,
+            params.steps,
+            params.speed,
+            auto_stress,
+        );
+        let bytes = serde_json::to_vec(&descriptor).ok()?;
+        Some(blake3::hash(&bytes).to_hex().to_string())
+    }
+}
+
+fn model_key(models: &Path, engine: &str) -> Result<ModelSelection, String> {
+    let model = match engine {
         qwen_tts::ENGINE | qwen_tts::ENGINE_STRESS => models::qwen_quant(models),
         "higgs" => models::higgs_source(models)?.1,
         voxcpm::ENGINE => models::voxcpm_adapter_key(
@@ -290,6 +391,12 @@ fn model_key(models: &Path, engine: &str) -> Result<String, String> {
         }
         audio8::ENGINE => audio8::ENGINE.to_string(),
         _ => return Err(t!("voice-transfer-options")),
+    };
+    let backend_choice =
+        (!matches!(engine, DRAMA_TTS | FISH)).then(|| models::server_choice(models, "tts_backend"));
+    Ok(ModelSelection {
+        model,
+        backend_choice,
     })
 }
 
@@ -304,7 +411,7 @@ pub(super) struct Transfer {
 }
 
 enum Operation {
-    Synthesize(String),
+    Synthesize(ModelSelection),
     Assist(assistant::Request),
 }
 
@@ -354,11 +461,13 @@ impl Transfer {
             if clip.origin.name != source {
                 return Err(t!("voice-ref-source-changed"));
             }
-            if engine.id == qwen_tts::ENGINE_STRESS
-                && body.get("action").is_none()
-                && crate::audio::media::duration(&path)? > engine.max_reference_secs
+            if body.get("action").is_none() && reference_seconds(&path)? > engine.max_reference_secs
             {
-                return Err(t!("voice-transfer-stress-length"));
+                return Err(if engine.id == qwen_tts::ENGINE_STRESS {
+                    t!("voice-transfer-stress-length")
+                } else {
+                    invalid()
+                });
             }
             clip.origin.verify(voices, &Writer::lock(voices)?)?;
             (clip.origin, Some((path, clip.hash)))
@@ -419,7 +528,10 @@ pub(super) fn draft(
     request.run(
         paths,
         llama_bin,
-        (plan.origin, plan.reference.ok_or_else(|| t!("voice-transfer-options"))?),
+        (
+            plan.origin,
+            plan.reference.ok_or_else(|| t!("voice-transfer-options"))?,
+        ),
         &engine,
         lang,
         progress,
@@ -478,7 +590,7 @@ fn fish(
     paths: &super::jobs::VoicePaths,
     request: &tts_host::Request<'_>,
     work: &Path,
-) -> Result<(Vec<f32>, u32, u64), String> {
+) -> Result<(Vec<f32>, u32, u64, Option<String>), String> {
     let (build, model) = crate::app::audio_tools::fish_model(&paths.models_root)?;
     let transcript = request
         .ref_text
@@ -489,11 +601,7 @@ fn fish(
             .ref_wav
             .ok_or_else(|| t!("voice-transfer-options"))?,
     )?;
-    let seed = if request.params.seed_mode == "fixed" {
-        request.params.seed
-    } else {
-        request.fresh_seed % tts_host::SEED_RANGE
-    };
+    let seed = request.params.seed; // audition_params fixes both explicit and drawn seeds
     let body = json!({"model": FISH, "input":request.text, "response_format":"wav",
         "voice_ref":{"type":"path","path":reference}, "reference_text":transcript,
         "options":{"max_tokens":1200, "seed":seed}});
@@ -503,6 +611,7 @@ fn fish(
     tts_host::unload();
     acpp::wait_pending_unloads(acpp::unload_class(build.backend()))?;
     let _gate = acpp::one_at_a_time_or_cancel(acpp::backend_key(build.backend()), stop)?;
+    let runtime = acpp::audition_config(build, &model);
     let server = acpp::start_audio_tool(&paths.repo_root, build, model)?;
     let url = format!("{}/v1/audio/speech", acpp::loopback_base(&server)?);
     let (audio, sr) = acpp::request_wav_with_rate(&url, &body, Duration::from_secs(480), stop)?;
@@ -510,7 +619,7 @@ fn fish(
     if let Some(defect) = tts_host::defect(&audio, sr as i32, chars, request.lang, 1., 0.) {
         return Err(tts_host::defect_name(defect));
     }
-    Ok((audio, sr, seed))
+    Ok((audio, sr, seed, runtime))
 }
 
 // RUAccent honours a plus before a vowel. Accept the equivalent pasted combining acute, too.
@@ -555,6 +664,15 @@ fn stress_text(
     Ok((prepared.engine_text, spoken))
 }
 
+/// Choose a seed once per audition. Replaying the displayed seed must not
+/// silently change the sampler or enable/disable a model-side retry loop.
+fn audition_params(engine: &str, requested: Option<u64>, fresh: u64) -> tts_host::Params {
+    let mut params = crate::engines::recommended_sampling(engine, &tts_host::Params::default());
+    params.seed = requested.unwrap_or(fresh % tts_host::SEED_RANGE);
+    params.seed_mode = "fixed".into();
+    params
+}
+
 pub(super) fn generate(
     paths: &super::jobs::VoicePaths,
     plan: Transfer,
@@ -591,7 +709,7 @@ pub(super) fn generate(
                 lib::reference_snapshot(voices, &origin.name)?,
                 work.path(),
                 &wav,
-                REF_LIMIT,
+                ClipLimit::Hard(REF_LIMIT),
                 0,
                 None,
             )?;
@@ -605,7 +723,7 @@ pub(super) fn generate(
     let stressed = id == qwen_tts::ENGINE_STRESS;
     let auto = stressed && crate::engines::stress::installed(repo);
     let (engine_text, spoken) = if stressed {
-        if lang != "ru" || crate::audio::media::duration(&reference)? > qwen_tts::STRESS_REF_SECS {
+        if lang != "ru" || reference_seconds(&reference)? > qwen_tts::STRESS_REF_SECS {
             return Err(t!("voice-transfer-stress-length"));
         }
         stress_text(text, auto, |input| {
@@ -616,11 +734,7 @@ pub(super) fn generate(
     } else {
         (text.to_owned(), text.to_owned())
     };
-    let mut params = crate::engines::recommended_sampling(id, &tts_host::Params::default());
-    if let Some(seed) = seed {
-        params.seed_mode = "fixed".into();
-        params.seed = seed;
-    }
+    let params = audition_params(id, seed, uuid::Uuid::new_v4().as_u128() as u64);
     crate::jobs::check_cancelled()?;
     let request = tts_host::Request {
         pace: 1.0,
@@ -632,44 +746,50 @@ pub(super) fn generate(
         instruct: None,
         params: &params,
         recommended: &params,
-        fresh_seed: uuid::Uuid::new_v4().as_u128() as u64,
+        fresh_seed: params.seed,
         live: None,
-        operation: "voice-transfer",
+        operation: tts_host::VOICE_TRANSFER,
         phrase_index: 1,
         phrase_count: 1,
     };
-    let (samples, rate, actual_seed) = if id == FISH {
+    let (samples, rate, actual_seed, runtime) = if id == FISH {
         fish(paths, &request, work.path())?
     } else {
         let engine = match id {
-            qwen_tts::ENGINE | qwen_tts::ENGINE_STRESS => {
-                tts_host::qwen_at(models, true, id == qwen_tts::ENGINE_STRESS, Some(&key))?
-            }
+            qwen_tts::ENGINE | qwen_tts::ENGINE_STRESS => tts_host::qwen_at(
+                models,
+                true,
+                id == qwen_tts::ENGINE_STRESS,
+                Some(&key.model),
+            )?,
             DRAMA_TTS => tts_host::drama(models)?,
-            "higgs" => tts_host::higgs_at(repo, models, Some(&key))?,
-            voxcpm::ENGINE => tts_host::voxcpm_at(repo, models, Some(&key))?,
+            "higgs" => tts_host::higgs_at(repo, models, Some(&key.model))?,
+            voxcpm::ENGINE => tts_host::voxcpm_at(repo, models, Some(&key.model))?,
             audio8::ENGINE => tts_host::audio8(repo, models)?,
             _ => return Err(t!("voice-transfer-options")),
         };
-        let audio = if seed.is_some() {
-            tts_host::synth_once(&engine, &request)?
-        } else {
-            tts_host::synth(&engine, &request)?
-        };
+        let audio = tts_host::synth_once(&engine, &request)?;
         if let Some(defect) = audio.flawed {
             return Err(tts_host::defect_name(defect));
         }
-        (audio.samples, audio.sr as u32, audio.seed)
+        let runtime = match &engine {
+            tts_host::Tts::Higgs(e) => e.audition_config(),
+            tts_host::Tts::Qwen(e) => e.audition_config(),
+            tts_host::Tts::Audio8(e) => e.audition_config(),
+            tts_host::Tts::VoxCpm(e) => e.audition_config(),
+            // The ordinary Drama DLL does not expose its loaded configuration.
+            // Do not substitute its configured VRAM limit or version for that evidence.
+            tts_host::Tts::Drama(_) | tts_host::Tts::Supertonic(_) => None,
+        };
+        (audio.samples, audio.sr as u32, audio.seed, runtime)
     };
     crate::jobs::check_cancelled()?;
     progress(
         json!({ "stage": "voice_transfer", "msg": t!("voice-transfer-finishing"), "pct": 90 }),
     );
     let dir = preview_dir(voices)?;
-    let raw = work.path().join("raw.wav");
     let output = dir.path().join(AUDIO_FILE);
-    crate::audio::wavio::write_mono_f32(&raw, &samples, rate)?;
-    lib::normalize_reference(&raw, &output)?;
+    normalize_audition(work.path(), &output, &samples, rate)?;
     let metrics = reviewed.then(|| {
         compare_sound(models, work.path(), &reference, &output)
             .unwrap_or_else(|error| json!({"error": error}))
@@ -703,9 +823,11 @@ pub(super) fn generate(
     let path = dir.path().join(METADATA_FILE);
     fs::write(&path, metadata).map_err(|e| format!("{}: {e}", path.display()))?;
     let sample_id = publish(voices, dir, &preview.clip.origin)?;
-    Ok(
-        json!({ "id": sample_id, "engine":id, "reference_mode":mode, "seed":actual_seed, "engine_text":engine_text, "auto_stress":auto, "metrics":metrics }),
-    )
+    let mut result = json!({ "id": sample_id, "engine":id, "reference_mode":mode, "seed":actual_seed, "engine_text":engine_text, "auto_stress":auto, "metrics":metrics });
+    if let Some(tag) = key.comparison_revision(id, runtime.as_deref(), &params, auto) {
+        result["config_revision"] = json!(tag);
+    }
+    Ok(result)
 }
 
 pub(super) fn keep(
@@ -745,6 +867,8 @@ pub(super) fn keep(
     if source_hash(&staged_audio)? != preview.clip.hash {
         return Err(t!("voice-transfer-gone"));
     }
+    // Old retained auditions may have been accepted before the finite-PCM gate.
+    validate_audition_wav(&staged_audio)?;
     {
         let writer = Writer::lock(voices)?;
         preview.clip.origin.verify(voices, &writer)?;

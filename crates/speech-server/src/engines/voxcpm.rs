@@ -89,6 +89,10 @@ impl Model {
         self.client.connection().backend()
     }
 
+    pub(crate) fn audition_config(&self) -> Option<String> {
+        self.client.connection().audition_config()
+    }
+
     pub fn sample_rate(&self) -> u32 {
         self.client.rate()
     }
@@ -101,14 +105,14 @@ impl Model {
     /// One phrase, the whole audio in the answer, every piece handed to `piece` once it is ready. With a reference WAV
     /// and its transcript the model clones that voice (the reference as the continuation prompt, its best mode). A
     /// phrase the engine dropped is asked once more, as a restart would only reload the same weights.
-    pub(super) fn speak(&self, policy: acpp::Attempts, text: &str, lang: &str, (reference, reference_text): (Option<&Path>, Option<&str>), options: Map<String, Value>, piece: &mut dyn FnMut(&[f32])) -> Result<Vec<f32>, String> {
+    pub(super) fn speak(&self, policy: acpp::Attempts, text: &str, lang: &str, (reference, reference_text, storage): (Option<&Path>, Option<&str>, acpp::RefStorage), options: Map<String, Value>, piece: &mut dyn FnMut(&[f32])) -> Result<Vec<f32>, String> {
         if reference.is_none() {
             return Err(t!("render-voxcpm-needs-voice"));
         }
         self.cancel.store(false, Ordering::SeqCst);
         let speaking = acpp::one_at_a_time_or_cancel(acpp::backend_key(self.backend()), &self.cancel)?;
         let server = self.client.connection().under_gate(&speaking)?;
-        let prepared = reference.map(|r| crate::engines::acpp::prepared_reference(&crate::engines::acpp::reference_cache(&self.repo_root), r)).transpose()?;
+        let prepared = reference.map(|r| storage.prepare(&self.repo_root, r)).transpose()?;
         let told = reference_text.filter(|t| !t.trim().is_empty());
         let mut body = serde_json::json!({
             "model": crate::engines::acpp::VOXCPM2,
@@ -116,7 +120,7 @@ impl Model {
             "response_format": "wav",
         });
         if let Some(prepared) = &prepared {
-            body["voice_ref"] = serde_json::json!({ "type": "path", "path": prepared.to_string_lossy() });
+            body["voice_ref"] = serde_json::json!({ "type": "path", "path": prepared.path().to_string_lossy() });
         }
         if let Some(told) = told {
             body["reference_text"] = serde_json::json!(told);

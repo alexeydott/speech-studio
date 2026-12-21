@@ -233,6 +233,15 @@ fn start_configured_server(repo_root: &Path, build: Build, model: &str, config: 
     Ok(server)
 }
 
+/// Opaque comparison identity of the build and options actually supplied to
+/// the local server. It does not certify file contents or speaker similarity.
+pub(crate) fn audition_config(build: Build, model: &ModelEntry) -> Option<String> {
+    let mut data = serde_json::to_value((format!("{build:?}"), model)).ok()?;
+    data.sort_all_objects();
+    let bytes = serde_json::to_vec(&data).ok()?;
+    Some(blake3::hash(&bytes).to_hex().to_string())
+}
+
 /// A voicing model keeps its own entry when another audio.cpp client replaces the process.
 pub(crate) struct TtsClient {
     connection: Arc<TtsConnection>,
@@ -304,6 +313,10 @@ impl TtsClient {
 }
 
 impl TtsConnection {
+    pub(crate) fn audition_config(&self) -> Option<String> {
+        audition_config(self.build, &self.model)
+    }
+
     pub(crate) fn backend(&self) -> Backend {
         self.build.backend()
     }
@@ -597,6 +610,35 @@ pub(crate) fn prepared_reference(cache: &Path, src: &Path) -> Result<PathBuf, St
     prepared_reference_inner(cache, src, &meta, |shaped| crate::audio::media::ref_for_higgs(src, shaped))
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum RefStorage {
+    Library,
+    Audition,
+}
+
+/// Keep the directory alive in the worker that consumes the file, including
+/// Audio8's detached transport during cancellation. A transfer input already
+/// belongs to a one-shot job, so caching its unique path for 30 days is useless.
+pub(super) struct ConditionedReference {
+    path: PathBuf,
+    _work: Option<tempfile::TempDir>,
+}
+
+impl ConditionedReference {
+    pub(super) fn path(&self) -> &Path { &self.path }
+}
+
+impl RefStorage {
+    pub(super) fn prepare(self, repo: &Path, src: &Path) -> Result<ConditionedReference, String> {
+        let work = match self {
+            Self::Library => None,
+            Self::Audition => Some(tempfile::Builder::new().prefix("speech-transfer-ref-").tempdir().map_err(|e| e.to_string())?),
+        };
+        let cache = work.as_ref().map_or_else(|| reference_cache(repo), |d| d.path().to_owned());
+        Ok(ConditionedReference { path: prepared_reference(&cache, src)?, _work: work })
+    }
+}
+
 pub(crate) fn prepared_library_reference(cache: &Path, snapshot: &mut crate::voices::ReferenceSnapshot) -> Result<PathBuf, String> {
     let path = snapshot.path().to_path_buf();
     let meta = snapshot.metadata().map_err(|e| format!("{}: {e}", path.display()))?;
@@ -759,11 +801,17 @@ fn stream_bounded(
 impl Higgs {
     /// On the build of the voicing device chosen in the settings (`tts_backend`, else `local_backend`; «auto» — see
     /// [`build_for`]).
-    pub(crate) fn load(repo_root: &Path, models_root: &Path, (gguf, key): &(PathBuf, String)) -> Result<Higgs, String> {
+    #[cfg(test)]
+    pub(crate) fn load(repo_root: &Path, models_root: &Path, source: &(PathBuf, String)) -> Result<Higgs, String> {
+        let build = build_for(crate::engines::models::server_choice(models_root, "tts_backend"))?;
+        Self::load_on(repo_root, models_root, build, source)
+    }
+
+    /// Use the same resolved build as the host identity, without rereading a mutable selection.
+    pub(crate) fn load_on(repo_root: &Path, models_root: &Path, build: Build, (gguf, key): &(PathBuf, String)) -> Result<Higgs, String> {
         if !gguf.is_file() {
             return Err(t!("render-higgs-model-missing", path = gguf.display().to_string()));
         }
-        let build = build_for(crate::engines::models::server_choice(models_root, "tts_backend"))?;
         let id = higgs_id(key);
         let (client, ()) = TtsClient::open(repo_root, models_root, build, &id, Some(gguf), |_| Ok(()))?;
         prune_higgs_cache(&reference_cache(repo_root), HIGGS_CACHE_KEEPS);
@@ -772,6 +820,10 @@ impl Higgs {
 
     pub(super) fn needs_weights(&self) -> bool {
         self.needs_weights.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn audition_config(&self) -> Option<String> {
+        self.client.connection().audition_config()
     }
 
     #[cfg(test)]
@@ -804,20 +856,20 @@ impl Higgs {
     /// it reached a live player: it has heard that prefix, and a second take would say the phrase again over it.
     #[cfg(test)]
     pub fn speak(&self, text: &str, reference: Option<&Path>, reference_text: Option<&str>, options: Map<String, Value>, piece: &mut dyn FnMut(&[f32]), aloud: bool, rewind: &dyn Fn()) -> Result<Vec<f32>, String> {
-        self.speak_bounded((Attempts::Legacy, Instant::now(), SPEECH_STALL), text, (reference, reference_text), options, piece, (aloud, rewind))
+        self.speak_bounded((Attempts::Legacy, Instant::now(), SPEECH_STALL), text, (reference, reference_text, RefStorage::Library), options, piece, (aloud, rewind))
     }
 
-    pub(super) fn speak_bounded(&self, (policy, started, timeout): (Attempts, Instant, Duration), text: &str, (reference, reference_text): (Option<&Path>, Option<&str>), options: Map<String, Value>, piece: &mut dyn FnMut(&[f32]), (aloud, rewind): (bool, &dyn Fn())) -> Result<Vec<f32>, String> {
+    pub(super) fn speak_bounded(&self, (policy, started, timeout): (Attempts, Instant, Duration), text: &str, (reference, reference_text, storage): (Option<&Path>, Option<&str>, RefStorage), options: Map<String, Value>, piece: &mut dyn FnMut(&[f32]), (aloud, rewind): (bool, &dyn Fn())) -> Result<Vec<f32>, String> {
         self.cancel.store(false, Ordering::SeqCst);
         // A cancel that arrives while the gate is held by someone else must not be thrown away when the gate opens.
         let speaking = one_at_a_time_or_cancel(backend_key(self.backend()), &self.cancel)?;
         let connection = self.client.connection();
         connection.under_gate(&speaking)?;
-        let reference = reference.map(|r| prepared_reference(&reference_cache(&self.repo_root), r)).transpose()?;
+        let reference = reference.map(|r| storage.prepare(&self.repo_root, r)).transpose()?;
         let mut req = SpeechRequest {
             model: connection.id().to_string(),
             input: text.to_string(),
-            voice_ref: reference.map(VoiceRef::Path),
+            voice_ref: reference.as_ref().map(|r| VoiceRef::Path(r.path().into())),
             reference_text: reference_text.filter(|t| !t.trim().is_empty()).map(str::to_string),
             language: None,
             options,
@@ -1329,6 +1381,27 @@ mod tests {
         super::prune_higgs_cache(&cache, std::time::Duration::ZERO);
         assert!(!first.is_file(), "one made longer ago than the cache keeps leaves it");
         assert!(super::prepared_reference(&cache, &voices.join("Анна.wav")).unwrap().is_file(), "and is made again when asked for");
+    }
+
+    #[test]
+    fn audition_reference_lives_with_its_worker_and_leaves_no_persistent_duplicate() {
+        let root = tempfile::tempdir().unwrap();
+        let src = root.path().join("reviewed.wav");
+        let samples: Vec<_> = (0..16000).map(|i| (i as f32 * 0.06).sin() * 0.15).collect();
+        crate::audio::wavio::write_mono_f32(&src, &samples, 16000).unwrap();
+        let shared = super::RefStorage::Library.prepare(root.path(), &src).unwrap();
+        let shared_wav = shared.path().to_owned();
+        drop(shared);
+        let baseline = std::fs::read(&shared_wav).unwrap();
+        let temp = super::RefStorage::Audition.prepare(root.path(), &src).unwrap();
+        let private = temp.path().to_owned();
+        // The detached audio transport owns the lease even if the UI has returned.
+        std::thread::spawn(move || {
+            assert_eq!(std::fs::read(temp.path()).unwrap(), baseline);
+        }).join().unwrap();
+        assert!(!private.parent().unwrap().exists());
+        assert!(src.is_file() && shared_wav.is_file());
+        assert_eq!(std::fs::read_dir(super::reference_cache(root.path())).unwrap().count(), 1);
     }
 
 

@@ -1356,6 +1356,7 @@ voice-transfer-assistant-working = O assistente está preparando o texto…
 voice-transfer-generating = Gerando fala no idioma de destino
 
 voice-transfer-finishing = Preparando o áudio para reprodução
+voice-transfer-bad-pcm = O motor retornou amostras de áudio inválidas. Esta tomada não foi salva.
 
 voice-transfer-gone = Esta prévia não está mais disponível. Gere-a novamente.
 
@@ -1395,3 +1396,7 @@ speech-clone-limit = Copie no máximo 4096 blocos por vez.
 
 mandarin-pinyin-selection = Selecione um caractere e digite uma sílaba pinyin válida em minúsculas com tom de 1 a 5.
 mandarin-pinyin-scope = O teste requer uma DLL do Drama 3 verificada para Windows e uma tomada atual de uma frase em mandarim sem instruções ou alterações de texto.
+voice-transfer-agent-disabled = Não é possível enviar este texto a um único agente MCP. Digite-o manualmente ou escolha outro assistente nas configurações.
+voice-transfer-assistant-response = O assistente não retornou um rascunho completo e válido. Nada foi aplicado nem reenviado.
+voice-transfer-assistant-http = O assistente retornou HTTP { $status }. Nada foi aplicado nem reenviado.
+voice-transfer-assistant-network = A conexão com o assistente falhou ou expirou. Verifique o servidor e a rede. A solicitação não foi reenviada.

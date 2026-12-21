@@ -381,6 +381,13 @@ impl Engine {
         Ok(engine)
     }
 
+    pub(crate) fn audition_config(&self) -> Option<String> {
+        match &self.inner {
+            Inner::Server(client) => client.connection().audition_config(),
+            Inner::Native(_) => None, // CustomVoice / VoiceDesign are not transfer adapters.
+        }
+    }
+
     pub fn version(&self) -> String {
         match &self.inner {
             Inner::Native(native) => unsafe { CStr::from_ptr((native.api.version)()) }.to_string_lossy().into_owned(),

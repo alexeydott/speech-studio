@@ -422,7 +422,7 @@ async fn run_tool(tool: &'static Tool, args: &Value, caller: Caller) -> Result<A
             Answer::Text(guides::guide(&topic).ok_or_else(|| {
                 format!(
                     "No guide {topic}: {}.",
-                    guides::TOPICS.iter().map(|(topic, _)| *topic).collect::<Vec<_>>().join(", ")
+                    guides::topic_names().join(", ")
                 )
             })?)
         }

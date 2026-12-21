@@ -272,13 +272,18 @@ pub fn higgs(repo_root: &Path, models_root: &Path) -> Result<Tts, String> {
     higgs_at(repo_root, models_root, None)
 }
 
+fn higgs_host_key(source: &(PathBuf, String), build: acpp_server::asset::Build) -> String {
+    format!("{}:{build:?}:{}:{}", crate::engines::acpp::HIGGS, source.0.display(), source.1)
+}
+
 pub(crate) fn higgs_at(repo_root: &Path, models_root: &Path, expected: Option<&str>) -> Result<Tts, String> {
     let source = crate::engines::models::higgs_source(models_root)?;
     if expected.is_some_and(|expected| source.1 != expected) {
         return Err(t!("speech-fragment-edited"));
     }
-    let key = format!("{}:{}:{}", crate::engines::acpp::HIGGS, source.0.display(), source.1);
-    load_model(key, || voice_memory(models_root), || {
+    let build = crate::engines::acpp::build_for(crate::engines::models::server_choice(models_root, "tts_backend"))?;
+    let key = higgs_host_key(&source, build);
+    load_model(key, || crate::engines::acpp::unload_class(build.backend()), || {
         let gpu = crate::engines::hw::gpu_report();
         if gpu.nvidia && gpu.cuda_build.is_none() {
             let card = gpu.summary().unwrap_or_else(|| "-".to_string());
@@ -288,7 +293,7 @@ pub(crate) fn higgs_at(repo_root: &Path, models_root: &Path, expected: Option<&s
                 _ => t!("render-higgs-no-gpu", card = card),
             });
         }
-        let e = Arc::new(crate::engines::acpp::Higgs::load(repo_root, models_root, &source)?);
+        let e = Arc::new(crate::engines::acpp::Higgs::load_on(repo_root, models_root, build, &source)?);
         tracing::info!("voicing: Higgs Audio v3 {} on audiocpp_server {:?}", source.0.display(), e.backend());
         Ok(Tts::Higgs(e))
     })
@@ -817,6 +822,7 @@ pub struct Request<'a> {
 struct Call {
     trial_assets: Option<Arc<crate::speech::drama_ipa::runtime::Assets>>,
     policy: super::acpp::Attempts,
+    ref_storage: super::acpp::RefStorage,
     text: String,
     lang: String,
     ref_wav: Option<PathBuf>,
@@ -850,7 +856,7 @@ fn run_guarded(engine: &Tts, call: Call, timeout: Duration, live: Option<Arc<cra
                 let _ = tx.send(Err(drama_previous_call_error()));
                 return;
             }
-        let Call { trial_assets: _trial_assets, policy, text: t, lang, ref_wav: rw, ref_text: rt, preset, instruct, opts: op, drama: dp, max_tokens, steps, speed, seed } = call;
+        let Call { trial_assets: _trial_assets, policy, ref_storage, text: t, lang, ref_wav: rw, ref_text: rt, preset, instruct, opts: op, drama: dp, max_tokens, steps, speed, seed } = call;
         // an engine that does not stream gives the window the whole take once it is done
         let mut streamed = false;
         let r = match (&eng, rw) {
@@ -858,7 +864,7 @@ fn run_guarded(engine: &Tts, call: Call, timeout: Duration, live: Option<Arc<cra
                 streamed = live.is_some();
                 let sr = e.sample_rate();
                 serde_json::from_str::<serde_json::Map<String, Value>>(&op).map_err(|e| e.to_string()).and_then(|opts| {
-                    e.speak_bounded((policy, started, timeout), &t, (rw.as_deref(), rt.as_deref()), opts, &mut |piece| {
+                    e.speak_bounded((policy, started, timeout), &t, (rw.as_deref(), rt.as_deref(), ref_storage), opts, &mut |piece| {
                         if let Some(phrase) = &live {
                             phrase.chunk(piece, sr);
                         }
@@ -874,7 +880,7 @@ fn run_guarded(engine: &Tts, call: Call, timeout: Duration, live: Option<Arc<cra
                 streamed = live.is_some();
                 let sr = e.sample_rate();
                 serde_json::from_str::<serde_json::Map<String, Value>>(&op).map_err(|e| e.to_string()).and_then(|opts| {
-                    e.speak(policy, &t, &lang, (rw.as_deref(), rt.as_deref()), opts, &mut |piece| {
+                    e.speak(policy, &t, &lang, (rw.as_deref(), rt.as_deref(), ref_storage), opts, &mut |piece| {
                         if let Some(phrase) = &live {
                             phrase.chunk(piece, sr);
                         }
@@ -886,7 +892,7 @@ fn run_guarded(engine: &Tts, call: Call, timeout: Duration, live: Option<Arc<cra
                 streamed = live.is_some();
                 let sr = e.sample_rate();
                 serde_json::from_str::<serde_json::Map<String, Value>>(&op).map_err(|e| e.to_string()).and_then(|opts| {
-                    e.speak(policy, &t, &lang, (rw.as_deref(), rt.as_deref()), opts, &mut |piece| {
+                    e.speak(policy, &t, &lang, (rw.as_deref(), rt.as_deref(), ref_storage), opts, &mut |piece| {
                         if let Some(phrase) = &live {
                             phrase.chunk(piece, sr);
                         }
@@ -1105,6 +1111,17 @@ pub(crate) fn synth_trial(engine: &Tts, req: &Request, wire: &str, assets: &Arc<
     synth_bounded(engine, req, super::acpp::Attempts::Once, Some((wire, assets)))
 }
 
+pub(crate) const VOICE_TRANSFER: &str = "voice-transfer";
+
+fn native_options(p: &Params, cap: usize, seed: u64, operation: &str) -> serde_json::Value {
+    // Higgs normally permits a cap-limited waveform for the ordinary length
+    // guard to judge. A transfer can become a library reference paired with
+    // the entire requested transcript: an explicitly unfinished take is unsafe.
+    // Other adapters construct their own payload or discard this Higgs option.
+    json!({ "temperature": p.temperature, "top_k": p.top_k, "top_p": p.top_p,
+        "max_tokens": cap, "seed": seed, "allow_incomplete_generation": operation != VOICE_TRANSFER })
+}
+
 fn synth_bounded(engine: &Tts, req: &Request, policy: super::acpp::Attempts, trial: Option<(&str, &Arc<crate::speech::drama_ipa::runtime::Assets>)>) -> Result<Synth, String> {
     match (engine, trial) {
         (Tts::Drama(e), input) if e.ipa_mode() != input.and_then(|(_, a)| a.mode.option()) => return Err(t!("drama-ipa-scope")),
@@ -1139,18 +1156,11 @@ fn synth_bounded(engine: &Tts, req: &Request, policy: super::acpp::Attempts, tri
         // the first attempt keeps the asked sampling; a retry falls back to the engine's recommended sampling (#18).
         let p = if attempt == 0 { req.params } else { req.recommended };
         let temperature = p.temperature;
-        let opts = json!({
-            "temperature": temperature,
-            "top_k": p.top_k,
-            "top_p": p.top_p,
-            "max_tokens": cap,
-            "allow_incomplete_generation": true,
-            "seed": seed,
-        })
-        .to_string();
+        let opts = native_options(p, cap, seed, req.operation).to_string();
         let call = Call {
             trial_assets: trial.map(|(_,a)|Arc::clone(a)),
             policy,
+            ref_storage: if req.operation == VOICE_TRANSFER { super::acpp::RefStorage::Audition } else { super::acpp::RefStorage::Library },
             text: prompt.clone(),
             lang: req.lang.to_string(),
             ref_wav: req.ref_wav.map(Path::to_path_buf),
@@ -1236,6 +1246,31 @@ fn synth_bounded(engine: &Tts, req: &Request, policy: super::acpp::Attempts, tri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_higgs_device_change_cannot_reuse_the_earlier_host_even_for_the_same_weights() {
+        use acpp_server::asset::Build;
+        let source = (PathBuf::from("one/model.gguf"), "q8".to_owned());
+        let cpu = higgs_host_key(&source, Build::Cpu);
+        assert_eq!(cpu, higgs_host_key(&source, Build::Cpu));
+        for build in [Build::Cuda12, Build::Cuda13, Build::Vulkan, Build::Metal] {
+            assert_ne!(cpu, higgs_host_key(&source, build));
+        }
+        assert_ne!(higgs_host_key(&source, Build::Cuda12), higgs_host_key(&source, Build::Cuda13));
+        assert_ne!(cpu, higgs_host_key(&(PathBuf::from("two/model.gguf"), "q8".into()), Build::Cpu));
+        assert_ne!(cpu, higgs_host_key(&(source.0, "q4".into()), Build::Cpu));
+    }
+
+    #[test]
+    fn higgs_transfer_refuses_token_capped_pcm_without_altering_ordinary_sampling() {
+        let params = Params::default();
+        let strict = native_options(&params, 123, 17, VOICE_TRANSFER);
+        let mut ordinary = native_options(&params, 123, 17, "synth");
+        assert_eq!(strict["allow_incomplete_generation"], false);
+        assert_eq!(ordinary["allow_incomplete_generation"], true);
+        ordinary["allow_incomplete_generation"] = false.into();
+        assert_eq!(ordinary, strict);
+    }
 
     fn speech(secs: f64, sr: i32) -> Vec<f32> {
         let n = (secs * sr as f64) as usize;

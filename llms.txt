@@ -70,10 +70,17 @@ For an agent given this repository: install the Windows fork from its download p
 - Use the `select_cloned_take_with_jev` MCP prompt or the `jev-clone-selection` guide for a [Jev-led clone selection](docs/mcp-skill.md#let-jev-select-a-cloned-take). It compares the full eligible takes for accent or clarity and applies a clear winner only when the user delegates activation for that run.
 - Before synthesizing candidates, use `voice_ref_select` to shortlist and optionally assess clips from the original recording with Jev Tiny. `voice_ref_keep` saves a chosen clip with its matching transcript as a new library voice variant. Repeat selection if the source audio, transcript or word timings change.
 
+## Localized tool guides
+
+- Choose a task in `studio_guide {"topic":"tools-index/zh"}` or read `studio://guide/tools-index/zh`. Replace `zh` with en, ru, es, fr or pt as needed. Eight workflows have practical localized instructions; links to longer English or Russian originals are labeled. The separate voice-transfer guide includes the full comparison workflow in all six languages.
+- [English](docs/tools/INDEX-en.md), [Русский](docs/tools/INDEX-ru.md), [Español](docs/tools/INDEX-es.md), [Français](docs/tools/INDEX-fr.md), [Português](docs/tools/INDEX-pt.md), [中文](docs/tools/INDEX-zh.md).
+
 ## Cross-language voice transfer
 
+- Offline localized guides have matching tool topics and resources: `studio_guide {"topic":"voice-transfer/ru"}` or `studio://guide/voice-transfer/ru`. Use en, ru, es, fr, pt or zh. Source: [English](docs/VOICE-TRANSFER.md) · [Русский](docs/VOICE-TRANSFER-RU.md) · [Español](docs/VOICE-TRANSFER-ES.md) · [Français](docs/VOICE-TRANSFER-FR.md) · [Português](docs/VOICE-TRANSFER-PT.md) · [中文](docs/VOICE-TRANSFER-ZH.md).
+
 - [User guide](docs/USER-GUIDE.md#cross-language-voice-transfer) and [MCP workflow](docs/VOICE-TRANSFER.md). Read `studio://guide/voice-transfer` or `studio_guide` with `{"topic":"voice-transfer"}`.
-- Prepare a library voice or variant with `voice_transfer_reference`. Play the exact clip with `voice_transfer_sample`. Check its transcript. The optional `voice_transfer_suggest` uses the selected text assistant for translation or punctuation. Obtain permission once per external recipient. Review the draft before use.
+- Prepare a library voice or variant with `voice_transfer_reference`. Play the exact clip with `voice_transfer_sample`. Check its transcript. The optional `voice_transfer_suggest` uses a ready local or configured text service for translation or punctuation. The shared Agent (MCP) provider is unavailable here; the MCP transfer tools can still use reviewed text. Get permission covering the exact text and named external recipient. Review the draft before use.
 - For Russian with Qwen use `"engine":"qwen3-tts-ru"` when installed on both reference and synthesis calls. Keep the clip within 10 seconds. Check `ruaccent`, explicit + before a vowel or U+0301 after it, then `engine_text` and `auto_stress`.
 - Compare `voice_transfer` jobs using `studio_wait` and `voice_transfer_sample`. Only call `voice_transfer_keep` with `selected_by_user:true` after the person selects the take. Set `variant` for a grouped voice. A similarity score cannot approve a sample.
 

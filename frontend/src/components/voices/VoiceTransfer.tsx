@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Headphones, Languages, Loader2, Save, X } from "lucide-react";
 import samples from "../../data/voiceTransferSamples.json";
@@ -6,6 +6,9 @@ import { named } from "../../lib/a11y";
 import { api, ApiError, JobCancelledError, type TransferAction, type TransferMode, type TransferReference, type TransferResult, type TransferSound, type VoiceEntry } from "../../lib/api";
 import { useEscapeLayer } from "../../lib/escape";
 import { openSettings } from "../../lib/settingsNav";
+import TransferDialog from "./TransferDialog";
+import TransferGuide from "./TransferGuide";
+import { dropTransferDraft, readTransferDraft, restoreTransfer, transferKey, writeTransferDraft } from "./transferDraft";
 import { playSfx } from "../../lib/sfx";
 import { useStore } from "../../store";
 import Hint, { Tip } from "../Hint";
@@ -17,10 +20,10 @@ const primary = "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[var
 
 const qwenStress = "qwen3-tts-ru";
 const qwenBase = "qwen3-tts";
-const consentKey = "speech.voiceTransfer.recipient.v1";
+// Decimal seconds from the range fields can miss an exact boundary after subtraction.
+const rangeEpsilon = 1e-8;
+type ReviewedText = { action: TransferAction; input: string; identity: string };
 
-// Keep unpublished text only in this window's memory, isolated by the source recording and language.
-const sessionTexts = new Map<string, { lang: string; texts: Record<string, string> }>();
 
 function example(lang: string) {
   return Object.hasOwn(samples, lang) ? samples[lang as keyof typeof samples] : "";
@@ -43,7 +46,7 @@ function pauseOnUnmount(audio: HTMLAudioElement | null) {
   if (audio) return () => { if (!audio.paused) audio.pause(); };
 }
 
-function playOne(event: React.SyntheticEvent<HTMLDivElement>) {
+function playOne(event: React.SyntheticEvent<HTMLElement>) {
   for (const audio of event.currentTarget.querySelectorAll("audio")) {
     if (audio !== event.target && !audio.paused) audio.pause();
   }
@@ -54,13 +57,21 @@ function suggestedName(voice: string, lang: string) {
   return `${base} ${lang.toUpperCase()}`;
 }
 
-export default function VoiceTransfer({ source, onClose, onKept }: { source: VoiceEntry; onClose: () => void; onKept: (name: string) => void }) {
+export default function VoiceTransfer({ source, onClose, onKept, onModels }: { source: VoiceEntry; onClose: () => void; onKept: (name: string) => void; onModels?: () => void }) {
   const { t, i18n } = useTranslation();
   const label = voiceLabel(source);
   const locale = i18n.resolvedLanguage ?? i18n.language;
   const display = new Intl.DisplayNames([locale], { type: "language" });
-  const sourceKey = JSON.stringify([source.name, source.audio_revision, source.card.lang]);
-  const [saved] = useState(() => sessionTexts.get(sourceKey));
+  const sourceKey = transferKey(source);
+  const [saved] = useState(() => readTransferDraft(sourceKey));
+  const [resetVersion, setResetVersion] = useState(0);
+  const [retry, setRetry] = useState(0);
+  const [recheck, setRecheck] = useState<{ draft: ReturnType<typeof readTransferDraft> } | null>(null);
+  const [askReset, setAskReset] = useState(false);
+  const [trimmed, setTrimmed] = useState(false);
+  const persist = useRef(true);
+  const alive = useRef(true);
+  const ownedJob = useRef<string | null>(null);
   const [lang, setLang] = useState(() => {
     if (saved) return saved.lang;
     const preferred = locale.split("-")[0];
@@ -70,26 +81,30 @@ export default function VoiceTransfer({ source, onClose, onKept }: { source: Voi
   const [initialLang] = useState(lang);
   const [texts, setTexts] = useState<Record<string, string>>(() => saved?.texts ?? {});
   const text = texts[lang] ?? example(lang);
-  const [name, setName] = useState(() => suggestedName(label, lang));
+  const [name, setName] = useState(() => saved?.name ?? suggestedName(label, lang));
   const [clip, setClip] = useState<TransferReference | null>(null);
   const [bounds, setBounds] = useState({ start: "", end: "" });
   const [transcript, setTranscript] = useState("");
-  const [manualEngine, setManualEngine] = useState<string | null>(null);
+  const [manualEngine, setManualEngine] = useState<string | null>(saved?.manualEngine ?? null);
+  const available = clip?.engines.filter(e => !e.unavailable && (!e.languages.length || e.languages.includes(lang))) ?? [];
   const engineId = manualEngine ?? (
-    lang === "ru" && clip?.engines.some(e => e.id === qwenStress && !e.unavailable) ? qwenStress : qwenBase
+    lang === "ru" && available.some(e => e.id === qwenStress) ? qwenStress :
+      available.find(e => e.id === qwenBase)?.id ?? available[0]?.id ?? qwenBase
   );
   const engineName = (id: string, name: string) => id === qwenStress ? t("voices.transferRussian") : name;
   const [takes, setTakes] = useState<TransferResult[]>([]);
   const [blind, setBlind] = useState<TransferResult[] | null>(null);
   const [pick, setPick] = useState("");
   const [revealed, setRevealed] = useState(false);
-  const [playbackError, setPlaybackError] = useState("");
+  const [failedAudio, setFailedAudio] = useState<Set<string>>(() => new Set());
   const [selected, setSelected] = useState("");
-  const [group, setGroup] = useState(true);
-  const [variant, setVariant] = useState(display.of(lang) ?? lang);
+  const [group, setGroup] = useState(saved?.group ?? true);
+  const [variant, setVariant] = useState(saved?.variant ?? display.of(lang) ?? lang);
   const [fresh, setFresh] = useState(false);
   const [draft, setDraft] = useState("");
-  const [confirm, setConfirm] = useState<TransferAction | null>(null);
+  const [confirm, setConfirm] = useState<ReviewedText | null>(null);
+  // Older backends cannot promise a single recipient for an external helper request.
+  const helperReady = clip && (clip.assistant.ready ?? !clip.assistant.external);
   const [busy, setBusy] = useState<"generate" | "save" | "cut" | null>(null);
   const inFlight = useRef(false);
   const [assisting, setAssisting] = useState(false);
@@ -100,9 +115,22 @@ export default function VoiceTransfer({ source, onClose, onKept }: { source: Voi
     const timer = setInterval(() => setElapsed(Math.floor((Date.now() - start) / 1000)), 1000);
     return () => clearInterval(timer);
   }, [assisting]);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      const id = ownedJob.current;
+      if (id) void api.cancelJob(id).catch(() => { /* already terminal */ });
+    };
+  }, []);
+  const openModels = () => {
+    if (onModels) onModels();
+    else { onClose(); openSettings("models"); }
+  };
   const [jobId, setJobId] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
   const [status, setStatus] = useState("");
+  const [recovery, setRecovery] = useState<"source" | "samples" | null>(null);
   const [error, setError] = useState<{ detail: string; missingModel?: boolean } | null>(null);
   const engine = clip?.engines.find(e => e.id === engineId);
   const languages = [...new Set([...Object.keys(samples), ...(clip?.engines.flatMap(e => e.languages) ?? [])])];
@@ -111,12 +139,23 @@ export default function VoiceTransfer({ source, onClose, onKept }: { source: Voi
   const start = Number(bounds.start);
   const end = Number(bounds.end);
   const changed = !!clip && (bounds.start === "" || bounds.end === "" || start !== clip.start || end !== clip.end);
-  const limit = Math.min(clip?.limit ?? 12, engine?.max_reference_secs ?? 12);
-  const tooLong = engineId === qwenStress && !!clip && clip.end - clip.start > limit + 1e-8;
-  const canCut = !!clip && !!bounds.start && !!bounds.end && start >= 0 && end <= clip.duration && end - start >= 0.5 && end - start <= limit + 1e-8;
+  const limit = engine?.max_reference_secs ?? clip?.limit ?? 12;
+  const tooLong = !!clip && clip.end - clip.start > limit + rangeEpsilon;
+  const canCut = !!clip && !!bounds.start && !!bounds.end && start >= 0 && end <= clip.duration && end - start >= 0.5 - rangeEpsilon && end - start <= limit + rangeEpsilon;
   const ready = !busy && !tooLong && !changed && !!text.trim() && supported && fits && !engine?.unavailable;
   const seed = fresh ? undefined : takes[0]?.seed;
   const current = takes.find(take => take.id === selected);
+  const hasDraft = (!!saved && !resetVersion) || trimmed || changed || lang !== initialLang || !!manualEngine ||
+    !!draft || Object.keys(texts).length > 0 || takes.length > 0 || (clip != null && transcript !== (clip.transcript ?? "")) ||
+    !group || name !== suggestedName(label, lang) || variant !== (display.of(lang) ?? lang);
+  useLayoutEffect(() => {
+    if (!clip || !persist.current) return;
+    if (!hasDraft) { dropTransferDraft(sourceKey); return; }
+    const range = { id: clip.id, start: clip.start, end: clip.end,
+      audio_revision: clip.audio_revision, origin_revision: clip.origin_revision };
+    writeTransferDraft(sourceKey, { lang, texts, manualEngine, range, bounds, transcript, takes, selected,
+      name, group, variant, fresh, draft });
+  }, [sourceKey, clip, lang, texts, manualEngine, bounds, transcript, takes, selected, name, group, variant, fresh, draft, hasDraft]);
   const number = (value: number, digits = 1) => value.toLocaleString(locale, { maximumFractionDigits: digits });
   const describe = (sound: TransferSound) => t("voices.transferSound", {
     seconds: number(sound.seconds), quiet: number(sound.quiet_ms / 1000, 2), pitch: sound.pitch ? t("voices.transferPitch", {
@@ -136,61 +175,104 @@ export default function VoiceTransfer({ source, onClose, onKept }: { source: Voi
   useEscapeLayer(() => undefined);
 
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
+    const restore = recheck ? recheck.draft : resetVersion ? undefined : saved;
     const timer = setTimeout(() => {
-      api.voiceTransferReference(source.name, source.audio_revision, undefined, initialLang === "ru" ? qwenStress : undefined).then(reference => {
-        if (!active) return;
-        setClip(reference);
-        setBounds({ start: String(reference.start), end: String(reference.end) });
-        setTranscript(reference.transcript ?? "");
-      }).catch((e: unknown) => { if (active) setError({ detail: errorText(e) }); });
+      const initialEngine = initialLang === "ru" ? qwenStress : undefined;
+      restoreTransfer(source.name, source.audio_revision, initialEngine, restore, controller.signal).then(result => {
+        if (controller.signal.aborted) return;
+        persist.current = true;
+        setClip(result.clip);
+        if (restore && result.same) {
+          setBounds(restore.bounds);
+          setTranscript(restore.transcript);
+          setTakes(result.takes);
+          setSelected(result.takes.some(take => take.id === restore.selected) ? restore.selected : "");
+          setFresh(restore.fresh);
+          setDraft(restore.draft);
+          if (result.takes.length !== restore.takes.length) setRecovery("samples");
+        } else {
+          setBounds({ start: String(result.clip.start), end: String(result.clip.end) });
+          setTranscript(result.clip.transcript ?? "");
+          if (restore) setRecovery("source");
+        }
+      }).catch((e: unknown) => { if (!controller.signal.aborted) setError({ detail: errorText(e) }); });
     }, 0);
-    return () => { active = false; clearTimeout(timer); };
-  }, [source.name, source.audio_revision, initialLang]);
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [source.name, source.audio_revision, initialLang, saved, resetVersion, retry, recheck]);
+
+  const recheckSource = () => {
+    if (busy || inFlight.current) return;
+    // Do not parse translated backend errors or guess whether a transient failure means expiry.
+    // Rescreen the current snapshot. Only show choices whose provenance and files still match.
+    setRecheck({ draft: readTransferDraft(sourceKey) });
+    setClip(null);
+    setRecovery(null);
+    reset();
+  };
+
+  const discard = () => {
+    persist.current = false;
+    dropTransferDraft(sourceKey);
+    setClip(null);
+    setAskReset(false);
+    setRecheck(null);
+    setTrimmed(false);
+    setRecovery(null);
+    setManualEngine(null);
+    setBounds({ start: "", end: "" });
+    setTranscript("");
+    setTexts({});
+    setName(suggestedName(label, lang));
+    setVariant(display.of(lang) ?? lang);
+    setGroup(true);
+    reset();
+    setResetVersion(n => n + 1);
+  };
 
   const cut = async () => {
-    if (busy || !clip || !canCut) return;
+    if (busy || inFlight.current || !clip || !canCut) return;
+    inFlight.current = true;
     setBusy("cut");
     try {
       const next = await api.voiceTransferReference(source.name, clip.audio_revision, { start, end }, engineId);
+      if (!alive.current) return;
       reset();
       setClip(next);
+      setTrimmed(true);
       setBounds({ start: String(next.start), end: String(next.end) });
       setTranscript(next.transcript ?? "");
+      setRecovery(null);
     } catch (e) {
-      setError({ detail: errorText(e) });
+      if (alive.current) setError({ detail: errorText(e) });
     } finally {
-      setBusy(null);
+      inFlight.current = false;
+      if (alive.current) setBusy(null);
     }
   };
 
   const editText = (value: string) => {
     const next = { ...texts, [lang]: value };
     setTexts(next);
-    sessionTexts.set(sourceKey, { lang, texts: next });
     reset();
   };
 
   const changeLang = (next: string) => {
     if (lang === next) return;
     setLang(next);
-    sessionTexts.set(sourceKey, { lang: next, texts });
     setName(suggestedName(label, next));
     setVariant(display.of(next) ?? next);
     reset();
   };
 
-  const generate = async (mode: TransferMode, action?: TransferAction, allow = false) => {
+  const generate = async (mode: TransferMode, action?: TransferAction, reviewed?: ReviewedText) => {
     if (!clip || busy || inFlight.current || changed || !supported || (!action && !ready) || (action === "phrase" && (!fits || !text.trim())) || (mode === "with_transcript" && !transcript.trim())) return;
+    if (action && !helperReady) return;
     if (action && clip.assistant.external) {
-      try {
-        if (allow) localStorage.setItem(consentKey, clip.assistant.revision);
-        else if (localStorage.getItem(consentKey) !== clip.assistant.revision) {
-          setConfirm(action);
-          return;
-        }
-      } catch (e) {
-        setError({ detail: errorText(e) });
+      const input = (action === "draft" ? transcript : text).trim();
+      const identity = JSON.stringify([action, input, clip.id, clip.assistant.revision, source.name, lang, engineId]);
+      if (reviewed?.identity !== identity) {
+        setConfirm({ action, input, identity });
         return;
       }
     }
@@ -206,6 +288,12 @@ export default function VoiceTransfer({ source, onClose, onKept }: { source: Voi
     setError(null);
     const kind = "voice_transfer";
     const jobLabel = t("jobs.kind.voice_transfer");
+    let submittedId: string | undefined;
+    const finish = (stage: "done" | "error", message: string) => {
+      const store = useStore.getState();
+      if (submittedId && store.progress.jobId === submittedId) store.setProgress(stage, message, null);
+      else if (alive.current) store.pushActivity(message, stage);
+    };
     try {
       const { job_id } = await api.voiceTransfer(source.name, lang, action === "draft" ? "" : text.trim(), {
         engine: engineId, reference_id: clip.id, reference_mode: mode,
@@ -213,15 +301,20 @@ export default function VoiceTransfer({ source, onClose, onKept }: { source: Voi
         action, assistant_revision: action && clip.assistant.revision,
         confirm_send: action && clip.assistant.external,
       });
+      if (!alive.current) { void api.cancelJob(job_id).catch(() => { /* already terminal */ }); return; }
+      submittedId = job_id;
+      ownedJob.current = job_id;
       setJobId(job_id);
-      useStore.getState().setProgress(kind, "", null);
+      useStore.getState().setProgress(kind, "", null, job_id);
       const result = (await api.watchJob(job_id, (event) => {
+        if (!alive.current) return;
         if (event.type === "progress" || event.type === "running" || event.type === "queued") {
-          useStore.getState().setProgress(event.stage || kind, event.msg || "", event.pct ?? null);
+          useStore.getState().setProgress(event.stage || kind, event.msg || "", event.pct ?? null, job_id);
           if (event.msg) setStatus(event.msg);
         }
       })) as TransferResult | { draft: string };
-      useStore.getState().setProgress("done", t("bridge.jobDone", { kind: jobLabel }), null);
+      finish("done", t("bridge.jobDone", { kind: jobLabel }));
+      if (!alive.current) return;
       playSfx("success");
       if ("draft" in result) setDraft(result.draft);
       else {
@@ -232,16 +325,19 @@ export default function VoiceTransfer({ source, onClose, onKept }: { source: Voi
     } catch (e) {
       if (e instanceof JobCancelledError) {
         const cancelled = t("jobs.cancelledKind", { kind: jobLabel });
-        useStore.getState().setProgress("done", cancelled, null);
+        finish("done", cancelled);
+        if (!alive.current) return;
         setStatus(cancelled);
       } else {
         const detail = e instanceof Error ? e.message : String(e);
-        useStore.getState().setProgress("error", t("bridge.jobFailed", { kind: jobLabel, error: detail }), null);
+        finish("error", t("bridge.jobFailed", { kind: jobLabel, error: detail }));
+        if (!alive.current) return;
         playSfx("error");
         setStatus("");
         setError({ detail: errorText(e), missingModel: e instanceof ApiError && e.code === "transfer_model_missing" });
       }
     } finally {
+      ownedJob.current = null;
       inFlight.current = false;
       setAssisting(false);
       setJobId(null);
@@ -262,16 +358,21 @@ export default function VoiceTransfer({ source, onClose, onKept }: { source: Voi
   };
 
   const save = async () => {
-    if (!current || busy) return;
+    if (!current || failedAudio.has(current.id) || busy || inFlight.current || changed) return;
+    inFlight.current = true;
     setBusy("save");
     setError(null);
     try {
       const { voice } = await api.voiceTransferKeep(current.id, name.trim(), group ? variant.trim() : undefined);
+      if (!alive.current) return;
+      persist.current = false;
+      dropTransferDraft(sourceKey);
       onKept(voice.name);
     } catch (e) {
-      setError({ detail: errorText(e) });
+      if (alive.current) setError({ detail: errorText(e) });
     } finally {
-      setBusy(null);
+      inFlight.current = false;
+      if (alive.current) setBusy(null);
     }
   };
 
@@ -285,36 +386,57 @@ export default function VoiceTransfer({ source, onClose, onKept }: { source: Voi
     {take.metrics?.error && <p className="text-[var(--color-warn)]">{take.metrics.error}</p>}
   </>;
 
+  const comparisonNotes = (items: TransferResult[]) => {
+    if (items.length < 2) return null;
+    const stamps = items.map(take => take.config_revision).filter((stamp): stamp is string => !!stamp);
+    const different = new Set(stamps).size > 1 || new Set(items.map(take => take.engine)).size > 1;
+    return <>
+      {new Set(items.map(take => take.seed)).size > 1 && <p role="status">{t("voices.transferDifferentSeeds")}</p>}
+      {different ? <p role="status">{t("voices.transferConfigDifferent")}</p> :
+        stamps.length !== items.length && <p role="status">{t("voices.transferConfigUnknown")}</p>}
+    </>;
+  };
+
+  const player = (id: string, title: string, preload: "none" | "metadata") => <div>
+    <audio ref={pauseOnUnmount} controls preload={preload} src={api.voiceTransferSampleUrl(id)} aria-label={title}
+      onError={() => {
+        setFailedAudio(previous => previous.has(id) ? previous : new Set([...previous, id]));
+        if (pick === id) setPick("");
+        if (selected === id) setSelected("");
+      }}
+      onCanPlay={() => setFailedAudio(previous => {
+        if (!previous.has(id)) return previous;
+        const next = new Set(previous); next.delete(id); return next;
+      })}
+      className="block h-9 w-full" />
+    {failedAudio.has(id) && <p role="alert" className="text-[var(--color-warn)]">{t("voices.transferPlaybackError")}{" "}
+      <button type="button" className="underline" onClick={e => e.currentTarget.closest("div")?.querySelector("audio")?.load()}>{t("voices.transferRetry")}</button></p>}
+  </div>;
+
   if (blind && clip) {
     const original = blind.find(take => take.metrics?.reference)?.metrics?.reference;
-    const player = (id: string, title: string) => <>
-      <audio ref={pauseOnUnmount} controls preload="none" src={api.voiceTransferSampleUrl(id)} aria-label={title}
-        onError={() => setPlaybackError(id)} className="block h-9 w-full" />
-      {playbackError === id && <p role="alert" className="text-[var(--color-warn)]">{t("voices.transferPlaybackError")}</p>}
-    </>;
     return (
-      <div key="blind" className="fixed inset-0 z-[70] grid place-items-center glass-scrim anim-fade" onClick={e => e.stopPropagation()}>
-        <div role="dialog" aria-modal="true" aria-labelledby="blind-title" onPlayCapture={playOne} onClick={e => e.stopPropagation()}
-          className="w-[min(94vw,680px)] max-h-[90vh] overflow-y-auto rounded-xl glass-panel anim-pop p-5 space-y-4 text-xs">
+      <TransferDialog blind onPlay={playOne}>
           <div className="flex items-center justify-between gap-2">
             <h2 id="blind-title" className="flex items-center gap-2 font-semibold text-base"><Headphones size={18} />{t("voices.transferBlind")}</h2>
-            <button type="button" onClick={() => setBlind(null)} {...named(t("a11y.close"))} className="p-1"><X size={16} /></button>
+            <button type="button" data-transfer-close onClick={() => setBlind(null)} {...named(t("a11y.close"))} className="p-1"><X size={16} /></button>
           </div>
           <p>{t("voices.transferBlindHint")}</p>
           <div className="space-y-2 border-b border-[var(--color-border)] pb-3">
             <strong>{t("voices.transferBlindSource")} · {label}</strong>
-            {player(clip.id, t("voices.transferBlindSource"))}
+            {player(clip.id, t("voices.transferBlindSource"), "none")}
             {revealed && original && <p>{describe(original)}</p>}
           </div>
+          {revealed && comparisonNotes(blind)}
           <blockquote lang={lang} className="text-sm break-words">{text.trim()}</blockquote>
           {blind.map((take, index) => {
             const title = t("voices.transferBlindTake", { letter: takeLetter(index) });
             return <div key={take.id} className="space-y-2">
               <label className="flex gap-2 items-center font-semibold cursor-pointer">
-                <input type="radio" name="blind-take" checked={pick === take.id} onChange={() => setPick(take.id)} />
+                <input type="radio" name="blind-take" checked={pick === take.id} disabled={failedAudio.has(take.id)} onChange={() => setPick(take.id)} />
                 {title}
               </label>
-              {player(take.id, title)}
+              {player(take.id, title, "none")}
               {revealed && <div className="space-y-1"><p>{takeTitle(take)}</p>{measurements(take)}</div>}
             </div>;
           })}
@@ -322,28 +444,33 @@ export default function VoiceTransfer({ source, onClose, onKept }: { source: Voi
             <button type="button" className={secondary} aria-expanded={revealed} onClick={() => setRevealed(!revealed)}>
               {t(revealed ? "voices.transferBlindHide" : "voices.transferBlindShow")}
             </button>
-            <button type="button" className={primary} disabled={!pick} onClick={() => { setSelected(pick); setBlind(null); }}>
+            <button type="button" className={primary} disabled={!pick || failedAudio.has(clip.id) || failedAudio.has(pick)} onClick={() => { setSelected(pick); setBlind(null); }}>
               {t("voices.transferBlindChoose")}
             </button>
           </div>
-        </div>
-      </div>
+      </TransferDialog>
     );
   }
 
   return (
-    <div className="fixed inset-0 z-[70] grid place-items-center glass-scrim anim-fade" onClick={e => e.stopPropagation()}>
-      <div role="dialog" onPlayCapture={playOne} aria-modal="true" aria-labelledby="voice-transfer-title" className="w-[min(94vw,620px)] max-h-[90vh] space-y-4 overflow-y-auto rounded-xl glass-panel anim-pop p-5" onClick={(e) => e.stopPropagation()}>
+    <TransferDialog onPlay={playOne}>
         <div className="flex items-center justify-between gap-3">
           <h2 id="voice-transfer-title" className="flex items-center gap-2 font-semibold"><Languages size={17} className="text-[var(--color-accent)]" />{t("voices.transfer")}</h2>
           <button type="button" onClick={onClose} disabled={!!busy} {...named(t("a11y.close"))} className="p-1 text-[var(--color-muted)] hover:text-[var(--color-text)] disabled:opacity-40"><X size={16} /></button>
         </div>
         <p className="text-[12px] text-[var(--color-muted)]">{t("voices.transferHint", { name: label })}</p>
+        {((clip && hasDraft) || (!!saved && error)) ?
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {askReset ? <>
+              <span>{t("voices.transferResetHint")}</span>
+              <button type="button" className={secondary} disabled={!!busy} onClick={discard}>{t("voices.transferReset")}</button>
+              <button type="button" className={secondary} onClick={()=>setAskReset(false)}>{t("jobs.cancel")}</button>
+            </> : <button type="button" className={secondary} disabled={!!busy} onClick={()=>setAskReset(true)}>{t("voices.transferReset")}</button>}
+          </div> : null}
         {!clip && !error && <p role="status">{t("voices.transferWorking")}</p>}
         {clip && <>
           <div className="space-y-2">
-            <audio ref={pauseOnUnmount} controls preload="metadata" src={api.voiceTransferSampleUrl(clip.id)} aria-label={t("voices.transferSource")}
-              onError={() => setError({ detail: t("voices.transferPlaybackError") })} className="block h-9 w-full" />
+            {player(clip.id, t("voices.transferSource"), "metadata")}
             <details className="space-y-2 text-xs">
               <summary className="cursor-pointer">{t("voices.transferBounds", { limit: number(limit), duration: number(clip.duration, 3) })}</summary>
               <div className="flex flex-wrap items-end gap-2">
@@ -380,24 +507,25 @@ export default function VoiceTransfer({ source, onClose, onKept }: { source: Voi
             </label>
           </div>
           {engine?.unavailable ? <p role="alert" className="text-xs text-[var(--color-warn)]">{engine.unavailable}{" "}
-            <button className={secondary} disabled={!!busy} onClick={() => { onClose(); openSettings("models"); }}>{t("prefs.sections.models")}</button>
+            <button className={secondary} disabled={!!busy} onClick={openModels}>{t("prefs.sections.models")}</button>
           </p> : !supported && <p role="alert" className="text-xs text-[var(--color-warn)]">{t("voices.transferUnsupported")}</p>}
           <details className="space-y-2 text-xs">
             <summary className="cursor-pointer break-words">{t("voices.transferHelper", { name: clip.assistant.label })}</summary>
+            {!helperReady && <p role="status">{clip.assistant.unavailable_reason || t("voices.transferHelperUnavailable")}</p>}
             <div className="flex flex-wrap gap-2">
               <Tip text={t("voices.transferDraftHint")}>
-                <button type="button" disabled={!!busy || changed || !supported || !transcript.trim()} className={secondary}
+                <button type="button" disabled={!helperReady || !!busy || changed || !supported || !transcript.trim()} className={secondary}
                   onClick={() => void generate("with_transcript", "draft")}>{t("voices.transferDraft")}</button>
               </Tip>
               <Tip text={t("voices.transferPhraseHint")}>
-                <button type="button" disabled={!!busy || changed || !supported || !fits || !text.trim()} className={secondary}
+                <button type="button" disabled={!helperReady || !!busy || changed || !supported || !fits || !text.trim()} className={secondary}
                   onClick={() => void generate("audio_only", "phrase")}>{t("voices.transferPhrase")}</button>
               </Tip>
             </div>
-            {confirm && <div className="space-y-2 rounded-md bg-[var(--color-surface-2)] p-3">
+            {helperReady && confirm && <div className="space-y-2 rounded-md bg-[var(--color-surface-2)] p-3">
               <p>{t("voices.transferPrivacy", { name: clip.assistant.label })}</p>
-              <p className="break-words">{confirm === "draft" ? transcript : text}</p>
-              <button type="button" className={primary} onClick={() => void generate(confirm === "draft" ? "with_transcript" : "audio_only", confirm, true)}>{t("voices.transferAllow")}</button>
+              <p className="whitespace-pre-wrap break-words">{confirm.input}</p>
+              <button type="button" disabled={!!busy} className={primary} onClick={() => void generate(confirm.action === "draft" ? "with_transcript" : "audio_only", confirm.action, confirm)}>{t("voices.transferAllow")}</button>
               <button type="button" className={secondary} onClick={() => setConfirm(null)}>{t("jobs.cancel")}</button>
             </div>}
             {draft && <div className="space-y-2 rounded-md bg-[var(--color-surface-2)] p-3">
@@ -435,25 +563,26 @@ export default function VoiceTransfer({ source, onClose, onKept }: { source: Voi
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <Tip text={t("voices.transferBlindHint")}>
-              <button type="button" className={secondary} disabled={!!busy || changed || !takes.length}
-                onClick={() => { setPick(""); setRevealed(false); setPlaybackError(""); setBlind(shuffled(takes)); }}>
+              <button type="button" data-transfer-compare className={secondary} disabled={!!busy || changed || !takes.length}
+                onClick={() => { setPick(""); setRevealed(false); setBlind(shuffled(takes)); }}>
                 <Headphones size={15} />{t("voices.transferBlind")}
               </button>
             </Tip>
             {!takes.length && <span className="text-[var(--color-muted)]">{t("voices.transferBlindEmpty")}</span>}
           </div>
+          <TransferGuide />
           {takes.length > 0 && <div className="space-y-3 border-t border-[var(--color-border)] pt-3 text-xs">
             <details className="space-y-3" open={!!current}>
               <summary className="cursor-pointer font-medium">{t("voices.transferBlindShow")} · {number(takes.length)}</summary>
               <p>{t("voices.transferListen")}</p>
+              {comparisonNotes(takes)}
               {takes[0].metrics?.reference && <p>{t("voices.transferOriginal", { sound: describe(takes[0].metrics.reference) })}</p>}
               {takes.map(take => <div key={take.id} className="space-y-1">
                 <label className="flex items-center gap-2 font-medium">
-                  <input type="radio" name="transfer-take" checked={take.id === selected} onChange={() => setSelected(take.id)} disabled={!!busy} />
+                  <input type="radio" name="transfer-take" checked={take.id === selected} onChange={() => setSelected(take.id)} disabled={!!busy || failedAudio.has(take.id)} />
                   {takeTitle(take)}
                 </label>
-                <audio ref={pauseOnUnmount} controls preload="metadata" src={api.voiceTransferSampleUrl(take.id)} aria-label={t("voices.transferPreview")}
-                  onError={() => setError({ detail: t("voices.transferPlaybackError") })} className="block h-9 w-full" />
+                {player(take.id, t("voices.transferPreview"), "metadata")}
                 {measurements(take)}
               </div>)}
             </details>
@@ -469,18 +598,21 @@ export default function VoiceTransfer({ source, onClose, onKept }: { source: Voi
               <span>{t("voices.variantName")}</span>
               <input value={variant} onChange={e => setVariant(e.target.value)} maxLength={32} disabled={!!busy} className={field} />
             </label>}
-            <button type="button" onClick={() => void save()} disabled={!!busy || changed || !current || !name.trim() || (group && !variant.trim())} className={primary}>
+            <button type="button" onClick={() => void save()} disabled={!!busy || changed || !current || failedAudio.has(current.id) || !name.trim() || (group && !variant.trim())} className={primary}>
               {busy === "save" ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}{t("voices.designKeep")}
             </button>
           </div>}
         </>}
+        {!clip && <TransferGuide />}
+        {clip && error && <button type="button" disabled={!!busy} className={secondary} onClick={recheckSource}>{t("voices.transferRecheck")}</button>}
+        {!clip && error && <button type="button" className={secondary} onClick={() => { setError(null); setRetry(n => n + 1); }}>{t("voices.transferRetry")}</button>}
+        {recovery && <p role="status">{t(recovery==="source"?"voices.transferSourceChanged":"voices.transferSamplesExpired")}</p>}
         {error && (
           <div className="space-y-2">
             <p role="alert" className="text-[12px] text-[var(--color-warn)] break-words">{error.detail}</p>
-            {error.missingModel && <button type="button" onClick={() => { onClose(); openSettings("models"); }} className={secondary}>{t("prefs.sections.models")}</button>}
+            {error.missingModel && <button type="button" onClick={openModels} className={secondary}>{t("prefs.sections.models")}</button>}
           </div>
         )}
-      </div>
-    </div>
+    </TransferDialog>
   );
 }

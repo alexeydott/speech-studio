@@ -245,6 +245,7 @@ footer p { margin: 0 0 8px; }
     <p class="note">Windows 10/11 x64 和一块 8 GB 显存的 NVIDIA 显卡；Apple silicon 上的 macOS 13 和 Linux x86-64 为实验性构建。模型和引擎在工作室内下载，由你决定何时下载。</p>
     <p class="note" data-fork-preview><a href="https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.11">Windows 分支预览版: v0.6.1-preview.11</a>. Windows x64：提供独立的 speech-studio.exe、NSIS 安装程序及便携 ZIP。这些下载来自本分支，并非上游项目的版本。 试听同一个声音在另一种语言中的效果，只保存自己选中的样本。普通话难句测试现有 32 条练习句和 4 条单独的验收句。使用本分支兼容的 Windows 版 Drama 3（engine-0.3.2-dot.1）时，可以为原文中的某一个汉字试用带声调数字的拼音，不改动原文。声调是否正确要靠听辨，不能仅凭语音识别判断。</p>
     <p class="note" data-fork-drama-update>在 Windows 上，打开设置 → 模型 → 配音 · TTS。如果 Drama 3 旁显示更新引擎，请选择它。Speech Studio 会校验文件，只下载缺失或已更改的文件。已通过校验的模型文件、项目和声音保持不变。如果引擎正在使用，请重启应用并在开始合成之前更新。</p>
+    <p class="note"><a data-transfer-guide href="https://github.com/alexeydott/speech-studio/blob/main/docs/VOICE-TRANSFER-ZH.md">快速迁移音色：从参考片段到盲听对比</a></p>
     <p class="note"><a href="https://github.com/alexeydott/speech-studio/blob/main/docs/CUSTOM-VOICE-LORA.md">在 Studio 中、通过命令行或 MCP 将 LoRA 合并到 Higgs</a></p>
     <figure class="hero-shot"><img src="screenshots/zh-01-speech.webp" alt="已配音的对话：带说话人的段落、录音版本和播放器。" width="2160" height="1350" fetchpriority="high" /></figure>
   </section>
@@ -265,7 +266,7 @@ footer p { margin: 0 0 8px; }
       <figure class="sample"><figcaption><b>Higgs Audio v3</b><span>英格丽德·奥列林斯卡娅<span class="kind">声音克隆</span></span></figcaption><audio controls preload="none" src="samples/zh-libai-higgs-ru-female-ingridolerinskaya-judy.mp3"></audio></figure>
       <figure class="sample"><figcaption><b>Audio8 TTS</b><span>英格丽德·奥列林斯卡娅<span class="kind">声音克隆</span></span></figcaption><audio controls preload="none" src="samples/zh-libai-audio8-ru-female-ingridolerinskaya-judy.mp3"></audio></figure>
       </div>
-      <p class="sample-note">Qwen3-TTS 无法把俄语样本迁移到中文：中文请用中文样本克隆。</p>
+      <p class="sample-note">这组中文样本不含 Qwen 使用俄语参考录音的版本。请用自己的素材对比试听，分别判断普通话是否自然、音色是否接近原声。</p>
     </div>
     <details class="more"><summary>其他语言 (5)</summary>
     <div class="lang-group" lang="ru">

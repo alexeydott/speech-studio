@@ -1,3 +1,4 @@
+import './check-tools-guide-locales.mjs';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { ORDER, STRINGS } from '../docs/site/strings.mjs';
@@ -36,6 +37,19 @@ for (const lang of ORDER) {
   assert.ok(STRINGS[lang].forkPreviewTitle && STRINGS[lang].forkPreviewNote, page(lang) + ': missing translation');
   assert.ok(STRINGS[lang].forkPreviewNote.includes('speech-studio.exe') && html.includes('speech-studio.exe'), page(lang) + ': mention the standalone download');
   assert.ok(news.title[lang]?.trim() && news.body[lang]?.trim(), 'Missing news translation: ' + lang);
+
+  // The fork's voice-transfer workflow is a shipped tool, not a link to English-only examples.
+  const transferPath = 'docs/VOICE-TRANSFER' + (lang === 'en' ? '' : '-' + lang.toUpperCase()) + '.md';
+  const transferText = read(transferPath);
+  assert.ok(md.includes('](' + transferPath + ')'), file + ': link the local-language voice guide');
+  assert.ok(html.includes('data-transfer-guide href="https://github.com/alexeydott/speech-studio/blob/main/' + transferPath + '"'), page(lang) + ': link the local-language voice guide');
+  const labels = json('frontend/src/locales/' + lang + '.json').voices;
+  for (const key of ['transfer', 'transferLanguage', 'transferText', 'transferWithText', 'transferAudioOnly', 'transferFresh', 'transferBlind', 'transferBlindChoose', 'transferBlindShow', 'designKeep']) {
+    assert.ok(labels[key]?.trim() && transferText.toLowerCase().includes(labels[key].toLowerCase()), transferPath + ': explain the current button or field: ' + key);
+  }
+  for (const tool of ['voice_transfer_reference', 'voice_transfer_suggest', 'voice_transfer', 'voice_transfer_sample', 'voice_transfer_keep', 'studio_wait']) {
+    assert.ok(transferText.includes('`' + tool + '`'), transferPath + ': missing MCP tool ' + tool);
+  }
 }
 for (const path of ['docs/USER-GUIDE.md', 'llms.txt']) {
   assert.ok(existsSync(new URL(path, root)) && read(path).includes(release), path + ': update the Windows fork download');

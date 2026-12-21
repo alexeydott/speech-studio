@@ -266,6 +266,7 @@ ${nav}
     <p class="note">${escape(s.ctaNote)}</p>
     <p class="note" data-fork-preview><a href="${FORK_RELEASE}">${escape(s.forkPreviewTitle)}: v${FORK_VERSION}</a>. ${escape(s.forkPreviewNote)}</p>
     <p class="note" data-fork-drama-update>${escape(s.forkDramaUpdateNote)}</p>
+    <p class="note"><a data-transfer-guide href="https://github.com/alexeydott/speech-studio/blob/main/docs/VOICE-TRANSFER${lang === 'en' ? '' : '-' + lang.toUpperCase()}.md">${escape(s.forkTransferGuide)}</a></p>
     <p class="note"><a href="https://github.com/alexeydott/speech-studio/blob/main/docs/CUSTOM-VOICE-LORA.md">${escape(s.forkVoiceGuide)}</a></p>
     <figure class="hero-shot"><img src="${shot(lang, STUDIO.hero)}" alt="${escape(shotAlt(STUDIO.hero))}" width="${pictureSize(lang, STUDIO.hero)[0]}" height="${pictureSize(lang, STUDIO.hero)[1]}" fetchpriority="high" /></figure>
   </section>
