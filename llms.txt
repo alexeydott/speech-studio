@@ -21,7 +21,7 @@ For an agent given this repository: install the Windows fork from its download p
 - [Stress audition](docs/STRESS-AUDITION.md) (development builds): exact trial input, separate A/B takes and manual approval; also `studio://guide/stress-audition` in builds that serve it.
 - [Saved pronunciations and partial Russian IPA suggestions](docs/IPA-ANNOTATIONS.md) (development builds); also `studio://guide/ipa-annotations` in builds that serve it.
 - [README](https://github.com/alexeydott/speech-studio#readme): what the studio does, what it needs, how it works
-- [Windows fork v0.6.1-preview.11](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.11): standalone EXE, NSIS installer with Tauri updater signature, and portable archive
+- [Windows fork v0.6.1-preview.12](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.12): standalone EXE, NSIS installer with Tauri updater signature, and portable archive
 - [Upstream releases](https://github.com/timoncool/speech-studio/releases): separate upstream builds
 - [Site](https://timoncool.github.io/speech-studio/): examples of every engine and the engines measured on an RTX 4090
 
@@ -77,6 +77,7 @@ For an agent given this repository: install the Windows fork from its download p
 
 ## Cross-language voice transfer
 
+- The application opens the same offline article under **Help → Quick voice transfer**. In an open comparison, **Transfer help** leaves the draft and takes in place.
 - Offline localized guides have matching tool topics and resources: `studio_guide {"topic":"voice-transfer/ru"}` or `studio://guide/voice-transfer/ru`. Use en, ru, es, fr, pt or zh. Source: [English](docs/VOICE-TRANSFER.md) · [Русский](docs/VOICE-TRANSFER-RU.md) · [Español](docs/VOICE-TRANSFER-ES.md) · [Français](docs/VOICE-TRANSFER-FR.md) · [Português](docs/VOICE-TRANSFER-PT.md) · [中文](docs/VOICE-TRANSFER-ZH.md).
 
 - [User guide](docs/USER-GUIDE.md#cross-language-voice-transfer) and [MCP workflow](docs/VOICE-TRANSFER.md). Read `studio://guide/voice-transfer` or `studio_guide` with `{"topic":"voice-transfer"}`.

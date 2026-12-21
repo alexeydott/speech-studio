@@ -8,7 +8,7 @@
 
 [![License](https://img.shields.io/github/license/timoncool/speech-studio?style=flat-square)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/timoncool/speech-studio?style=flat-square)](https://github.com/timoncool/speech-studio/stargazers)
-[![Выпуск для Windows](https://img.shields.io/github/v/release/alexeydott/speech-studio?include_prereleases&label=Windows%20fork&style=flat-square)](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.11)
+[![Выпуск для Windows](https://img.shields.io/github/v/release/alexeydott/speech-studio?include_prereleases&label=Windows%20fork&style=flat-square)](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.12)
 [![Upstream release](https://img.shields.io/github/v/release/timoncool/speech-studio?include_prereleases&label=upstream%20release&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Upstream downloads](https://img.shields.io/github/downloads/timoncool/speech-studio/total?label=upstream%20downloads&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Last commit](https://img.shields.io/github/last-commit/alexeydott/speech-studio?style=flat-square)](https://github.com/alexeydott/speech-studio/commits)
@@ -225,7 +225,7 @@ Live — голосовой разговор с ИИ-агентом: что вы
 ## Быстрый старт
 
 <!-- fork-release:start -->
-**Предварительный выпуск форка для Windows: [v0.6.1-preview.11](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.11).** Сравните, как голос звучит на другом языке, и сохраните только выбранный образец. В проверке трудных фраз на путунхуа теперь 32 тренировочные реплики и четыре отдельные для приёмки. С совместимой сборкой Drama 3 для Windows (engine-0.3.2-dot.1 из этого форка) можно задать пиньинь с номером тона для одного иероглифа, не меняя исходный текст. Проверяйте тон на слух: распознавание его не подтверждает.
+**Предварительный выпуск форка для Windows: [v0.6.1-preview.12](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.12).** Сравнивайте дубли вслепую, сохраняйте только выбранный результат и возвращайтесь к недавним черновикам без подмены пропавших дублей. Окно переноса не закрывается, когда вы открываете офлайн-статью **«Справка → Быстрый перенос тембра»**.
 
 Актёрский режим по-прежнему включается отдельно. Сравнение записанной подачи и пауз помогает прослушивать варианты, но не преобразует голос. В тесте трудных фраз появились упражнения на русском и путунхуа. Кнопка **Сверить распознанный текст** в отчёте показывает сохранённые различия, не проверяя и не утверждая дубль заново.
 
@@ -233,7 +233,7 @@ Live — голосовой разговор с ИИ-агентом: что вы
 2. Перед обновлением сохраните резервную копию данных и закройте Speech Studio. Установите новую версию в ту же папку, чтобы сохранить существующие данные. При первом запуске выберите, какие модели и движки скачать.
 3. Вставьте текст и нажмите **Создать** или откройте **Listening** и перетащите запись.
 
-[Выпуск для Windows](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.11) · [Канал обновлений Windows](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [Сборка из исходников](desktop/src-tauri/STAGING.md)
+[Выпуск для Windows](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.12) · [Канал обновлений Windows](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [Сборка из исходников](desktop/src-tauri/STAGING.md)
 <!-- fork-release:end -->
 
 ## Seed для отдельного блока

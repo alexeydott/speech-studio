@@ -166,6 +166,8 @@ a particular Drama 3 DLL, voice or seed.
   remains the block or project language. To test the effect on accent and clarity, use a candidate with another reference and compare it in A/B.
   Drama 3 and Audio8 require the transcript. Check `engines_list` for project engines and the transfer reference response for transfer modes.
 - **Cross-language voice transfer**. Read `studio://guide/voice-transfer` or `studio_guide` with `{"topic":"voice-transfer"}`. For localized instructions append `/en`, `/ru`, `/es`, `/fr`, `/pt` or `/zh` to the resource URI or topic (e.g. `voice-transfer/zh`). The blind listener sees the original and shuffled, lettered takes; choosing a letter is not a library save.
+
+In the app, the author can open the same offline article via **Help → Quick voice transfer** without closing an open comparison.
   Call `voice_transfer_reference` on the exact library voice or variant. Listen via `voice_transfer_sample`. Optionally provide
   `start` and `end` in original seconds with the source `audio_revision` to prepare a complete sentence. Check the matching source text.
   Optional `voice_transfer_suggest` requests a translation or punctuation from a ready local or configured text service.

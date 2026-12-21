@@ -8,7 +8,7 @@
 
 [![License](https://img.shields.io/github/license/timoncool/speech-studio?style=flat-square)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/timoncool/speech-studio?style=flat-square)](https://github.com/timoncool/speech-studio/stargazers)
-[![Windows 预览版](https://img.shields.io/github/v/release/alexeydott/speech-studio?include_prereleases&label=Windows%20fork&style=flat-square)](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.11)
+[![Windows 预览版](https://img.shields.io/github/v/release/alexeydott/speech-studio?include_prereleases&label=Windows%20fork&style=flat-square)](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.12)
 [![Upstream release](https://img.shields.io/github/v/release/timoncool/speech-studio?include_prereleases&label=upstream%20release&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Upstream downloads](https://img.shields.io/github/downloads/timoncool/speech-studio/total?label=upstream%20downloads&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Last commit](https://img.shields.io/github/last-commit/alexeydott/speech-studio?style=flat-square)](https://github.com/alexeydott/speech-studio/commits)
@@ -225,7 +225,7 @@ Live——与 AI 智能体语音对话：你说了什么、它回答了什么，
 ## 快速开始
 
 <!-- fork-release:start -->
-**Windows 分支预览版: [v0.6.1-preview.11](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.11).** 试听同一个声音在另一种语言中的效果，只保存自己选中的样本。普通话难句测试现有 32 条练习句和 4 条单独的验收句。使用本分支兼容的 Windows 版 Drama 3（engine-0.3.2-dot.1）时，可以为原文中的某一个汉字试用带声调数字的拼音，不改动原文。声调是否正确要靠听辨，不能仅凭语音识别判断。
+**Windows 分支预览版: [v0.6.1-preview.12](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.12).** 盲听比较不同版本，只保存自己选中的结果；重新打开近期草稿时不会自动替换缺失的录音。在 **帮助 → 快速迁移音色** 中离线阅读指南时，迁移窗口仍会保持打开。
 
 表演编辑器仍需手动启用。比较录制的表达方式和停顿有助于试听不同版本，但不会转换声音。难句测试新增俄语和普通话练习；质检报告中的**核对识别文字**显示已保存的识别差异，不会重新检查或批准录音。
 
@@ -233,7 +233,7 @@ Live——与 AI 智能体语音对话：你说了什么、它回答了什么，
 2. 更新前请备份数据并关闭 Speech Studio。安装到原有位置即可保留现有数据。首次运行时，按需选择要下载的模型和引擎。
 3. 粘贴文本并选择**创建**，或切换到 **Listening** 并拖入录音。
 
-[Windows 预览版](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.11) · [Windows 更新源](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [从源代码构建](desktop/src-tauri/STAGING.md)
+[Windows 预览版](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.12) · [Windows 更新源](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [从源代码构建](desktop/src-tauri/STAGING.md)
 <!-- fork-release:end -->
 
 ## 为单个文本块设置种子

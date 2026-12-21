@@ -6,22 +6,24 @@ release notes on GitHub are taken from the release's section.
 
 ## Unreleased
 
+## 0.6.1-preview.12 — 2026-12-21
+
 ### Added
 
-- **Quick transfer help in six languages.** Open the offline signal-path and listening guide in the transfer window or through MCP. The task index now explains eight more studio workflows in the same six languages.
-- **Blind comparison in quick voice transfer.** Listen to the original and shuffled takes, then reveal the engines, modes, seeds and measurements. Pick a take before saving it separately.
-- **Voice transfer guidance.** The window explains the recording modes and shows tips for the source transcript, engine, language, text, assistant, seed and blind comparison.
+- **Blind comparisons in Quick voice transfer.** Listen to the source and shuffled takes before revealing their modes, engines, seeds and measurements. For a mode comparison, keep the reference, text, engine settings and seed fixed. WeSpeaker reports voice similarity separately; it does not score pronunciation, naturalness or accent. The studio does not pick a winner.
+- **Offline Help in six languages.** Open the article from Help or the short link in Quick voice transfer. It explains the pipeline and blind comparison with readable headings, lists and tables, without covering the editor with a long inline guide or discarding an open draft. The same guide is available via MCP, alongside a localized index for eight more studio workflows.
+- **Safer optional assistant.** The dialog shows the recipient and asks before each specific external text request. The reference audio, voice name, paths and speaker embedding are not sent. Cancellation stops waiting locally without retrying or following redirects; it cannot recall a request already delivered. The shared MCP Agent is not a private assistant destination, but all five transfer tools remain available to agents.
 
 ### Fixed
 
-- **Reopening a transfer.** Recent comparisons of the same source revision can restore the reviewed excerpt, transcript, target text and unsaved takes during the session. Missing takes are not substituted; only a take you choose is saved.
-- **Repeatable transfer comparisons.** Each audition uses one recorded seed. Reference limits match the selected engine, including 10 seconds for Russian Qwen, and incomplete Higgs output is no longer offered as a finished take.
-- **Unsaved voice takes.** Clicking outside quick transfer or blind comparison and pressing Escape leave the dialog open. Use its close button to exit.
-- **Text for the cloned voice.** Edited text and applied drafts stay available for each recording and language until you exit the app. Both the language and text labels now refer to the cloned voice.
-- **Local assistant feedback.** Voice transfer shows model loading, text preparation, elapsed time and cancellation. Repeated clicks during a request no longer submit extra jobs.
-- **Qwen and Higgs voice cloning.** The audio.cpp stream now follows the synthesis deadline, including time for loading weights again after switching to the assistant.
-- **Quick voice transfer.** Changing the target language keeps the engine you selected. An unsupported language shows a warning and blocks generation until you choose a compatible pair.
-- **Standalone Windows startup.** Updating the EXE now keeps a complete, newer Microsoft-signed VC++ 14 x64 runtime in `models/higgs-engine`. Mixed, damaged or incompatible DLLs still stop startup without being overwritten.
+- **Reference preparation.** Manual and automatic excerpts obey the engine's actual audio limits after rounding, including 10 seconds for the Russian Qwen adapter. A crop only carries transcripts for its actual interval; old cached timing does not cut words or exceed the limit. Incomplete or invalid Higgs output is not offered as a finished take.
+- **Drafts and saved takes.** Recent comparisons can restore the reviewed excerpt, edits, engine, seed and available takes while the app is open. Missing selected takes are not replaced, and a changed source or parent cannot inherit earlier takes. An explicit choice is required to save. Clicking outside the editor or pressing Escape does not discard the draft.
+- **Comparison settings.** Changing the target language no longer silently switches an engine you selected. The app records the actual seed and flags comparisons whose seed, engine or settings differ or cannot be verified; blind mode reveals details only when you ask.
+- **Windows standalone startup.** A complete newer Microsoft-signed x64 VC++14 runtime can be reused as one kit. Mixed, damaged or incompatible DLLs stop startup without being overwritten.
+
+### Known limitation
+
+- A Qwen cold start can still time out before the first audio. This release does not claim to fix that runtime issue.
 
 ## 0.6.1-preview.11 — 2026-12-20
 

@@ -8,7 +8,7 @@
 
 [![License](https://img.shields.io/github/license/timoncool/speech-studio?style=flat-square)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/timoncool/speech-studio?style=flat-square)](https://github.com/timoncool/speech-studio/stargazers)
-[![Version Windows](https://img.shields.io/github/v/release/alexeydott/speech-studio?include_prereleases&label=Windows%20fork&style=flat-square)](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.11)
+[![Version Windows](https://img.shields.io/github/v/release/alexeydott/speech-studio?include_prereleases&label=Windows%20fork&style=flat-square)](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.12)
 [![Upstream release](https://img.shields.io/github/v/release/timoncool/speech-studio?include_prereleases&label=upstream%20release&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Upstream downloads](https://img.shields.io/github/downloads/timoncool/speech-studio/total?label=upstream%20downloads&style=flat-square)](https://github.com/timoncool/speech-studio/releases)
 [![Last commit](https://img.shields.io/github/last-commit/alexeydott/speech-studio?style=flat-square)](https://github.com/alexeydott/speech-studio/commits)
@@ -225,7 +225,7 @@ Sur une machine NVIDIA, la seule chose à installer à la main est un **[pilote 
 ## Démarrage rapide
 
 <!-- fork-release:start -->
-**Version préliminaire Windows du fork: [v0.6.1-preview.11](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.11).** Comparez une voix dans une autre langue et conservez l’échantillon de votre choix. Le test de phrases difficiles en mandarin comprend désormais 32 phrases d’entraînement et quatre phrases d’évaluation distinctes. La version compatible de Drama 3 pour Windows (engine-0.3.2-dot.1 de ce fork) permet d’essayer le pinyin avec numéro de ton sur un seul caractère sans modifier le texte d’origine. Vérifiez le ton à l’écoute : la reconnaissance seule ne suffit pas.
+**Version préliminaire Windows du fork: [v0.6.1-preview.12](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.12).** Comparez les prises à l’aveugle, conservez uniquement le résultat choisi et retrouvez les brouillons récents sans remplacer les prises manquantes. La fenêtre de transfert reste ouverte pendant la lecture du guide hors ligne dans **Aide → Transfert rapide de voix**.
 
 L’éditeur de jeu vocal reste facultatif. Comparer le jeu enregistré et les pauses aide à écouter les variantes, sans convertir la voix. Le test de phrases difficiles ajoute des exercices en russe et en mandarin. Dans le rapport de qualité, **Comparer le texte reconnu** affiche les écarts enregistrés sans relancer la vérification ni valider la prise.
 
@@ -233,7 +233,7 @@ L’éditeur de jeu vocal reste facultatif. Comparer le jeu enregistré et les p
 2. Avant la mise à jour, sauvegardez les données et fermez Speech Studio. Installez la nouvelle version au même emplacement pour conserver les données existantes. Au premier lancement, choisissez les modèles et moteurs à télécharger.
 3. Collez le texte et choisissez **Créer**, ou passez à **Listening** et déposez un enregistrement.
 
-[Version Windows](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.11) · [Canal de mise à jour Windows](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [Compiler depuis les sources](desktop/src-tauri/STAGING.md)
+[Version Windows](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.12) · [Canal de mise à jour Windows](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json) · [Compiler depuis les sources](desktop/src-tauri/STAGING.md)
 <!-- fork-release:end -->
 
 ## Graine pour un bloc

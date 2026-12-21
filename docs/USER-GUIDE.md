@@ -8,7 +8,7 @@ a voice, export the result.
 
 To compare a library voice in another language, review the reference excerpt, listen to the candidates, and save only the one you choose. See [Cross-language voice comparisons](VOICE-TRANSFER.md). For Mandarin, [Test an engine on hard phrases](#test-an-engine-on-hard-phrases) separates practice from acceptance. To try a reading on a single character, see [Mandarin pinyin in How to pronounce](STRESS-AUDITION.md#mandarin-pinyin-in-how-to-pronounce). The experimental trial supports the pinned Windows Drama 3 engine from this fork ([engine-0.3.2-dot.1](https://github.com/alexeydott/drama-rs/releases/tag/engine-0.3.2-dot.1)). Install or update Drama 3 under **Settings → Models → Voice · TTS**. Not every Drama 3 build is supported. Recognition does not verify tones; judge them by listening.
 
-Download [v0.6.1-preview.11](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.11). For a single-file installation, run the standalone `speech-studio.exe` in a writable folder with Microsoft Edge WebView2 Runtime installed. The interface and Windows runtime DLLs are embedded; choose the models and engines to download on first run. If the standalone EXE reports that local runtime DLLs differ, it leaves them in place. Use a fresh folder for the EXE, or update your existing installation with its matching package. The NSIS installer with its Tauri updater signature and the complete portable ZIP are still available. Back up your data and close the app before upgrading. For an existing NSIS
+Download [v0.6.1-preview.12](https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.12). For a single-file installation, run the standalone `speech-studio.exe` in a writable folder with Microsoft Edge WebView2 Runtime installed. The interface and Windows runtime DLLs are embedded; choose the models and engines to download on first run. If the standalone EXE reports that local runtime DLLs differ, it leaves them in place. Use a fresh folder for the EXE, or update your existing installation with its matching package. The NSIS installer with its Tauri updater signature and the complete portable ZIP are still available. Back up your data and close the app before upgrading. For an existing NSIS
 installation, use the same install location. To refresh a ZIP-based portable copy, keep a backup and
 extract the complete ZIP, not just the EXE. On Windows, locate your data in the app folder
 (or in `%LOCALAPPDATA%\Speech Studio` for a non-writable installation). The fork uses its own [Windows update feed](https://raw.githubusercontent.com/alexeydott/speech-studio/windows-updates/latest.json).
@@ -138,6 +138,8 @@ After the merge and any active render finish, choose **Use this model**. For a m
 For agent control, open `studio://guide/higgs-lora` or call `studio_guide` with `{"topic":"higgs-lora"}`. The guide covers the offline command and `higgs_lora_merge` and the MCP calls to select, verify and restore a model.
 
 ## Cross-language voice transfer
+
+Open **Help → Quick voice transfer**, or click **Transfer help** in the transfer dialog. The article works offline in the interface language and opens without closing the comparison or discarding drafts and takes.
 
 Step-by-step instructions for the Voices window: [English](VOICE-TRANSFER.md) · [Русский](VOICE-TRANSFER-RU.md) · [Español](VOICE-TRANSFER-ES.md) · [Français](VOICE-TRANSFER-FR.md) · [Português](VOICE-TRANSFER-PT.md) · [中文](VOICE-TRANSFER-ZH.md).
 

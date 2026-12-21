@@ -1,5 +1,26 @@
 [
   {
+    "id": "speech-studio-0-6-1-preview-12",
+    "date": "2026-12-21",
+    "release": "https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.12",
+    "title": {
+      "en": "Speech Studio 0.6.1-preview.12",
+      "ru": "Speech Studio 0.6.1-preview.12",
+      "es": "Speech Studio 0.6.1-preview.12",
+      "fr": "Speech Studio 0.6.1-preview.12",
+      "pt": "Speech Studio 0.6.1-preview.12",
+      "zh": "Speech Studio 0.6.1-preview.12"
+    },
+    "body": {
+      "en": "Compare takes blind, keep only the result you select, and reopen recent drafts without replacing missing takes. Your transfer stays open while you read the offline guide in Help → Quick voice transfer.",
+      "ru": "Сравнивайте дубли вслепую, сохраняйте только выбранный результат и возвращайтесь к недавним черновикам без подмены пропавших дублей. Окно переноса не закрывается, когда вы открываете офлайн-статью «Справка → Быстрый перенос тембра».",
+      "es": "Compara tomas a ciegas, guarda solo el resultado que elijas y vuelve a los borradores recientes sin sustituir tomas que falten. La ventana de transferencia sigue abierta mientras lees la guía sin conexión en Ayuda → Transferencia rápida de voz.",
+      "fr": "Comparez les prises à l’aveugle, conservez uniquement le résultat choisi et retrouvez les brouillons récents sans remplacer les prises manquantes. La fenêtre de transfert reste ouverte pendant la lecture du guide hors ligne dans Aide → Transfert rapide de voix.",
+      "pt": "Compare as tomadas às cegas, salve apenas o resultado escolhido e reabra rascunhos recentes sem substituir tomadas ausentes. A janela de transferência permanece aberta enquanto você consulta o guia offline em Ajuda → Transferência rápida de voz.",
+      "zh": "盲听比较不同版本，只保存自己选中的结果；重新打开近期草稿时不会自动替换缺失的录音。在 帮助 → 快速迁移音色 中离线阅读指南时，迁移窗口仍会保持打开。"
+    }
+  },
+  {
     "id": "speech-studio-0-6-1-preview-11",
     "date": "2026-12-20",
     "release": "https://github.com/alexeydott/speech-studio/releases/tag/v0.6.1-preview.11",
