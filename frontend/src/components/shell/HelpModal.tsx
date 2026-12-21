@@ -1,9 +1,13 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { Check, Copy, HelpCircle, Star, X } from "lucide-react";
 import { DONATE } from "../../lib/links";
 import { named } from "../../lib/a11y";
 import { useEscapeLayer } from "../../lib/escape";
+import { useDialogFocus } from "../../lib/dialogFocus";
+import { openSettings, type HelpPage } from "../../lib/settingsNav";
+import VoiceTransferArticle from "./VoiceTransferArticle";
 import EngineTable from "./EngineTable";
 import { BASE } from "../../lib/api";
 
@@ -30,22 +34,41 @@ function CryptoRow({ coin, addr }: { coin: string; addr: string }) {
   );
 }
 
-export default function HelpModal({ onClose }: { onClose: () => void }) {
+export default function HelpModal({ page, fromTransfer, onPage, onClose }: {
+  page: HelpPage; fromTransfer: boolean; onPage: (page: HelpPage) => void; onClose: () => void;
+}) {
   const { t } = useTranslation();
+  const dialog = useRef<HTMLDivElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  const previousPage = useRef(page);
   useEscapeLayer(onClose);
+  useDialogFocus(dialog);
+  useLayoutEffect(() => {
+    if (page === previousPage.current) return;
+    previousPage.current = page;
+    if (dialog.current) dialog.current.scrollTop = 0;
+    title.current?.focus({ preventScroll: true });
+  }, [page]);
+  const article = page === "voice-transfer";
   const how = t("help.how", { returnObjects: true }) as unknown as string[];
   const features = t("help.features", { returnObjects: true }) as unknown as string[];
   const sections = t("help.sections", { returnObjects: true }) as unknown as string[];
   const pay = "flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-[var(--color-surface-2)] border border-[var(--color-border)] text-[13px] font-medium text-[var(--color-text)] hover:border-[var(--color-accent)] transition-colors";
   const chip = "inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[var(--color-surface-2)] border border-[var(--color-border)] text-[11px] text-[var(--color-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-text)] transition-colors";
-  return (
-    <div className="fixed inset-0 z-50 grid place-items-center glass-scrim anim-fade" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-labelledby="help-title" className="w-[min(92vw,760px)] max-h-[86vh] overflow-y-auto rounded-xl glass-panel anim-pop p-5" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between mb-2">
-          <span id="help-title" className="flex items-center gap-2 font-semibold"><HelpCircle size={17} className="text-[var(--color-accent)]" />{t("help.title")}</span>
+  const navLink = "text-[13px] text-[var(--color-accent)] underline underline-offset-2 hover:text-[var(--color-text)]";
+  return createPortal(
+    <div className="fixed inset-0 z-[80] grid place-items-center glass-scrim anim-fade" onClick={e => { e.stopPropagation(); onClose(); }}>
+      <div ref={dialog} role="dialog" tabIndex={-1} aria-modal="true" aria-labelledby="help-title" className="w-[min(92vw,760px)] max-h-[86vh] overflow-y-auto rounded-xl glass-panel anim-pop p-5" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between gap-3 mb-2">
+          <h2 ref={title} id="help-title" data-dialog-initial tabIndex={-1} className="flex items-center gap-2 font-semibold"><HelpCircle size={17} className="shrink-0 text-[var(--color-accent)]" />{t(article ? "voices.transferGuide" : "help.title")}</h2>
           <button onClick={onClose} {...named(t("a11y.close"))} className="text-[var(--color-muted)] hover:text-[var(--color-text)]"><X size={16} /></button>
         </div>
+        {article ? <>
+          {!fromTransfer && <button type="button" className={navLink} onClick={() => onPage("overview")}>{t("help.backToOverview")}</button>}
+          <VoiceTransferArticle />
+        </> : <>
         <p className="text-[13px] leading-relaxed text-[var(--color-muted)]">{t("help.intro")}</p>
+        <button type="button" className={navLink + " mt-2"} onClick={() => onPage("voice-transfer")}>{t("voices.transfer")}</button>
 
         <HelpSection title={t("help.howTitle")}>
           <ol className="space-y-1.5">
@@ -100,7 +123,7 @@ export default function HelpModal({ onClose }: { onClose: () => void }) {
 
         <HelpSection title={t("engineTable.title")}>
           <p className="text-[12px] leading-relaxed text-[var(--color-muted)] mb-2">{t("engineTable.hint")}</p>
-          <EngineTable />
+          <EngineTable onDownload={() => { onClose(); openSettings("models"); }} />
         </HelpSection>
 
         <HelpSection title={t("help.sectionsTitle")}>
@@ -130,7 +153,9 @@ export default function HelpModal({ onClose }: { onClose: () => void }) {
             </div>
           </div>
         </HelpSection>
+        </>}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

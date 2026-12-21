@@ -4,7 +4,7 @@
 
 Dans **Voix**, ouvrez **Transfert rapide de voix** sur la fiche d’une voix ou d’une variante que vous avez le droit d’utiliser. On produit un nouvel échantillon de référence, pas un modèle entraîné ni une conversion de tout l’enregistrement. La voix d’origine reste intacte.
 
-Dans la fenêtre, **Comprendre le transfert de timbre et la comparaison à l’aveugle** ouvre ces instructions localement, sans envoyer l’audio ni les textes.
+Cliquez sur **Aide au transfert** dans la fenêtre de transfert ou choisissez **Aide → Transfert rapide de voix**. L’article complet s’ouvre hors ligne dans l’aide ; la fenêtre de transfert reste ouverte et aucun son ni texte n’est envoyé.
 
 ## Préparer deux prises comparables
 

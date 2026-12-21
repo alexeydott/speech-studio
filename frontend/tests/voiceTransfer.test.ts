@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import VoiceTransfer from "../src/components/voices/VoiceTransfer";
 import { api, JobCancelledError, type TransferReference, type VoiceEntry } from "../src/lib/api";
+import { OPEN_HELP_EVENT } from "../src/lib/settingsNav";
 import { act_, settle } from "./support/mount";
 
 vi.mock("react-i18next", async original => ({
@@ -523,17 +524,34 @@ it("a broken preview cannot be chosen by either comparison, and a successful ret
   } finally { await m.close(); }
 });
 
-it("loads the offline guide only when expanded and renders markup as text rather than executable content", async () => {
-  const get = vi.spyOn(api, "voiceTransferGuide").mockResolvedValue({lang:"en",text:"Guide <img src=outside>."});
+it("offers a short help entry without fetching or placing the guide in the editor", async () => {
+  const get = vi.spyOn(api, "voiceTransferGuide").mockResolvedValue({lang: "en", text: "Offline article."});
+  const open = vi.fn();
+  window.addEventListener(OPEN_HELP_EVENT, open);
   const m = await mount();
   try {
+    const target = m.node.querySelectorAll("textarea")[1];
+    await writeSample(target, "My deliberately edited sample.");
+    m.result.mockResolvedValueOnce({id: "keep-for-comparison", engine: "qwen3-tts", reference_mode: "audio_only", seed: 31});
+    await m.click("transferAudioOnly");
+    const choice = m.node.querySelector<HTMLInputElement>("input[type=radio]")!;
+    await act_(() => choice.click());
+    const calls = m.post.mock.calls.length;
     expect(get).not.toHaveBeenCalled();
-    const details = [...m.node.querySelectorAll("details")].find(el=>el.querySelector("summary")?.textContent==="voices.transferGuide")!;
-    await act_(() => { details.open=true;details.dispatchEvent(new Event("toggle")); });
-    expect(get).toHaveBeenCalledWith("en",expect.any(AbortSignal));
-    expect(details.textContent).toContain("Guide <img src=outside>.");
-    expect(details.querySelector("img")).toBeNull();
-  } finally { await m.close(); }
+    expect(m.node.querySelector("article")).toBeNull();
+    expect(m.node.textContent).not.toContain("voices.transferGuide");
+    await m.click("transferOpenGuide");
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({ detail: "voice-transfer" }));
+    expect(get).not.toHaveBeenCalled();
+    expect(target.value).toBe("My deliberately edited sample.");
+    expect(choice.checked).toBe(true);
+    expect(m.post).toHaveBeenCalledTimes(calls);
+    expect(m.keep).not.toHaveBeenCalled();
+    expect(m.onClose).not.toHaveBeenCalled();
+  } finally {
+    window.removeEventListener(OPEN_HELP_EVENT, open);
+    await m.close();
+  }
 });
 
 it.each(["new-parent-stamp", undefined])("rejects all old handles on parent-only change or absent provenance (%s), keeping the author target and using the fresh reference", async changed => {

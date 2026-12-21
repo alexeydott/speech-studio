@@ -1,13 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Headphones, Languages, Loader2, Save, X } from "lucide-react";
+import { Headphones, HelpCircle, Languages, Loader2, Save, X } from "lucide-react";
 import samples from "../../data/voiceTransferSamples.json";
 import { named } from "../../lib/a11y";
 import { api, ApiError, JobCancelledError, type TransferAction, type TransferMode, type TransferReference, type TransferResult, type TransferSound, type VoiceEntry } from "../../lib/api";
 import { useEscapeLayer } from "../../lib/escape";
-import { openSettings } from "../../lib/settingsNav";
+import { openHelp, openSettings } from "../../lib/settingsNav";
 import TransferDialog from "./TransferDialog";
-import TransferGuide from "./TransferGuide";
 import { dropTransferDraft, readTransferDraft, restoreTransfer, transferKey, writeTransferDraft } from "./transferDraft";
 import { playSfx } from "../../lib/sfx";
 import { useStore } from "../../store";
@@ -459,6 +458,10 @@ export default function VoiceTransfer({ source, onClose, onKept, onModels }: { s
           <button type="button" onClick={onClose} disabled={!!busy} {...named(t("a11y.close"))} className="p-1 text-[var(--color-muted)] hover:text-[var(--color-text)] disabled:opacity-40"><X size={16} /></button>
         </div>
         <p className="text-[12px] text-[var(--color-muted)]">{t("voices.transferHint", { name: label })}</p>
+        <button type="button" className="inline-flex items-center gap-1.5 text-xs text-[var(--color-accent)] underline underline-offset-2 hover:text-[var(--color-text)]"
+          onClick={() => openHelp("voice-transfer")}>
+          <HelpCircle size={14} aria-hidden="true" />{t("voices.transferOpenGuide")}
+        </button>
         {((clip && hasDraft) || (!!saved && error)) ?
           <div className="flex flex-wrap items-center gap-2 text-xs">
             {askReset ? <>
@@ -570,7 +573,6 @@ export default function VoiceTransfer({ source, onClose, onKept, onModels }: { s
             </Tip>
             {!takes.length && <span className="text-[var(--color-muted)]">{t("voices.transferBlindEmpty")}</span>}
           </div>
-          <TransferGuide />
           {takes.length > 0 && <div className="space-y-3 border-t border-[var(--color-border)] pt-3 text-xs">
             <details className="space-y-3" open={!!current}>
               <summary className="cursor-pointer font-medium">{t("voices.transferBlindShow")} · {number(takes.length)}</summary>
@@ -603,7 +605,6 @@ export default function VoiceTransfer({ source, onClose, onKept, onModels }: { s
             </button>
           </div>}
         </>}
-        {!clip && <TransferGuide />}
         {clip && error && <button type="button" disabled={!!busy} className={secondary} onClick={recheckSource}>{t("voices.transferRecheck")}</button>}
         {!clip && error && <button type="button" className={secondary} onClick={() => { setError(null); setRetry(n => n + 1); }}>{t("voices.transferRetry")}</button>}
         {recovery && <p role="status">{t(recovery==="source"?"voices.transferSourceChanged":"voices.transferSamplesExpired")}</p>}

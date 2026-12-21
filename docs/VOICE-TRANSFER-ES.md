@@ -4,7 +4,7 @@
 
 En **Voces**, abra **Transferencia rápida de voz** en la ficha de una voz o de una variante para la que tenga permiso de uso. El resultado no es un modelo entrenado ni una conversión de la grabación completa: es una nueva muestra que podrá usar como referencia. La voz original no se modifica.
 
-En la propia ventana, **Cómo funcionan la transferencia de timbre y la comparación a ciegas** abre estas instrucciones sin conexión y sin enviar el audio ni los textos.
+Pulse **Ayuda de transferencia** en la ventana de transferencia o elija **Ayuda → Transferencia rápida de voz**. El artículo completo se abre sin conexión en Ayuda; la ventana de transferencia sigue abierta y no se envían ni audio ni texto.
 
 ## Preparar dos tomas que se puedan comparar
 

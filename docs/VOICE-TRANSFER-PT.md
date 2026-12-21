@@ -4,7 +4,7 @@
 
 Em **Vozes**, abra **Transferência rápida de voz** na ficha de uma voz ou variante que você tenha permissão para usar. O resultado é uma nova amostra de referência, não um modelo treinado nem a conversão da gravação inteira. A voz original permanece intacta.
 
-Na própria janela, **Como funcionam a transferência de timbre e a comparação às cegas** abre estas instruções localmente, sem enviar o áudio ou os textos.
+Clique em **Ajuda da transferência** na janela de transferência ou escolha **Ajuda → Transferência rápida de voz**. O artigo completo abre na ajuda sem internet; a janela de transferência permanece aberta e nenhum áudio ou texto é enviado.
 
 ## Como preparar uma comparação
 

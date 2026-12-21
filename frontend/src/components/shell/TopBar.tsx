@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AudioLines, Bot, ChevronDown, Ear, HelpCircle, Loader2, MoreHorizontal, Plus, Radio, ScrollText, Settings, Users, type LucideIcon } from "lucide-react";
 import { LANGS, setLang, type Lang } from "../../lib/i18n";
-import { OPEN_HELP_EVENT, OPEN_SETTINGS_EVENT, SETTINGS_CLOSED_EVENT, SETTINGS_SECTIONS } from "../../lib/settingsNav";
+import { OPEN_HELP_EVENT, OPEN_SETTINGS_EVENT, SETTINGS_CLOSED_EVENT, SETTINGS_SECTIONS, type HelpPage } from "../../lib/settingsNav";
 import { JOURNAL_CHANGED, bridgeError, takeArgs, textArg, useBridgeCommand, useChanged } from "../../lib/mcpBridge";
 import { errorText } from "../../lib/voices";
 import { useCommands, type Command } from "../../lib/commands";
@@ -193,7 +193,8 @@ export default function TopBar() {
   const startFresh = useStore((s) => s.startFresh);
   // Открытые настройки: цель «раздел[:часть]» и номер запроса — повторный запрос той же цели снова ведёт к ней.
   const [settings, setSettings] = useState<{ target: string; request: number } | null>(null);
-  const [help, setHelp] = useState(false);
+  const [help, setHelp] = useState<{ page: HelpPage; fromTransfer: boolean } | null>(null);
+  const showHelp = () => setHelp({ page: "overview", fromTransfer: false });
   const [voices, setVoices] = useState(false);
   const setOverlay = useStore((s) => s.setOverlay);
   const settingsOpen = settings !== null;
@@ -202,7 +203,10 @@ export default function TopBar() {
   const openSettingsAt = (target: string) => setSettings(settingsRequest(target));
   useEffect(() => {
     const open = (e: Event) => setSettings(settingsRequest((e as CustomEvent<string>).detail));
-    const openHelp = () => setHelp(true);
+    const openHelp = (event: Event) => {
+      const fromTransfer = (event as CustomEvent<HelpPage>).detail === "voice-transfer";
+      setHelp({ page: fromTransfer ? "voice-transfer" : "overview", fromTransfer });
+    };
     window.addEventListener(OPEN_SETTINGS_EVENT, open);
     window.addEventListener(OPEN_HELP_EVENT, openHelp);
     return () => {
@@ -217,7 +221,7 @@ export default function TopBar() {
     openSettingsAt(section);
     return { open: "settings", section };
   });
-  useBridgeCommand("open_help", (args) => { takeArgs("ui_open_help", args, []); setHelp(true); return { open: "help" }; });
+  useBridgeCommand("open_help", (args) => { takeArgs("ui_open_help", args, []); showHelp(); return { open: "help" }; });
   const group = t("palette.groups.window");
   const keys = useShortcuts();
   const setMode = useStore((s) => s.setMode);
@@ -231,7 +235,7 @@ export default function TopBar() {
       { id: "voices", label: t("voices.title"), group, run: () => setVoices(true) },
       { id: "assistant", label: t("chat.title"), group, run: () => setAssistant((open) => !open) },
     ] : []),
-    { id: "help", label: t("help.title"), group, run: () => setHelp(true) },
+    { id: "help", label: t("help.title"), group, run: showHelp },
     { id: "simple", label: simple ? t("simple.turnOff") : t("simple.turnOn"), group, run: () => setSimpleMode(!simple) },
     ...SETTINGS_SECTIONS.map((section): Command => ({ id: `settings-${section}`, label: `${t("prefs.title")}: ${t(`prefs.sections.${section}`)}`, group, run: () => openSettingsAt(section) })),
   ]);
@@ -245,7 +249,7 @@ export default function TopBar() {
       {ready && <ModeSwitcher />}
       <StatusBar />
       <MicIndicator />
-      {ready && <MoreMenu onVoices={() => setVoices(true)} onAssistant={() => setAssistant((open) => !open)} onNew={startFresh} onHelp={() => setHelp(true)} onSettings={() => openSettingsAt("models")} />}
+      {ready && <MoreMenu onVoices={() => setVoices(true)} onAssistant={() => setAssistant((open) => !open)} onNew={startFresh} onHelp={showHelp} onSettings={() => openSettingsAt("models")} />}
       <div className="hidden md:flex items-center gap-1.5 md:gap-2 shrink-0">
         <div id="dock-slot" className="flex items-center gap-2 shrink-0" />
         {ready && (
@@ -267,13 +271,14 @@ export default function TopBar() {
           </button>
         )}
         <WhatsNew />
-        <button onClick={() => setHelp(true)} title={t("help.title")} aria-label={t("help.title")}
+        <button onClick={showHelp} title={t("help.title")} aria-label={t("help.title")}
           className="p-1.5 rounded-md text-[var(--color-muted)] hover:text-[var(--color-text)] transition-colors"><HelpCircle size={18} /></button>
         <button onClick={() => openSettingsAt("models")} title={t("prefs.title")} aria-label={t("prefs.title")}
           className="p-1.5 rounded-md text-[var(--color-muted)] hover:text-[var(--color-text)] transition-colors"><Settings size={18} /></button>
         <LanguageSwitcher />
       </div>
-      {help && <HelpModal onClose={() => setHelp(false)} />}
+      {help && <HelpModal page={help.page} fromTransfer={help.fromTransfer}
+        onPage={page => setHelp(current => current && { ...current, page })} onClose={() => setHelp(null)} />}
       {voices && <VoiceLibrary onClose={() => setVoices(false)} />}
       {assistant && <AssistantPanel onClose={() => setAssistant(false)} />}
       {settings !== null && (

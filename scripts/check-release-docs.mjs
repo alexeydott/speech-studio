@@ -44,7 +44,7 @@ for (const lang of ORDER) {
   assert.ok(md.includes('](' + transferPath + ')'), file + ': link the local-language voice guide');
   assert.ok(html.includes('data-transfer-guide href="https://github.com/alexeydott/speech-studio/blob/main/' + transferPath + '"'), page(lang) + ': link the local-language voice guide');
   const labels = json('frontend/src/locales/' + lang + '.json').voices;
-  for (const key of ['transfer', 'transferLanguage', 'transferText', 'transferWithText', 'transferAudioOnly', 'transferFresh', 'transferBlind', 'transferBlindChoose', 'transferBlindShow', 'designKeep']) {
+  for (const key of ['transfer', 'transferOpenGuide', 'transferLanguage', 'transferText', 'transferWithText', 'transferAudioOnly', 'transferFresh', 'transferBlind', 'transferBlindChoose', 'transferBlindShow', 'designKeep']) {
     assert.ok(labels[key]?.trim() && transferText.toLowerCase().includes(labels[key].toLowerCase()), transferPath + ': explain the current button or field: ' + key);
   }
   for (const tool of ['voice_transfer_reference', 'voice_transfer_suggest', 'voice_transfer', 'voice_transfer_sample', 'voice_transfer_keep', 'studio_wait']) {

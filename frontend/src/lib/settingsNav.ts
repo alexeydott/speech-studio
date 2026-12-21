@@ -20,6 +20,8 @@ export function parseSettingsTarget(target: string | null | undefined, available
   return section ? { section, part: part || null } : null;
 }
 
-export function openHelp(): void {
-  window.dispatchEvent(new Event(OPEN_HELP_EVENT));
+export type HelpPage = "overview" | "voice-transfer";
+
+export function openHelp(page: HelpPage = "overview"): void {
+  window.dispatchEvent(new CustomEvent<HelpPage>(OPEN_HELP_EVENT, { detail: page }));
 }

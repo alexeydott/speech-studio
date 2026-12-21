@@ -4,7 +4,7 @@
 
 In **Voices**, open **Quick voice transfer** on a library recording or one of its variants. Use a recording you have permission to use. The original voice is unchanged.
 
-In the transfer dialog, **How the pipeline and blind comparison work** opens these instructions locally, without sending the reference or text anywhere.
+Use **Transfer help** in the transfer dialog, or choose **Help → Quick voice transfer**. The full article opens offline in Help; the transfer stays open, and opening the article sends neither audio nor text.
 
 ## In the window
 
