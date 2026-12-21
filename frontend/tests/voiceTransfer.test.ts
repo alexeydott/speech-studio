@@ -529,6 +529,10 @@ it("offers a short help entry without fetching or placing the guide in the edito
   const open = vi.fn();
   window.addEventListener(OPEN_HELP_EVENT, open);
   const m = await mount();
+  const outside = document.createElement("audio");
+  Object.defineProperty(outside, "paused", { value: false });
+  const outsidePause = vi.spyOn(outside, "pause").mockImplementation(() => {});
+  document.body.append(outside);
   try {
     const target = m.node.querySelectorAll("textarea")[1];
     await writeSample(target, "My deliberately edited sample.");
@@ -540,8 +544,15 @@ it("offers a short help entry without fetching or placing the guide in the edito
     expect(get).not.toHaveBeenCalled();
     expect(m.node.querySelector("article")).toBeNull();
     expect(m.node.textContent).not.toContain("voices.transferGuide");
+    const playing = m.node.querySelectorAll("audio")[1];
+    Object.defineProperty(playing, "paused", { value: false });
+    playing.currentTime = 1.5;
+    const pause = vi.spyOn(playing, "pause").mockImplementation(() => {});
     await m.click("transferOpenGuide");
     expect(open).toHaveBeenCalledWith(expect.objectContaining({ detail: "voice-transfer" }));
+    expect(pause).toHaveBeenCalledOnce();
+    expect(playing.currentTime).toBe(1.5);
+    expect(outsidePause).not.toHaveBeenCalled();
     expect(get).not.toHaveBeenCalled();
     expect(target.value).toBe("My deliberately edited sample.");
     expect(choice.checked).toBe(true);
@@ -550,6 +561,7 @@ it("offers a short help entry without fetching or placing the guide in the edito
     expect(m.onClose).not.toHaveBeenCalled();
   } finally {
     window.removeEventListener(OPEN_HELP_EVENT, open);
+    outside.remove();
     await m.close();
   }
 });

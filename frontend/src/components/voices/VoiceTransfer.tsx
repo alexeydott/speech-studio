@@ -459,7 +459,12 @@ export default function VoiceTransfer({ source, onClose, onKept, onModels }: { s
         </div>
         <p className="text-[12px] text-[var(--color-muted)]">{t("voices.transferHint", { name: label })}</p>
         <button type="button" className="inline-flex items-center gap-1.5 text-xs text-[var(--color-accent)] underline underline-offset-2 hover:text-[var(--color-text)]"
-          onClick={() => openHelp("voice-transfer")}>
+          onClick={e => {
+            for (const audio of e.currentTarget.closest('[role="dialog"]')?.querySelectorAll("audio") ?? []) {
+              if (!audio.paused) audio.pause();
+            }
+            openHelp("voice-transfer");
+          }}>
           <HelpCircle size={14} aria-hidden="true" />{t("voices.transferOpenGuide")}
         </button>
         {((clip && hasDraft) || (!!saved && error)) ?
