@@ -24,6 +24,8 @@ release notes on GitHub are taken from the release's section.
 
 ### Fixed
 
+- **Recent projects** open from lightweight lists, including older Speech projects without identity fields; failed refreshes can be retried without restoring deleted cards.
+
 - **Voice reference integrity** keeps the selected recording and its transcript together during preparation, rejects changed sources before publishing new cache entries, and rebuilds incomplete cached reference pairs.
 
 - **Quick voice transfer** retains the chosen language and custom sample text when switching languages or reopening the dialog for the same voice, and requires an explicit close action. The field now names the cloned voice language.

@@ -113,7 +113,7 @@ export default function BridgeHost() {
     if (!pid) throw bridgeError("missing", { command: "editor_open", field: "pid" });
     const s = useStore.getState();
     if (s.stage !== "ready") throw bridgeError("bad_value", { command: "editor_open", field: "pid", expected: `the studio to be past ${s.stage}` });
-    const card = (await speechApi.list()).projects.find((p) => p.pid === pid);
+    const card = (await speechApi.identities()).projects.find((p) => p.pid === pid);
     if (!card) throw bridgeError("no_project", { pid, reason: "there is no such project" });
     const mode: Mode = card.kind === "listening" ? "listening" : "speech";
     s.setMode(mode);

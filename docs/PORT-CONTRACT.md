@@ -10,6 +10,17 @@ A new route is added in the same change as its row here. The test `crates/speech
 the routes of `build_router` from its source to check the tools it exposes, so the router is readable by a test — this
 document is kept in step by hand, with that list as the reference when it is unclear.
 
+
+### Project lists
+
+`GET /projects` retains the legacy full-card response `{"projects":[...]}`.
+Optional views return `{"view":"...","projects":[...]}`, newest modification first:
+- `?view=picker`: Speech identity cards (pid, kind, name, created, mtime), without readiness checks.
+- `?view=listening`: Listening summary cards only.
+- `?view=identity`: Speech and Listening identity cards only, without readiness checks.
+
+Missing legacy identity fields default to an empty name and zero creation time. Unknown views retain the legacy response.
+
 ## Access
 
 The studio listens on `127.0.0.1` only. Every request must carry a local `Host` (`localhost`, `127.0.0.1`, `[::1]`,

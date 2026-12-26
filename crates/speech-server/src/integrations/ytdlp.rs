@@ -323,7 +323,7 @@ fn sum_for(sums: &str, name: &str) -> Option<String> {
 fn update(repo_root: &Path) -> Result<(), UrlError> {
     let mut rec = read_record(repo_root);
     rec.checked_at = now_s();
-    let res = update_with(repo_root, &mut rec, RELEASES_API, DOWNLOAD_BASE);
+    let res = update_with(repo_root, &mut rec, RELEASES_API, DOWNLOAD_BASE, run_version);
     rec.last_error = res.as_ref().err().map(|e| e.detail.clone());
     rec.last_error_code = res.as_ref().err().map(|e| e.code.to_string());
     write_record(repo_root, &rec)?;
@@ -331,7 +331,13 @@ fn update(repo_root: &Path) -> Result<(), UrlError> {
 }
 
 /// `api` — последний релиз (GitHub API), `releases` — откуда качать файлы релиза по тегу.
-fn update_with(repo_root: &Path, rec: &mut UpdateRecord, api: &str, releases: &str) -> Result<(), UrlError> {
+fn update_with(
+    repo_root: &Path,
+    rec: &mut UpdateRecord,
+    api: &str,
+    releases: &str,
+    probe_version: impl FnOnce(&Path) -> Result<String, String>,
+) -> Result<(), UrlError> {
     if !pinned_exe(repo_root).is_file() {
         return Err(UrlError::new("tool_missing", t!("url-ytdlp-missing")));
     }
@@ -383,7 +389,7 @@ fn update_with(repo_root: &Path, rec: &mut UpdateRecord, api: &str, releases: &s
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755)).map_err(|e| UrlError::new("io", format!("{}: {e}", dest.display())))?;
     }
-    let said = run_version(&dest);
+    let said = probe_version(&dest);
     if said.as_deref() != Ok(tag.as_str()) {
         let _ = std::fs::remove_file(&dest);
         let why = match said {
@@ -1233,25 +1239,34 @@ mod tests {
 
         let server = serve(vec![Reply::json(200, latest), Reply::bytes(200, "text/plain", sums.clone().into_bytes()), Reply::bytes(200, "application/octet-stream", body.clone())]);
         let mut rec = UpdateRecord::default();
-        let e = update_with(root.path(), &mut rec, &format!("{}/latest", server.base()), &server.base()).unwrap_err();
+        // Spawning arbitrary bytes can open a blocking Windows loader dialog.
+        let failed_probe = |exe: &Path| {
+            assert_eq!(exe, updates_dir(root.path()).join(format!("yt-dlp-2099.01.01{SUFFIX}")));
+            assert_eq!(std::fs::read(exe).unwrap(), body);
+            Err("fixture launch failed".to_string())
+        };
+        let e = update_with(root.path(), &mut rec, &format!("{}/latest", server.base()), &server.base(), failed_probe).unwrap_err();
         assert_eq!(e.code, "update_failed", "{e}");
+        assert!(e.detail.contains("fixture launch failed"), "{e}");
+        assert_eq!(std::fs::read(pinned_exe(root.path())).unwrap(), b"pinned");
         assert!(e.detail.contains(PINNED_VERSION), "it says which version stays: {e}");
         assert_eq!((rec.version.as_deref(), rec.latest.as_deref()), (None, Some("2099.01.01")));
         assert_eq!(std::fs::read_dir(updates_dir(root.path())).unwrap().count(), 0, "the file that did not run is gone");
 
+        let unexpected_probe = |_: &Path| -> Result<String, String> { panic!("only verified new releases may be probed") };
         let bad = format!("{}  {ASSET}\n", "0".repeat(64));
         let server = serve(vec![Reply::json(200, latest), Reply::bytes(200, "text/plain", bad.into_bytes()), Reply::bytes(200, "application/octet-stream", body)]);
-        let e = update_with(root.path(), &mut rec, &format!("{}/latest", server.base()), &server.base()).unwrap_err();
+        let e = update_with(root.path(), &mut rec, &format!("{}/latest", server.base()), &server.base(), unexpected_probe).unwrap_err();
         assert!(e.detail.contains("SHA-256"), "{e}");
         assert_eq!(std::fs::read_dir(updates_dir(root.path())).unwrap().count(), 0, "nor a file of another hash");
         assert!(active(root.path(), &rec).exe == pinned_exe(root.path()));
 
         let server = serve(vec![Reply::json(200, &format!(r#"{{"tag_name":"{PINNED_VERSION}"}}"#))]);
         let mut same = UpdateRecord::default();
-        update_with(root.path(), &mut same, &format!("{}/latest", server.base()), &server.base()).unwrap();
+        update_with(root.path(), &mut same, &format!("{}/latest", server.base()), &server.base(), unexpected_probe).unwrap();
         assert_eq!((same.latest.as_deref(), same.version.as_deref()), (Some(PINNED_VERSION), None), "nothing newer, nothing downloaded");
         let server = serve(vec![Reply::json(200, r#"{"tag_name":"../../evil"}"#)]);
-        assert_eq!(update_with(root.path(), &mut same, &format!("{}/latest", server.base()), &server.base()).unwrap_err().code, "update_failed");
+        assert_eq!(update_with(root.path(), &mut same, &format!("{}/latest", server.base()), &server.base(), unexpected_probe).unwrap_err().code, "update_failed");
     }
 
     #[test]

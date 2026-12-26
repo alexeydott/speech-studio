@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AudioLines, Captions, Files, FlaskConical, FolderDown, FolderOpen, Library, Loader2, Mic2, MoreHorizontal, Plus, Sparkles, Trash2, Type } from "lucide-react";
 import BookImport from "./BookImport";
 import PodcastWriter from "./PodcastWriter";
 import { speechApi, type BookPreview, type ProjectCard } from "../../lib/speech";
 import { errorText } from "../../lib/voices";
-import { PROJECTS_CHANGED, useChanged } from "../../lib/mcpBridge";
+import { useRecentProjects } from "../../lib/useRecentProjects";
 import { named } from "../../lib/a11y";
 import VoicePicker from "./VoicePicker";
 import { LANG_CHOICES } from "./langs";
@@ -45,6 +45,9 @@ function savedWay(): Way {
 
 const field = "w-full bg-[var(--color-surface-2)] border border-[var(--color-border)] rounded-lg px-3 py-2 text-[13px] focus:border-[var(--color-accent)] focus:outline-none";
 
+const readProjects = async (signal: AbortSignal) =>
+  (await speechApi.picker(signal)).projects.filter(p => p.kind === "speech");
+
 /** Speech's start: a new project from a text, and the projects made before. */
 export default function ProjectsHome({ onOpen }: { onOpen: (pid: string) => void }) {
   const { t, i18n } = useTranslation();
@@ -63,12 +66,12 @@ export default function ProjectsHome({ onOpen }: { onOpen: (pid: string) => void
   const [lang, setLang] = useState("auto");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [projects, setProjects] = useState<ProjectCard[] | null>(null);
+  const { projects, loadError, load, removed: forget } = useRecentProjects(readProjects);
   const [find, setFind] = useState("");
   const [tab, setTab] = useState<"projects" | "renders">("projects");
   const [removed, setRemoved] = useState<ProjectCard | null>(null);
   const remove = async (card: ProjectCard) => {
-    try { await speechApi.remove(card.pid); setRemoved(card); load(); } catch (e) { setError(errorText(e)); }
+    try { await speechApi.remove(card.pid); setRemoved(card); forget(card.pid); } catch (e) { setError(errorText(e)); }
   };
   const packFile = useRef<HTMLInputElement>(null);
   const subsFile = useRef<HTMLInputElement>(null);
@@ -120,10 +123,6 @@ export default function ProjectsHome({ onOpen }: { onOpen: (pid: string) => void
     setError(null);
     try { onOpen((await speechApi.importPackage(f)).project_id); } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   };
-  const load = () => { speechApi.list().then((r) => setProjects(r.projects.filter((p) => p.kind === "speech")), (e: unknown) => setError(errorText(e))); };
-  useEffect(load, []);
-  useChanged(PROJECTS_CHANGED, load);
-
   const createFromFiles = async (list: FileList) => {
     setBusy(true);
     setError(null);
@@ -312,14 +311,19 @@ export default function ProjectsHome({ onOpen }: { onOpen: (pid: string) => void
           )}
           {tab === "renders" && <RenderLibrary find={find} onOpen={onOpen} />}
           {tab === "projects" && <>
-          {projects === null && <Loader2 size={16} className="animate-spin text-[var(--color-muted)]" />}
+          {loadError ? (
+            <div className="flex items-start gap-2 text-[12px] text-[var(--color-warn)]">
+              <p role="alert" className="break-words">{loadError}</p>
+              <button type="button" className="shrink-0 underline" onClick={() => void load()}>{t("speech.retryProjects")}</button>
+            </div>
+          ) : projects === null && <Loader2 size={16} className="animate-spin text-[var(--color-muted)]" />}
           {projects?.length === 0 && <p className="text-[13px] text-[var(--color-muted)]">{t("speech.noProjects")}</p>}
           <ul className="space-y-1.5">
             {projects?.filter((p) => !find.trim() || (p.name || "").toLowerCase().includes(find.trim().toLowerCase())).map((p) => (
               <li key={p.pid} className="group flex items-center gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] hover:border-[var(--color-accent)] transition-colors">
                 <button onClick={() => onOpen(p.pid)} className="flex-1 min-w-0 text-left px-3 py-2">
                   <div className="text-[13px] font-medium truncate">{p.name || t("speech.untitled")}</div>
-                  <div className="text-[11px] text-[var(--color-muted)]">{when(p.mtime)} · {t("speech.readyOf", { ready: p.ready ?? 0, total: p.blocks ?? 0 })}</div>
+                  <div className="text-[11px] text-[var(--color-muted)]">{when(p.mtime)}</div>
                   {p.dictionary_error && <div title={p.dictionary_error} className="text-[11px] text-[var(--color-warn)] break-words">{t("speech.dictionaryBroken")}</div>}
                 </button>
                 <button onClick={() => void remove(p)} {...named(t("speech.deleteProject"))} className="p-2 mr-1 rounded-md text-[var(--color-muted)] pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 focus:opacity-100 hover:text-[var(--color-warn)]"><Trash2 size={14} /></button>
