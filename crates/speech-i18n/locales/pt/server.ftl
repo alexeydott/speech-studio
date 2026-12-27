@@ -1332,7 +1332,7 @@ speech-fragment-edited = O bloco mudou noutra janela enquanto a frase era narrad
 
 llm-unreachable = sem conexão com { $host }: verifique a conexão com a internet ou defina um proxy em Configurações → Rede ({ $error })
 
-voice-transfer-language = Escolha um idioma de destino compatível com o Qwen3-TTS.
+voice-transfer-language = Escolha um idioma compatível com o mecanismo selecionado.
 
 voice-transfer-text = Digite um texto de exemplo com letras ou números e até { $max } caracteres.
 
@@ -1353,3 +1353,21 @@ voice-transfer-name-taken = Já existe uma voz chamada “{ $name }”. Escolha 
 setup-comp-asr-gguf-gigaam-v4-purpose = GigaAM v4: russo com pontuação, o mais preciso na fala russa (Sber)
 
 setup-comp-asr-gguf-gigaam-multilingual-purpose = GigaAM Multilingual v2: 21 idiomas com pontuação, entre eles russo e os da Ásia Central e do Cáucaso (Sber)
+
+voice-transfer-options = Verifique o mecanismo, o modo, a transcrição do trecho e as opções de transferência.
+
+voice-transfer-bad-pcm = O motor retornou amostras de áudio inválidas. Esta tomada não foi salva.
+
+voice-transfer-stress-length = Para o Qwen com acentos, prepare e ouça um trecho de até 10 segundos.
+
+voice-transfer-stress-engine = Escolha o Qwen3-TTS com acentuação russa ou remova as marcas manuais.
+
+voice-transfer-provider = O assistente mudou ou o envio não foi confirmado. Reabra a transferência e confira o destinatário.
+voice-transfer-changed-words = O assistente mudou palavras ao ajustar as pausas. A sugestão foi descartada.
+voice-transfer-score = Não foi possível medir a semelhança das vozes.
+voice-transfer-assistant-loading = Carregando o modelo do assistente. Isso pode levar alguns minutos.
+voice-transfer-assistant-working = O assistente está preparando o texto…
+voice-transfer-agent-disabled = Não é possível enviar este texto a um único agente MCP. Digite-o manualmente ou escolha outro assistente nas configurações.
+voice-transfer-assistant-response = O assistente não retornou um rascunho completo e válido. Nada foi aplicado nem reenviado.
+voice-transfer-assistant-http = O assistente retornou HTTP { $status }. Nada foi aplicado nem reenviado.
+voice-transfer-assistant-network = A conexão com o assistente falhou ou expirou. Verifique o servidor e a rede. A solicitação não foi reenviada.

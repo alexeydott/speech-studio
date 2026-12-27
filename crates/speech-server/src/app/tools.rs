@@ -22,6 +22,7 @@ mod speech_tools;
 mod studio_tools;
 mod summaries;
 mod window;
+mod voice_transfer;
 
 use activity::*;
 pub(crate) use activity::{agent_present, name_agent, seen, status};

@@ -8,6 +8,12 @@ release notes on GitHub are taken from the release's section.
 
 ### Added
 
+- **Blind voice comparison** compares reviewed takes without showing their engine, seed or acoustic measurements until revealed. The optional text helper reports loading and processing stages, supports cancellation, and asks permission before sending text to an external provider. Five MCP transfer tools and six localized guides describe the same workflow.
+
+- **Voice transfer engine selection** supports the installed local Qwen3-TTS, Qwen3-TTS Russian stress, Drama 3, Higgs, Audio8, VoxCPM and Fish Audio engines. The selected engine and draft are preserved when changing the target language; incompatible languages and reference limits are explained.
+
+- **Reviewed voice transfer references** expose precise clip boundaries and transcript-conditioned and audio-only auditions with the same seed through the voice API. Stale sources and modified previews cannot be saved as new voices.
+
 - **Smoother transitions in Drama 3** let authors use the previous recording to voice a new take, match its pace within 8% and compare both versions with their neighbors before deciding. Playback starts with the lead-in. Accepting a match links future renders to the preceding block’s current take. Turn the link on or off in the block settings.
 - **Block delivery** — right-click a block to edit its delivery instructions, tone, expression tags, pauses, tempo and playback effect together.
 - **Continuous playback** follows the project order from the player or a row. It skips missing, hidden and outdated takes without starting synthesis.
@@ -20,9 +26,13 @@ release notes on GitHub are taken from the release's section.
 
 ### Changed
 
+- **Voice transfer auditions** make a single synthesis attempt and report an interrupted or failed attempt instead of silently repeating it.
+
 - **Studio Hub privacy** requires separate opt-ins for external news and anonymous statistics. Both start off, including on upgrade. Bundled news and GitHub updates remain available.
 
 ### Fixed
+
+- **Qwen and Higgs voice cloning.** The audio.cpp stream follows the synthesis deadline, including time for loading weights again after switching to the assistant.
 
 - **Voice reference integrity** keeps the selected recording and its transcript together during preparation, rejects changed sources before publishing new cache entries, and rebuilds incomplete cached reference pairs.
 

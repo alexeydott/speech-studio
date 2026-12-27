@@ -1338,7 +1338,7 @@ speech-fragment-edited = The block changed in another window while the phrase wa
 
 llm-unreachable = no connection to { $host }: check the internet connection, or set a proxy in Settings → Network ({ $error })
 
-voice-transfer-language = Choose a target language supported by Qwen3-TTS.
+voice-transfer-language = Choose a language supported by the selected engine.
 
 voice-transfer-text = Enter a sample with letters or numbers, up to { $max } characters.
 
@@ -1359,3 +1359,21 @@ voice-transfer-name-taken = A voice named “{ $name }” already exists. Choose
 setup-comp-asr-gguf-gigaam-v4-purpose = GigaAM v4: Russian with punctuation, the most accurate on Russian speech (Sber)
 
 setup-comp-asr-gguf-gigaam-multilingual-purpose = GigaAM Multilingual v2: 21 languages with punctuation, Russian, the languages of Central Asia and the Caucasus among them (Sber)
+
+voice-transfer-options = Check the engine, mode, reference transcript and transfer options.
+
+voice-transfer-bad-pcm = The engine returned invalid audio samples. This take was not kept.
+
+voice-transfer-stress-length = For Qwen with stress, prepare and review a clip of up to 10 seconds.
+
+voice-transfer-stress-engine = Choose Qwen3-TTS with Russian stress or remove manual stress marks.
+
+voice-transfer-provider = The assistant changed or sending was not confirmed. Reopen voice transfer and check the recipient.
+voice-transfer-changed-words = The assistant changed words while adjusting pauses. The suggestion was discarded.
+voice-transfer-score = Could not measure voice similarity.
+voice-transfer-assistant-loading = Loading the assistant model. This can take a few minutes.
+voice-transfer-assistant-working = The assistant is preparing the text…
+voice-transfer-agent-disabled = The MCP agent cannot receive this text privately. Enter text manually or choose another assistant in Settings.
+voice-transfer-assistant-response = The assistant did not return a complete, valid draft. Nothing was applied or resent.
+voice-transfer-assistant-http = The assistant returned HTTP { $status }. Nothing was applied or resent.
+voice-transfer-assistant-network = The assistant connection failed or timed out. Check the server and network before trying again; the request was not resent.

@@ -437,3 +437,46 @@ fn cjk_narrow_88200_reference_preserves_its_transcript() {
     let (_, text) = prepare_reference(dir.path(), NAME, 12.0, 1).unwrap();
     assert_eq!(text.as_deref(), Some(words[1].word.as_str()));
 }
+
+#[test]
+fn reviewed_transfer_never_exceeds_its_hard_limit_or_inherits_partial_text() {
+    for (frames, limit, complete) in [
+        (192_000, 12.0, true),
+        (192_001, 12.0, false),
+        (196_000, 12.0, false),
+        (160_000, 10.0, true),
+        (160_001, 10.0, false),
+    ] {
+        let (dir, _) = voice(frames as f64 / 16000.0, 16_000, 1);
+        library::write_transcript(dir.path(), NAME, "A short line.").unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let snapshot = library::reference_snapshot(dir.path(), NAME, &library::AUDIO_COMMIT.lock().unwrap()).unwrap();
+        let wav = work.path().join("reference.wav");
+        let excerpt = super::render(snapshot, work.path(), &wav, limit, 0, None).unwrap();
+        assert_eq!(excerpt.end, limit);
+        assert_eq!(excerpt.text.is_some(), complete);
+        assert_eq!(hound::WavReader::open(wav).unwrap().duration(), (limit * 16000.) as u32);
+    }
+}
+
+#[test]
+fn reviewed_manual_transfer_rejects_invalid_windows_and_keeps_real_pcm_bounds() {
+    let (dir, _) = voice(17., 16_000, 1);
+    let work = tempfile::tempdir().unwrap();
+    let wav = work.path().join("reference.wav");
+    let select = |window| {
+        let snap = library::reference_snapshot(dir.path(), NAME, &library::AUDIO_COMMIT.lock().unwrap()).unwrap();
+        super::render(snap, work.path(), &wav, 12., 0, Some(window))
+    };
+    for (start, end) in [(4.004, 16.004), (0.0045, 12.0045)] {
+        assert!(select((start, end)).is_ok());
+        assert_eq!(hound::WavReader::open(&wav).unwrap().duration(), 192_000);
+    }
+    for window in [(1., 0.), (-0.1, 1.), (0., 17.2), (1., 1.02), (f64::NAN, 2.), (4.004, 16.005)] {
+        assert!(select(window).is_err());
+    }
+    let cut = select((0.0005, 0.5005)).unwrap();
+    let restored = select((cut.start, cut.end)).unwrap();
+    assert_eq!((cut.start, cut.end), (restored.start, restored.end));
+    assert_eq!(hound::WavReader::open(&wav).unwrap().duration(), 8_000);
+}

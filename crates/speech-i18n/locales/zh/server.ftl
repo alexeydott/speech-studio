@@ -1131,7 +1131,7 @@ speech-fragment-edited = 短语配音期间，块在另一个窗口中被修改�
 
 llm-unreachable = 无法连接 { $host }：请检查网络连接，或在“设置 → 网络”中设置代理（{ $error }）
 
-voice-transfer-language = 请选择 Qwen3-TTS 支持的目标语言。
+voice-transfer-language = 请选择当前引擎支持的目标语言。
 
 voice-transfer-text = 请输入包含文字或数字的样本文本，最多 { $max } 个字符。
 
@@ -1152,3 +1152,21 @@ voice-transfer-name-taken = 声音库已有「{ $name }」，请换一个名称�
 setup-comp-asr-gguf-gigaam-v4-purpose = GigaAM v4：带标点的俄语，俄语语音最准确（Sber）
 
 setup-comp-asr-gguf-gigaam-multilingual-purpose = GigaAM Multilingual v2：21 种带标点的语言，包括俄语以及中亚和高加索的语言（Sber）
+
+voice-transfer-options = 请检查引擎、模式、参考片段的转写文本和迁移设置。
+
+voice-transfer-bad-pcm = 引擎返回了无效的音频采样，此试录未保存。
+
+voice-transfer-stress-length = 请为带俄语重音的 Qwen 准备并试听不超过 10 秒的片段。
+
+voice-transfer-stress-engine = 请选择支持俄语重音的 Qwen3-TTS，或移除手动重音标记。
+
+voice-transfer-provider = 助手已更改或未确认发送。请重新打开声音迁移并核对接收方。
+voice-transfer-changed-words = 助手调整停顿时改变了用词，已丢弃此建议。
+voice-transfer-score = 无法测量声音相似度。
+voice-transfer-assistant-loading = 正在加载助手模型，可能需要几分钟。
+voice-transfer-assistant-working = 助手正在生成文本…
+voice-transfer-agent-disabled = 无法将此文本仅发送给指定的 MCP 智能体。请手动输入，或在设置中选择其他助手。
+voice-transfer-assistant-response = 助手未返回完整有效的草稿。未应用任何更改，也未重新发送。
+voice-transfer-assistant-http = 助手返回了 HTTP { $status }。未应用任何更改，也未重新发送。
+voice-transfer-assistant-network = 助手连接失败或超时。请检查服务器和网络后再试。未重新发送请求。

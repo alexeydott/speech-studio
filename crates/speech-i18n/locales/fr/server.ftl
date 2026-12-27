@@ -1332,7 +1332,7 @@ speech-fragment-edited = Le bloc a changé dans une autre fenêtre pendant que l
 
 llm-unreachable = pas de connexion à { $host } : vérifiez la connexion internet ou indiquez un proxy dans Paramètres → Réseau ({ $error })
 
-voice-transfer-language = Choisissez une langue cible prise en charge par Qwen3-TTS.
+voice-transfer-language = Choisissez une langue prise en charge par le moteur sélectionné.
 
 voice-transfer-text = Saisissez un texte avec des lettres ou des chiffres, limité à { $max } caractères.
 
@@ -1353,3 +1353,21 @@ voice-transfer-name-taken = Une voix nommée « { $name } » existe déjà. Choi
 setup-comp-asr-gguf-gigaam-v4-purpose = GigaAM v4 : russe avec ponctuation, le plus précis sur la parole russe (Sber)
 
 setup-comp-asr-gguf-gigaam-multilingual-purpose = GigaAM Multilingual v2 : 21 langues avec ponctuation, dont le russe et les langues d'Asie centrale et du Caucase (Sber)
+
+voice-transfer-options = Vérifiez le moteur, le mode, la transcription de l’extrait et les options de transfert.
+
+voice-transfer-bad-pcm = Le moteur a produit des échantillons audio non valides. Cette prise n’a pas été conservée.
+
+voice-transfer-stress-length = Pour Qwen avec accents, préparez et écoutez un extrait de 10 secondes maximum.
+
+voice-transfer-stress-engine = Choisissez Qwen3-TTS avec accents toniques russes ou retirez les marques manuelles.
+
+voice-transfer-provider = L’assistant a changé ou l’envoi n’a pas été confirmé. Rouvrez le transfert et vérifiez le destinataire.
+voice-transfer-changed-words = L’assistant a modifié des mots en ajustant les pauses. La suggestion a été écartée.
+voice-transfer-score = Impossible de mesurer la ressemblance des voix.
+voice-transfer-assistant-loading = Chargement du modèle de l’assistant. Cela peut prendre quelques minutes.
+voice-transfer-assistant-working = L’assistant prépare le texte…
+voice-transfer-agent-disabled = Ce texte ne peut pas être adressé à un seul agent MCP. Saisissez-le manuellement ou choisissez un autre assistant dans les paramètres.
+voice-transfer-assistant-response = L’assistant n’a pas fourni de brouillon complet et valide. Rien n’a été appliqué ni renvoyé.
+voice-transfer-assistant-http = L’assistant a renvoyé le code HTTP { $status }. Rien n’a été appliqué ni renvoyé.
+voice-transfer-assistant-network = La connexion à l’assistant a échoué ou expiré. Vérifiez le serveur et le réseau. La requête n’a pas été renvoyée.

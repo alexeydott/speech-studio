@@ -532,9 +532,15 @@ Both filename templates (`export_name` and `clip_name`) accept a width from 1 to
 
 # Voice library transfer
 
-`POST /voices/transfer` accepts `{source, lang, text}` and returns `{job_id}` for a `voice_transfer` job using the installed Qwen3-TTS Base model. The source is an existing library voice, and the target language is one of `zh`, `en`, `ja`, `ko`, `de`, `fr`, `es`, `pt`, `it`, or `ru`. Provide up to 240 characters in the target language.
+`GET /voices/transfer/guide?lang=...` returns the embedded localized guide as `{lang, text}`.
 
-The successful job returns a preview `{id}`. `GET /voices/transfer/sample?id=...` serves the audio with range support. `POST /voices/transfer/keep` accepts `{id, name}` and returns `{voice}` for the new library entry. The generated audio, target language, and text are saved together. Use a fresh name for each saved voice. Preview files older than a day are cleaned up when generating new samples.
+`POST /voices/transfer` accepts `{source, lang, text, engine?}` and returns `{job_id}`. The default is Qwen3-TTS Base. For other engines select an ID from the reference response, follow its supported languages, text and reference limits, and supply the reviewed reference ID. Engines requiring a transcript accept only `with_transcript`. Qwen3-TTS Russian stress accepts Russian only and a reference no longer than 10 seconds. Provide up to 240 characters in the target language.
+
+`POST /voices/transfer/reference` accepts `{source, audio_revision?, start?, end?, engine?}` and returns the reviewed clip ID, transcript if known, base voice, clip bounds, limit and origin revision. The same clip can be used for `audio_only` and `with_transcript` transfer requests by adding `reference_id`, `reference_mode`, `seed` and, for the second mode, `reference_text`. The successful job includes its seed, mode, engine and, where available, opaque loaded configuration revision. Stale source and parent voice data invalidate the clip. An audition may be saved with optional `variant` of its base voice.
+
+The reference response also includes the assistant destination (`label`, `external`, `revision`, `ready`, optional `unavailable_reason`). On the same transfer endpoint `action: "draft"` with `reference_mode: "with_transcript"` translates the reviewed transcript, or `action: "phrase"` with `reference_mode: "audio_only"` adjusts punctuation of `text`. Include `assistant_revision` and explicit `confirm_send: true` for external providers; the job returns `{draft}` only. Shared Agent mode is unavailable. Synthesis results include local acoustic `metrics` when available; these are not a selection decision.
+
+The successful synthesis job returns a preview `{id}`. `GET /voices/transfer/sample?id=...` serves the audio with range support. `POST /voices/transfer/keep` accepts `{id, name}` and returns `{voice}` for the new library entry. The generated audio, target language, and text are saved together. Use a fresh name for each saved voice. Preview files older than a day are cleaned up when generating new samples.
 
 # Project dictionary
 

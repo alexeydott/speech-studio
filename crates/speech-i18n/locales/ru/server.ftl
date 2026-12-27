@@ -1359,7 +1359,7 @@ speech-fragment-edited = Блок изменился в другом окне, �
 
 llm-unreachable = нет связи с { $host }: проверьте интернет или укажите прокси в Настройки → Сеть ({ $error })
 
-voice-transfer-language = Выберите язык, который поддерживает Qwen3-TTS.
+voice-transfer-language = Выберите язык, поддерживаемый выбранным движком.
 
 voice-transfer-text = Введите образец текста с буквами или цифрами длиной до { $max } знаков.
 
@@ -1380,3 +1380,21 @@ voice-transfer-name-taken = Голос «{ $name }» уже есть. Выбер
 setup-comp-asr-gguf-gigaam-v4-purpose = GigaAM v4: русский с пунктуацией, самый точный на русской речи (Сбер)
 
 setup-comp-asr-gguf-gigaam-multilingual-purpose = GigaAM Multilingual v2: 21 язык с пунктуацией, включая русский, языки Средней Азии и Кавказа (Сбер)
+
+voice-transfer-options = Проверьте движок, режим, текст фрагмента и параметры переноса.
+
+voice-transfer-bad-pcm = Движок вернул некорректные аудиосэмплы. Дубль не сохранён.
+
+voice-transfer-stress-length = Для Qwen с ударениями подготовьте и прослушайте фрагмент не длиннее 10 секунд.
+
+voice-transfer-stress-engine = Для русских ударений выберите Qwen3-TTS с ударениями или уберите ручные метки.
+
+voice-transfer-provider = Помощник изменился или отправка не подтверждена. Откройте перенос заново и проверьте получателя.
+voice-transfer-changed-words = Помощник изменил слова при расстановке пауз. Предложение отклонено.
+voice-transfer-score = Не удалось измерить сходство голосов.
+voice-transfer-assistant-loading = Загружаю модель помощника. Это может занять несколько минут.
+voice-transfer-assistant-working = Помощник готовит текст…
+voice-transfer-agent-disabled = Текст нельзя адресовать одному MCP-агенту. Введите его вручную или выберите другого помощника в настройках.
+voice-transfer-assistant-response = Помощник не вернул корректный полный черновик. Ничего не применено и повторно не отправлено.
+voice-transfer-assistant-http = Помощник вернул HTTP { $status }. Ничего не применено и повторно не отправлено.
+voice-transfer-assistant-network = Соединение с помощником прервалось или истекло время ожидания. Проверьте сервер и сеть. Запрос повторно не отправлялся.

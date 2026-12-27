@@ -257,13 +257,18 @@ pub fn higgs(repo_root: &Path, models_root: &Path) -> Result<Tts, String> {
     higgs_at(repo_root, models_root, None)
 }
 
+fn higgs_host_key(source: &(PathBuf, String), build: acpp_server::asset::Build) -> String {
+    format!("{}:{build:?}:{}:{}", crate::engines::acpp::HIGGS, source.0.display(), source.1)
+}
+
 pub(crate) fn higgs_at(repo_root: &Path, models_root: &Path, expected: Option<&str>) -> Result<Tts, String> {
     let source = crate::engines::models::higgs_source(models_root)?;
     if expected.is_some_and(|expected| source.1 != expected) {
         return Err(t!("speech-fragment-edited"));
     }
-    let key = format!("{}:{}:{}", crate::engines::acpp::HIGGS, source.0.display(), source.1);
-    load_model(key, || voice_memory(models_root), || {
+    let build = crate::engines::acpp::build_for(crate::engines::models::server_choice(models_root, "tts_backend"))?;
+    let key = higgs_host_key(&source, build);
+    load_model(key, || crate::engines::acpp::unload_class(build.backend()), || {
         let gpu = crate::engines::hw::gpu_report();
         if gpu.nvidia && gpu.cuda_build.is_none() {
             let card = gpu.summary().unwrap_or_else(|| "-".to_string());
@@ -273,7 +278,7 @@ pub(crate) fn higgs_at(repo_root: &Path, models_root: &Path, expected: Option<&s
                 _ => t!("render-higgs-no-gpu", card = card),
             });
         }
-        let e = Arc::new(crate::engines::acpp::Higgs::load(repo_root, models_root, &source)?);
+        let e = Arc::new(crate::engines::acpp::Higgs::load_on(repo_root, models_root, build, &source)?);
         tracing::info!("voicing: Higgs Audio v3 {} on audiocpp_server {:?}", source.0.display(), e.backend());
         Ok(Tts::Higgs(e))
     })
@@ -778,6 +783,8 @@ pub struct Request<'a> {
 
 /// One attempt at a phrase, owned by the guarded synthesis thread.
 struct Call {
+    policy: super::acpp::Attempts,
+    ref_storage: super::acpp::RefStorage,
     text: String,
     lang: String,
     ref_wav: Option<PathBuf>,
@@ -812,7 +819,7 @@ fn run_guarded(engine: &Tts, call: Call, timeout: Duration, live: Option<Arc<cra
                 return;
             }
         }
-        let Call { text: t, lang, ref_wav: rw, ref_text: rt, preset, instruct, opts: op, drama: dp, max_tokens, steps, speed, seed } = call;
+        let Call { policy, ref_storage, text: t, lang, ref_wav: rw, ref_text: rt, preset, instruct, opts: op, drama: dp, max_tokens, steps, speed, seed } = call;
         // an engine that does not stream gives the window the whole take once it is done
         let mut streamed = false;
         let r = match (&eng, rw) {
@@ -820,7 +827,7 @@ fn run_guarded(engine: &Tts, call: Call, timeout: Duration, live: Option<Arc<cra
                 streamed = live.is_some();
                 let sr = e.sample_rate();
                 serde_json::from_str::<serde_json::Map<String, Value>>(&op).map_err(|e| e.to_string()).and_then(|opts| {
-                    e.speak(&t, rw.as_deref(), rt.as_deref(), opts, &mut |piece| {
+                    e.speak_guarded(policy, started, timeout, &t, (rw.as_deref(), rt.as_deref(), ref_storage), opts, &mut |piece| {
                         if let Some(phrase) = &live {
                             phrase.chunk(piece, sr);
                         }
@@ -836,7 +843,7 @@ fn run_guarded(engine: &Tts, call: Call, timeout: Duration, live: Option<Arc<cra
                 streamed = live.is_some();
                 let sr = e.sample_rate();
                 serde_json::from_str::<serde_json::Map<String, Value>>(&op).map_err(|e| e.to_string()).and_then(|opts| {
-                    e.speak(&t, &lang, rw.as_deref(), rt.as_deref(), opts, &mut |piece| {
+                    e.speak(policy, &t, &lang, (rw.as_deref(), rt.as_deref(), ref_storage), opts, &mut |piece| {
                         if let Some(phrase) = &live {
                             phrase.chunk(piece, sr);
                         }
@@ -848,7 +855,7 @@ fn run_guarded(engine: &Tts, call: Call, timeout: Duration, live: Option<Arc<cra
                 streamed = live.is_some();
                 let sr = e.sample_rate();
                 serde_json::from_str::<serde_json::Map<String, Value>>(&op).map_err(|e| e.to_string()).and_then(|opts| {
-                    e.speak(&t, &lang, rw.as_deref(), rt.as_deref(), opts, &mut |piece| {
+                    e.speak(policy, &t, &lang, (rw.as_deref(), rt.as_deref(), ref_storage), opts, &mut |piece| {
                         if let Some(phrase) = &live {
                             phrase.chunk(piece, sr);
                         }
@@ -900,7 +907,7 @@ fn run_guarded(engine: &Tts, call: Call, timeout: Duration, live: Option<Arc<cra
                         };
                         streamed = live.is_some();
                         let sink = live.clone().map(|phrase| move |a: &[f32]| phrase.chunk(a, crate::engines::qwen_tts::SAMPLE_RATE));
-                        e.speak(&say, sink.as_ref().map(|f| f as &(dyn Fn(&[f32]) + Sync))).map(|a| (a, crate::engines::qwen_tts::SAMPLE_RATE as i32))
+                        e.speak_guarded(&say, started, timeout, sink.as_ref().map(|f| f as &(dyn Fn(&[f32]) + Sync))).map(|a| (a, crate::engines::qwen_tts::SAMPLE_RATE as i32))
                     }
                     Err(err) => Err(err),
                 }
@@ -912,7 +919,7 @@ fn run_guarded(engine: &Tts, call: Call, timeout: Duration, live: Option<Arc<cra
         let _ = tx.send(r);
     });
     let ctl = crate::jobs::current();
-    let deadline = Instant::now() + timeout;
+    let deadline = started + timeout;
     let cancelled = loop {
         let left = deadline.saturating_duration_since(Instant::now());
         match rx.recv_timeout(left.min(Duration::from_millis(200))) {
@@ -1024,6 +1031,12 @@ fn guard_timeout(engine: &str, expected: f64) -> Duration {
     Duration::from_secs_f64((expected.max(0.5) * (8.0f64).max(3.0 * lately)).clamp(45.0, 1800.0))
 }
 
+fn phrase_guard(engine: &str, expected: f64, needs_weights: bool) -> (Duration, bool) {
+    let cold = needs_weights || PACE.lock().unwrap_or_else(|p| p.into_inner()).iter().all(|(e, _)| e != engine);
+    let extra = if cold { Duration::from_secs(WEIGHTS_LOAD_SECS) } else { Duration::ZERO };
+    (guard_timeout(engine, expected) + extra, cold)
+}
+
 /// `engine` took `took` for a phrase of `expected` seconds; `finished` — it gave its answer, else it ran out of time,
 /// and took at least that much: the next phrase then waits half as long again.
 fn note_pace(engine: &str, expected: f64, took: Duration, finished: bool) {
@@ -1041,6 +1054,17 @@ fn note_pace(engine: &str, expected: f64, took: Duration, finished: bool) {
 /// дефолтах движка: на совсем низкой температуре движок уходит за конец фразы каждый раз. Фраза, которая звучит вслух
 /// по мере синтеза (агент говорит), — одна попытка, принятая и с дефектом: её уже услышали, повтор прозвучал бы второй раз.
 pub fn synth(engine: &Tts, req: &Request) -> Result<Synth, String> {
+    synth_bounded(engine, req, super::acpp::Attempts::Legacy)
+}
+
+/// One audition, including the transport and model-side retry loops.
+pub(crate) fn synth_once(engine: &Tts, req: &Request) -> Result<Synth, String> {
+    synth_bounded(engine, req, super::acpp::Attempts::Once)
+}
+
+pub(crate) const VOICE_TRANSFER: &str = "voice-transfer";
+
+fn synth_bounded(engine: &Tts, req: &Request, policy: super::acpp::Attempts) -> Result<Synth, String> {
     req.params.checked()?;
     if matches!(engine, Tts::Drama(_)) && DramaWorkerLease::is_stuck(&DRAMA_WORKERS) {
         return Err(drama_previous_call_error());
@@ -1053,7 +1077,7 @@ pub fn synth(engine: &Tts, req: &Request) -> Result<Synth, String> {
     let cap = if req.params.max_tokens > 0 { req.params.max_tokens as usize } else { token_cap(chars, pace_lang(req.text, req.lang)) as usize };
     let fixed = req.params.seed_mode != "random";
     let aloud = played_aloud(&req.live);
-    let tries = if fixed || aloud { 1 } else { 3 };
+    let tries = if fixed || aloud || policy == super::acpp::Attempts::Once { 1 } else { 3 };
     let mut defects = Vec::new();
     let mut kept: Option<(u8, Synth)> = None;
     // where this phrase starts: a dropped attempt is taken back to it, not the whole block's phrase, which may have the
@@ -1069,11 +1093,13 @@ pub fn synth(engine: &Tts, req: &Request) -> Result<Synth, String> {
             "top_k": p.top_k,
             "top_p": p.top_p,
             "max_tokens": cap,
-            "allow_incomplete_generation": true,
+            "allow_incomplete_generation": req.operation != VOICE_TRANSFER,
             "seed": seed,
         })
         .to_string();
         let call = Call {
+            policy,
+            ref_storage: if req.operation == VOICE_TRANSFER { super::acpp::RefStorage::Audition } else { super::acpp::RefStorage::Library },
             text: prompt.clone(),
             lang: req.lang.to_string(),
             ref_wav: req.ref_wav.map(Path::to_path_buf),
@@ -1092,10 +1118,15 @@ pub fn synth(engine: &Tts, req: &Request) -> Result<Synth, String> {
                 live.rewind(mark);
             }
         }
-        // The first phrase of an engine in this process pays for its weights: the guard waits longer for that one, as a
-        // cold start is not a hung engine.
-        let first_phrase = PACE.lock().unwrap_or_else(|p| p.into_inner()).iter().all(|(e, _)| e != engine.name());
-        let timeout = guard_timeout(engine.name(), expected) + if first_phrase { Duration::from_secs(WEIGHTS_LOAD_SECS) } else { Duration::ZERO };
+        let needs_weights = match engine {
+            Tts::Qwen(qwen) => qwen.needs_weights(),
+            Tts::Higgs(higgs) => higgs.needs_weights(),
+            _ => false,
+        };
+        let (timeout, first_phrase) = phrase_guard(engine.name(), expected, needs_weights);
+        if needs_weights {
+            tracing::info!(engine = engine.name(), operation = req.operation, deadline_secs = timeout.as_secs(), "first request after model load");
+        }
         let started = Instant::now();
         let context = GuardContext { operation: req.operation, phrase_index: req.phrase_index, phrase_count: req.phrase_count, chars, expected_secs: expected, attempt: attempt + 1, attempts: tries, cold_start: first_phrase };
         let ran = run_guarded(engine, call, timeout, req.live.clone(), mark, context);
@@ -1158,6 +1189,20 @@ mod tests {
     fn speech(secs: f64, sr: i32) -> Vec<f32> {
         let n = (secs * sr as f64) as usize;
         (0..n).map(|i| if (i / (sr as usize / 5)) % 2 == 0 { 0.3 * ((i as f32) * 0.05).sin() } else { 0.0 }).collect()
+    }
+
+    #[test]
+    fn a_higgs_device_change_cannot_reuse_the_earlier_host_even_for_the_same_weights() {
+        use acpp_server::asset::Build;
+        let source = (PathBuf::from("one/model.gguf"), "q8".to_owned());
+        let cpu = higgs_host_key(&source, Build::Cpu);
+        assert_eq!(cpu, higgs_host_key(&source, Build::Cpu));
+        for build in [Build::Cuda12, Build::Cuda13, Build::Vulkan, Build::Metal] {
+            assert_ne!(cpu, higgs_host_key(&source, build));
+        }
+        assert_ne!(higgs_host_key(&source, Build::Cuda12), higgs_host_key(&source, Build::Cuda13));
+        assert_ne!(cpu, higgs_host_key(&(PathBuf::from("two/model.gguf"), "q8".into()), Build::Cpu));
+        assert_ne!(cpu, higgs_host_key(&(source.0, "q4".into()), Build::Cpu));
     }
 
     #[test]
@@ -1360,6 +1405,18 @@ mod tests {
         let short = expected_secs("Да.", "ru");
         let long = expected_secs(&"слово ".repeat(40), "ru");
         assert!(short < 1.0 && long > 15.0);
+    }
+
+    #[test]
+    fn reloaded_qwen_has_time_for_weights_even_with_known_pace() {
+        let name = "test Qwen after assistant";
+        let expected = 46.0 / 5.5;
+        note_pace(name, expected, Duration::from_secs(7), true);
+        let (warm, cold) = phrase_guard(name, expected, false);
+        assert!(!cold);
+        assert_eq!(warm.as_secs(), 66);
+        assert_eq!(phrase_guard(name, expected, true), (warm + Duration::from_secs(120), true));
+        assert_eq!(phrase_guard(name, expected, false), (warm, false));
     }
 
     /// A phrase waits for its engine as long as that engine takes on this machine: 45 s for a short one at first, three

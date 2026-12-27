@@ -6,3 +6,6 @@ pub(crate) mod loudness;
 pub(crate) mod qc;
 pub(crate) mod tagging;
 pub(crate) mod trim;
+
+#[allow(dead_code)]
+pub(crate) mod observations;

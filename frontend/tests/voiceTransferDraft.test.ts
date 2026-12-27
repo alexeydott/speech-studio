@@ -1,6 +1,6 @@
 import { createElement as h } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import VoiceTransfer from "../src/components/voices/VoiceTransfer";
 import { api, JobCancelledError, type VoiceEntry } from "../src/lib/api";
 import { dropTransferDraft, readTransferDraft, transferKey, writeTransferDraft } from "../src/components/voices/transferDraft";
@@ -14,6 +14,15 @@ vi.mock("react-i18next", async original => ({
 vi.mock("../src/lib/sfx", () => ({ playSfx: vi.fn() }));
 
 const source = { name: "Sample", card: { lang: "fr" }, audio_revision: "v1" } as VoiceEntry;
+beforeEach(() => {
+  vi.spyOn(api, "voiceTransferReference").mockImplementation(async (name, revision) => ({
+    id: "reference", base: name, transcript: "Original text.", audio_revision: revision ?? "v1",
+    origin_revision: "origin-" + revision, start: 0, end: 3, duration: 3, limit: 12, ruaccent: false,
+    engines: [{id:"qwen3-tts",name:"Qwen3-TTS",max_reference_secs:12,languages:["en","ru","zh"],max_chars:240,requires_text:false,unavailable:null}, {id:"qwen3-tts-ru",name:"Qwen Russian",max_reference_secs:10,languages:["ru"],max_chars:240,requires_text:false,unavailable:null}],
+    assistant: {label:"Test provider",external:true,revision:"r1",ready:true},
+  }));
+  vi.spyOn(api, "voiceTransferSampleExists").mockResolvedValue(true);
+});
 afterEach(() => {
   dropTransferDraft(transferKey(source));
   vi.useRealTimers();
@@ -28,12 +37,12 @@ async function mount(voice = source) {
   const render = (source: VoiceEntry) => act_(() => root.render(h(VoiceTransfer, { source, onClose, onKept: vi.fn() })));
   await render(voice);
   const changeLang = (value: string) => act_(() => {
-    const select = node.querySelector("select")!;
+    const select = node.querySelectorAll("select")[1]!;
     select.value = value;
     select.dispatchEvent(new Event("change", { bubbles: true }));
   });
   const edit = (value: string) => act_(() => {
-    const input = node.querySelector("textarea")!;
+    const input = node.querySelectorAll("textarea")[1]!;
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, value);
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
@@ -52,16 +61,16 @@ it("retains the chosen language and custom text independently per language acros
     await first.changeLang("ru");
     await first.edit("My own Russian-language sample.");
     await first.changeLang("en");
-    expect(first.node.querySelector("textarea")!.value).toBe("My own English text.");
+    expect(first.node.querySelectorAll("textarea")[1]!.value).toBe("My own English text.");
     await first.changeLang("ru");
-    expect(first.node.querySelector("textarea")!.value).toBe("My own Russian-language sample.");
+    expect(first.node.querySelectorAll("textarea")[1]!.value).toBe("My own Russian-language sample.");
   } finally { await first.close(); }
   const second = await mount();
   try {
-    expect(second.node.querySelector("select")!.value).toBe("ru");
-    expect(second.node.querySelector("textarea")!.value).toBe("My own Russian-language sample.");
+    expect(second.node.querySelectorAll("select")[1]!.value).toBe("ru");
+    expect(second.node.querySelectorAll("textarea")[1]!.value).toBe("My own Russian-language sample.");
     await second.changeLang("en");
-    expect(second.node.querySelector("textarea")!.value).toBe("My own English text.");
+    expect(second.node.querySelectorAll("textarea")[1]!.value).toBe("My own English text.");
   } finally { await second.close(); }
 });
 
@@ -77,18 +86,18 @@ it("does not dismiss the draft after clicking outside or closing a native contro
   } finally { await m.close(); }
 });
 
-it("does not restore a preview handle across dialogs on the legacy server contract", async () => {
+it("restores a live reviewed preview handle across dialogs", async () => {
   vi.spyOn(api, "voiceTransfer").mockResolvedValue({ job_id: "job" });
-  vi.spyOn(api, "watchJob").mockResolvedValue({ id: "preview" });
+  vi.spyOn(api, "watchJob").mockResolvedValue({ id: "preview", engine: "qwen3-tts", reference_mode: "audio_only", seed: 7 });
   const first = await mount();
   try {
-    await act_(() => [...first.node.querySelectorAll("button")].find(b => b.textContent === "voices.transferGenerate")!.click());
-    expect(first.node.querySelector("audio")).not.toBeNull();
+    await act_(() => [...first.node.querySelectorAll("button")].find(b => b.textContent === "voices.transferAudioOnly")!.click());
+    expect(first.node.querySelectorAll("audio").length).toBe(2);
   } finally { await first.close(); }
   const second = await mount();
   try {
-    expect(second.node.querySelector("audio")).toBeNull();
-    expect(second.node.textContent).not.toContain("voices.designKeep");
+    expect(second.node.querySelectorAll("audio").length).toBe(2);
+    expect(second.node.textContent).toContain("voices.designKeep");
   } finally { await second.close(); }
 });
 
@@ -113,10 +122,10 @@ it("switches mounted voices without overwriting either draft", async () => {
     await m.changeLang("en");
     await m.edit("First draft");
     await m.render(other);
-    expect(m.node.querySelector("select")!.value).toBe("ru");
-    expect(m.node.querySelector("textarea")!.value).toBe("Other draft");
+    expect(m.node.querySelectorAll("select")[1]!.value).toBe("ru");
+    expect(m.node.querySelectorAll("textarea")[1]!.value).toBe("Other draft");
     await m.render(source);
-    expect(m.node.querySelector("textarea")!.value).toBe("First draft");
+    expect(m.node.querySelectorAll("textarea")[1]!.value).toBe("First draft");
     expect(readTransferDraft(transferKey(other))?.texts.ru).toBe("Other draft");
   } finally {
     await m.close();
@@ -132,12 +141,12 @@ it("cancels a job admitted after its source session was replaced", async () => {
   const other = { ...source, audio_revision: "v3" };
   const m = await mount();
   try {
-    await act_(() => [...m.node.querySelectorAll("button")].find(b => b.textContent === "voices.transferGenerate")!.click());
+    await act_(() => [...m.node.querySelectorAll("button")].find(b => b.textContent === "voices.transferAudioOnly")!.click());
     await m.render(other);
     await act_(() => admit({ job_id: "old-job" }));
     expect(cancel).toHaveBeenCalledWith("old-job");
     expect(watch).toHaveBeenCalledWith("old-job", expect.any(Function));
-    expect(m.node.querySelector("audio")).toBeNull();
+    expect(m.node.querySelectorAll("audio").length).toBe(1);
   } finally {
     await m.close();
     dropTransferDraft(transferKey(other));
@@ -153,7 +162,7 @@ it.each(["cancel", "success", "failure", "newer"] as const)("settles abandoned a
   const other = { ...source, audio_revision: "v4" };
   const m = await mount();
   try {
-    await act_(() => [...m.node.querySelectorAll("button")].find(b => b.textContent === "voices.transferGenerate")!.click());
+    await act_(() => [...m.node.querySelectorAll("button")].find(b => b.textContent === "voices.transferAudioOnly")!.click());
     expect(useStore.getState().progress.jobId).toBe("old-job");
     await m.render(other);
     expect(cancel).toHaveBeenCalledWith("old-job");
@@ -164,7 +173,7 @@ it.each(["cancel", "success", "failure", "newer"] as const)("settles abandoned a
     });
     expect(useStore.getState().progress.jobId).toBe(outcome === "newer" ? "new-job" : "old-job");
     expect(useStore.getState().progress.stage).toBe(outcome === "newer" ? "working" : outcome === "failure" ? "error" : "done");
-    expect(m.node.querySelector("audio")).toBeNull();
+    expect(m.node.querySelectorAll("audio").length).toBe(1);
     expect(m.node.querySelector('[role="alert"]')).toBeNull();
   } finally {
     await m.close();
@@ -184,7 +193,7 @@ it("journals late-admission cancellation failure and watches the abandoned job",
   const m = await mount();
   try {
     useStore.getState().setProgress("working", "new", 5, "new-job");
-    await act_(() => [...m.node.querySelectorAll("button")].find(b => b.textContent === "voices.transferGenerate")!.click());
+    await act_(() => [...m.node.querySelectorAll("button")].find(b => b.textContent === "voices.transferAudioOnly")!.click());
     await m.render(other);
     await act_(() => admit({ job_id: "late-job" }));
     expect(watch).toHaveBeenCalledWith("late-job", expect.any(Function));
@@ -211,16 +220,87 @@ it("reacquires shared progress when an active queued transfer starts running", a
   const m = await mount();
   try {
     useStore.getState().setProgress("transcript", "old", 6, "old-job");
-    await act_(() => [...m.node.querySelectorAll("button")].find(b => b.textContent === "voices.transferGenerate")!.click());
+    await act_(() => [...m.node.querySelectorAll("button")].find(b => b.textContent === "voices.transferAudioOnly")!.click());
     expect(useStore.getState().progress.jobId).toBe("old-job");
     await act_(() => receive({ type: "queued" }));
     expect(useStore.getState().progress.jobId).toBe("old-job");
     await act_(() => receive({ type: "running", stage: "voice_transfer" }));
     expect(useStore.getState().progress.jobId).toBe("transfer-job");
-    await act_(() => finish({ id: "preview" }));
+    await act_(() => finish({ id: "preview", engine: "qwen3-tts", reference_mode: "audio_only", seed: 7 }));
     expect(useStore.getState().progress.stage).toBe("done");
   } finally {
     await m.close();
     useStore.getState().setProgress("", "", null);
   }
+});
+
+it("compares the same clip and seed in two modes without exposing their labels until reveal", async () => {
+  const post = vi.spyOn(api, "voiceTransfer").mockResolvedValue({ job_id: "job" });
+  const watch = vi.spyOn(api, "watchJob");
+  watch.mockResolvedValueOnce({id:"a",engine:"qwen3-tts",reference_mode:"audio_only",seed:13,config_revision:"same"});
+  watch.mockResolvedValueOnce({id:"b",engine:"qwen3-tts",reference_mode:"with_transcript",seed:13,config_revision:"same"});
+  const m = await mount();
+  const button = (key: string) => [...m.node.querySelectorAll("button")].find(b => b.textContent === "voices." + key)!;
+  try {
+    await act_(() => button("transferAudioOnly").click());
+    await act_(() => button("transferWithText").click());
+    expect(post.mock.calls[0][3]).toMatchObject({reference_id:"reference",reference_mode:"audio_only"});
+    expect(post.mock.calls[1][3]).toMatchObject({reference_id:"reference",reference_mode:"with_transcript",reference_text:"Original text.",seed:13});
+    await act_(() => button("transferBlind").click());
+    expect(m.node.querySelectorAll("audio")).toHaveLength(3);
+    expect(m.node.textContent).not.toMatch(/speech.seed|transferWithText|transferAudioOnly/);
+    expect(button("transferBlindChoose").disabled).toBe(true);
+    await act_(() => button("transferBlindShow").click());
+    expect(m.node.textContent).toContain("speech.seed");
+    await act_(() => button("transferBlindHide").click());
+    expect(m.node.textContent).not.toContain("speech.seed");
+    await act_(() => m.node.querySelector<HTMLInputElement>('input[name="blind-take"]')!.click());
+    await act_(() => button("transferBlindChoose").click());
+    expect(button("designKeep").disabled).toBe(false);
+  } finally { await m.close(); }
+});
+
+
+it("keeps a manually selected stress engine when the target language changes and on reopen", async () => {
+  const m = await mount();
+  try {
+    await m.changeLang("ru");
+    await act_(() => { const e = m.node.querySelector("select")!; e.value = "qwen3-tts-ru"; e.dispatchEvent(new Event("change", {bubbles:true})); });
+    await m.changeLang("en");
+    expect(m.node.querySelector("select")!.value).toBe("qwen3-tts-ru");
+    expect(m.node.textContent).toContain("voices.transferUnsupported");
+    expect([...m.node.querySelectorAll("button")].find(b => b.textContent === "voices.transferAudioOnly")!.disabled).toBe(true);
+  } finally { await m.close(); }
+  const again = await mount();
+  try {
+    expect(again.node.querySelector("select")!.value).toBe("qwen3-tts-ru");
+    expect(again.node.querySelectorAll("select")[1]!.value).toBe("en");
+  } finally { await again.close(); }
+});
+
+it("requires fresh consent for the exact helper text and displays the returned draft without applying it", async () => {
+  const post = vi.spyOn(api, "voiceTransfer").mockResolvedValue({job_id:"helper"});
+  let resolve!: (x: unknown) => void;
+  let receive!: (e: import("../src/lib/api").JobEvent) => void;
+  vi.spyOn(api, "watchJob").mockImplementation((_, cb) => new Promise(r => { receive=cb; resolve=r; }));
+  const m = await mount();
+  const button = (key: string) => [...m.node.querySelectorAll("button")].find(b => b.textContent === "voices."+key)!;
+  try {
+    await m.changeLang("en"); await m.edit("Original sample");
+    await act_(() => button("transferPhrase").click());
+    expect(post).not.toHaveBeenCalled();
+    expect(m.node.textContent).toContain("Original sample");
+    await m.edit("Changed sample");
+    expect(button("transferAllow")).toBeUndefined();
+    await act_(() => button("transferPhrase").click());
+    await act_(() => button("transferAllow").click());
+    expect(post.mock.calls[0][2]).toBe("Changed sample");
+    expect(post.mock.calls[0][3]).toMatchObject({action:"phrase",assistant_revision:"r1",confirm_send:true});
+    await act_(() => receive({type:"progress",msg:"Loading helper"}));
+    expect(m.node.textContent).toContain("Loading helper");
+    await act_(() => resolve({draft:"Changed sample."}));
+    expect(m.node.querySelectorAll("textarea")[1]!.value).toBe("Changed sample");
+    await act_(() => button("transferApply").click());
+    expect(m.node.querySelectorAll("textarea")[1]!.value).toBe("Changed sample.");
+  } finally { await m.close(); }
 });

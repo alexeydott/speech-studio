@@ -5074,6 +5074,7 @@ dependencies = [
  "tracing-subscriber",
  "trash",
  "unicode-normalization",
+ "unicode-segmentation",
  "ureq",
  "uuid",
  "voice-merge",

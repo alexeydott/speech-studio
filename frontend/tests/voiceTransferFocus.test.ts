@@ -5,7 +5,7 @@ import HubPopup from "../src/components/HubPopup";
 import type { HubItem } from "../src/lib/studioHub";
 import TransferDialog from "../src/components/voices/TransferDialog";
 import VoiceTransfer from "../src/components/voices/VoiceTransfer";
-import type { VoiceEntry } from "../src/lib/api";
+import { api, type VoiceEntry } from "../src/lib/api";
 import { act_ } from "./support/mount";
 
 it("keeps keyboard focus in the transfer dialog and restores the invoking card", async () => {
@@ -80,6 +80,11 @@ it("keeps Hub above a replaced transfer session, including Escape", async () => 
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
+  const reference = vi.spyOn(api, "voiceTransferReference").mockImplementation(async (name, revision) => ({
+    id: "reference", base: name, transcript: "Original", audio_revision: revision ?? "v1",
+    origin_revision: "origin-" + revision, start: 0, end: 3, duration: 3, limit: 12, ruaccent: false,
+    engines: [{id:"qwen3-tts",name:"Qwen3-TTS",max_reference_secs:12,languages:["en","ru","zh"],max_chars:240,requires_text:false,unavailable:null}],
+  }));
   const report = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response('{"ok":true}'));
   const source = { name: "Sample", card: { lang: "fr" }, audio_revision: "v1" } as VoiceEntry;
   const item: HubItem = {
@@ -108,6 +113,7 @@ it("keeps Hub above a replaced transfer session, including Escape", async () => 
     expect(transfer.contains(document.activeElement)).toBe(true);
   } finally {
     await act_(() => root.unmount());
+    reference.mockRestore();
     report.mockRestore();
     host.remove();
   }

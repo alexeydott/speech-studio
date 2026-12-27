@@ -7,7 +7,26 @@ use super::{composite, object, Tool, SKILL};
 
 pub(crate) const GUIDE_URI: &str = "studio://guide/";
 
+const TRANSFER: &[(&str, &str)] = &[
+    ("en", include_str!("../../../../../docs/VOICE-TRANSFER.md")),
+    ("ru", include_str!("../../../../../docs/VOICE-TRANSFER-RU.md")),
+    ("es", include_str!("../../../../../docs/VOICE-TRANSFER-ES.md")),
+    ("fr", include_str!("../../../../../docs/VOICE-TRANSFER-FR.md")),
+    ("pt", include_str!("../../../../../docs/VOICE-TRANSFER-PT.md")),
+    ("zh", include_str!("../../../../../docs/VOICE-TRANSFER-ZH.md")),
+];
+
+#[derive(serde::Deserialize)]
+pub(crate) struct GuideLanguage { lang: Option<String> }
+
+pub(crate) async fn transfer_help(axum::extract::Query(query): axum::extract::Query<GuideLanguage>) -> axum::Json<Value> {
+    let primary = query.lang.as_deref().unwrap_or("en").split(['-', '_']).next().unwrap_or("en");
+    let (lang, text) = TRANSFER.iter().copied().find(|(code, _)| code.eq_ignore_ascii_case(primary)).unwrap_or(TRANSFER[0]);
+    axum::Json(json!({"lang":lang,"text":text}))
+}
+
 pub(crate) const TOPICS: &[(&str, &str)] = &[
+    ("voice-transfer", "review a reference, compare cross-language clones and save a selected variant"),
     ("higgs-lora", "merge a Higgs voice LoRA offline, select the folder and restore the download"),
     ("tags", "the expression tags each engine reads, where they go in a sentence, and whether it reads a block's direction"),
     ("podcast", "a podcast script written the way the studio's director model writes one, and how it becomes a project"),
@@ -37,7 +56,11 @@ fn engine_tags() -> String {
 
 /// A guide by its topic.
 pub(crate) fn guide(topic: &str) -> Option<String> {
+    if let Some(lang) = topic.strip_prefix("voice-transfer/") {
+        return TRANSFER.iter().find(|(code, _)| *code == lang).map(|(_, text)| (*text).to_owned());
+    }
     Some(match topic {
+        "voice-transfer" => TRANSFER[0].1.to_owned(),
         "higgs-lora" => include_str!("../../../../../docs/CUSTOM-VOICE-LORA.md").to_owned(),
         "tags" => format!("{}\n\nEach engine, as the studio has it (engine_tags gives one as data):{}", skill_tags(), engine_tags()),
         "podcast" => format!(
@@ -58,7 +81,7 @@ pub(crate) fn guide(topic: &str) -> Option<String> {
 }
 
 pub(crate) fn resources() -> Vec<Value> {
-    TOPICS.iter().map(|(topic, about)| json!({ "uri": format!("{GUIDE_URI}{topic}"), "name": format!("guide: {topic}"), "title": format!("Guide: {topic}"), "description": about, "mimeType": "text/plain" })).collect()
+    TOPICS.iter().map(|(topic, about)| json!({ "uri": format!("{GUIDE_URI}{topic}"), "name": format!("guide: {topic}"), "title": format!("Guide: {topic}"), "description": about, "mimeType": "text/plain" })).chain(TRANSFER.iter().map(|(lang, _)| json!({"uri":format!("{GUIDE_URI}voice-transfer/{lang}"), "name":format!("guide: voice-transfer/{lang}"), "mimeType":"text/plain"}))).collect()
 }
 
 pub(crate) fn prompts() -> Vec<Value> {
@@ -115,8 +138,24 @@ pub(crate) fn prompt(name: &str, arguments: &Value) -> Option<String> {
 pub(crate) fn tools() -> Vec<Tool> {
     vec![Tool {
         name: "studio_guide",
-        description: "Guides for the studio: higgs-lora (offline merge and custom voice settings), tags (expression tags by engine), podcast (write and voice a podcast), audiobook (from the book to the export), and jev-clone-selection (compare cloned takes for accent or clarity). The same texts are the resources studio://guide/<topic>.",
-        schema: || object(json!({ "topic": { "type": "string", "enum": TOPICS.iter().map(|(topic, _)| *topic).collect::<Vec<_>>() } }), &["topic"]),
+        description: "Guides for the studio: voice-transfer (cross-language comparison, also voice-transfer/en, ru, es, fr, pt, zh), higgs-lora (offline merge and custom voice settings), tags (expression tags by engine), podcast (write and voice a podcast), audiobook (from the book to the export), and jev-clone-selection (compare cloned takes for accent or clarity). The same texts are the resources studio://guide/<topic>.",
+        schema: || object(json!({ "topic": { "type": "string", "enum": TOPICS.iter().map(|(topic, _)| (*topic).to_owned()).chain(TRANSFER.iter().map(|(lang, _)| format!("voice-transfer/{lang}"))).collect::<Vec<_>>() } }), &["topic"]),
         call: |_| composite("guide"),
     }]
+}
+
+#[cfg(test)]
+mod transfer_tests {
+    use super::*;
+    #[tokio::test]
+    async fn transfer_guides_are_identical_in_mcp_and_local_ui() {
+        for (code, text) in TRANSFER {
+            let topic = format!("voice-transfer/{code}");
+            assert_eq!(guide(&topic).as_deref(), Some(*text));
+            assert!(resources().iter().any(|r| r["uri"] == format!("{GUIDE_URI}{topic}")));
+            let ui = transfer_help(axum::extract::Query(GuideLanguage {lang:Some(code.to_string())})).await;
+            assert_eq!(ui.0, json!({"lang":code,"text":text}));
+        }
+        assert!(guide("voice-transfer/invalid").is_none());
+    }
 }

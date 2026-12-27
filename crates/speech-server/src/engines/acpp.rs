@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub use speech_engines::acpp::*;
 
@@ -20,7 +20,14 @@ pub const VOXCPM2: &str = "voxcpm2";
 /// How long a start may take before the server answers `/health` (it loads no model at start).
 const READY_WITHIN: Duration = Duration::from_secs(60);
 /// The longest wait for the next piece of a phrase; the first one also waits for Higgs to load.
+#[cfg(test)]
 const SPEECH_STALL: Duration = Duration::from_secs(120);
+
+// The HTTP reader times the whole response; the host watchdog owns the deadline.
+pub(super) fn stream_budget(deadline: Instant, now: Instant) -> Option<Duration> {
+    deadline.checked_duration_since(now).filter(|left| !left.is_zero())
+        .map(|left| left + Duration::from_secs(1))
+}
 
 /// The server serves one request at a time: a second one arriving while a phrase streams makes it drop the first, which
 /// reaches the window as «audiocpp_server stream: request or response body error». Every call into one server — speech,
@@ -226,6 +233,15 @@ fn start_configured_server(repo_root: &Path, build: Build, model: &str, config: 
     Ok(server)
 }
 
+/// Opaque comparison identity of the build and options actually supplied to
+/// the local server. It does not certify file contents or speaker similarity.
+pub(crate) fn audition_config(build: Build, model: &ModelEntry) -> Option<String> {
+    let mut data = serde_json::to_value((format!("{build:?}"), model)).ok()?;
+    data.sort_all_objects();
+    let bytes = serde_json::to_vec(&data).ok()?;
+    Some(blake3::hash(&bytes).to_hex().to_string())
+}
+
 /// A voicing model keeps its own entry when another audio.cpp client replaces the process.
 pub(crate) struct TtsClient {
     connection: Arc<TtsConnection>,
@@ -297,6 +313,10 @@ impl TtsClient {
 }
 
 impl TtsConnection {
+    pub(crate) fn audition_config(&self) -> Option<String> {
+        audition_config(self.build, &self.model)
+    }
+
     pub(crate) fn backend(&self) -> Backend {
         self.build.backend()
     }
@@ -307,6 +327,10 @@ impl TtsConnection {
 
     fn bound(&self) -> Arc<Server> {
         self.server.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub(super) fn needs_reload(&self) -> bool {
+        !self.bound().alive()
     }
 
     pub(crate) fn under_gate(&self, _held: &std::sync::MutexGuard<'_, ()>) -> Result<Arc<Server>, String> {
@@ -332,6 +356,10 @@ impl Drop for TtsClient {
 
 /// Drop an in-flight WAV request on cancellation before releasing the shared backend gate.
 pub(super) fn request_wav(url: &str, body: &Value, timeout: Duration, cancel: &AtomicBool) -> Result<Vec<f32>, String> {
+    request_wav_with_rate(url, body, timeout, cancel).map(|(pcm, _)| pcm)
+}
+
+pub(crate) fn request_wav_with_rate(url: &str, body: &Value, timeout: Duration, cancel: &AtomicBool) -> Result<(Vec<f32>, u32), String> {
     let mut file = tempfile::Builder::new().suffix(".wav").tempfile().map_err(|e| e.to_string())?;
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
     runtime.block_on(async {
@@ -357,9 +385,9 @@ pub(super) fn request_wav(url: &str, body: &Value, timeout: Duration, cancel: &A
             result = receive => result,
         }
     })?;
-    let (samples, _) = crate::audio::wavio::read_mono_f32(file.path())?;
+    let audio = crate::audio::wavio::read_mono_f32(file.path())?;
     if cancel.load(Ordering::SeqCst) { return Err(crate::jobs::CANCELLED.into()); }
-    Ok(samples)
+    Ok(audio)
 }
 
 fn check_executable(repo_root: &Path, build: Build, executable: &Path) -> Result<(), String> {
@@ -574,6 +602,7 @@ pub struct Higgs {
     client: TtsClient,
     model_key: String,
     cancel: AtomicBool,
+    needs_weights: AtomicBool,
     repo_root: PathBuf,
 }
 
@@ -646,6 +675,35 @@ enum AfterDrop {
     Stop,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum RefStorage {
+    Library,
+    Audition,
+}
+
+/// Keep the directory alive in the worker that consumes the file, including
+/// Audio8's detached transport during cancellation. A transfer input already
+/// belongs to a one-shot job, so caching its unique path for 30 days is useless.
+pub(super) struct ConditionedReference {
+    path: PathBuf,
+    _work: Option<tempfile::TempDir>,
+}
+
+impl ConditionedReference {
+    pub(super) fn path(&self) -> &Path { &self.path }
+}
+
+impl RefStorage {
+    pub(super) fn prepare(self, repo: &Path, src: &Path) -> Result<ConditionedReference, String> {
+        let work = match self {
+            Self::Library => None,
+            Self::Audition => Some(tempfile::Builder::new().prefix("speech-transfer-ref-").tempdir().map_err(|e| e.to_string())?),
+        };
+        let cache = work.as_ref().map_or_else(|| reference_cache(repo), |d| d.path().to_owned());
+        Ok(ConditionedReference { path: prepared_reference(&cache, src)?, _work: work })
+    }
+}
+
 /// A drop before the first piece asks for another attempt whoever the consumer is: it has nothing of the phrase yet.
 fn after_drop(heard: usize, aloud: bool) -> AfterDrop {
     if heard == 0 || !aloud {
@@ -655,9 +713,34 @@ fn after_drop(heard: usize, aloud: bool) -> AfterDrop {
     }
 }
 
+/// Local retry policy, independent of options sent to the model.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Attempts {
+    Legacy,
+    Once,
+}
+
+impl Attempts {
+    pub(super) fn exhausted(self, attempted: usize, normal: usize) -> bool {
+        self == Self::Once || attempted >= normal
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn stream_phrase(
+    ask: impl FnMut(&mut dyn FnMut(&[f32])) -> Result<(), String>,
+    again: impl FnMut() -> Result<(), String>,
+    alive: impl FnMut() -> Result<(), String>,
+    aloud: bool,
+    rewind: &dyn Fn(),
+) -> Result<Vec<f32>, String> {
+    stream_bounded(Attempts::Legacy, ask, again, alive, aloud, rewind)
+}
+
 /// Retries a phrase dropped by audio.cpp. A render can rewind pieces already queued; a live player cannot safely hear
 /// the same prefix again, so it gives up once any samples reached it.
-pub(crate) fn stream_phrase(
+fn stream_bounded(
+    policy: Attempts,
     mut ask: impl FnMut(&mut dyn FnMut(&[f32])) -> Result<(), String>,
     mut again: impl FnMut() -> Result<(), String>,
     mut alive: impl FnMut() -> Result<(), String>,
@@ -673,7 +756,7 @@ pub(crate) fn stream_phrase(
             Ok(()) => return Ok(all),
             Err(error) => error,
         };
-        if dropped == crate::jobs::CANCELLED {
+        if dropped == crate::jobs::CANCELLED || policy == Attempts::Once {
             return Err(dropped);
         }
         let heard = all.len();
@@ -703,15 +786,24 @@ pub(crate) fn stream_phrase(
 impl Higgs {
     /// On the build of the voicing device chosen in the settings (`tts_backend`, else `local_backend`; «auto» — see
     /// [`build_for`]).
-    pub(crate) fn load(repo_root: &Path, models_root: &Path, (gguf, key): &(PathBuf, String)) -> Result<Higgs, String> {
+    #[cfg(test)]
+    pub(crate) fn load(repo_root: &Path, models_root: &Path, source: &(PathBuf, String)) -> Result<Higgs, String> {
+        let build = build_for(crate::engines::models::server_choice(models_root, "tts_backend"))?;
+        Self::load_on(repo_root, models_root, build, source)
+    }
+
+    pub(crate) fn load_on(repo_root: &Path, models_root: &Path, build: Build, (gguf, key): &(PathBuf, String)) -> Result<Higgs, String> {
         if !gguf.is_file() {
             return Err(t!("render-higgs-model-missing", path = gguf.display().to_string()));
         }
-        let build = build_for(crate::engines::models::server_choice(models_root, "tts_backend"))?;
         let id = higgs_id(key);
         let (client, ()) = TtsClient::open(repo_root, models_root, build, &id, Some(gguf), |_| Ok(()))?;
         prune_higgs_cache(&reference_cache(repo_root), HIGGS_CACHE_KEEPS);
-        Ok(Higgs { client, model_key: key.clone(), cancel: AtomicBool::new(false), repo_root: repo_root.to_path_buf() })
+        Ok(Higgs { client, model_key: key.clone(), cancel: AtomicBool::new(false), needs_weights: AtomicBool::new(true), repo_root: repo_root.to_path_buf() })
+    }
+
+    pub(super) fn needs_weights(&self) -> bool {
+        self.needs_weights.load(Ordering::Relaxed) || self.client.connection().needs_reload()
     }
 
     #[cfg(test)]
@@ -721,6 +813,10 @@ impl Higgs {
 
     pub fn backend(&self) -> Backend {
         self.client.connection().backend()
+    }
+
+    pub(crate) fn audition_config(&self) -> Option<String> {
+        self.client.connection().audition_config()
     }
 
     pub fn sample_rate(&self) -> u32 {
@@ -742,24 +838,31 @@ impl Higgs {
     /// pieces it already gave are taken back with `rewind` first, or the consumer's player would sound the prefix twice,
     /// and a server that ended is started again. A phrase played aloud as it comes is given up instead once a piece of
     /// it reached a live player: it has heard that prefix, and a second take would say the phrase again over it.
+    #[cfg(test)]
     pub fn speak(&self, text: &str, reference: Option<&Path>, reference_text: Option<&str>, options: Map<String, Value>, piece: &mut dyn FnMut(&[f32]), aloud: bool, rewind: &dyn Fn()) -> Result<Vec<f32>, String> {
+        self.speak_guarded(Attempts::Legacy, Instant::now(), SPEECH_STALL, text, (reference, reference_text, RefStorage::Library), options, piece, aloud, rewind)
+    }
+
+    pub(super) fn speak_guarded(&self, policy: Attempts, started: Instant, timeout: Duration, text: &str, (reference, reference_text, storage): (Option<&Path>, Option<&str>, RefStorage), options: Map<String, Value>, piece: &mut dyn FnMut(&[f32]), aloud: bool, rewind: &dyn Fn()) -> Result<Vec<f32>, String> {
         self.cancel.store(false, Ordering::SeqCst);
         // A cancel that arrives while the gate is held by someone else must not be thrown away when the gate opens.
         let speaking = one_at_a_time_or_cancel(backend_key(self.backend()), &self.cancel)?;
         let connection = self.client.connection();
         connection.under_gate(&speaking)?;
-        let reference = reference.map(|r| prepared_reference(&reference_cache(&self.repo_root), r)).transpose()?;
-        let req = SpeechRequest {
+        let reference = reference.map(|r| storage.prepare(&self.repo_root, r)).transpose()?;
+        let mut req = SpeechRequest {
             model: connection.id().to_string(),
             input: text.to_string(),
-            voice_ref: reference.map(VoiceRef::Path),
+            voice_ref: reference.as_ref().map(|r| VoiceRef::Path(r.path().into())),
             reference_text: reference_text.filter(|t| !t.trim().is_empty()).map(str::to_string),
             language: None,
             options,
-            stall: SPEECH_STALL,
+            stall: Duration::ZERO,
         };
         let cancel = &self.cancel;
         let mut ask = |deliver: &mut dyn FnMut(&[f32])| {
+            if cancel.load(Ordering::SeqCst) { return Err(crate::jobs::CANCELLED.to_string()); }
+            req.stall = stream_budget(started + timeout, Instant::now()).ok_or_else(|| crate::jobs::CANCELLED.to_string())?;
             connection.bound().speech_stream(&req, cancel, &mut |d| {
                 piece(d);
                 deliver(d);
@@ -768,13 +871,57 @@ impl Higgs {
         };
         let mut again = || connection.under_gate(&speaking).map(|_| ());
         let mut alive = || connection.bound().check_alive().map_err(|e| localize(&e));
-        stream_phrase(&mut ask, &mut again, &mut alive, aloud, rewind)
+        let result = stream_bounded(policy, &mut ask, &mut again, &mut alive, aloud, rewind);
+        self.needs_weights.store(!matches!(&result, Ok(samples) if !samples.is_empty()), Ordering::Relaxed);
+        match result {
+            Err(e) if e == crate::jobs::CANCELLED && !cancel.load(Ordering::SeqCst) && started.elapsed() >= timeout =>
+                Err(t!("render-synth-timeout", engine = "Higgs Audio v3", seconds = timeout.as_secs())),
+            other => other,
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{out_of_memory, VOXCPM2, UnloadClass};
+
+    #[test]
+    fn audition_reference_lives_with_its_worker_and_leaves_no_persistent_duplicate() {
+        let root = tempfile::tempdir().unwrap();
+        let src = root.path().join("reviewed.wav");
+        let samples: Vec<_> = (0..16000).map(|i| (i as f32 * 0.06).sin() * 0.15).collect();
+        crate::audio::wavio::write_mono_f32(&src, &samples, 16000).unwrap();
+        let shared = super::RefStorage::Library.prepare(root.path(), &src).unwrap();
+        let shared_wav = shared.path().to_owned();
+        drop(shared);
+        let baseline = std::fs::read(&shared_wav).unwrap();
+        let temp = super::RefStorage::Audition.prepare(root.path(), &src).unwrap();
+        let private = temp.path().to_owned();
+        // The detached audio transport owns the lease even if the UI has returned.
+        std::thread::spawn(move || {
+            assert_eq!(std::fs::read(temp.path()).unwrap(), baseline);
+        }).join().unwrap();
+        assert!(!private.parent().unwrap().exists());
+        assert!(src.is_file() && shared_wav.is_file());
+        assert_eq!(std::fs::read_dir(super::reference_cache(root.path())).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_metered_request_never_replays_a_dropped_phrase() {
+        for partial in [false, true] {
+            let mut calls = 0;
+            let err = super::stream_bounded(
+                super::Attempts::Once,
+                |piece| {
+                    calls += 1;
+                    if partial { piece(&[0.1]); }
+                    Err("transport failed".into())
+                },
+                || panic!("reopened"), || panic!("probed for retry"), false, &|| panic!("replayed"),
+            ).unwrap_err();
+            assert_eq!((calls, err.as_str()), (1, "transport failed"));
+        }
+    }
 
     #[test]
     fn smart_turn_does_not_wait_for_its_own_live_asr_phrase() {

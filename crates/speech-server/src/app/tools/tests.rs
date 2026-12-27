@@ -90,6 +90,7 @@ fn route_of(pattern: &str, path: &str) -> bool {
 
 /// Routes an agent is not given, and why.
 const NOT_TOOLS: &[(&str, &str, &str)] = &[
+    ("GET", "/voices/transfer/guide", "UI view of the same embedded text served by studio_guide and its localized resources"),
     ("POST", "/books/imports/{id}/cancel", "the window owns the operation ID for its book transfer"),
     ("GET", "/projects/{pid}/director-review/audio/{token}", "audio/WAV response for the playback URLs returned by the director-review tools"),
     ("POST", "/audio-tools/fish/batch", "the audio tool streams WAV payloads directly to the window for playback and saving"),
@@ -138,21 +139,6 @@ const NOT_TOOLS: &[(&str, &str, &str)] = &[
         "POST",
         "/listen/record/start",
         "the microphone is turned on only by the person, with their button in the window",
-    ),
-    (
-        "POST",
-        "/voices/transfer",
-        "a voice transfer is an interactive window flow: the person picks the voices and listens before keeping anything",
-    ),
-    (
-        "GET",
-        "/voices/transfer/sample",
-        "the transfer sample is audio for the person's ears in the window, not a result an agent can judge",
-    ),
-    (
-        "POST",
-        "/voices/transfer/keep",
-        "keeping a transferred voice is the person's decision in the window after they have listened",
     ),
 ];
 

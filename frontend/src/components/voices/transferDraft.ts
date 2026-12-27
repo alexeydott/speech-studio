@@ -1,9 +1,13 @@
-import type { VoiceEntry } from "../../lib/api";
+import type { TransferReference, TransferResult, VoiceEntry } from "../../lib/api";
 
 export type TransferDraft = {
   lang: string;
   texts: Record<string, string>;
   name: string;
+  manualEngine?: string | null;
+  group?: boolean;
+  variant?: string;
+  reviewed?: { range: TransferReference; bounds: { start: string; end: string }; transcript: string; takes: TransferResult[]; selected: string; fresh: boolean };
 };
 
 const sessions = new Map<string, { value: TransferDraft; until: number }>();
